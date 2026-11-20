@@ -75,7 +75,7 @@ export function decode<T>(text: string): T {
   return camel(JSON.parse(text), new Map()) as T;
 }
 
-/** Thrown SDK misuse, configuration failure or fatal wasm-trap. A trap makes this module instance unusable; later calls throw the same code, including initialize(). Disposal remains safe. Expected parse, conformance and schema outcomes use result unions. Messages explain; codes identify. */
+/** Thrown SDK misuse, configuration failure or wasm-trap. After a trap, await initialize() and reacquire owners. Owners from the replaced instance throw disposed-handle. Disposal remains safe. Expected parse, conformance and schema outcomes use result unions. */
 export class SdkError extends Error {
   /** Construct a structured thrown error with a broad code, explanatory message, optional original-source location and refusal details. */
   constructor(
@@ -97,7 +97,16 @@ export class SdkError extends Error {
   }
 }
 
-let trapped: SdkError | undefined;
+/** Identity only. Keeping it cannot retain Wasm memory. @internal */
+export let generation = Symbol();
+/** @internal */
+export let trapped: SdkError | undefined;
+
+/** Publish a replacement only after its start and runtime initialization succeed. @internal */
+export function recovered(): void {
+  generation = Symbol();
+  trapped = undefined;
+}
 
 /** @internal */
 export function requireUsable(): void {
@@ -134,13 +143,33 @@ export function freeRaw(raw: { free(): void } | undefined): void {
   }
 }
 
-/** Finalizers must neither reenter a trapped instance nor throw. @internal */
-export function finalizeWasm(call: () => void): void {
-  try {
-    wasmCall(call);
-  } catch {
-    // A finalizer has no caller to receive a failure.
+/** Bind each registry's cleanup to the instance that issued its pointers. @internal */
+export function wasmFinalizer<T>(release: (value: T) => void) {
+  const Registry = FinalizationRegistry;
+  function create(born: symbol) {
+    return new Registry<T>((value) => {
+      if (born !== generation || trapped) return;
+      try {
+        release(value);
+      } catch (error) {
+        wasmFailure(error); // Mark a first trap, even when GC has no caller.
+      }
+    });
   }
+  let born = generation;
+  let registry = create(born);
+  return {
+    register(target: object, value: T, token: object) {
+      if (born !== generation) {
+        born = generation;
+        registry = create(born);
+      }
+      registry.register(target, value, token);
+    },
+    unregister(token: object) {
+      return registry.unregister(token);
+    },
+  };
 }
 
 /** @internal */

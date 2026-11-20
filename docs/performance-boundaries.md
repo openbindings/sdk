@@ -841,8 +841,8 @@ An allocation failure during preparation was reproduced on 2026-11-14 with
 a 64 MiB Node Wasm cap: the caller then received a bare `RuntimeError:
 unreachable`, and a later integer-schema preparation also trapped. The package
 now turns a trap into an `SdkError` with code `wasm-trap` and refuses every later
-call on that instance with the same code. Treat it as fatal for the isolate:
-`initialize()` caches its instance and cannot replace it. See
+call on that instance with the same code. A later `initialize()` can start a
+fresh instance from the cached compiled module. See
 [Workers recovery](workers.md#memory-exhaustion).
 
 Local workerd 2026-11-04 (compatibility date 2026-09-28) ran the same module

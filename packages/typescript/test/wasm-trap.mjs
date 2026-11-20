@@ -1,4 +1,4 @@
-// Every case runs in a fresh Node process because a trapped instance stays unusable.
+// Each case owns its injected failure and its process-wide bridge hooks.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chainDoc } from "../../../tools/workers-memory/fixtures.mjs";
@@ -45,14 +45,22 @@ if (mode === "initialize") {
   WebAssembly.instantiate = (source, ...args) => {
     if (source === module) {
       attempts++;
-      trap();
+      if (attempts === 1) trap();
     }
     return Reflect.apply(instantiate, WebAssembly, [source, ...args]);
   };
-  await assert.rejects(sdk.initialize(module), isTrap);
-  await assert.rejects(sdk.initialize(module), isTrap);
+  const first = sdk.initialize(module);
+  assert.equal(sdk.initialize(module), first);
+  await assert.rejects(first, isTrap);
   assert.equal(attempts, 1);
   assert.throws(() => sdk.Document.create(), isTrap);
+  await assert.rejects(sdk.initialize(new Uint8Array([0])), {
+    code: "wasm-initialization",
+  });
+  await sdk.initialize();
+  assert.equal(attempts, 2); // Same compiled object, even before the first successful start.
+  WebAssembly.instantiate = instantiate;
+  sdk.Document.create().dispose();
 } else {
   await sdk.initialize();
   const text =
@@ -240,7 +248,6 @@ if (mode === "initialize") {
   ])
     assert.throws(call, isTrap);
   assert.equal(operation.key, "op");
-  await assert.rejects(sdk.initialize(), isTrap);
   await assert.rejects(
     http.discover("https://trap.test", { fetch: entered }),
     isTrap,
@@ -256,6 +263,8 @@ if (mode === "initialize") {
   assert.ok(records.some((record) => typeof record.held === "number"));
   for (const record of records)
     assert.doesNotThrow(() => record.callback(record.held));
+  await sdk.initialize();
+  assert.equal(sdk.validateDocument(text).report.conclusion, "conformant");
 }
 console.log(
   JSON.stringify({ mode, code: "wasm-trap", finalizers: records.length }),

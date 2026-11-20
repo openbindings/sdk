@@ -54,19 +54,31 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const asset = new URL("../dist/wasm/openbindings_wasm_bg.wasm", ${JSON.stringify(import.meta.url)});
 const bytes = await readFile(asset);
+// Initialize Node's own Fetch implementation before emulating this host.
+const response = new Response(bytes, { headers: { "Content-Type": "application/wasm" } });
+delete globalThis.FinalizationRegistry;
 const sdk = await import(new URL("../dist/index.js", ${JSON.stringify(import.meta.url)}));
 delete globalThis.process;
 let fetches = 0;
 globalThis.fetch = async (url) => {
   fetches++;
   assert.equal(String(url), asset.href);
-  return new Response(bytes, { headers: { "Content-Type": "application/wasm" } });
+  return response;
 };
 await sdk.initialize();
 assert.equal(fetches, 1);
 const parsed = sdk.parseJson("7");
 assert.equal(parsed.value.text, "7");
+const bridge = await import(new URL("../dist/wasm/openbindings_wasm.js", ${JSON.stringify(import.meta.url)}));
+const create = bridge.WasmDocument.create;
+bridge.WasmDocument.create = () => { throw new WebAssembly.RuntimeError("fixture"); };
+assert.throws(() => sdk.Document.create(), { code: "wasm-trap" });
+bridge.WasmDocument.create = create;
+await sdk.initialize();
+assert.equal(fetches, 1);
+assert.throws(() => parsed.value.text, { code: "disposed-handle" });
 parsed.value.dispose();
+sdk.Document.create().dispose();
 `,
     ],
     { encoding: "utf8" },

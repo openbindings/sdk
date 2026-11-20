@@ -229,15 +229,20 @@ is a retryable `wasm-initialization` failure with its cause retained.
 
 A `WebAssembly.RuntimeError` from SDK Wasm execution, including an allocation trap, becomes `SdkError`
 with code `wasm-trap` and fixed text: `The OpenBindings WebAssembly instance
-trapped and can no longer be used.` Every later SDK operation immediately fails
-with that code. `initialize()` cannot replace the trapped instance. Disposal is
-safe and idempotent after a trap, finalizers never throw, and the runtime error
-is not attached as a cause. Resume SDK work only in a fresh module instance.
+trapped and can no longer be used.` Return from the failed operation. On the
+next request, call and await `initialize()` again. It starts a fresh instance
+from the last successfully initialized compiled module. Concurrent callers
+share that attempt. If the first start itself traps, a call without input reuses
+its compiled module and a call with input can correct the bootstrap source.
+Operations during recovery still throw `wasm-trap`.
+After recovery, old owners throw `SdkError` with code `disposed-handle` and can
+be disposed safely. Reparse documents and prepare schemas from retained input.
+Detached reports, entry records and copied bytes remain usable.
 
 For Cloudflare Workers, follow the
 [Workers guide](https://github.com/openbindings/sdk/blob/main/docs/workers.md)
-for admission, `preparationLimits`, evaluation work, disposal and fatal Wasm
-traps. The defaults can exceed the isolate's memory ceiling; local workerd
+for admission, `preparationLimits`, evaluation work, disposal and recovery from
+Wasm traps. The defaults can exceed the isolate's memory ceiling; local workerd
 does not enforce the platform's memory or CPU limits.
 
 ## Exact values and editing

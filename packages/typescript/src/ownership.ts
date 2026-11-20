@@ -1,9 +1,10 @@
 /** Private disposable-handle ownership, with no domain-policy authority. */
 import {
   SdkError,
-  finalizeWasm,
   freeRaw,
+  generation,
   requireUsable,
+  wasmFinalizer,
 } from "./diagnostics.js";
 /** @internal */
 export { freeRaw } from "./diagnostics.js";
@@ -14,41 +15,46 @@ export type Raw = { free(): void };
 export const finalizer =
   typeof FinalizationRegistry === "undefined"
     ? undefined
-    : new FinalizationRegistry<Raw>((raw) => finalizeWasm(() => raw.free()));
+    : wasmFinalizer<Raw>((raw) => raw.free());
 
 /** @internal */
-export const handles = new WeakMap<object, Raw>();
+export const handles = new WeakMap<object, { raw: Raw; generation: symbol }>();
 
 /** @internal */
 export function registerHandle(owner: object, raw: Raw): void {
-  handles.set(owner, raw);
+  handles.set(owner, { raw, generation });
   finalizer?.register(owner, raw, owner);
 }
 
 /** @internal */
 export function handle<T extends Raw>(owner: Managed): T {
   requireUsable();
-  const raw = handles.get(owner);
-  if (!raw)
+  const record = handles.get(owner);
+  if (!record)
     throw new SdkError("disposed-handle", "This SDK handle has been disposed.");
-  return raw as T;
+  if (record.generation !== generation)
+    throw new SdkError(
+      "disposed-handle",
+      "This SDK handle belongs to a replaced WebAssembly instance. Acquire a new handle.",
+    );
+  return record.raw as T;
 }
 
 export abstract class Managed {
   protected constructor(raw: Raw) {
     registerHandle(this, raw);
   }
-  /** Whether this handle has been released. Safe to inspect after disposal. */
+  /** Whether this handle has been released or its Wasm instance replaced. */
   get disposed(): boolean {
-    return !handles.has(this);
+    return handles.get(this)?.generation !== generation;
   }
-  /** Release this owner deterministically; idempotent. Other retained owners remain usable unless the instance trapped. After a trap, forget the owner without reentering Wasm or throwing. Later handle access throws disposed-handle, or wasm-trap for a trapped instance. Release is not a promise of reduced process RSS or Wasm memory capacity. */
+  /** Release this owner deterministically and idempotently. While the instance is trapped, owner access throws wasm-trap. After replacement, access to its owners throws disposed-handle. Disposal skips Wasm in both cases. Release does not guarantee reduced process RSS or Wasm memory capacity. */
   dispose(): void {
-    const raw = handles.get(this);
-    if (raw) {
+    const record = handles.get(this);
+    if (record) {
       handles.delete(this);
       finalizer?.unregister(this);
-      freeRaw(raw);
+      if (record.generation === generation) freeRaw(record.raw);
     }
   }
   /** Explicit resource-management alias for dispose(); use with JavaScript using where supported. */

@@ -139,12 +139,13 @@ export function wellFormed(text: string): boolean {
 }
 
 /** @internal */
-export function scalar(text: string): void {
+export function scalar(text: string): string {
   requireUsable();
   if (!wellFormed(text))
     throw new TypeError(
       "Unpaired UTF-16 in JSON text; use a JSON \\u escape or exact UTF-8 bytes.",
     );
+  return text;
 }
 
 // Exact input as it crosses into the module: text is checked here and the
@@ -217,7 +218,7 @@ export type JsonOutput =
 export interface ExactIterator<T>
   extends IterableIterator<T, undefined>,
     Disposable {
-  /** True after any terminal transition. */ readonly disposed: boolean;
+  /** True after any terminal transition, or after its Wasm instance is replaced. */ readonly disposed: boolean;
   /** Acquire the next independent owner, or report natural completion. */ next(): IteratorResult<
     T,
     undefined
@@ -365,8 +366,7 @@ export class ExactJson extends Managed {
   }
   /** Return a NEW disposable owner for the first member with this decoded name, or undefined if absent/not an object. Duplicate names remain available through exact text; this lookup does not prove uniqueness. */
   get(name: string): ExactJson | undefined {
-    scalar(name);
-    const found = wasmCall(() => handle<wasm.WasmJson>(this).get(name));
+    const found = wasmCall(() => jsonRaw(this).get(scalar(name)));
     return found ? new ExactJson(found) : undefined;
   }
   /** Lazily enumerate every member in source order, including duplicate and exact names. Wrong kind returns undefined; an empty object returns an empty cursor. Dispose cursor and each yielded entry independently. */

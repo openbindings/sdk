@@ -321,10 +321,12 @@ effort; disposal does not promise that process RSS or Wasm capacity shrinks.
 TypeScript catches `WebAssembly.RuntimeError` at its Wasm boundary, including
 allocation traps, and throws `SdkError` with code `wasm-trap` and fixed text:
 `The OpenBindings WebAssembly instance trapped and can no longer be used.` The
-module instance becomes unusable. All later SDK operations fail immediately with
-that code; `initialize()` rejects and cannot replace it. Disposal remains safe
-and idempotent, skips Wasm after a trap, and finalizers never throw. The original
-runtime error is not attached as a cause. Resume work in a fresh module instance.
+Wasm instance becomes unusable. Call and await `initialize()` again to start a
+fresh instance from the last successfully initialized compiled module. Concurrent
+calls share the attempt. Until success, SDK work throws `wasm-trap`. Afterward,
+access to an owner from the trapped instance throws `disposed-handle`. Disposal
+stays safe and idempotent, and late finalizers skip retired pointers. The
+original runtime error is not attached as a cause.
 A rejection from the caller's initialization promise, even a
 `WebAssembly.RuntimeError`, is a retryable `wasm-initialization` error with its
 cause retained.

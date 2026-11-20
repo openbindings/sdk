@@ -6,7 +6,6 @@ import {
   decode,
   failure,
   sdkCall,
-  requireUsable,
   wasmCall,
 } from "./diagnostics.js";
 import type { InputFailure, SourceLocation } from "./diagnostics.js";
@@ -607,6 +606,7 @@ export class ExternalSchemas extends Managed {
       for (const [uri, document] of (entries ?? []) as Iterable<
         readonly [string, ExactJson]
       >) {
+        jsonRaw(document); // Refuse a retired entry before staging any Wasm work.
         const bounded = resourceUri(uri, settings.maxIdentityBytes);
         registrationActive(settings.signal);
         sdkCall(() =>
@@ -640,7 +640,8 @@ export class ExternalSchemas extends Managed {
     document: ExactJson,
     options?: ResourceRegistrationOptions,
   ): ExternalSchemas {
-    requireUsable();
+    resourceRaw(this);
+    jsonRaw(document);
     const settings = registrationOptions(options);
     const bounded = resourceUri(uri, settings.maxIdentityBytes);
     return ExternalSchemas.fromRaw(
