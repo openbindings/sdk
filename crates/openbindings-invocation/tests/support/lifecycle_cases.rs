@@ -2,11 +2,12 @@
 use openbindings::{Document, JsonValue};
 use openbindings_invocation::{
     BindingInvoker, BindingInvokerExt, BindingRequest, BoundaryFailureKind, CancellationToken,
-    Context as InvocationContext, ContextChallenge, InvocationError, InvocationLimits,
+    Context as InvocationContext, ContextChallenge, Invocation, InvocationError, InvocationLimits,
     InvocationOutput, OutputEvent, ProviderIo, WriteError,
 };
 use std::{
-    future::{Future, pending},
+    cell::{Cell, RefCell},
+    future::{Future, pending, poll_fn},
     pin::{Pin, pin},
     sync::{
         Arc,
@@ -560,6 +561,77 @@ fn dropped_pending_read_does_not_keep_its_waker_alive() {
     }
     drop(waker);
     assert!(weak.upgrade().is_none());
+}
+#[test]
+fn independently_committed_output_wakes_a_waiting_reader() {
+    let writer = RefCell::new(None);
+    let invocation = Invocation::new(InvocationLimits::default(), cancel(), |io, _| {
+        let (unused, output) = io.split();
+        writer.replace(Some(output));
+        async move {
+            let _hold = unused;
+            pending().await
+        }
+    })
+    .unwrap();
+    let (_input, mut output) = invocation.split();
+    let counter = Arc::new(Counter::default());
+    let waker = Waker::from(counter.clone());
+    let mut cx = Context::from_waker(&waker);
+    let mut reader = pin!(output.next());
+    assert!(reader.as_mut().poll(&mut cx).is_pending());
+
+    let woken = counter.0.load(Ordering::SeqCst);
+    let mut writer = writer.borrow_mut().take().unwrap();
+    assert!(matches!(
+        poll(pin!(writer.send(json("42")))),
+        Poll::Ready(Ok(()))
+    ));
+    assert!(counter.0.load(Ordering::SeqCst) > woken);
+    let Poll::Ready(Some(OutputEvent::Output(value))) = reader.as_mut().poll(&mut cx) else {
+        panic!("a successful emission must be available to the reader");
+    };
+    assert_eq!(value.bytes(), b"42");
+}
+#[test]
+fn waking_the_provider_future_resumes_the_waiting_invocation() {
+    for by_ref in [false, true] {
+        let waiting = RefCell::new(None::<Waker>);
+        let finished = Cell::new(false);
+        let invocation = Invocation::new(InvocationLimits::default(), cancel(), |io, _| {
+            let (finished, waiting) = (&finished, &waiting);
+            poll_fn(move |cx| {
+                let _hold = &io;
+                if finished.get() {
+                    Poll::Ready(Ok(()))
+                } else {
+                    waiting.replace(Some(cx.waker().clone()));
+                    Poll::Pending
+                }
+            })
+        })
+        .unwrap();
+        let (_input, mut output) = invocation.split();
+        let counter = Arc::new(Counter::default());
+        let waker = Waker::from(counter.clone());
+        let mut cx = Context::from_waker(&waker);
+        let mut reader = pin!(output.next());
+        assert!(reader.as_mut().poll(&mut cx).is_pending());
+
+        let woken = counter.0.load(Ordering::SeqCst);
+        finished.set(true);
+        let provider_waker = waiting.borrow_mut().take().unwrap();
+        if by_ref {
+            provider_waker.wake_by_ref();
+        } else {
+            provider_waker.wake();
+        }
+        assert!(counter.0.load(Ordering::SeqCst) > woken);
+        assert!(matches!(
+            reader.as_mut().poll(&mut cx),
+            Poll::Ready(Some(OutputEvent::Complete))
+        ));
+    }
 }
 #[tokio::test]
 async fn supplied_unusable_context_can_receive_a_safe_renewed_challenge() {

@@ -208,6 +208,8 @@ fn public_diagnostic_formatting_does_not_disclose_report_data() {
     ] {
         assert!(!diagnostic.contains("PRIVATE_CALLER_LABEL"));
     }
+    // The error's Display is still a diagnostic.
+    assert!(!failure.to_string().trim().is_empty());
     let required =
         doc(r#"{"openbindings":"0.2.0","operations":{"sentinel":{"input":{"const":"sentinel"}}}}"#);
     let provided =

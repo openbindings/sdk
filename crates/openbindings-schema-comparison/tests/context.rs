@@ -583,3 +583,48 @@ fn detached_declarations_do_not_survive_a_call() {
         Err(ComparisonFailureKind::MissingReference)
     );
 }
+
+#[test]
+fn selecting_other_operation_fields_does_not_register_their_schema_declarations() {
+    let document = json(
+        r#"{
+            "openbindings":"0.2.0",
+            "operations":{"op":{"x-private":{"$id":"https://schema.test/local","type":"string"}}},
+            "schemas":{"ReadsLocal":{"$ref":"https://schema.test/local"}}
+        }"#,
+    );
+    let context = ComparisonContext::new(document.clone());
+    let local = context.schema(document.at("/operations/op/x-private").unwrap().to_owned());
+    let limits = ComparisonLimits::default();
+    assert!(identical(Some(&local), Some(&local), &limits).unwrap());
+
+    let other = context.schema(document.at("/schemas/ReadsLocal").unwrap().to_owned());
+    let error = identical(Some(&other), Some(&input(r#"{"type":"string"}"#)), &limits).unwrap_err();
+    assert_eq!(error.kind(), ComparisonFailureKind::MissingReference);
+}
+
+#[test]
+fn a_pointer_into_the_configured_document_keeps_its_own_anchor_scope() {
+    let document = json(
+        r##"{
+            "openbindings":"0.2.0",
+            "operations":{},
+            "schemas":{
+                "Outer":{"$ref":"#actual"},
+                "Actual":{"$anchor":"actual","type":"string"}
+            }
+        }"##,
+    );
+    let detached = json(
+        r##"{"$ref":"#/schemas/Outer","$defs":{"local":{"$anchor":"actual","type":"integer"}}}"##,
+    );
+    let selected = ComparisonContext::new(document).schema(detached);
+    assert!(
+        identical(
+            Some(&selected),
+            Some(&selected),
+            &ComparisonLimits::default()
+        )
+        .unwrap()
+    );
+}

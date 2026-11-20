@@ -193,6 +193,18 @@ fn portable_errors_preserve_unknown_codes_and_absent_null_exact_data() {
 }
 
 #[test]
+fn malformed_error_codes_distinguish_type_errors_from_unpaired_strings() {
+    for (encoded, expected) in [
+        (r#"{"code":false}"#, BoundaryFailureKind::ExpectedString),
+        (r#"{"code":"\ud800"}"#, BoundaryFailureKind::UnpairedString),
+    ] {
+        let error = InvocationError::from_json(&json(encoded)).unwrap_err();
+        assert_eq!(error.kind(), expected, "{encoded}");
+        assert!(!error.to_string().trim().is_empty());
+    }
+}
+
+#[test]
 fn explicit_encoding_limits_bound_bytes_depth_and_nodes() {
     let error = InvocationError::new("extension", Some(json(r#"{"nested":[[1]]}"#))).unwrap();
     for limits in [

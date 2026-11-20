@@ -207,7 +207,21 @@ fn global_refusals_have_no_fabricated_side_or_location() {
             },
         )
         .unwrap_err(),
+        // Depth is global even when one input's nesting exhausts it.
+        identical(
+            Some(&input(r#"{"properties":{"nested":true}}"#)),
+            None,
+            &ComparisonLimits {
+                max_depth: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap_err(),
     ] {
+        assert!(matches!(
+            error.kind(),
+            ComparisonFailureKind::Cancelled | ComparisonFailureKind::LimitExceeded(_)
+        ));
         assert!(error.origin().is_none());
         assert!(error.side().is_none());
     }
