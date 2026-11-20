@@ -504,3 +504,18 @@ fn preparation_diagnostics_omit_supplied_resource_values_but_retain_the_origin()
     );
     assert!(!failure.to_string().contains(SCHEMA));
 }
+
+#[test]
+fn custom_meta_admitted_scalar_enum_returns_a_shape_refusal() {
+    let prepared = prepare(VOCABULARIES, r#""type":"object""#, r#""enum":1"#, &[]).unwrap();
+    let outcome = prepared.evaluate(&JsonValue::parse("1").unwrap());
+    assert!(
+        matches!(
+            outcome,
+            ValueOutcome::NoVerdict { ref detail }
+                if detail.reason == NoVerdictReason::UnsupportedCapability
+                    && detail.code == "semantic-predicate-schema"
+        ),
+        "{outcome:?}"
+    );
+}

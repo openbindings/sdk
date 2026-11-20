@@ -179,4 +179,55 @@ mod tests {
             assert_eq!(attempt.vector::<u64>(usize::MAX), Err(refusal.clone()));
         }
     }
+
+    #[test]
+    fn scratch_restores_its_mark_and_keeps_only_published_storage() {
+        let control = AtomicBool::new(false);
+        let mut attempt = Attempt::new(
+            ComparisonLimits {
+                max_allocation_bytes: 150,
+                ..Default::default()
+            },
+            &control,
+        );
+        attempt.allocate(64).unwrap();
+        attempt.retain(9).unwrap();
+        attempt.release(4);
+        assert_eq!(attempt.allocation_mark(), (69, 9));
+
+        attempt.scratch(|attempt| {
+            attempt.allocate(13).unwrap(); // Scratch before the publication mark.
+            let before_publication = attempt.allocation_mark();
+            attempt.allocate(17).unwrap();
+            attempt.retain(5).unwrap(); // Already counted in the retained ledger.
+            attempt.retain_since(before_publication);
+            assert_eq!(attempt.allocation_mark(), (104, 31));
+            attempt.allocate(21).unwrap(); // Scratch after publication.
+        });
+        assert_eq!(attempt.allocation_mark(), (91, 31));
+        attempt.allocate(59).unwrap();
+        assert_eq!(
+            attempt.allocate(1).unwrap_err().kind(),
+            FailureKind::LimitExceeded("allocation-bytes")
+        );
+    }
+
+    #[test]
+    fn depth_allowance_includes_the_selected_and_fixed_boundaries() {
+        let control = AtomicBool::new(false);
+        for (configured, admitted) in [(2, 2), (usize::MAX, 128)] {
+            let mut attempt = Attempt::new(
+                ComparisonLimits {
+                    max_depth: configured,
+                    ..Default::default()
+                },
+                &control,
+            );
+            attempt.depth(admitted).unwrap();
+            assert_eq!(
+                attempt.depth(admitted + 1).unwrap_err().kind(),
+                FailureKind::LimitExceeded("depth")
+            );
+        }
+    }
 }

@@ -272,3 +272,71 @@ fn long_alias_chains_do_not_inherit_the_retired_compiler_stack_bound() {
         ValueOutcome::Satisfies
     ));
 }
+
+#[test]
+fn modular_scratch_reservation_handles_each_operand_at_its_own_cutoff() {
+    let at_cutoff = "0.100000000000000000";
+    let above_cutoff = "0.1234567890123456789";
+    assert_eq!(at_cutoff.len(), 20);
+    assert_eq!(above_cutoff.len(), 21);
+    let limits = Limits {
+        evaluation_sdk_reservation_bytes: 64 * 1024,
+        ..Limits::default()
+    };
+    // The general exact path fits this cap. The separate modular-arithmetic
+    // reservation exceeds it whenever either token exceeds the short cutoff.
+    for (keyword, operand, instance, needs_modular_scratch) in [
+        ("multipleOf", "0.1", "1", false),
+        ("multipleOf", at_cutoff, "1", false),
+        ("multipleOf", "0.1", at_cutoff, false),
+        ("multipleOf", above_cutoff, "0", true),
+        ("multipleOf", "0.1", above_cutoff, true),
+        ("maximum", above_cutoff, "0", false),
+        ("maximum", "1", above_cutoff, false),
+    ] {
+        let schema = format!(r#"{{"{keyword}":{operand}}}"#);
+        let outcome =
+            prepared(&schema, limits.clone()).evaluate(&JsonValue::parse(instance).unwrap());
+        if needs_modular_scratch {
+            assert_eq!(
+                code(&outcome),
+                Some("semantic-analysis-memory-limit"),
+                "{schema} on {instance}"
+            );
+        } else {
+            assert!(
+                matches!(outcome, ValueOutcome::Satisfies),
+                "{schema} on {instance}: {outcome:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dependent_required_is_inactive_without_its_trigger() {
+    let contract = prepared(
+        r#"{"dependentRequired":{"trigger":["prerequisite"]}}"#,
+        Limits {
+            evaluation_sdk_work_units: Some(100_000),
+            ..Limits::default()
+        },
+    );
+    for value in [
+        "{}",
+        r#"{"unrelated":true}"#,
+        r#"{"trigger":null,"prerequisite":null}"#,
+        "[]",
+    ] {
+        assert!(
+            matches!(
+                contract.evaluate(&JsonValue::parse(value).unwrap()),
+                ValueOutcome::Satisfies
+            ),
+            "{value}"
+        );
+    }
+    assert!(matches!(
+        contract.evaluate(&JsonValue::parse(r#"{"trigger":null}"#).unwrap()),
+        ValueOutcome::Fails { .. }
+    ));
+}

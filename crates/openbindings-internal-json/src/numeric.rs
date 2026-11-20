@@ -252,4 +252,32 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn numeric_debug_identifies_the_types_without_operand_text() {
+        let token = "928374650192837465094";
+        let mut operands = Operands::default();
+        let handle = operands.insert(token);
+        let bound = operands.bound("minimum", &handle).unwrap();
+
+        for (detail, name) in [
+            (format!("{bound:?}"), "Bound"),
+            (format!("{operands:?}"), "Operands"),
+        ] {
+            assert!(detail.starts_with(name));
+            assert!(!detail.contains(token));
+        }
+    }
+
+    #[test]
+    fn numeric_bound_accounts_for_its_owned_decimal_backing() {
+        let compact = Bound::parse("minimum", "3").unwrap();
+        assert_eq!(compact.retained_bytes(), 0);
+
+        let token = "9283746501928374650".repeat(6);
+        let decimal_bytes = Decimal::parse(&token).retained_bytes();
+        assert!(decimal_bytes >= token.len());
+        let wide = Bound::parse("minimum", &token).unwrap();
+        assert_eq!(wide.retained_bytes(), decimal_bytes);
+    }
 }

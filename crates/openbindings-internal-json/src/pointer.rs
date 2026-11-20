@@ -277,6 +277,8 @@ mod tests {
         for text in ["a", "/~", "/~2", "/a~"] {
             assert_eq!(text.parse::<Pointer>(), Err(PointerError));
         }
+        // The refusal carries a diagnostic message.
+        assert!(!PointerError.to_string().is_empty());
     }
 
     #[test]
@@ -331,5 +333,30 @@ mod tests {
             value
         );
         assert_eq!(pointer.utf16_units().collect::<Vec<_>>(), exact);
+    }
+
+    #[test]
+    fn retained_bytes_cover_the_stored_pointer_in_either_form() {
+        let text = format!("/{}", "segment-é".repeat(8));
+        assert!(text.parse::<Pointer>().unwrap().retained_bytes() >= text.len());
+
+        let mut exact = units("/");
+        exact.push(0xd800);
+        exact.extend(units(&"segment".repeat(8)));
+        let pointer = Pointer::from_utf16(&exact).unwrap();
+        assert!(pointer.retained_bytes() >= exact.len());
+    }
+
+    #[test]
+    fn pointer_equality_distinguishes_other_scalar_text() {
+        let pointer: Pointer = "/first".parse().unwrap();
+        assert!(<Pointer as PartialEq<str>>::eq(&pointer, "/first"));
+        assert!(!<Pointer as PartialEq<str>>::eq(&pointer, "/other"));
+        assert_eq!(pointer, String::from("/first"));
+        assert_ne!(pointer, String::from("/other"));
+
+        let unpaired = Pointer::from_utf16(&[u16::from(b'/'), 0xd800]).unwrap();
+        assert!(!<Pointer as PartialEq<str>>::eq(&unpaired, "/\u{fffd}"));
+        assert_ne!(unpaired, String::from("/\u{fffd}"));
     }
 }

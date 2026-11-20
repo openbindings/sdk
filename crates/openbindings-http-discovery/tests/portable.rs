@@ -1525,3 +1525,17 @@ async fn portable_plain_http_opt_in_keeps_redirect_cap() {
     );
     assert_eq!(result.metadata.unwrap().status, 302);
 }
+
+#[test]
+fn encoded_route_byte_must_decode_to_the_literal_route_character() {
+    let publication = Publication::from_bytes(DOCUMENT, PublicationOptions::default()).unwrap();
+    for byte in 0..=u8::MAX {
+        let path = format!("/.well-known/open%{byte:02x}indings");
+        let response = publication.respond("GET", &path);
+        assert_eq!(
+            response.status,
+            if byte == b'b' { 200 } else { 404 },
+            "{path}"
+        );
+    }
+}
