@@ -385,7 +385,9 @@ Return an error such as 503 for the operation that trapped. Call and await
 trap. A promise saved by the application at startup describes only that start.
 Recreate cached documents, resources and prepared schemas from their source inputs.
 After replacement, using an old owner throws `SdkError` with code
-`disposed-handle`. Its `dispose()` remains safe, as do late finalizers. Detached
+`disposed-handle`. A request suspended at an await while another request
+recovers can resume holding such an owner; answer it with 503 as well, so the
+client retries against the rebuilt state. Its `dispose()` remains safe, as do late finalizers. Detached
 reports and copied bytes stay usable. Reclamation timing and available memory
 for a replacement depend on the host.
 

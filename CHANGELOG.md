@@ -23,8 +23,8 @@
   recompile. Concurrent calls share the attempt, a failed attempt rejects and can be retried, and SDK work throws
   `wasm-trap` until one succeeds. Owners from the replaced instance report `disposed` and throw `disposed-handle`;
   their disposal and late finalizers skip Wasm. Previously `initialize()` rejected and only a fresh isolate could
-  continue. The Workers guide and the workerd service example rebuild cached owners after recovery. No export is
-  added.
+  continue. The Workers guide and the workerd service example rebuild cached owners after recovery and answer 503
+  when a request resumes holding an owner that another request's recovery retired. No export is added.
 - Native HTTP discovery names why a request failed: DNS resolution, a refused connection (with the operating
   system's error code when it has one), other connection setup, the SDK's redirect limit, a redirect the HTTP client
   refused, or an unreadable response body. `RequestError` exposes that cause through `Error::source()`; its Display

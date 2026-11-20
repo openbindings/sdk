@@ -15,7 +15,12 @@ export default {
     try {
       return await serve(request);
     } catch (error) {
-      if (error instanceof SdkError && error.code === "wasm-trap")
+      // A request suspended at an await can resume after another request
+      // recovered from a trap. Its owners are then retired: retry like a trap.
+      if (
+        error instanceof SdkError &&
+        (error.code === "wasm-trap" || error.code === "disposed-handle")
+      )
         return Response.json({ code: error.code }, { status: 503 });
       throw error;
     }
