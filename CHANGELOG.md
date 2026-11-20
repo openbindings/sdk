@@ -53,6 +53,10 @@
   the reviewed baseline digests and pins the current fixture bytes, which the 0.2 budget-key rename had changed. The
   default verifier checks the native reference receipt; `tools/verify.py --browser` and the package CI job also run
   live native/TypeScript corpus parity, and `--browser` compares the TypeScript reference receipt.
+- The TypeScript docs said every rejected `initialize()` input promise becomes a retryable `wasm-initialization`
+  failure. Only a call that starts an initialization while no module is established awaits its input. A call that
+  joins a pending initialization, or follows a successful start, including trap recovery, ignores its input without
+  awaiting it, so the caller handles that promise's rejection. Behaviour is unchanged.
 
 ## 2026-11-16 comparison profile amendment (unreleased)
 

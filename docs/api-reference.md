@@ -327,9 +327,13 @@ calls share the attempt. Until success, SDK work throws `wasm-trap`. Afterward,
 access to an owner from the trapped instance throws `disposed-handle`. Disposal
 stays safe and idempotent, and late finalizers skip retired pointers. The
 original runtime error is not attached as a cause.
-A rejection from the caller's initialization promise, even a
+`initialize(input)` awaits a promised input only while no module is established,
+on the first start or a retry after it failed. A rejection there, even a
 `WebAssembly.RuntimeError`, is a retryable `wasm-initialization` error with its
-cause retained.
+cause retained. A call that joins a pending initialization, or follows a
+successful start, including trap recovery, ignores its input without awaiting
+it; the SDK never observes that promise, so its rejection stays the caller's to
+handle.
 
 ## Schemas and value results
 

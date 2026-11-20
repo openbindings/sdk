@@ -26,7 +26,7 @@ let compiledModule: WebAssembly.Module | undefined;
 let bootstrapRetry: WebAssembly.Module | undefined;
 let ready = false;
 
-/** Initialize before using SDK APIs. Concurrent calls share one promise. After an SDK wasm-trap, call again to start a fresh instance from the last successfully initialized module. Further input is ignored once that module is established. Reacquire all owners after recovery. A trap during the first start can retry its compiled module or accept corrected bootstrap input. Failed initialization can be retried. Requires host crypto.getRandomValues (request-scoped hosts should call inside a request). Without input, Node reads the installed Wasm asset from disk and browsers fetch the module-relative asset. Supplying bytes/module bypasses default loading. */
+/** Initialize before using SDK APIs. Concurrent calls share one promise. After an SDK wasm-trap, call again to start a fresh instance from the last successfully initialized module. Input is awaited only while no module is established; a call that joins a pending initialization, or follows a successful start, ignores its input without awaiting it. Reacquire all owners after recovery. A trap during the first start can retry its compiled module or accept corrected bootstrap input. Failed initialization can be retried. Requires host crypto.getRandomValues (request-scoped hosts should call inside a request). Without input, Node reads the installed Wasm asset from disk and browsers fetch the module-relative asset. Supplying bytes/module bypasses default loading. */
 export function initialize(
   input?: WasmInput | Promise<WasmInput>,
 ): Promise<void> {

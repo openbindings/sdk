@@ -224,8 +224,13 @@ request context. [The workerd example](examples/workerd-service.mjs) shows this.
 Initialization is shared across concurrent calls. Loading and entropy failures
 reject with `SdkError`, as does a WebAssembly module that is not this package's,
 which is refused before it is instantiated; retry after correcting the host
-condition. A rejected caller input promise, including a `WebAssembly.RuntimeError`,
-is a retryable `wasm-initialization` failure with its cause retained.
+condition. `initialize(input)` awaits a promised input only while no module is
+established: on the first start and on retries after it fails. A rejection
+there, including a `WebAssembly.RuntimeError`, is a retryable
+`wasm-initialization` failure with its cause retained. A call that joins a
+pending initialization, or comes after a successful start, including trap
+recovery, ignores its input without awaiting it. The SDK then never observes
+that promise, so handle its rejection yourself.
 
 A `WebAssembly.RuntimeError` from SDK Wasm execution, including an allocation trap, becomes `SdkError`
 with code `wasm-trap` and fixed text: `The OpenBindings WebAssembly instance
