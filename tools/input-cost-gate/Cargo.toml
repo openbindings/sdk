@@ -1,0 +1,19 @@
+[package]
+name = "openbindings-input-cost-gate"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+# The counting allocator stays outside the safe SDK workspace.
+[workspace]
+
+[dependencies]
+openbindings = { path = "../../crates/openbindings" }
+openbindings-json-schema-evaluator = { path = "../../crates/openbindings-json-schema-evaluator" }
+openbindings-schema-comparison = { path = "../../crates/openbindings-schema-comparison" }
+openbindings-source-pull = { path = "../../crates/openbindings-source-pull" }
+openbindings-kind-description = { path = "../../crates/openbindings-kind-description" }
+openbindings-invocation = { path = "../../crates/openbindings-invocation" }
+openbindings-http-discovery = { path = "../../crates/openbindings-http-discovery" }
+serde_json = "1.0.151"

@@ -11,6 +11,11 @@
   as the target. A 404 at an explicit URL is `HttpStatus` (`http-status`); only origin discovery reports `Absent`. A
   malformed URL or one with user information is refused with `invalid-document-url`, a refused scheme or plain-HTTP
   destination with `document-url-policy`. `ResponseMetadata::requested_url` is the normalized initial URL.
+- `tools/input-cost-gate` holds allocation on caller-supplied input to frozen budgets: for 110 input families across
+  the public API, a small and a large size must keep their outcomes, stay under absolute allocation-request and
+  requested-byte ceilings, and grow no faster than `(large / small)^1.2`. It also checks documented limits on both
+  sides of their boundary and caps six finite work counts. `tools/verify.py` runs it on arm64 macOS, where its budgets
+  were calibrated.
 
 ### Changed
 

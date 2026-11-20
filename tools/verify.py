@@ -1,6 +1,6 @@
 """Portable source replay. Initial dependency acquisition may use the network."""
 from pathlib import Path
-import argparse, json, os, subprocess, sys
+import argparse, json, os, platform, subprocess, sys
 p = argparse.ArgumentParser()
 p.add_argument('--browser', action='store_true')
 p.add_argument('--tracked-files', type=Path, help='NUL-separated git ls-files list for a source archive')
@@ -78,6 +78,12 @@ run(['cargo', 'test', '--locked', '--release', '-p', 'openbindings-json-schema-e
 # by the outgoing compiler's three integration-test targets above.
 run(['cargo', 'test', '--locked', '--release', '-p', 'openbindings-json-schema-evaluator', '--lib',
      'semantic::execution::tests::original_frame', '--', '--ignored', '--nocapture'])
+# Allocation budgets on caller-supplied input. Its absolute ceilings are
+# calibrated on arm64 macOS; other targets can lay out storage differently.
+if sys.platform == 'darwin' and platform.machine() == 'arm64':
+    run(['cargo', 'test', '--locked', '--release', '--manifest-path', 'tools/input-cost-gate/Cargo.toml', '--test', 'cost_gate'])
+else:
+    print('Input cost gate skipped: its budgets are calibrated on arm64 macOS.', flush=True)
 run(['cargo', 'build', '--locked', '--manifest-path', 'tools/conformance-observer/Cargo.toml'])
 run([sys.executable, 'tools/qualification/replay/corpus.py'])
 observer = root / Path(env['CARGO_TARGET_DIR']) / 'debug' / ('sdk-production-observer.exe' if os.name == 'nt' else 'sdk-production-observer')
