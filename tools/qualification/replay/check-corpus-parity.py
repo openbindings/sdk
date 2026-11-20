@@ -1,5 +1,6 @@
 """Compare public native and TypeScript corpus observations, including every finding."""
 import argparse
+import copy
 import json
 from pathlib import Path
 import corpus
@@ -27,9 +28,17 @@ def canonical(value):
                 if key not in {'selection', 'preparation', 'findings_truncated'}}
     return value
 
+def agrees(native, typescript):
+    return canonical(native) == canonical(typescript)
+
 native, typescript = load(args.native), load(args.typescript)
 for case in corpus.load():
     for observed in [native, typescript]:
         assert corpus.judge(case, observed[case['id']]), case['id']
-    assert canonical(native[case['id']]) == canonical(typescript[case['id']]), case['id']
+    assert agrees(native[case['id']], typescript[case['id']]), case['id']
+
+case_id = 'document/OBI-01.json#/tests/23'
+wrong = copy.deepcopy(native[case_id])
+wrong['findings'][0]['location']['pointer'] = '/operations/op/input/properties/\ufffd'
+assert not agrees(wrong, typescript[case_id]), 'parity accepted a changed pointer target'
 print(json.dumps({'cases': len(native), 'judgments': 'pass', 'findings_and_outcomes_parity': 'pass'}))

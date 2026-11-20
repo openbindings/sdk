@@ -62,11 +62,14 @@
   "completion_links_to_negative_partial": 250,
   "differential_groups": 96,
   "differential_groups_with_negative_partial": 48,
+  "fixture_migration_revision": "2368ac0e9dabb20c4a1fc38aa5446c9e8193025e",
+  "fixture_migration": "The OpenBindings 0.2 SDK renamed the zero-work budget from evaluation_steps to evaluation_sdk_work_units. Each fixture changed only that key in one case.",
   "sources": [
     {
       "file": "reference-matrix.json",
       "case_count": 1086,
       "sha256": "941ddfb38656d0d0cd5438ec5c7b86ae78796d4a3b43d541841bf8678536d7f4",
+      "current_sha256": "fa5716808e901610c41282c73bc61e26e64e7572b57d15f99e57905cf47ce425",
       "baseline_sdk_revision": "18a66957d038431a5caf0db340d96f60bc1decdf",
       "matches_sdk_at_review": true,
       "preserved_original": "originals/reference-matrix.json"
@@ -75,6 +78,7 @@
       "file": "reference-completions.json",
       "case_count": 1262,
       "sha256": "7cdea4140c22a558de8b7d1511635abb9e45f0bb66e67ddad1762dcbcf1cc851",
+      "current_sha256": "86567f6e5a6115c5d349ec090dc540d8de9160d6dac6021cf9711630c4085933",
       "baseline_sdk_revision": "18a66957d038431a5caf0db340d96f60bc1decdf",
       "matches_sdk_at_review": true,
       "preserved_original": "originals/reference-completions.json"

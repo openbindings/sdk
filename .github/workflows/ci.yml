@@ -124,9 +124,10 @@ jobs:
       - run: python tools/verify-api-reference.py --typescript-only
       - name: Build and check the complete reference bundle
         run: python tools/build-reference.py --output "${{ github.workspace }}/target/reference"
-      - name: Verify container findings through native and TypeScript APIs
+      - name: Verify corpus parity and container findings through native and TypeScript APIs
         run: |
           cargo build --locked --manifest-path tools/conformance-observer/Cargo.toml
+          python tools/qualification/replay/production-corpus.py --binary target/debug/sdk-production-observer --typescript
           python tools/qualification/replay/check-container-findings.py --binary target/debug/sdk-production-observer
       - run: python tools/verify-source-pull.py --archives --wasm
       - run: python tools/verify-invocation.py --archives --wasm

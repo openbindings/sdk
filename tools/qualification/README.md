@@ -27,13 +27,15 @@ cargo run --locked -p openbindings-json-schema-evaluator --example replay
 The live allocation thresholds and generators are described in
 `../diagnostic-memory-probe/README.md`.
 
-A listener-free TypeScript corpus lane uses the shipped facade:
+The default verifier replays the native corpus and checks the exact source
+location of the unpaired member name in OBI-01 case 23. After building the
+TypeScript package, replay both observers without a network listener:
 
 ```sh
-node tools/qualification/replay/node-corpus.mjs tools/qualification/corpus/full-requests.jsonl > target/document-diagnostics/ts-corpus.jsonl
-python3 tools/qualification/replay/check-corpus-parity.py --native PATH_TO_NATIVE_JSONL --typescript target/document-diagnostics/ts-corpus.jsonl
+python3 tools/qualification/replay/production-corpus.py --binary PATH_TO_NATIVE_OBSERVER --typescript
 ```
 
+The package CI job and `tools/verify.py --browser` run this comparison.
 Parity includes all findings and source coordinates. The comparison normalizes
 Rust/TypeScript field spelling and excludes only the TypeScript observer's extra
 setup tags and the native observer's truncation field; shared cap tests cover the
@@ -54,8 +56,12 @@ Set `REFERENCE_RECEIPT` to separate output paths when running each, then run:
 python3 tools/qualification/replay/check-reference-completions.py native.json typescript.json
 ```
 
-The original matrix's 1,086 cases and 1,262 concrete-completion cases remain
-unchanged. `reference-current-oracle.json` records their current obligations:
+The default verifier checks the native receipt and the fixture digests.
+`tools/verify.py --browser` also compares the TypeScript receipt. The adjudication
+ledger preserves the reviewed baseline digests and pins the current bytes
+separately. The 0.2 SDK migration renamed the budget key in one case in each
+fixture. The matrix's 1,086 cases and 1,262 concrete-completion cases retain their
+IDs. `reference-current-oracle.json` records their current obligations:
 194 original admission negatives, 2,072 preserved/adjudicated S/F values,
 50 independently adjudicated former semantic gaps, 30 genuinely unavailable
 external-content cases, and two explicit-budget controls. Concrete replacement

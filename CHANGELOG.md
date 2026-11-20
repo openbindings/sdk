@@ -38,6 +38,15 @@
   offsets zero-based, and a prefix parsed from a subslice counts from that slice's start, its leading whitespace
   included.
 
+### Fixed
+
+- Two qualification checks had failed unnoticed because nothing ran them. The native corpus observer now writes an
+  unpaired UTF-16 unit in a finding's source pointer as an exact JSON escape, so native and TypeScript corpus parity
+  holds for OBI-01 case 23, and the default verifier checks that location. The reference adjudication ledger keeps
+  the reviewed baseline digests and pins the current fixture bytes, which the 0.2 budget-key rename had changed. The
+  default verifier checks the native reference receipt; `tools/verify.py --browser` and the package CI job also run
+  live native/TypeScript corpus parity, and `--browser` compares the TypeScript reference receipt.
+
 ## 2026-11-16 comparison profile amendment (unreleased)
 
 ### Changed
