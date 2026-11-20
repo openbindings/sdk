@@ -807,7 +807,7 @@ export class ConformantDocument extends DocumentSnapshot {
       throw error;
     }
   }
-  /** Locate a schema location in this document: the node its pointer names, with line and column in the document's text. undefined for a location in a supplied resource, or a pointer that names no node in this revision. Line and column are computed on this call from the original text. A malformed location throws SdkError with code invalid-schema-location. */
+  /** Locate a schema location in this document: the node its pointer names, with line and UTF-8 byte column in the document's text. undefined for a location in a supplied resource, or a pointer that names no node in this revision. Coordinates are computed on this call from the original text. A malformed location throws SdkError with code invalid-schema-location. */
   locate(at: SchemaOrigin): SourceLocation | undefined {
     conformantRaw(this);
     // Reading the location can run caller code, so the handle is taken after it.

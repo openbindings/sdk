@@ -92,7 +92,10 @@ Rust `JsonValue::parse_prefix(input)` and
 `parse_prefix_with_limits(input, limits)` return `(JsonValue, end)` for the first
 exact value. `end` is its exclusive byte offset, including leading whitespace
 and excluding trailing whitespace. `JsonPrefixError::Incomplete` means its end
-is unknown; `Invalid(InputError)` keeps the usual admission diagnostics.
+is unknown. `Invalid(InputError)` keeps the usual admission diagnostics.
+The returned value's locations and admission-error coordinates count from the
+start of the supplied slice, including its leading whitespace. Offsets are
+zero-based. Lines and UTF-8 byte columns are one-based.
 A number ending at the buffer end is always incomplete. At known EOF, pass an
 incomplete remainder to `JsonValue::parse_with_limits` to accept the final number
 or obtain the ordinary refusal. Complete strings, containers and literals need
@@ -510,8 +513,8 @@ Value problems have an instance pointer relative to the evaluated value and a
 `SchemaOrigin` with `retrieval_uri` (TypeScript `retrievalUri`) plus an original schema
 pointer. Null retrieval URI means the document. `JsonValue::locate`,
 `ConformantDocument::locate` and `ExternalSchemas::locate` compute source positions
-when requested; TypeScript offers corresponding `locate()` methods with return
-type `SourceLocation | undefined`. An unavailable source or node returns
+when requested, including one-based lines and UTF-8 byte columns. The
+corresponding TypeScript `locate()` methods return `SourceLocation | undefined`. An unavailable source or node returns
 `undefined`. No synthetic
 schema coordinate is substituted for an unavailable origin.
 

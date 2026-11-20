@@ -20,7 +20,7 @@ workflow. Historical benchmarks retain their workload and host limits.
 An SDK error's or diagnostic's `Display` and `Debug` hold fixed SDK text plus
 SDK constants: rule IDs, governed codes, the supported specification line, field
 and limit labels written in SDK code, limit numbers, byte offsets, lines and
-columns. Document content,
+UTF-8 byte columns. Document content,
 caller-supplied values (URLs, URIs, names, payloads, versions), provider and
 evaluator output, and anything derived from them are reachable only through
 fields, accessors and serialization the caller invokes. Escaping or truncating a
@@ -33,8 +33,8 @@ disclosure policy before printing that chain.
 
 A value type's own `Display` (`Pointer`, for example) is the rendering a caller
 asked for, not a diagnostic, and is out of scope. A location attached to a
-diagnostic is in scope: `SourceLocation`'s `Display` prints line, column and byte
-only; its pointer stays reachable through `pointer()` and its public field.
+diagnostic is in scope: `SourceLocation`'s `Display` prints the line, UTF-8 byte column and byte
+offset. Its pointer is available through `pointer()` and its public field.
 
 ## Tests
 

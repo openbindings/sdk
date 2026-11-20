@@ -506,7 +506,7 @@ interface EncodingLimits {
 // An ordinary value the encoder admitted but JSON admission refused.
 /** @internal */
 export const ORDINARY_LIMITS =
-  "The ordinary value exceeds the admitted JSON limits; parse it with parseJson and larger limits.";
+  "The ordinary value exceeds the admitted JSON limits.";
 
 // Preserve a known admission cause; retain input-limit only for an unidentified limit.
 /** @internal */
@@ -539,14 +539,14 @@ function valueEncoding(): EncodingLimits {
 // Rust's EditError refusal for an exceeded limit, which a document's edits give
 // whichever route reaches it.
 const EDIT_LIMITS = {
-  "byte-limit": ["byte", "max_bytes", "maxBytes"],
-  "node-limit": ["node", "max_nodes", "maxNodes"],
-  "depth-limit": ["nesting", "max_depth", "maxDepth"],
+  "byte-limit": ["byte", "maxBytes"],
+  "node-limit": ["node", "maxNodes"],
+  "depth-limit": ["nesting", "maxDepth"],
 } as const;
 
 function editLimitMessage(code: keyof typeof EDIT_LIMITS): string {
-  const [limit, rust, typescript] = EDIT_LIMITS[code];
-  return `document edit refused: the edited document exceeds its ${limit} limit; admit the document with a larger JsonLimits::${rust} (limits.${typescript} in TypeScript)`;
+  const [limit] = EDIT_LIMITS[code];
+  return `document edit refused: the edited document exceeds its ${limit} limit`;
 }
 
 // UTF-8 bytes of well-formed encoder output; a surrogate pair takes four.
@@ -593,23 +593,18 @@ export function encodeOrdinary(
     throw ordinaryError(new TypeError(message), code);
   }
   // A limit the encoded value already exceeds. A document's edit refuses as
-  // Rust's edit would; another value names parsing it with limits instead.
+  // Rust's edit would. Other values use the ordinary encoding diagnostic.
   function exceeded(code: keyof typeof EDIT_LIMITS, pointer: string): never {
     // As in Rust, a document limit is the edited document's, with no part pointer.
     if (encoding.document) throw new EditError(code, editLimitMessage(code));
-    const setting = EDIT_LIMITS[code][2];
+    const setting = EDIT_LIMITS[code][1];
     const limit = { maxBytes, maxNodes, maxDepth }[setting];
     const what = {
       maxBytes: `${limit}-character`,
       maxNodes: `${limit}-node`,
       maxDepth: `${limit}-level nesting`,
     }[setting];
-    reject(
-      code,
-      pointer,
-      `Ordinary value exceeds the ${what} limit; parse it with parseJson and a larger limits.${setting}.`,
-      true,
-    );
+    reject(code, pointer, `Ordinary value exceeds the ${what} limit.`, true);
   }
   // An edit batch is the envelope around its rows' values; only the values
   // count against the limits, from their own root, as Rust counts the edit.

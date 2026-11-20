@@ -224,7 +224,7 @@ fn a_raised_byte_limit_admits_documents_to_it_and_they_keep_it_for_edits() {
     };
     let (at, over) = (padded(raised.max_bytes), padded(raised.max_bytes + 1));
     // Validation admits a document at the raised limit and refuses one past it,
-    // naming the setting.
+    // retaining the limit code.
     let validation = validate_document_with_limits(&at, raised).unwrap();
     assert_eq!(validation.report().conclusion, Conformance::Conformant);
     let proof = validation.conformant().unwrap();
@@ -244,10 +244,12 @@ fn a_raised_byte_limit_admits_documents_to_it_and_they_keep_it_for_edits() {
         (error.code(), error.byte_offset()),
         ("byte-limit", raised.max_bytes)
     );
-    assert!(
-        error
-            .to_string()
-            .ends_with("; raise JsonLimits::max_bytes (limits.maxBytes in TypeScript)")
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "the input exceeds the admitted byte limit at byte {}",
+            raised.max_bytes
+        )
     );
     // Exact edits parse under the document's limits: a small
     // document admitted with them grows past the default, one parsed with the
@@ -272,11 +274,10 @@ fn a_raised_byte_limit_admits_documents_to_it_and_they_keep_it_for_edits() {
     let plain = Document::parse(empty).unwrap();
     let error = plain.set("/x-fill", &large).unwrap_err();
     assert_eq!(error.code(), "byte-limit");
-    // The refusal names the setting the document was admitted with.
+    // The refusal identifies which limit the edit exceeds.
     assert_eq!(
         error.to_string(),
-        "document edit refused: the edited document exceeds its byte limit; admit the \
-         document with a larger JsonLimits::max_bytes (limits.maxBytes in TypeScript)"
+        "document edit refused: the edited document exceeds its byte limit"
     );
     // A proof's document keeps its limits for editing again: at the raised
     // limit it cannot grow, and once smaller it can.
@@ -310,11 +311,8 @@ fn a_raised_byte_limit_admits_documents_to_it_and_they_keep_it_for_edits() {
 fn edit_limits_apply_to_the_edited_document() {
     // These are the cases the TypeScript edit routes match.
     let empty = r#"{"openbindings":"0.2.0","operations":{}}"#;
-    let refusal = |limit: &str, rust: &str, typescript: &str| {
-        format!(
-            "document edit refused: the edited document exceeds its {limit} limit; admit the \
-             document with a larger JsonLimits::{rust} (limits.{typescript} in TypeScript)"
-        )
+    let refusal = |limit: &str| {
+        format!("document edit refused: the edited document exceeds its {limit} limit")
     };
     // At 4 levels, a 3-level value fits a top-level member; 4 levels do not.
     let mut shallow = Document::parse_with_limits(
@@ -333,10 +331,7 @@ fn edit_limits_apply_to_the_edited_document() {
         .set("/x-b", &JsonValue::parse("[[[[1]]]]").unwrap())
         .unwrap_err();
     assert_eq!(error.code(), "depth-limit");
-    assert_eq!(
-        error.to_string(),
-        refusal("nesting", "max_depth", "maxDepth")
-    );
+    assert_eq!(error.to_string(), refusal("nesting"));
     // At 7 nodes, one more member and value fit.
     let mut few = Document::parse_with_limits(
         empty,
@@ -349,7 +344,7 @@ fn edit_limits_apply_to_the_edited_document() {
     few = few.set("/x-a", &JsonValue::integer(1)).unwrap();
     let error = few.set("/x-b", &JsonValue::integer(1)).unwrap_err();
     assert_eq!(error.code(), "node-limit");
-    assert_eq!(error.to_string(), refusal("node", "max_nodes", "maxNodes"));
+    assert_eq!(error.to_string(), refusal("node"));
     // At its own size, a same-size replacement fits and a longer one does not.
     let exact = r#"{"openbindings":"0.2.0","operations":{},"x-a":"abc"}"#;
     let mut sized = Document::parse_with_limits(
@@ -366,7 +361,7 @@ fn edit_limits_apply_to_the_edited_document() {
     let error = sized
         .set("/x-a", &JsonValue::string("wxyz").unwrap())
         .unwrap_err();
-    assert_eq!(error.to_string(), refusal("byte", "max_bytes", "maxBytes"));
+    assert_eq!(error.to_string(), refusal("byte"));
 }
 
 #[test]

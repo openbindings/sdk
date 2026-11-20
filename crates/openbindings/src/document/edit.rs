@@ -143,7 +143,10 @@ impl Document {
 /// Atomic editing failure. The document and all its caches remain unchanged.
 ///
 /// [`Self::code`] gives each case a stable identifier. `Debug` shows no caller
-/// values or pointer segments.
+/// values or pointer segments. A limit refusal uses the document's admission
+/// limits. Use [`Document::parse_with_limits`] to admit the document with a
+/// larger setting before editing. [`InputErrorKind::Limit`] lists the settings
+/// for the three limit codes.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum EditError {
@@ -191,24 +194,16 @@ impl fmt::Debug for EditError {
 }
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // An exceeded limit is the document's: name the setting it was
-        // admitted with.
-        if let Self::Input(error) = self
-            && let Some((rust, typescript)) = backend::limit_setting(error.code())
-        {
-            let limit = match error.code() {
-                "byte-limit" => "byte",
-                "node-limit" => "node",
-                _ => "nesting",
-            };
-            return write!(
-                f,
-                "document edit refused: the edited document exceeds its {limit} limit; \
-                 admit the document with a larger JsonLimits::{rust} (limits.{typescript} \
-                 in TypeScript)"
-            );
-        }
-        write!(f, "document edit refused: {}", self.code())
+        let limit = match self.code() {
+            "byte-limit" => "byte",
+            "node-limit" => "node",
+            "depth-limit" => "nesting",
+            code => return write!(f, "document edit refused: {code}"),
+        };
+        write!(
+            f,
+            "document edit refused: the edited document exceeds its {limit} limit"
+        )
     }
 }
 impl std::error::Error for EditError {

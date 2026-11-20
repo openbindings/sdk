@@ -1329,9 +1329,7 @@ impl WasmPrepared {
     }
     #[wasm_bindgen(js_name=evaluateJson)]
     pub fn evaluate_json(&self, bytes: &[u8], cancelled: bool) -> Result<String, JsValue> {
-        let value = JsonValue::parse(bytes)
-            .map_err(openbindings_internal_json::backend::value_check_refusal)
-            .map_err(input_error)?;
+        let value = JsonValue::parse(bytes).map_err(input_error)?;
         let outcome = self
             .prepared
             .evaluate_with_control(&value, &control(cancelled));
@@ -1345,9 +1343,7 @@ impl WasmPrepared {
     /// Admit exact JSON and explain it without transferring an input owner.
     #[wasm_bindgen(js_name=explainJson)]
     pub fn explain_json(&self, bytes: &[u8], cancelled: bool) -> Result<String, JsValue> {
-        let value = JsonValue::parse(bytes)
-            .map_err(openbindings_internal_json::backend::value_check_refusal)
-            .map_err(input_error)?;
+        let value = JsonValue::parse(bytes).map_err(input_error)?;
         let outcome = self
             .prepared
             .explain_with_control(&value, &control(cancelled));

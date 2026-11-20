@@ -11,6 +11,15 @@
   redirect limit the same way, apart from a refused redirect destination. `RequestError` keeps its auto traits.
 - Breaking: native request and body-read failures no longer copy reqwest's upstream text into `RequestError::message`,
   so URL credentials, queries and response bytes cannot reach it. Read the error kind and `source()` instead.
+- JSON admission and edit refusals say what was refused and where, without naming the Rust or TypeScript call that
+  raises the limit: `InputError`'s Display is the description and byte offset, `EditError`'s names the exceeded
+  limit, and the TypeScript ordinary-value and edit encoders drop the same advice. Codes, offsets and verdicts are
+  unchanged. The rustdoc and TypeScript doc comments carry the recovery instead: `InputErrorKind::Limit` maps each
+  limit code to its `JsonLimits` field, `EditError` says to admit the document with a larger setting, and
+  `JsonValue::string` says how to admit a larger string.
+- The docs state the coordinate units: columns are one-based UTF-8 byte columns, lines are one-based and byte
+  offsets zero-based, and a prefix parsed from a subslice counts from that slice's start, its leading whitespace
+  included.
 
 ## 2026-11-16 comparison profile amendment (unreleased)
 

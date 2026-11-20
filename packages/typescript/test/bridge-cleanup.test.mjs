@@ -103,8 +103,7 @@ test("ordinary admission maps only known engine limits and preserves unexpected 
       error: {
         code: "input-limit",
         instancePointer: null,
-        message:
-          "The ordinary value exceeds the admitted JSON limits; parse it with parseJson and larger limits.",
+        message: "The ordinary value exceeds the admitted JSON limits.",
       },
     });
     const unexpected = new Error("unexpected engine error");

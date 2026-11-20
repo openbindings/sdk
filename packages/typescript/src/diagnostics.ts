@@ -201,7 +201,9 @@ export type JsonEncodingErrorCode =
   | "node-limit"
   | "depth-limit";
 
-/** An atomic edit was refused. code is stable; inputPointer locates invalid caller JSON input when available. The document remains unchanged. */
+/** An atomic edit was refused. The document remains unchanged. code is stable, and inputPointer locates invalid caller JSON input when available.
+ * For byte-limit, node-limit or depth-limit, admit the document with a larger
+ * limits.maxBytes, limits.maxNodes or limits.maxDepth respectively before editing. */
 export class EditError extends SdkError {
   /** Logical pointer into caller JSON input; null when unavailable, including for an exceeded document limit, which is the edited document's. */
   readonly inputPointer: string | null;

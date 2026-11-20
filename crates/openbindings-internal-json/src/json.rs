@@ -36,23 +36,24 @@ pub enum InputErrorKind {
     /// The input does not satisfy JSON grammar.
     Syntax,
     /// An input byte, nesting or node limit was reached.
+    /// The detailed code selects the setting: `byte-limit` uses
+    /// [`JsonLimits::max_bytes`], `depth-limit` uses [`JsonLimits::max_depth`],
+    /// and `node-limit` uses [`JsonLimits::max_nodes`].
     Limit,
 }
 
 #[derive(Clone)]
 /// Exact JSON admission failure. It is separate from document conformance and schema-instance outcomes.
 /// `Display` writes what the parser expected or found and the byte where, such as
-/// `expected a colon after the member name at byte 5`, and for an exceeded limit
-/// how to admit the input with the [`JsonLimits`] field that raises it; branch on
-/// [`Self::code`] and [`Self::byte_offset`], which do not change with that
-/// wording. Equality compares the kind, byte offset and code.
+/// `expected a colon after the member name at byte 5`. Use [`Self::code`] and
+/// [`Self::byte_offset`] for programmatic handling. Equality compares the kind,
+/// byte offset and code.
 pub struct InputError {
     pub(crate) kind: InputErrorKind,
     pub(crate) byte_offset: usize,
     pub(crate) line: usize,
     pub(crate) byte_column: usize,
     pub(crate) code: &'static str,
-    pub(crate) route: Route,
 }
 impl InputError {
     /// Broad admission failure category.
@@ -77,19 +78,6 @@ impl InputError {
     pub fn code(&self) -> &'static str {
         self.code
     }
-}
-/// The call an exceeded limit is raised through, as its refusal names it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Route {
-    /// A call that takes [`JsonLimits`], or has a variant that does.
-    #[default]
-    Admission,
-    /// A value check that admits under the default limits only: the value is
-    /// parsed with limits first, then checked.
-    Value,
-    /// [`JsonValue::string`], which admits under the default limits only: the
-    /// string's JSON text is parsed with limits instead.
-    String,
 }
 impl PartialEq for InputError {
     fn eq(&self, other: &Self) -> bool {
@@ -154,40 +142,10 @@ pub(crate) fn input_error_description(code: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-/// The [`JsonLimits`] field that raises a limit code's limit, as Rust names it
-/// and as TypeScript's `limits` option does; `None` for any other code.
-pub(crate) fn limit_setting(code: &str) -> Option<(&'static str, &'static str)> {
-    match code {
-        "byte-limit" => Some(("max_bytes", "maxBytes")),
-        "depth-limit" => Some(("max_depth", "maxDepth")),
-        "node-limit" => Some(("max_nodes", "maxNodes")),
-        _ => None,
-    }
-}
 impl fmt::Display for InputError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match input_error_description(self.code) {
-            Some(description) => write!(f, "{description} at byte {}", self.byte_offset)?,
-            None => write!(f, "{} at byte {}", self.code, self.byte_offset)?,
-        }
-        match (limit_setting(self.code), self.route) {
-            (Some((rust, typescript)), Route::Admission) => write!(
-                f,
-                "; raise JsonLimits::{rust} (limits.{typescript} in TypeScript)"
-            ),
-            (Some((rust, typescript)), Route::Value) => write!(
-                f,
-                "; parse the value with JsonValue::parse_with_limits and a larger \
-                 JsonLimits::{rust}, then validate it (parseJson with a larger \
-                 limits.{typescript} in TypeScript)"
-            ),
-            (Some((rust, _)), Route::String) => write!(
-                f,
-                "; parse the string's JSON text with JsonValue::parse_with_limits and a \
-                 larger JsonLimits::{rust}"
-            ),
-            (None, _) => Ok(()),
-        }
+        let description = input_error_description(self.code).unwrap_or(self.code);
+        write!(f, "{description} at byte {}", self.byte_offset)
     }
 }
 impl std::error::Error for InputError {}
@@ -406,6 +364,10 @@ impl JsonValue {
     /// lookahead are inspected or validated. The byte cap covers `input[..end]`;
     /// depth and node limits match [`Self::parse_with_limits`].
     ///
+    /// Locations in the returned value and in admission errors count from the
+    /// start of the supplied slice, including any leading whitespace in it.
+    /// Byte offsets are zero-based. Lines and UTF-8 byte columns are one-based.
+    ///
     /// A number ending at the buffer end is always incomplete: `12` could become
     /// `123` or `12e3`. At known EOF, pass an incomplete remainder to
     /// [`Self::parse_with_limits`], which accepts the final number or returns its
@@ -431,7 +393,7 @@ impl JsonValue {
     /// whitespace-only buffer, or ambiguous numeric end. Invalid UTF-8 within
     /// the value, a byte order mark, malformed syntax and exceeded limits return
     /// [`JsonPrefixError::Invalid`]. A prefix no continuation can make valid is
-    /// invalid immediately. Error locations refer to the supplied buffer.
+    /// invalid immediately.
     ///
     /// ```
     /// # use openbindings_internal_json as openbindings;
@@ -531,6 +493,8 @@ impl JsonValue {
         Self::parse("null").expect("constant JSON")
     }
     /// Create an escaped JSON string from Unicode scalar text, subject to default input limits.
+    /// To admit a larger string, encode it as JSON text and pass that text to
+    /// [`Self::parse_with_limits`] with a larger [`JsonLimits::max_bytes`].
     ///
     /// # Errors
     /// Returns an input error if the encoded string exceeds the default JSON admission limits.
@@ -568,7 +532,6 @@ impl JsonValue {
             line: 1,
             byte_column: 1,
             code: "byte-limit",
-            route: Route::String,
         })?;
         let mut bytes = Vec::with_capacity(size.bytes);
         serde_json::to_writer(&mut bytes, value).expect("a Rust string serializes as JSON");
@@ -731,7 +694,7 @@ impl<'a> JsonRef<'a> {
     }
     /// Locate an exact pointer relative to this view, such as a value problem's
     /// instance, in the text the view was parsed from: the node's byte offset,
-    /// line and column, found by one pass over the bytes before it, with the
+    /// line and UTF-8 byte column, found by one pass over the bytes before it, with the
     /// given pointer. Nothing is computed until asked, and nothing is retained.
     /// `None` when the pointer names no node.
     pub fn locate(self, pointer: &Pointer) -> Option<SourceLocation> {
@@ -747,7 +710,7 @@ impl<'a> JsonRef<'a> {
     }
     /// Allocate coordinates in the complete original source, even when this view
     /// is a subtree: its exact pointer from that source's root, with line and
-    /// column found from the byte offset. A value built rather than parsed is
+    /// UTF-8 byte column found from the byte offset. A value built rather than parsed is
     /// located in its exact serialization.
     pub fn location(self) -> SourceLocation {
         let byte_offset = self.owner.nodes[self.id].span.start;
@@ -910,7 +873,6 @@ fn byte_limit(bytes: &[u8], limits: JsonLimits) -> InputError {
         line: location.line,
         byte_column: location.byte_column,
         code: "byte-limit",
-        route: Route::Admission,
     }
 }
 fn arena_limits(limits: JsonLimits) -> Limits {
@@ -943,7 +905,6 @@ fn admission(p: Problem, bytes: &[u8]) -> InputError {
         },
         byte_offset: p.offset,
         code: p.code,
-        route: Route::Admission,
     }
 }
 #[cfg(test)]
@@ -1016,20 +977,13 @@ mod tests {
         let mut codes = std::collections::BTreeSet::new();
         for error in errors {
             let description = input_error_description(error.code).expect(error.code);
-            // A limit names the field that raises it.
-            let setting = match limit_setting(error.code) {
-                Some((rust, typescript)) => {
-                    format!("; raise JsonLimits::{rust} (limits.{typescript} in TypeScript)")
-                }
-                None => String::new(),
-            };
             assert_eq!(
                 error.to_string(),
-                format!("{description} at byte {}{setting}", error.byte_offset)
+                format!("{description} at byte {}", error.byte_offset)
             );
             codes.insert(error.code);
         }
-        // A string constructor that takes no limits names parsing its text.
+        // Constructed strings likewise report the admission failure.
         let string = JsonValue::string_with_limits(
             "abc",
             JsonLimits {
@@ -1038,10 +992,11 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert!(string.to_string().ends_with(
-            "; parse the string's JSON text with JsonValue::parse_with_limits and a larger \
-             JsonLimits::max_bytes"
-        ));
+        assert_eq!(string.code(), "byte-limit");
+        assert_eq!(
+            string.to_string(),
+            "the input exceeds the admitted byte limit at byte 2"
+        );
         let over = JsonValue::parse_with_limits(
             "[0]",
             JsonLimits {
@@ -1052,8 +1007,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             over.to_string(),
-            "the input exceeds the admitted byte limit at byte 2; raise \
-             JsonLimits::max_bytes (limits.maxBytes in TypeScript)"
+            "the input exceeds the admitted byte limit at byte 2"
         );
         assert_eq!(codes.len(), 18);
         // A code the parser does not emit is written as itself.

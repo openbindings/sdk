@@ -18,9 +18,8 @@ const padded = (bytes) => head + "a".repeat(bytes - head.length - 2) + '"}';
 const empty = '{"openbindings":"0.2.0","operations":{}}';
 const exceeded = (limit) =>
   `the document exceeds the admission limit of ${limit} bytes`;
-const editRefusal = (limit, rust, typescript) =>
-  `document edit refused: the edited document exceeds its ${limit} limit; ` +
-  `admit the document with a larger JsonLimits::${rust} (limits.${typescript} in TypeScript)`;
+const editRefusal = (limit) =>
+  `document edit refused: the edited document exceeds its ${limit} limit`;
 const parsed = (result) => {
   assert.equal(result.status, "parsed");
   return result.value;
@@ -92,9 +91,9 @@ test("a raised byte limit admits documents and values to it and refuses one byte
   assert.equal(refused.status, "input-error");
   assert.equal(refused.error.code, "byte-limit");
   assert.equal(refused.error.byteOffset, limit);
-  assert.match(
+  assert.equal(
     refused.error.message,
-    /; raise JsonLimits::max_bytes \(limits\.maxBytes in TypeScript\)$/,
+    `the input exceeds the admitted byte limit at byte ${limit}`,
   );
   parsed(sdk.parseJson(at, { limits })).dispose();
   assert.equal(sdk.parseJson(over, { limits }).error.code, "byte-limit");
@@ -182,7 +181,7 @@ test("edits on a document admitted with raised limits parse under them, and ever
   // A document parsed with the defaults refuses each of them, by every route,
   // with Rust's edit refusal.
   const plain = parsed(sdk.Document.parse(empty));
-  const bytes = editRefusal("byte", "max_bytes", "maxBytes");
+  const bytes = editRefusal("byte");
   refusedEdit(() => plain.set("/x-fill", large), "byte-limit", bytes);
   refusedEdit(
     () => plain.edit([{ op: "set", pointer: "/x-fill", value: large }]),
@@ -224,7 +223,7 @@ test("edit limits apply to what the edit writes, as in Rust, not to the edit's o
     shallow,
     shallow.set("/operations/" + "o", { input: { type: "string" } }),
   );
-  const nesting = editRefusal("nesting", "max_depth", "maxDepth");
+  const nesting = editRefusal("nesting");
   refusedEdit(() => shallow.set("/x-b", [[[[1]]]]), "depth-limit", nesting);
   // Values deeper than the limit on their own refuse before crossing the
   // bridge, the same way.
@@ -249,11 +248,7 @@ test("edit limits apply to what the edit writes, as in Rust, not to the edit's o
     few,
     few.edit([{ op: "set", pointer: "/x-a", value: 1 }]),
   );
-  refusedEdit(
-    () => few.set("/x-b", 1),
-    "node-limit",
-    editRefusal("node", "max_nodes", "maxNodes"),
-  );
+  refusedEdit(() => few.set("/x-b", 1), "node-limit", editRefusal("node"));
   // A document admitted at its own size takes a same-size replacement.
   const exact = '{"openbindings":"0.2.0","operations":{},"x-a":"abc"}';
   let sized = parsed(
@@ -263,7 +258,7 @@ test("edit limits apply to what the edit writes, as in Rust, not to the edit's o
   refusedEdit(
     () => sized.set("/x-a", "wxyz"),
     "byte-limit",
-    editRefusal("byte", "max_bytes", "maxBytes"),
+    editRefusal("byte"),
   );
   for (const owner of [shallow, three, few, sized]) owner.dispose();
 });
@@ -411,8 +406,7 @@ test("ExactJson.from refuses an ordinary value past the nesting limit with a Ran
     () => sdk.ExactJson.from(nest(10_001)),
     (e) =>
       e instanceof RangeError &&
-      e.message ===
-        "Ordinary value exceeds the 10000-level nesting limit; parse it with parseJson and a larger limits.maxDepth.",
+      e.message === "Ordinary value exceeds the 10000-level nesting limit.",
   );
   // Multibyte text past the byte limit that the encoder's character count
   // admits is refused by admission, also as a RangeError.
@@ -420,8 +414,7 @@ test("ExactJson.from refuses an ordinary value past the nesting limit with a Ran
     () => sdk.ExactJson.from("é".repeat(DEFAULT_BYTES / 2 + 1)),
     (e) =>
       e instanceof RangeError &&
-      e.message ===
-        "The ordinary value exceeds the admitted JSON limits; parse it with parseJson and larger limits.",
+      e.message === "The ordinary value exceeds the admitted JSON limits.",
   );
 });
 
@@ -430,8 +423,7 @@ test("ExactJson.from refuses an array past the default node allowance", () => {
     () => sdk.ExactJson.from(Array(1_000_001).fill(0)),
     (e) =>
       e instanceof RangeError &&
-      e.message ===
-        "Ordinary value exceeds the 1000000-node limit; parse it with parseJson and a larger limits.maxNodes.",
+      e.message === "Ordinary value exceeds the 1000000-node limit.",
   );
 });
 
@@ -513,7 +505,7 @@ test("oversized exact inputs retain byte-limit messages and original coordinates
       byteOffset: maxBytes,
       line,
       byteColumn,
-      message: `the input exceeds the admitted byte limit at byte ${maxBytes}; raise JsonLimits::max_bytes (limits.maxBytes in TypeScript)`,
+      message: `the input exceeds the admitted byte limit at byte ${maxBytes}`,
     };
     for (const input of [text, bytes]) {
       for (const parse of [sdk.parseJson, sdk.Document.parse]) {
@@ -573,7 +565,7 @@ test("evaluateJson preserves oversized-input refusal before cancellation", () =>
         byteOffset: DEFAULT_BYTES,
         line: 2,
         byteColumn: DEFAULT_BYTES - 1,
-        message: `the input exceeds the admitted byte limit at byte ${DEFAULT_BYTES}; parse the value with JsonValue::parse_with_limits and a larger JsonLimits::max_bytes, then validate it (parseJson with a larger limits.maxBytes in TypeScript)`,
+        message: `the input exceeds the admitted byte limit at byte ${DEFAULT_BYTES}`,
       });
     }
     assert.throws(() => contract.evaluateJson(text + "\ud800"), TypeError);
