@@ -355,9 +355,14 @@ impl ClientOptions {
     /// Applies [`Self::allow_http`], refuses user information and removes the
     /// fragment. It does not substitute the well-known route for a root path.
     ///
+    /// Private SDK bridge: the TypeScript package admits a `fetchDocument` URL
+    /// through it before its host fetch. Rust callers pass the URL to
+    /// `fetch_document`, which applies this admission itself.
+    ///
     /// # Errors
     /// Returns `invalid-document-url` for malformed URLs or credentials and
     /// `document-url-policy` for a refused scheme or plain-HTTP destination.
+    #[doc(hidden)]
     pub fn document_url(&self, url: &str) -> Result<String, ConfigurationError> {
         document_url_with_policy(url, self.allow_http)
     }
