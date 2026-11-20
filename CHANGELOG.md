@@ -37,6 +37,8 @@
 - The docs state the coordinate units: columns are one-based UTF-8 byte columns, lines are one-based and byte
   offsets zero-based, and a prefix parsed from a subslice counts from that slice's start, its leading whitespace
   included.
+- Building a document's schema index skips the identified-resource scan when the document declares no comparable
+  schema identifier, since that scan can then report nothing. Results are unchanged.
 
 ### Fixed
 

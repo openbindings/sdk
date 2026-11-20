@@ -60,6 +60,23 @@ impl Mode {
             Self::Unknown => None,
         }
     }
+    fn knows_identifier(self, id: &str, bounded_fragment: bool) -> bool {
+        match self {
+            Mode::Certificate(c) => c.identifier(id),
+            Mode::Profile(p) if p.edition() == Dialect::Draft7 => {
+                crate::uri::valid(id)
+                    && (id
+                        .strip_prefix('#')
+                        .is_some_and(crate::dialect::draft7_name)
+                        || crate::uri::fragment(id).is_none_or(str::is_empty))
+            }
+            Mode::Profile(_) => {
+                bounded_fragment
+                    || (crate::uri::valid(id) && crate::uri::fragment(id).is_none_or(str::is_empty))
+            }
+            Mode::Unknown => false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -193,8 +210,8 @@ impl Potential {
         Ok(requests)
     }
 
-    fn walk<'a>(
-        supplied: &'a Supplied,
+    fn walk(
+        supplied: &Supplied,
         profiles: &BTreeMap<String, Profile>,
         maximum_positions: usize,
         maximum_bytes: usize,
@@ -261,19 +278,7 @@ impl Potential {
                         .is_some_and(|id| id.starts_with('#'));
                 let boundary = root || (identifier.is_some() && !inherited_ref && !fragment);
                 if boundary && let Some(schema) = value.get("$schema") {
-                    control.charge_work(schema.text().len().saturating_add(1))?;
-                    if let Some(uri) = schema.as_str()
-                        && Profile::from_uri(uri).is_none()
-                        && CertificateDialect::from_uri(uri).is_none()
-                        && crate::uri::absolute(uri)
-                        && !out.requests.contains(uri)
-                    {
-                        out.charge(uri.len().saturating_add(256), maximum_bytes, control)?;
-                        out.requests.insert(uri.into());
-                    }
-                    scope.mode = schema
-                        .as_str()
-                        .map_or(Mode::Unknown, |uri| Mode::from_uri(uri, profiles));
+                    scope.mode = out.declared_mode(schema, profiles, maximum_bytes, control)?;
                 }
                 match scope.mode {
                     Mode::Unknown if discovery => {
@@ -307,71 +312,18 @@ impl Potential {
                 } else {
                     inherited_ref
                 };
-                if !ignored_identifier && let Some(identifier) = identifier {
-                    let Some(id) = identifier.as_str() else {
-                        out.unknown_namespace = true;
-                        continue;
-                    };
-                    control.charge_work(id.len().saturating_add(1))?;
-                    // A plain fragment alone cannot change the URI base. For
-                    // modern profiles this is not a valid $id, but its possible
-                    // effects are bounded: a local alias, or another carrier of
-                    // the enclosing name. Retain both as potential evidence and
-                    // continue the known selector walk, including absolute resets.
-                    // Neither interpretation is installed as a real identity.
-                    let bounded_fragment = matches!(declaring, Mode::Profile(p) if p.edition() != Dialect::Draft7)
-                        && id.strip_prefix('#').is_some_and(schema_index::plain_name);
-                    if bounded_fragment {
-                        out.anchor(&id[1..], scope.carrier, original, maximum_bytes, control)?;
-                        out.name(&scope.base, original, maximum_bytes, control)?;
-                        scope.carrier = original;
-                    }
-                    let known = match declaring {
-                        Mode::Certificate(c) => c.identifier(id),
-                        Mode::Profile(p) if p.edition() == Dialect::Draft7 => {
-                            crate::uri::valid(id)
-                                && (id
-                                    .strip_prefix('#')
-                                    .is_some_and(crate::dialect::draft7_name)
-                                    || crate::uri::fragment(id).is_none_or(str::is_empty))
-                        }
-                        Mode::Profile(_) => {
-                            bounded_fragment
-                                || (crate::uri::valid(id)
-                                    && crate::uri::fragment(id).is_none_or(str::is_empty))
-                        }
-                        Mode::Unknown => false,
-                    };
-                    if !known {
-                        out.unknown_namespace = true;
-                        continue;
-                    }
-                    if bounded_fragment
-                        || (declaring.fragment_identifier() && id.starts_with('#') && id.len() > 1)
-                    {
-                        out.anchor(&id[1..], scope.carrier, original, maximum_bytes, control)?;
-                    } else {
-                        let identity_bytes = scope
-                            .base
-                            .len()
-                            .checked_add(id.len())
-                            .ok_or_else(crate::identity_budget::exceeded)?;
-                        crate::preparation::identities(identity_bytes, control)?;
-                        out.charge(
-                            scope.base.len().saturating_add(id.len()).saturating_mul(4),
-                            maximum_bytes,
-                            control,
-                        )?;
-                        let Some(base) =
-                            crate::input_policy::resolve_identifier(Some(&scope.base), id)
-                        else {
-                            out.unknown_namespace = true;
-                            continue;
-                        };
-                        out.resolved_name(&base, original, maximum_bytes, control)?;
-                        scope.base = Arc::from(base);
-                        scope.carrier = original;
-                    }
+                if !ignored_identifier
+                    && let Some(identifier) = identifier
+                    && !out.apply_identifier(
+                        identifier,
+                        declaring,
+                        &mut scope,
+                        original,
+                        maximum_bytes,
+                        control,
+                    )?
+                {
+                    continue;
                 }
                 if let Mode::Certificate(CertificateDialect::V1) = scope.mode {
                     control.charge_work(scope.base.len().saturating_add(1))?;
@@ -383,85 +335,190 @@ impl Potential {
                 if scope.mode.reference_object(value) {
                     continue;
                 }
-                for keyword in ["$anchor", "$dynamicAnchor"] {
-                    let Some(anchor) = value.get(keyword) else {
-                        continue;
-                    };
-                    let enabled = match scope.mode {
-                        Mode::Profile(p) => p.edition() != Dialect::Draft7,
-                        Mode::Certificate(c) => c == CertificateDialect::V1,
-                        Mode::Unknown => false,
-                    };
-                    if !enabled {
-                        continue;
+                out.record_anchors(value, &scope, original, maximum_bytes, control)?;
+                out.enqueue_children(value, &scope, &mut pending, maximum_positions, control)?;
+            }
+        }
+        control.check()?;
+        Ok(out)
+    }
+
+    fn declared_mode(
+        &mut self,
+        schema: JsonRef<'_>,
+        profiles: &BTreeMap<String, Profile>,
+        maximum_bytes: usize,
+        control: &dyn Control,
+    ) -> Result<Mode, Failure> {
+        control.charge_work(schema.text().len().saturating_add(1))?;
+        if let Some(uri) = schema.as_str()
+            && Profile::from_uri(uri).is_none()
+            && CertificateDialect::from_uri(uri).is_none()
+            && crate::uri::absolute(uri)
+            && !self.requests.contains(uri)
+        {
+            self.charge(uri.len().saturating_add(256), maximum_bytes, control)?;
+            self.requests.insert(uri.into());
+        }
+        Ok(schema
+            .as_str()
+            .map_or(Mode::Unknown, |uri| Mode::from_uri(uri, profiles)))
+    }
+
+    // A false result leaves this scope's possible namespace unknown.
+    fn apply_identifier(
+        &mut self,
+        identifier: JsonRef<'_>,
+        declaring: Mode,
+        scope: &mut Scope,
+        original: Original,
+        maximum_bytes: usize,
+        control: &dyn Control,
+    ) -> Result<bool, Failure> {
+        let Some(id) = identifier.as_str() else {
+            self.unknown_namespace = true;
+            return Ok(false);
+        };
+        control.charge_work(id.len().saturating_add(1))?;
+        // A plain fragment alone cannot change the URI base. For
+        // modern profiles this is not a valid $id, but its possible
+        // effects are bounded: a local alias, or another carrier of
+        // the enclosing name. Retain both as potential evidence and
+        // continue the known selector walk, including absolute resets.
+        // Neither interpretation is installed as a real identity.
+        let bounded_fragment = matches!(declaring, Mode::Profile(p) if p.edition() != Dialect::Draft7)
+            && id.strip_prefix('#').is_some_and(schema_index::plain_name);
+        if bounded_fragment {
+            self.anchor(&id[1..], scope.carrier, original, maximum_bytes, control)?;
+            self.name(&scope.base, original, maximum_bytes, control)?;
+            scope.carrier = original;
+        }
+        if !declaring.knows_identifier(id, bounded_fragment) {
+            self.unknown_namespace = true;
+            return Ok(false);
+        }
+        if bounded_fragment
+            || (declaring.fragment_identifier() && id.starts_with('#') && id.len() > 1)
+        {
+            self.anchor(&id[1..], scope.carrier, original, maximum_bytes, control)?;
+        } else {
+            let identity_bytes = scope
+                .base
+                .len()
+                .checked_add(id.len())
+                .ok_or_else(crate::identity_budget::exceeded)?;
+            crate::preparation::identities(identity_bytes, control)?;
+            self.charge(
+                scope.base.len().saturating_add(id.len()).saturating_mul(4),
+                maximum_bytes,
+                control,
+            )?;
+            let Some(base) = crate::input_policy::resolve_identifier(Some(&scope.base), id) else {
+                self.unknown_namespace = true;
+                return Ok(false);
+            };
+            self.resolved_name(&base, original, maximum_bytes, control)?;
+            scope.base = Arc::from(base);
+            scope.carrier = original;
+        }
+        Ok(true)
+    }
+
+    fn record_anchors(
+        &mut self,
+        value: JsonRef<'_>,
+        scope: &Scope,
+        original: Original,
+        maximum_bytes: usize,
+        control: &dyn Control,
+    ) -> Result<(), Failure> {
+        for keyword in ["$anchor", "$dynamicAnchor"] {
+            let Some(anchor) = value.get(keyword) else {
+                continue;
+            };
+            let enabled = match scope.mode {
+                Mode::Profile(p) => p.edition() != Dialect::Draft7,
+                Mode::Certificate(c) => c == CertificateDialect::V1,
+                Mode::Unknown => false,
+            };
+            if !enabled {
+                continue;
+            }
+            let Some(name) = anchor.as_str() else {
+                self.unknown_namespace = true;
+                continue;
+            };
+            control.charge_work(name.len().saturating_add(1))?;
+            let known = match scope.mode {
+                Mode::Profile(p) => p.anchor_name(name),
+                Mode::Certificate(c) => c.anchor(name),
+                Mode::Unknown => false,
+            };
+            if known {
+                // v1 dynamic anchors are not ordinary aliases. Treating
+                // them as possible collisions here only narrows a proof;
+                // this entry is never installed in the real registry.
+                self.anchor(name, scope.carrier, original, maximum_bytes, control)?;
+            } else {
+                self.unknown_namespace = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn enqueue_children<'a>(
+        &mut self,
+        value: JsonRef<'a>,
+        scope: &Scope,
+        pending: &mut Vec<(JsonRef<'a>, Scope, (bool, bool))>,
+        maximum_positions: usize,
+        control: &dyn Control,
+    ) -> Result<(), Failure> {
+        if let Some(fields) = value.members() {
+            for field in fields {
+                control.charge_work(field.name.text().len().saturating_add(1))?;
+                let Some(selector) = field
+                    .name
+                    .as_str()
+                    .and_then(|k| scope.mode.selector(k, field.value))
+                else {
+                    continue;
+                };
+                let mut add = |child: JsonRef<'a>| {
+                    control.check()?;
+                    if matches!(child.kind(), JsonKind::Object | JsonKind::Boolean) {
+                        self.enqueue(
+                            pending,
+                            child,
+                            scope.clone(),
+                            (false, false),
+                            maximum_positions,
+                            control,
+                        )?;
                     }
-                    let Some(name) = anchor.as_str() else {
-                        out.unknown_namespace = true;
-                        continue;
-                    };
-                    control.charge_work(name.len().saturating_add(1))?;
-                    let known = match scope.mode {
-                        Mode::Profile(p) => p.anchor_name(name),
-                        Mode::Certificate(c) => c.anchor(name),
-                        Mode::Unknown => false,
-                    };
-                    if known {
-                        // v1 dynamic anchors are not ordinary aliases. Treating
-                        // them as possible collisions here only narrows a proof;
-                        // this entry is never installed in the real registry.
-                        out.anchor(name, scope.carrier, original, maximum_bytes, control)?;
-                    } else {
-                        out.unknown_namespace = true;
+                    Ok::<_, Failure>(())
+                };
+                use schema_index::SchemaSelector;
+                match selector {
+                    SchemaSelector::Direct => add(field.value)?,
+                    SchemaSelector::Array => {
+                        if let Some(children) = field.value.elements() {
+                            for child in children {
+                                add(child)?;
+                            }
+                        }
                     }
-                }
-                if let Some(fields) = value.members() {
-                    for field in fields {
-                        control.charge_work(field.name.text().len().saturating_add(1))?;
-                        let Some(selector) = field
-                            .name
-                            .as_str()
-                            .and_then(|k| scope.mode.selector(k, field.value))
-                        else {
-                            continue;
-                        };
-                        let mut add = |child: JsonRef<'a>| {
-                            control.check()?;
-                            if matches!(child.kind(), JsonKind::Object | JsonKind::Boolean) {
-                                out.enqueue(
-                                    &mut pending,
-                                    child,
-                                    scope.clone(),
-                                    (false, false),
-                                    maximum_positions,
-                                    control,
-                                )?;
-                            }
-                            Ok::<_, Failure>(())
-                        };
-                        use schema_index::SchemaSelector;
-                        match selector {
-                            SchemaSelector::Direct => add(field.value)?,
-                            SchemaSelector::Array => {
-                                if let Some(children) = field.value.elements() {
-                                    for child in children {
-                                        add(child)?;
-                                    }
-                                }
-                            }
-                            SchemaSelector::Map | SchemaSelector::MapOrStringArray => {
-                                if let Some(children) = field.value.members() {
-                                    for child in children {
-                                        add(child.value)?;
-                                    }
-                                }
+                    SchemaSelector::Map | SchemaSelector::MapOrStringArray => {
+                        if let Some(children) = field.value.members() {
+                            for child in children {
+                                add(child.value)?;
                             }
                         }
                     }
                 }
             }
         }
-        control.check()?;
-        Ok(out)
+        Ok(())
     }
 
     fn enqueue<'a>(

@@ -364,20 +364,7 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
         .iter()
         .any(|s| is(key, s))
         {
-            let mut object = Object::new();
-            for member in raw.members().ok_or(FailureKind::InvalidSchema)? {
-                let name = value::name(member.name, attempt)?;
-                let child = self.child(
-                    member.value,
-                    scope,
-                    depth + 1,
-                    (key, Some(&name)),
-                    true,
-                    attempt,
-                )?;
-                value::insert(&mut object, name, child, attempt)?;
-            }
-            Ok(Value::Object(object))
+            self.child_map(key, raw, scope, depth + 1, true, attempt)
         } else if ["prefixItems", "allOf", "oneOf", "anyOf"]
             .iter()
             .any(|s| is(key, s))
@@ -514,80 +501,11 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
                 continue;
             }
             let raw = raw.view();
-            let normalized = if is(&key, "type") {
-                strings(raw, true, attempt)?
-            } else if is(&key, "required") {
-                strings(raw, false, attempt)?
-            } else if is(&key, "properties") {
-                let mut properties = Object::new();
-                for member in raw.members().ok_or(FailureKind::InvalidSchema)? {
-                    let name = value::name(member.name, attempt)?;
-                    let child = self.child(
-                        member.value,
-                        scope,
-                        depth + 1,
-                        (&key, Some(&name)),
-                        false,
-                        attempt,
-                    )?;
-                    value::insert(&mut properties, name, child, attempt)?;
-                }
-                Value::Object(properties)
-            } else if is(&key, "items") || is(&key, "additionalProperties") {
-                self.child(raw, scope, depth + 1, (&key, None), false, attempt)?
-            } else if is(&key, "$defs") {
-                self.retained_keyword(&key, raw, scope, depth + 1, attempt)?
-            } else if is(&key, "allOf") || is(&key, "oneOf") || is(&key, "anyOf") {
-                let elements = raw.elements().ok_or(FailureKind::InvalidSchema)?;
-                if elements.len() == 0 {
-                    return Err(Failure::from(FailureKind::InvalidSchema));
-                }
-                let mut values = attempt.vector(elements.len())?;
-                for child in elements {
-                    values.push(self.child(
-                        child,
-                        scope,
-                        depth + 1,
-                        (&key, None),
-                        false,
-                        attempt,
-                    )?);
-                }
-                if is(&key, "allOf") {
-                    branches = Some(values);
-                    continue;
-                }
-                Value::Union(values)
-            } else if retained_applicator(&key) {
-                self.retained_keyword(&key, raw, scope, depth + 1, attempt)?
-            } else if is(&key, "$dynamicRef") {
-                if self.keep_reference(schema, scope, true, attempt)? {
-                    value::import(raw, depth + 1, attempt)?
-                } else {
-                    self.retained_reference(raw, scope, depth + 1, attempt)?
-                }
-            } else {
-                if is(&key, "enum") && raw.kind() != JsonKind::Array {
-                    return Err(Failure::from(FailureKind::InvalidSchema));
-                }
-                if [
-                    "minimum",
-                    "maximum",
-                    "exclusiveMinimum",
-                    "exclusiveMaximum",
-                    "minLength",
-                    "maxLength",
-                    "minItems",
-                    "maxItems",
-                ]
-                .iter()
-                .any(|name| is(&key, name))
-                    && raw.kind() != JsonKind::Number
-                {
-                    return Err(Failure::from(FailureKind::InvalidSchema));
-                }
-                value::import(raw, depth + 1, attempt)?
-            };
+            if is(&key, "allOf") {
+                branches = Some(self.branches(&key, raw, scope, depth + 1, attempt)?);
+                continue;
+            }
+            let normalized = self.normalized_keyword(schema, &key, raw, scope, depth, attempt)?;
             value::insert(&mut object, key, normalized, attempt)?;
         }
         let siblings = match branches {
@@ -605,6 +523,109 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
             Ok(siblings)
         }
     }
+
+    fn normalized_keyword(
+        &mut self,
+        schema: JsonRef<'_>,
+        key: &[u16],
+        raw: JsonRef<'_>,
+        scope: usize,
+        depth: usize,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<Value, Failure> {
+        if is(key, "type") || is(key, "required") {
+            return strings(raw, is(key, "type"), attempt);
+        }
+        if is(key, "properties") {
+            return self.child_map(key, raw, scope, depth + 1, false, attempt);
+        }
+        if is(key, "items") || is(key, "additionalProperties") {
+            return self.child(raw, scope, depth + 1, (key, None), false, attempt);
+        }
+        if is(key, "$defs") || retained_applicator(key) {
+            return self.retained_keyword(key, raw, scope, depth + 1, attempt);
+        }
+        if is(key, "oneOf") || is(key, "anyOf") {
+            return self
+                .branches(key, raw, scope, depth + 1, attempt)
+                .map(Value::Union);
+        }
+        if is(key, "$dynamicRef") && !self.keep_reference(schema, scope, true, attempt)? {
+            return self.retained_reference(raw, scope, depth + 1, attempt);
+        }
+        literal_keyword(key, raw, depth + 1, attempt)
+    }
+
+    fn child_map(
+        &mut self,
+        key: &[u16],
+        raw: JsonRef<'_>,
+        scope: usize,
+        child_depth: usize,
+        retained: bool,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<Value, Failure> {
+        let mut object = Object::new();
+        for member in raw.members().ok_or(FailureKind::InvalidSchema)? {
+            let name = value::name(member.name, attempt)?;
+            let child = self.child(
+                member.value,
+                scope,
+                child_depth,
+                (key, Some(&name)),
+                retained,
+                attempt,
+            )?;
+            value::insert(&mut object, name, child, attempt)?;
+        }
+        Ok(Value::Object(object))
+    }
+
+    fn branches(
+        &mut self,
+        key: &[u16],
+        raw: JsonRef<'_>,
+        scope: usize,
+        child_depth: usize,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<Vec<Value>, Failure> {
+        let elements = raw.elements().ok_or(FailureKind::InvalidSchema)?;
+        if elements.len() == 0 {
+            return Err(Failure::from(FailureKind::InvalidSchema));
+        }
+        let mut values = attempt.vector(elements.len())?;
+        for child in elements {
+            values.push(self.child(child, scope, child_depth, (key, None), false, attempt)?);
+        }
+        Ok(values)
+    }
+}
+fn literal_keyword(
+    key: &[u16],
+    raw: JsonRef<'_>,
+    depth: usize,
+    attempt: &mut Attempt<'_>,
+) -> Result<Value, Failure> {
+    if is(key, "enum") && raw.kind() != JsonKind::Array {
+        return Err(Failure::from(FailureKind::InvalidSchema));
+    }
+    if [
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "minLength",
+        "maxLength",
+        "minItems",
+        "maxItems",
+    ]
+    .iter()
+    .any(|name| is(key, name))
+        && raw.kind() != JsonKind::Number
+    {
+        return Err(Failure::from(FailureKind::InvalidSchema));
+    }
+    value::import(raw, depth, attempt)
 }
 fn strings(raw: JsonRef<'_>, types: bool, attempt: &mut Attempt<'_>) -> Result<Value, Failure> {
     let mut names = BTreeMap::new();

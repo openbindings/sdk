@@ -123,7 +123,7 @@ fn partition(
         let original = space.node(node);
         let profile = original.profile.expect("admitted original profile");
         let value = original.value.view();
-        let mut add = |child: JsonRef<'_>, kind, text: &str| -> Result<bool, PreparationFailure> {
+        let add = |child: JsonRef<'_>, kind, text: &str| -> Result<bool, PreparationFailure> {
             // Constant schemas terminate here; they remain in actual lowering.
             if child.as_bool().is_some() {
                 return Ok(true);
@@ -160,75 +160,105 @@ fn partition(
             entries.insert(target);
             Ok(true)
         };
-        for keyword in ["properties", "patternProperties"] {
-            if let Some(members) = profile.get(value, keyword).and_then(|v| v.members()) {
-                for member in members {
-                    control.check().map_err(PreparationFailure::from)?;
-                    let Some(name) = member.name.as_str() else {
-                        return Ok(None);
-                    };
-                    let (kind, text) = if keyword == "properties" {
-                        (Kind::Exact, name)
-                    } else if let Some(prefix) = name.strip_prefix('^').filter(|p| {
-                        !p.is_empty()
-                            && p.bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-                    }) {
-                        (Kind::Prefix, prefix)
-                    } else {
-                        // An arbitrary admitted pattern selects a subset of
-                        // object values. Treat it as all values for overlap.
-                        (Kind::ObjectValues, "")
-                    };
-                    if !add(member.value, kind, text)? {
-                        return Ok(None);
-                    }
-                }
-            }
+        if !visit_child_sites(profile, value, add, control)? {
+            return Ok(None);
         }
-        let prefix = profile.get(value, "prefixItems").and_then(|v| v.elements());
-        let mut prefix_len = 0;
-        if let Some(children) = prefix {
-            for (i, child) in children.enumerate() {
-                prefix_len = i + 1;
-                if !add(
-                    child,
-                    Kind::Array {
-                        start: i,
-                        end: i + 1,
-                    },
-                    "",
-                )? {
-                    return Ok(None);
+    }
+    let Some(active) = active_sites(nodes, reach, &sites, control)? else {
+        return Ok(None);
+    };
+    let mut entries: Vec<_> = entries.into_iter().collect();
+    entries.sort_unstable();
+    if disjoint_entries(&entries, &active, &sites, reach, control)? {
+        Ok(Some(entries))
+    } else {
+        Ok(None)
+    }
+}
+
+fn visit_child_sites<'v>(
+    profile: openbindings_internal_schema::dialect::Profile,
+    value: JsonRef<'v>,
+    mut add: impl FnMut(JsonRef<'v>, Kind, &str) -> Result<bool, PreparationFailure>,
+    control: &dyn Control,
+) -> Result<bool, PreparationFailure> {
+    for keyword in ["properties", "patternProperties"] {
+        if let Some(members) = profile.get(value, keyword).and_then(|v| v.members()) {
+            for member in members {
+                control.check().map_err(PreparationFailure::from)?;
+                let Some(name) = member.name.as_str() else {
+                    return Ok(false);
+                };
+                let (kind, text) = if keyword == "properties" {
+                    (Kind::Exact, name)
+                } else if let Some(prefix) = name.strip_prefix('^').filter(|p| {
+                    !p.is_empty()
+                        && p.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                }) {
+                    (Kind::Prefix, prefix)
+                } else {
+                    // An arbitrary admitted pattern selects a subset of
+                    // object values. Treat it as all values for overlap.
+                    (Kind::ObjectValues, "")
+                };
+                if !add(member.value, kind, text)? {
+                    return Ok(false);
                 }
-            }
-        }
-        for (keyword, kind) in [
-            (
-                "items",
-                Kind::Array {
-                    start: prefix_len,
-                    end: usize::MAX,
-                },
-            ),
-            (
-                "contains",
-                Kind::Array {
-                    start: 0,
-                    end: usize::MAX,
-                },
-            ),
-            ("additionalProperties", Kind::ObjectValues),
-            ("propertyNames", Kind::ObjectNames),
-        ] {
-            let Some(child) = profile.get(value, keyword) else {
-                continue;
-            };
-            if !add(child, kind, "")? {
-                return Ok(None);
             }
         }
     }
+    let prefix = profile.get(value, "prefixItems").and_then(|v| v.elements());
+    let mut prefix_len = 0;
+    if let Some(children) = prefix {
+        for (i, child) in children.enumerate() {
+            prefix_len = i + 1;
+            if !add(
+                child,
+                Kind::Array {
+                    start: i,
+                    end: i + 1,
+                },
+                "",
+            )? {
+                return Ok(false);
+            }
+        }
+    }
+    for (keyword, kind) in [
+        (
+            "items",
+            Kind::Array {
+                start: prefix_len,
+                end: usize::MAX,
+            },
+        ),
+        (
+            "contains",
+            Kind::Array {
+                start: 0,
+                end: usize::MAX,
+            },
+        ),
+        ("additionalProperties", Kind::ObjectValues),
+        ("propertyNames", Kind::ObjectNames),
+    ] {
+        let Some(child) = profile.get(value, keyword) else {
+            continue;
+        };
+        if !add(child, kind, "")? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn active_sites(
+    nodes: &[usize],
+    reach: &Reach,
+    sites: &HashMap<usize, Vec<Site>>,
+    control: &dyn Control,
+) -> Result<Option<HashMap<usize, usize>>, PreparationFailure> {
     // Same-instance acyclicity is independent of the child partition proof.
     // Keep parallel edges: duplicate paths cannot become a cache hit.
     let mut pending: HashMap<_, usize> = nodes.iter().map(|&n| (n, 0)).collect();
@@ -266,15 +296,23 @@ fn partition(
                 .any(|n| pending[n] != 0);
         pending.insert(node, usize::from(active));
     }
-    let mut entries: Vec<_> = entries.into_iter().collect();
-    entries.sort_unstable();
+    Ok(Some(pending))
+}
+
+fn disjoint_entries(
+    entries: &[usize],
+    active: &HashMap<usize, usize>,
+    sites: &HashMap<usize, Vec<Site>>,
+    reach: &Reach,
+    control: &dyn Control,
+) -> Result<bool, PreparationFailure> {
     let mut seen = HashSet::new();
     let mut queue = Vec::new();
     let mut objects = Vec::new();
     let mut arrays = Vec::new();
     let mut occurrences = 0usize;
-    for &entry in &entries {
-        if pending[&entry] == 0 {
+    for &entry in entries {
+        if active[&entry] == 0 {
             continue;
         }
         seen.clear();
@@ -288,12 +326,12 @@ fn partition(
             control.check().map_err(PreparationFailure::from)?;
             occurrences = occurrences.saturating_add(1);
             if occurrences > super::MAXIMUM_NODES || !seen.insert(node) {
-                return Ok(None);
+                return Ok(false);
             }
             if let Some(local) = sites.get(&node) {
                 occurrences = occurrences.saturating_add(local.len());
                 if occurrences > super::MAXIMUM_NODES {
-                    return Ok(None);
+                    return Ok(false);
                 }
                 control
                     .charge_work(local.len())
@@ -309,40 +347,59 @@ fn partition(
             }
             for child in reach.edges.get(&node).into_iter().flatten() {
                 control.check().map_err(PreparationFailure::from)?;
-                if pending[child] != 0 {
+                if active[child] != 0 {
                     queue.push(*child)
                 }
             }
         }
-        if object_names > 1 || all_objects > 1 || (all_objects == 1 && !objects.is_empty()) {
-            return Ok(None);
-        }
-        sort_objects(&mut objects, control)?;
-        for pair in objects.windows(2) {
-            control
-                .charge_work(
-                    pair[0]
-                        .text
-                        .len()
-                        .min(pair[1].text.len())
-                        .saturating_mul(2)
-                        .saturating_add(1),
-                )
-                .map_err(PreparationFailure::from)?;
-            let overlaps = pair[0].text == pair[1].text
-                || (pair[0].kind == Kind::Prefix && pair[1].text.starts_with(&pair[0].text));
-            control.check().map_err(PreparationFailure::from)?;
-            if overlaps {
-                return Ok(None);
-            }
-        }
-        arrays.sort_unstable();
-        if arrays.windows(2).any(|p| p[1].0 < p[0].1) {
-            return Ok(None);
+        if !disjoint_selectors(
+            &mut objects,
+            &mut arrays,
+            all_objects,
+            object_names,
+            control,
+        )? {
+            return Ok(false);
         }
         control.check().map_err(PreparationFailure::from)?;
     }
-    Ok(Some(entries))
+    Ok(true)
+}
+
+fn disjoint_selectors(
+    objects: &mut [&Site],
+    arrays: &mut [(usize, usize)],
+    all_objects: usize,
+    object_names: usize,
+    control: &dyn Control,
+) -> Result<bool, PreparationFailure> {
+    if object_names > 1 || all_objects > 1 || (all_objects == 1 && !objects.is_empty()) {
+        return Ok(false);
+    }
+    sort_objects(objects, control)?;
+    for pair in objects.windows(2) {
+        control
+            .charge_work(
+                pair[0]
+                    .text
+                    .len()
+                    .min(pair[1].text.len())
+                    .saturating_mul(2)
+                    .saturating_add(1),
+            )
+            .map_err(PreparationFailure::from)?;
+        let overlaps = pair[0].text == pair[1].text
+            || (pair[0].kind == Kind::Prefix && pair[1].text.starts_with(&pair[0].text));
+        control.check().map_err(PreparationFailure::from)?;
+        if overlaps {
+            return Ok(false);
+        }
+    }
+    arrays.sort_unstable();
+    if arrays.windows(2).any(|p| p[1].0 < p[0].1) {
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
