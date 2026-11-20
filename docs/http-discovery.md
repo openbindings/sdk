@@ -200,8 +200,9 @@ late success. A hard CPU latency bound requires isolated validation and a
 responsive supervisor, such as a browser Worker. Complete bounded bytes and
 observed metadata survive validation-boundary expiry.
 
-Only 404 means absence and 401/403 mean gated discovery. Other statuses remain
-explicit. An observed status is committed before best-effort cleanup; timeout or
+Only an origin-discovery 404 means absence. A 404 at an explicit document URL
+remains an HTTP status. A 401 or 403 means the server gated the request.
+Other statuses remain explicit. An observed status is committed before best-effort cleanup; timeout or
 cancellation stops cleanup without replacing the status. Native HTTP/1 cleanup
 has a 2 KiB / 100 ms bound, further limited by the attempt's remaining time when
 a deadline is set.
@@ -209,6 +210,16 @@ Dropping other bodies closes response state. TypeScript clears timers and
 listeners, cancels readers/late bodies and releases locks without awaiting an
 unbounded cancellation promise. No response cache or global client is installed.
 
+## Fetching an explicit document URL
+
+Use native `Client::fetch_document(url)`, portable
+`fetch_document(url, &options, &control, &timer, transport)`, or TypeScript
+`fetchDocument(url, options)` when the document's URL is already known.
+These operations use the discovery client's transport and validation policy.
+They send the URL's path and query after URL normalization, remove its
+fragment for HTTP, and accept a root path as an explicit target. The initial
+URL must be an absolute ASCII URI with a host and without user information.
+Use the origin operations to look up `/.well-known/openbindings`.
 
 ## Publication
 

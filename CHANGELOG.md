@@ -2,6 +2,16 @@
 
 ## 2026-11-20 ob readiness (unreleased)
 
+### Added
+
+- HTTP discovery fetches an OBI at an explicit URL: native `Client::fetch_document` and
+  `fetch_document_with_control`, portable `fetch_document`, and TypeScript `fetchDocument`, with
+  `ClientOptions::document_url` to admit and normalize the URL without I/O. They share discovery's transport, HTTP
+  policy, byte limit, deadline and validation, send the URL's path and query (never its fragment) and keep a root path
+  as the target. A 404 at an explicit URL is `HttpStatus` (`http-status`); only origin discovery reports `Absent`. A
+  malformed URL or one with user information is refused with `invalid-document-url`, a refused scheme or plain-HTTP
+  destination with `document-url-policy`. `ResponseMetadata::requested_url` is the normalized initial URL.
+
 ### Changed
 
 - Native HTTP discovery names why a request failed: DNS resolution, a refused connection (with the operating

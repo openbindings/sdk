@@ -248,6 +248,44 @@ fn client(case: &str) -> native::Client {
     )
     .unwrap()
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn explicit_document_url_uses_the_native_client_policy() {
+    let server = Server::new();
+    let path = "/api/document?edition=2";
+    server
+        .redirects
+        .lock()
+        .unwrap()
+        .insert(path.into(), "../done?edition=2#target".into());
+    let url = format!("{}{path}#part", server.origin);
+    let result = client("document").fetch_document(&url).await.unwrap();
+    assert!(matches!(result.outcome, DiscoveryOutcome::Found { .. }));
+    let metadata = result.metadata.unwrap();
+    assert_eq!(metadata.requested_url, format!("{}{path}", server.origin));
+    assert_eq!(
+        metadata.final_url.as_deref(),
+        Some(format!("{}/done?edition=2", server.origin).as_str())
+    );
+    let result = client("absent")
+        .fetch_document(&format!("{}/missing", server.origin))
+        .await
+        .unwrap();
+    assert!(matches!(result.outcome, DiscoveryOutcome::HttpStatus));
+    assert_eq!(result.metadata.unwrap().status, 404);
+    assert!(result.body.is_none());
+    let records = server.records.lock().unwrap();
+    assert_eq!(
+        records
+            .iter()
+            .map(|record| record.path.as_str())
+            .collect::<Vec<_>>(),
+        [path, "/done?edition=2", "/missing"]
+    );
+    for record in records.iter() {
+        assert_eq!(record.headers["accept"], ACCEPT);
+    }
+}
 #[tokio::test(flavor = "current_thread")]
 async fn real_http_media_types_statuses_compression_and_location_independence() {
     let server = Server::new();

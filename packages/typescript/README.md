@@ -626,14 +626,18 @@ try {
 ```
 
 Import `discover` and `DiscoveryPublication` from
-`@openbindings/sdk/http-discovery`. Discovery uses Fetch with a default 1 MiB
+`@openbindings/sdk/http-discovery`. When the document's URL is already known,
+`fetchDocument(url, options)` fetches and validates it with the same options and
+policy; its path and query address the resource, and its fragment is not sent.
+Discovery uses Fetch with a default 1 MiB
 decoded body limit. An attempt has no deadline unless you pass `timeoutMs`; a
 host that needs a bound sets it. Where the host exposes
 redirect responses, as Node does, the SDK checks every hop before dispatching it
 and calls a supplied Fetch callback once per hop, so the callback scopes
 credentials to each URL's origin; with the default policy, browsers follow
-redirects under their own policy and the SDK checks the final URL. Only 404 means absence;
-401 and 403 mean gated discovery. Dispose returned document owners. Publication
+redirects under their own policy and the SDK checks the final URL. Only a 404 from
+`discover` means absence; `fetchDocument` reports a 404 as `http-status`. 401 and
+403 mean gated discovery. Dispose returned document owners. Publication
 copies conformant document bytes and defaults to CORS `*`; application middleware owns
 authentication and credentialed CORS.
 

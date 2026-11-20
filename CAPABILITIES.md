@@ -163,7 +163,8 @@ Comparison remains independent of core conformance.
 
 ## Discovery and kind implementations
 
-HTTP discovery acquires an interface document with bounded decoded bytes and an
+HTTP discovery acquires an interface document from an origin's well-known route,
+or from an explicit document URL, with bounded decoded bytes and an
 optional attempt deadline that the caller sets. Publication serves a conformant document's immutable bytes. Applications own
 authentication, additional network policy and credentialed CORS. Browser Fetch
 limits what redirect and network facts the SDK can observe. See

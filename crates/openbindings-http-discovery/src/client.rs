@@ -34,7 +34,7 @@ impl Header {
 /// Later versions may add fields: read them by name and match with `..`.
 #[non_exhaustive]
 pub struct ResponseMetadata {
-    /// Constructed discovery URL sent to the caller's transport.
+    /// Normalized initial URL sent to the caller's transport.
     pub requested_url: String,
     /// Resolved URL of the observed response, metadata only and never a schema
     /// base. Portable discovery follows each hop itself and always records the
@@ -216,7 +216,7 @@ impl<B> std::fmt::Debug for HttpResponse<B> {
 /// Later versions may add fields: read them by name and match with `..`.
 #[non_exhaustive]
 pub struct DiscoveryRequest {
-    /// Absolute discovery endpoint derived from the caller's HTTP(S) origin.
+    /// Absolute normalized HTTP(S) URL to request.
     pub url: String,
     /// Companion Accept header value to send with the request.
     pub accept: &'static str,
@@ -237,7 +237,7 @@ pub trait DiscoveryTimer {
 /// Discovery configuration. By default the decoded body is bounded at 1 MiB,
 /// which protects the process, and an attempt has no deadline.
 pub struct ClientOptions {
-    /// Admit plain HTTP origins and HTTP-to-HTTP redirects beyond literal
+    /// Admit plain HTTP requests and HTTP-to-HTTP redirects beyond literal
     /// loopback. Defaults to `false`, which permits HTTP only for normalized
     /// IPv4 127/8 and IPv6 ::1, not names such as localhost.
     /// Plain HTTP exposes requests, credentials and documents to network
@@ -303,8 +303,39 @@ where
     C: DiscoveryTimer,
 {
     options
-        .discover_using(origin, control, timer, transport, true)
+        .retrieve(Target::Origin(origin), control, timer, transport, true)
         .await
+}
+
+/// Fetch and validate an OBI at an explicit URL, using the same transport
+/// contract, admission and limits as [`discover`]. The path and query address
+/// the resource, and the fragment is omitted from HTTP. A 404 is [`DiscoveryOutcome::HttpStatus`].
+///
+/// # Errors
+/// Returns a configuration error for an invalid URL, byte limit, or timeout.
+/// Acquisition and validation failures are represented in the returned outcome.
+pub async fn fetch_document<B, F, T, C>(
+    url: &str,
+    options: &ClientOptions,
+    control: &CancellationToken,
+    timer: &C,
+    transport: T,
+) -> Result<DiscoveryResult, ConfigurationError>
+where
+    B: ResponseBody,
+    F: Future<Output = Result<HttpResponse<B>, RequestError>>,
+    T: FnMut(DiscoveryRequest) -> F,
+    C: DiscoveryTimer,
+{
+    options
+        .retrieve(Target::Document(url), control, timer, transport, true)
+        .await
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Target<'a> {
+    Origin(&'a str),
+    Document(&'a str),
 }
 
 impl ClientOptions {
@@ -318,6 +349,17 @@ impl ClientOptions {
     /// plain-HTTP origin. See [`crate::endpoint`] for the origin grammar.
     pub fn endpoint(&self, origin: &str) -> Result<String, ConfigurationError> {
         endpoint_with_policy(origin, self.allow_http)
+    }
+
+    /// Admit and normalize an absolute RFC 3986 document URL without doing I/O.
+    /// Applies [`Self::allow_http`], refuses user information and removes the
+    /// fragment. It does not substitute the well-known route for a root path.
+    ///
+    /// # Errors
+    /// Returns `invalid-document-url` for malformed URLs or credentials and
+    /// `document-url-policy` for a refused scheme or plain-HTTP destination.
+    pub fn document_url(&self, url: &str) -> Result<String, ConfigurationError> {
+        document_url_with_policy(url, self.allow_http)
     }
 
     /// Resolve the positive decoded-byte limit with room for one over-limit sentinel.
@@ -347,9 +389,9 @@ impl ClientOptions {
         }
     }
 
-    pub(crate) async fn discover_using<B, F, T, C>(
+    pub(crate) async fn retrieve<B, F, T, C>(
         &self,
-        origin: &str,
+        target: Target<'_>,
         control: &CancellationToken,
         timer: &C,
         mut transport: T,
@@ -363,7 +405,10 @@ impl ClientOptions {
     {
         let limit = self.byte_limit()?;
         let duration = self.attempt_timeout()?;
-        let requested_url = self.endpoint(origin)?;
+        let requested_url = match target {
+            Target::Origin(origin) => self.endpoint(origin)?,
+            Target::Document(url) => self.document_url(url)?,
+        };
         let deadline = duration
             .map(|duration| {
                 timer.now().checked_add(duration).ok_or(ConfigurationError {
@@ -489,7 +534,7 @@ impl ClientOptions {
         };
         if response.status != 200 {
             result.outcome = match response.status {
-                404 => DiscoveryOutcome::Absent,
+                404 if matches!(target, Target::Origin(_)) => DiscoveryOutcome::Absent,
                 401 | 403 => DiscoveryOutcome::Gated,
                 _ => DiscoveryOutcome::HttpStatus,
             };
@@ -688,11 +733,12 @@ pub enum DiscoveryOutcome {
         #[doc = "Declared/supported version information, not conformance evidence."]
         refusal: VersionRefusal,
     },
-    /// HTTP 404; the only status interpreted as absence.
+    /// HTTP 404 from origin discovery; the only status interpreted as absence.
     Absent,
     /// HTTP 401 or 403; authorization is required or denied.
     Gated,
-    /// Any observed status other than 200, 401, 403 or 404; inspect response metadata.
+    /// An HTTP status outside the dedicated outcomes, including a 404 from an
+    /// explicit URL. Inspect response metadata.
     HttpStatus,
     /// The decoded 200 body exceeded the configured byte limit; no partial body is published as a document.
     BodyLimit {
@@ -796,8 +842,8 @@ mod redirect_policy_tests {
         // a Location no parser resolves is refused on exposed and host-followed hops alike.
         for individual_hops in [true, false] {
             let r = ClientOptions::default()
-                .discover_using(
-                    "https://example.test",
+                .retrieve(
+                    Target::Origin("https://example.test"),
                     &CancellationToken::new(),
                     &Clock,
                     |_| async {

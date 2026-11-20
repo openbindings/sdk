@@ -126,10 +126,40 @@ impl Client {
         origin: &str,
         control: &CancellationToken,
     ) -> Result<DiscoveryResult, ConfigurationError> {
+        self.retrieve(Target::Origin(origin), control).await
+    }
+    /// Fetch and validate an OBI at an explicit URL using this client's discovery
+    /// policy. The path and query address the resource, and the fragment is omitted.
+    /// A 404 is [`DiscoveryOutcome::HttpStatus`].
+    ///
+    /// # Errors
+    /// Returns a configuration error for an invalid URL, byte limit, or timeout.
+    pub async fn fetch_document(&self, url: &str) -> Result<DiscoveryResult, ConfigurationError> {
+        self.fetch_document_with_control(url, &CancellationToken::new())
+            .await
+    }
+    /// Like [`Self::fetch_document`], with caller cancellation as in
+    /// [`Self::discover_with_control`].
+    ///
+    /// # Errors
+    /// Returns a configuration error for an invalid URL, byte limit, or timeout.
+    pub async fn fetch_document_with_control(
+        &self,
+        url: &str,
+        control: &CancellationToken,
+    ) -> Result<DiscoveryResult, ConfigurationError> {
+        self.retrieve(Target::Document(url), control).await
+    }
+
+    async fn retrieve(
+        &self,
+        target: Target<'_>,
+        control: &CancellationToken,
+    ) -> Result<DiscoveryResult, ConfigurationError> {
         validate_options(self.options)?;
         let timer = Timer(tokio::time::Instant::now());
-        let attempt = self.options.discover_using(
-            origin,
+        let attempt = self.options.retrieve(
+            target,
             control,
             &timer,
             |request| async move {

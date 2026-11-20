@@ -74,7 +74,7 @@ export interface DiscoveryOptions {
 
 /** Observed response facts retained even when body reading or document assessment fails. The final URL is metadata only, not an implicit schema base. */
 export interface DiscoveryMetadata {
-  /** Constructed discovery URL requested from the transport. */
+  /** Normalized initial URL requested from the transport. */
   requestedUrl: string;
   /** URL of the observed response, not a schema base: the URL the SDK last dispatched when it follows hops itself, the host's final URL when the host follows them, otherwise null. */
   finalUrl: string | null;
@@ -116,7 +116,7 @@ type DiscoveryBodyResult =
       };
     };
 
-/** Finite discovery receipt. Only found carries normative proof. Only HTTP 404 means absent; 401/403 are gated; other non-200 statuses are http-status, except that a 301, 302, 303, 307 or 308 with a visible Location is followed or refused: a refused destination, the eleventh redirect, or one a following host left unfollowed is a redirect-policy transport-error. Complete bounded 200 bytes can accompany refused/invalid documents; partial bodies are never returned. Dispose any returned document owner independently. */
+/** Finite discovery receipt. Only found carries normative proof. Origin discovery interprets a 404 as absent; 401/403 are gated. Other non-200 statuses are http-status, except that a 301, 302, 303, 307 or 308 with a visible Location is followed or refused: a refused destination, the eleventh redirect, or one a following host left unfollowed is a redirect-policy transport-error. Complete bounded 200 bytes can accompany refused/invalid documents; partial bodies are never returned. Dispose any returned document owner independently. */
 export type DiscoveryResult = (
   | DiscoveryBodyResult
   | {
@@ -270,10 +270,33 @@ export async function discover(
   origin: string,
   options: DiscoveryOptions = {},
 ): Promise<DiscoveryResult> {
+  const requestedUrl = discoveryEndpoint(origin, options);
+  return retrieve(requestedUrl, options, true);
+}
+
+/** Fetch and validate an OBI at an explicit URL, with the same policy as discover.
+ * The path and query address the resource. HTTP omits the fragment.
+ * A 404 has status "http-status". Dispose any returned document handle.
+ */
+export async function fetchDocument(
+  url: string,
+  options: DiscoveryOptions = {},
+): Promise<DiscoveryResult> {
   requireReady();
+  scalar(url);
+  const requestedUrl = sdkCall(() =>
+    wasm.discoveryDocumentUrl(url, options.allowHttp ?? false),
+  );
+  return retrieve(requestedUrl, options, false);
+}
+
+async function retrieve(
+  requestedUrl: string,
+  options: DiscoveryOptions,
+  wellKnown: boolean,
+): Promise<DiscoveryResult> {
   const allowHttp = options.allowHttp ?? false;
-  const requestedUrl = discoveryEndpoint(origin, { allowHttp }),
-    policy = discoveryPolicy();
+  const policy = discoveryPolicy();
   const configured = options.maxDocumentBytes ?? policy.defaultMaxDocumentBytes;
   if (!Number.isSafeInteger(configured) || configured <= 0)
     throw new SdkError(
@@ -458,7 +481,7 @@ export async function discover(
       void response.body?.cancel().catch(() => {});
       return {
         status:
-          response.status === 404
+          response.status === 404 && wellKnown
             ? "absent"
             : response.status === 401 || response.status === 403
               ? "gated"
