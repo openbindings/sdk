@@ -421,7 +421,15 @@ async fn redirects_all_five_statuses_honor_policy_and_strip_cross_origin_credent
             .discover(&server.origin)
             .await
             .unwrap();
-    assert!(matches!(r.outcome, DiscoveryOutcome::TransportError { .. }));
+    let DiscoveryOutcome::TransportError { error } = r.outcome else {
+        panic!("{:?}", r.outcome);
+    };
+    assert_eq!(error.kind, ErrorKind::RedirectPolicy);
+    assert_eq!(
+        error.to_string(),
+        "HTTP redirect policy refused the request"
+    );
+    assert!(std::error::Error::source(&error).is_some());
 }
 #[tokio::test(flavor = "current_thread")]
 async fn cancellation_timeout_bounded_status_cleanup_and_connection_reuse() {
@@ -534,10 +542,14 @@ async fn tls_uses_private_ca_and_downgrade_chain_is_refused_before_plaintext_dis
     )
     .unwrap();
     let untrusted = ordinary.discover(&tls.origin).await.unwrap();
-    assert!(matches!(
-        untrusted.outcome,
-        DiscoveryOutcome::TransportError { .. }
-    ));
+    let DiscoveryOutcome::TransportError { error } = untrusted.outcome else {
+        panic!("{:?}", untrusted.outcome);
+    };
+    assert_eq!(error.to_string(), "HTTP connection setup failed");
+    assert_eq!(
+        std::error::Error::source(&error).unwrap().to_string(),
+        "the connector could not establish a connection"
+    );
     let trusted = native::Client::new(tls.builder(), ClientOptions::default()).unwrap();
     assert!(matches!(
         trusted.discover(&tls.origin).await.unwrap().outcome,
@@ -630,7 +642,17 @@ async fn safe_native_constructor_follows_five_statuses_relative_locations_and_te
         .unwrap();
         let r = client.discover(&server.origin).await.unwrap();
         // A cycle back to the same URL ends at the limit.
-        assert_redirect_refusal(&r);
+        let DiscoveryOutcome::TransportError { error } = &r.outcome else {
+            panic!("{:?}", r.outcome);
+        };
+        assert_eq!(error.kind, ErrorKind::RedirectPolicy);
+        assert_eq!(error.to_string(), "HTTP redirect limit reached");
+        assert_eq!(
+            std::error::Error::source(error).unwrap().to_string(),
+            "the SDK followed the maximum number of redirects"
+        );
+        assert_eq!(r.metadata.as_ref().unwrap().status, 302);
+        assert!(r.body.is_none());
         assert_eq!(server.records.lock().unwrap().len(), MAX_REDIRECTS + 1);
     }
 }
@@ -892,7 +914,9 @@ async fn native_builder_retains_application_resolver_policy() {
         fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
             self.0.fetch_add(1, Ordering::Relaxed);
             Box::pin(async {
-                Err(std::io::Error::other("application resolver refused address").into())
+                Err(std::io::Error::other(
+                    "resolver payload https://private-user:private-pass@discovery.test/?private-query=1",
+                ).into())
             })
         }
     }
@@ -905,15 +929,27 @@ async fn native_builder_retains_application_resolver_policy() {
     )
     .unwrap();
     let r = client.discover("https://discovery.test").await.unwrap();
-    assert!(matches!(
-        r.outcome,
-        DiscoveryOutcome::TransportError {
-            error: RequestError {
-                kind: ErrorKind::Network,
-                ..
-            }
-        }
-    ));
+    let DiscoveryOutcome::TransportError { error } = r.outcome else {
+        panic!("{:?}", r.outcome);
+    };
+    assert_eq!(error.kind, ErrorKind::Network);
+    assert_eq!(error.to_string(), "DNS resolution failed");
+    assert_eq!(error.message, error.to_string());
+    let source = std::error::Error::source(&error).expect("missing DNS cause");
+    assert_eq!(
+        source.to_string(),
+        "the resolver could not supply an address"
+    );
+    assert!(source.source().is_none());
+    let diagnostic = format!("{error} {error:?} {source} {source:?} {}", error.message);
+    for secret in [
+        "private-user",
+        "private-pass",
+        "private-query",
+        "resolver payload",
+    ] {
+        assert!(!diagnostic.contains(secret));
+    }
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
 
@@ -1123,35 +1159,37 @@ async fn native_recovers_a_location_that_is_not_a_uri_reference() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn truncated_native_body_is_network_without_coding_evidence() {
-    // retain upstream explanations without interpreting wording.
-    let server = Server::new();
-    let mut response = http("broken", &[], reqwest::redirect::Policy::none())
-        .build()
-        .unwrap()
-        .get(format!("{}{WELL_KNOWN_PATH}", server.origin))
-        .send()
-        .await
-        .unwrap();
-    let error = loop {
-        match response.chunk().await {
-            Err(error) => break error.without_url(),
-            Ok(Some(_)) => {}
-            Ok(None) => panic!("truncated body unexpectedly reached EOF"),
-        }
+async fn native_refused_connection_preserves_the_cause() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    let result = client("ok").discover(&origin).await.unwrap();
+    let DiscoveryOutcome::TransportError { error } = result.outcome else {
+        panic!("{:?}", result.outcome);
     };
+    assert_eq!(error.kind, ErrorKind::Network);
+    assert_eq!(error.to_string(), "connection refused");
+    let source = std::error::Error::source(&error).unwrap();
+    assert!(
+        source
+            .to_string()
+            .starts_with("TCP connect returned OS error ")
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn truncated_native_body_is_network_without_coding_evidence() {
+    let server = Server::new();
     let r = client("broken").discover(&server.origin).await.unwrap();
     let DiscoveryOutcome::BodyError { error: failure } = r.outcome else {
         panic!("{:?}", r.outcome);
     };
     assert_eq!(failure.kind, ErrorKind::Network);
-    assert!(failure.message.contains(&error.to_string()));
-    let mut source = std::error::Error::source(&error);
-    assert!(source.is_some(), "no upstream source explanation");
-    while let Some(error) = source {
-        assert!(failure.message.contains(&error.to_string()));
-        source = error.source();
-    }
+    assert_eq!(failure.to_string(), "HTTP response body could not be read");
+    assert_eq!(
+        std::error::Error::source(&failure).unwrap().to_string(),
+        "the HTTP client could not supply the next body chunk"
+    );
     assert_eq!(r.metadata.unwrap().status, 200);
     assert!(r.body.is_none());
 }

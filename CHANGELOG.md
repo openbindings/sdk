@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-20 ob readiness (unreleased)
+
+### Changed
+
+- Native HTTP discovery names why a request failed: DNS resolution, a refused connection (with the operating
+  system's error code when it has one), other connection setup, the SDK's redirect limit, a redirect the HTTP client
+  refused, or an unreadable response body. `RequestError` exposes that cause through `Error::source()`; its Display
+  and `message` give the fixed summary, and neither layer repeats the other. Portable discovery reports the SDK's
+  redirect limit the same way, apart from a refused redirect destination. `RequestError` keeps its auto traits.
+- Breaking: native request and body-read failures no longer copy reqwest's upstream text into `RequestError::message`,
+  so URL credentials, queries and response bytes cannot reach it. Read the error kind and `source()` instead.
+
 ## 2026-11-16 comparison profile amendment (unreleased)
 
 ### Changed

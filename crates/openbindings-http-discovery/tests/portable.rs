@@ -1400,13 +1400,14 @@ async fn portable_plain_http_opt_in_keeps_redirect_cap() {
     .await
     .unwrap();
     assert_eq!(calls, MAX_REDIRECTS + 1);
-    assert!(matches!(
-        result.outcome,
-        DiscoveryOutcome::TransportError {
-            error: RequestError {
-                kind: ErrorKind::RedirectPolicy,
-                ..
-            }
-        }
-    ));
+    let DiscoveryOutcome::TransportError { error } = result.outcome else {
+        panic!("{:?}", result.outcome);
+    };
+    assert_eq!(error.kind, ErrorKind::RedirectPolicy);
+    assert_eq!(error.to_string(), "HTTP redirect limit reached");
+    assert_eq!(
+        std::error::Error::source(&error).unwrap().to_string(),
+        "the SDK followed the maximum number of redirects"
+    );
+    assert_eq!(result.metadata.unwrap().status, 302);
 }

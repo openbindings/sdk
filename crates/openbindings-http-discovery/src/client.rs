@@ -79,14 +79,18 @@ pub enum ErrorKind {
 }
 #[derive(Clone, Serialize)]
 /// Caller-transport failure during request or body reading. Its message is supplied by the adapter, not normative evidence.
-/// Transports build one with [`Self::new`]. Later versions may add fields: read
-/// them by name and match with `..`.
+/// Transports build one with [`Self::new`]. SDK-classified failures carry a
+/// redacted cause through [`std::error::Error::source`]. Later versions may add
+/// fields: read them by name and match with `..`.
 #[non_exhaustive]
 pub struct RequestError {
     /// Transport failure category.
     pub kind: ErrorKind,
-    /// Adapter-provided explanation, available through this field and serialization; diagnostic Display and Debug omit it.
+    /// Adapter-provided explanation, available through this field and serialization.
+    /// Diagnostic formatting uses only the category or an SDK-classified cause.
     pub message: String,
+    #[serde(skip)]
+    cause: Option<RequestCause>,
 }
 impl RequestError {
     /// A transport failure of this category with an adapter-owned explanation.
@@ -94,11 +98,61 @@ impl RequestError {
         Self {
             kind,
             message: message.into(),
+            cause: None,
+        }
+    }
+
+    pub(crate) fn classified(kind: ErrorKind, summary: &'static str, detail: &'static str) -> Self {
+        Self::with_cause(kind, RequestCause::Classified { summary, detail })
+    }
+
+    pub(crate) fn with_cause(kind: ErrorKind, cause: RequestCause) -> Self {
+        Self {
+            kind,
+            message: cause.summary().into(),
+            cause: Some(cause),
         }
     }
 }
+
+#[derive(Clone, Debug)]
+pub(crate) enum RequestCause {
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    ConnectionRefused(Option<i32>),
+    Classified {
+        summary: &'static str,
+        detail: &'static str,
+    },
+}
+impl RequestCause {
+    fn summary(&self) -> &'static str {
+        match self {
+            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+            Self::ConnectionRefused(_) => "connection refused",
+            Self::Classified { summary, .. } => summary,
+        }
+    }
+}
+impl std::fmt::Display for RequestCause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+            Self::ConnectionRefused(Some(code)) => {
+                write!(f, "TCP connect returned OS error {code}")
+            }
+            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+            Self::ConnectionRefused(None) => f.write_str("TCP connect reported a refusal"),
+            Self::Classified { detail, .. } => f.write_str(detail),
+        }
+    }
+}
+impl std::error::Error for RequestCause {}
+
 impl std::fmt::Display for RequestError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(cause) = &self.cause {
+            return f.write_str(cause.summary());
+        }
         f.write_str(match self.kind {
             ErrorKind::Network => "HTTP transport network failure",
             ErrorKind::Timeout => "HTTP transport deadline expired",
@@ -109,7 +163,11 @@ impl std::fmt::Display for RequestError {
         })
     }
 }
-impl std::error::Error for RequestError {}
+impl std::error::Error for RequestError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.cause.as_ref().map(|cause| cause as _)
+    }
+}
 
 /// A decoded response body. `read` must not write outside `output` and returns
 /// zero only at EOF. Dropping the body must release/cancel host response state.
@@ -399,6 +457,10 @@ impl ClientOptions {
                 && matches!(response.status, 301 | 302 | 303 | 307 | 308)
                 && let Some(location) = metadata.header("location")
             {
+                if followed == MAX_REDIRECTS {
+                    result.outcome = redirect_limit();
+                    return Ok(result);
+                }
                 let next = std::str::from_utf8(location)
                     .ok()
                     .filter(|location| {
@@ -407,10 +469,7 @@ impl ClientOptions {
                     .filter(|location| fluent_uri::UriRef::parse(*location).is_ok())
                     .and_then(|location| current.join(location).ok());
                 let next = match next {
-                    Some(mut next)
-                        if admit_redirect(&current, &next, self.allow_http).is_ok()
-                            && followed < MAX_REDIRECTS =>
-                    {
+                    Some(mut next) if admit_redirect(&current, &next, self.allow_http).is_ok() => {
                         next.set_fragment(None);
                         next
                     }
@@ -473,11 +532,10 @@ impl ClientOptions {
                 Ok(Ok(n)) if n <= remaining => body.extend_from_slice(&buffer[..n]),
                 Ok(Ok(_)) => {
                     result.outcome = DiscoveryOutcome::BodyError {
-                        error: RequestError {
-                            kind: ErrorKind::Other,
-                            message: "transport returned more bytes than the provided buffer"
-                                .into(),
-                        },
+                        error: RequestError::new(
+                            ErrorKind::Other,
+                            "transport returned more bytes than the provided buffer",
+                        ),
                     };
                     return Ok(result);
                 }
@@ -509,10 +567,16 @@ fn request_failure(error: RequestError, body: bool) -> DiscoveryOutcome {
 }
 fn policy_failure(message: &str) -> DiscoveryOutcome {
     DiscoveryOutcome::TransportError {
-        error: RequestError {
-            kind: ErrorKind::RedirectPolicy,
-            message: message.into(),
-        },
+        error: RequestError::new(ErrorKind::RedirectPolicy, message),
+    }
+}
+pub(crate) fn redirect_limit() -> DiscoveryOutcome {
+    DiscoveryOutcome::TransportError {
+        error: RequestError::classified(
+            ErrorKind::RedirectPolicy,
+            "HTTP redirect limit reached",
+            "the SDK followed the maximum number of redirects",
+        ),
     }
 }
 fn stopped<C: DiscoveryTimer>(
