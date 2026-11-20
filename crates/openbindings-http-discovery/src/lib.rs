@@ -113,7 +113,7 @@ pub(crate) fn document_url_with_policy(
 ) -> Result<String, ConfigurationError> {
     let invalid = || ConfigurationError {
         code: "invalid-document-url",
-        message: "expected an absolute HTTP(S) document URL with a host and no credentials",
+        message: "expected a well-formed absolute HTTP(S) URL without user information",
     };
     let uri = fluent_uri::Uri::parse(input).map_err(|_| invalid())?;
     let authority = uri.authority().ok_or_else(invalid)?;
@@ -126,9 +126,10 @@ pub(crate) fn document_url_with_policy(
         return Err(invalid());
     }
     let mut url = url::Url::parse(input).map_err(|_| invalid())?;
-    admit_url(&url, allow_http).map_err(|message| ConfigurationError {
+    // The checks above leave only the scheme and plain-HTTP policy to refuse.
+    admit_url(&url, allow_http).map_err(|_| ConfigurationError {
         code: "document-url-policy",
-        message,
+        message: "the client policy does not admit this URL's scheme or plain-HTTP destination",
     })?;
     url.set_fragment(None);
     Ok(url.into())

@@ -144,6 +144,10 @@ fn document_urls_use_strict_admission_but_keep_path_and_query() {
         options.document_url("http://example.test/obi").unwrap(),
         "http://example.test/obi"
     );
+    // With plain HTTP admitted, a refused scheme is not told HTTPS is required.
+    let refused = options.document_url("ftp://example.test/obi").unwrap_err();
+    assert_eq!(refused.code, "document-url-policy");
+    assert!(!refused.to_string().contains("HTTPS"));
 }
 
 #[tokio::test(flavor = "current_thread")]
