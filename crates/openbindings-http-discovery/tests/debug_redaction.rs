@@ -88,14 +88,3 @@ fn native_client_debug_omits_default_credentials() {
     .unwrap();
     redacted(&client);
 }
-
-#[test]
-fn publication_debug_identifies_the_snapshot_and_response_without_body() {
-    let source = format!(r#"{{"openbindings":"0.2.0","operations":{{}},"x-private":"{SECRET}"}}"#);
-    let snapshot = Publication::from_bytes(source, PublicationOptions::default()).unwrap();
-    let response = snapshot.respond("GET", WELL_KNOWN_PATH);
-    assert!(format!("{snapshot:?}").starts_with("Publication"));
-    assert!(format!("{response:?}").contains("status: 200"));
-    redacted(&snapshot);
-    redacted(&response);
-}

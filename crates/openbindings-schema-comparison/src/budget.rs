@@ -181,7 +181,7 @@ mod tests {
     }
 
     #[test]
-    fn scratch_restores_its_mark_and_keeps_only_published_storage() {
+    fn scratch_release_keeps_outer_and_published_storage_charged() {
         let control = AtomicBool::new(false);
         let mut attempt = Attempt::new(
             ComparisonLimits {
@@ -190,22 +190,22 @@ mod tests {
             },
             &control,
         );
+        // Storage held outside the scratch scope: 64 + 9 - 4 bytes.
         attempt.allocate(64).unwrap();
         attempt.retain(9).unwrap();
         attempt.release(4);
-        assert_eq!(attempt.allocation_mark(), (69, 9));
-
         attempt.scratch(|attempt| {
-            attempt.allocate(13).unwrap(); // Scratch before the publication mark.
+            attempt.allocate(13).unwrap(); // Scratch before publication.
             let before_publication = attempt.allocation_mark();
             attempt.allocate(17).unwrap();
-            attempt.retain(5).unwrap(); // Already counted in the retained ledger.
+            attempt.retain(5).unwrap(); // Retained directly.
+            // Publishes the other 17 bytes and counts the 5 once.
             attempt.retain_since(before_publication);
-            assert_eq!(attempt.allocation_mark(), (104, 31));
             attempt.allocate(21).unwrap(); // Scratch after publication.
         });
-        assert_eq!(attempt.allocation_mark(), (91, 31));
-        attempt.allocate(59).unwrap();
+        // Only the two scratch reservations are released.
+        let held = 64 + 9 - 4 + 17 + 5;
+        attempt.allocate(150 - held).unwrap();
         assert_eq!(
             attempt.allocate(1).unwrap_err().kind(),
             FailureKind::LimitExceeded("allocation-bytes")

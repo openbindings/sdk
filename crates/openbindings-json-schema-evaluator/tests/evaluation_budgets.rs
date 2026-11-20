@@ -274,41 +274,60 @@ fn long_alias_chains_do_not_inherit_the_retired_compiler_stack_bound() {
 }
 
 #[test]
-fn modular_scratch_reservation_handles_each_operand_at_its_own_cutoff() {
-    let at_cutoff = "0.100000000000000000";
-    let above_cutoff = "0.1234567890123456789";
-    assert_eq!(at_cutoff.len(), 20);
-    assert_eq!(above_cutoff.len(), 21);
-    let limits = Limits {
-        evaluation_sdk_reservation_bytes: 64 * 1024,
-        ..Limits::default()
-    };
-    // The general exact path fits this cap. The separate modular-arithmetic
-    // reservation exceeds it whenever either token exceeds the short cutoff.
-    for (keyword, operand, instance, needs_modular_scratch) in [
-        ("multipleOf", "0.1", "1", false),
-        ("multipleOf", at_cutoff, "1", false),
-        ("multipleOf", "0.1", at_cutoff, false),
-        ("multipleOf", above_cutoff, "0", true),
-        ("multipleOf", "0.1", above_cutoff, true),
-        ("maximum", above_cutoff, "0", false),
-        ("maximum", "1", above_cutoff, false),
-    ] {
+fn long_decimal_divisibility_reserves_more_storage_than_comparison() {
+    // Each instance meets both keywords, so only the decision itself differs.
+    let operand = format!("0.{}125", "0".repeat(75));
+    let instance = format!("{}.1", "1234567890".repeat(4));
+    // The smallest reservation allowance that decides `keyword` on these tokens.
+    let smallest = |keyword: &str, operand: &str, instance: &str| {
         let schema = format!(r#"{{"{keyword}":{operand}}}"#);
-        let outcome =
-            prepared(&schema, limits.clone()).evaluate(&JsonValue::parse(instance).unwrap());
-        if needs_modular_scratch {
-            assert_eq!(
-                code(&outcome),
-                Some("semantic-analysis-memory-limit"),
-                "{schema} on {instance}"
-            );
-        } else {
-            assert!(
-                matches!(outcome, ValueOutcome::Satisfies),
-                "{schema} on {instance}: {outcome:?}"
-            );
+        let value = JsonValue::parse(instance).unwrap();
+        let decides = |bytes| {
+            let limits = Limits {
+                evaluation_sdk_reservation_bytes: bytes,
+                ..Limits::default()
+            };
+            let outcome = prepared(&schema, limits).evaluate(&value);
+            match code(&outcome) {
+                None => {
+                    assert!(
+                        matches!(outcome, ValueOutcome::Satisfies),
+                        "{schema} on {instance}"
+                    );
+                    true
+                }
+                Some(code) => {
+                    assert_eq!(
+                        code, "semantic-analysis-memory-limit",
+                        "{schema} on {instance}"
+                    );
+                    false
+                }
+            }
+        };
+        assert!(!decides(0));
+        let (mut refused, mut accepted) = (0, 1);
+        while !decides(accepted) {
+            refused = accepted;
+            accepted *= 2;
         }
+        while accepted - refused > 1 {
+            let middle = refused + (accepted - refused) / 2;
+            if decides(middle) {
+                accepted = middle;
+            } else {
+                refused = middle;
+            }
+        }
+        accepted
+    };
+    // Exact division holds temporary storage that comparing the same long
+    // operand or instance does not, and the reservation covers it.
+    for (operand, instance) in [(operand.as_str(), "1"), ("0.1", instance.as_str())] {
+        assert!(
+            smallest("multipleOf", operand, instance) > smallest("minimum", operand, instance),
+            "{operand} on {instance}"
+        );
     }
 }
 

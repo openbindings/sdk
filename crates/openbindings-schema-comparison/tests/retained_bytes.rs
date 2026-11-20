@@ -64,3 +64,30 @@ fn completed_reference_indexes_grow_the_estimate_and_are_shared_by_clones() {
     drop(detached);
     assert_eq!(warm, context.retained_bytes());
 }
+
+#[test]
+fn estimate_includes_the_configured_base_and_supplied_uris() {
+    let root = JsonValue::parse(format!(r#"{{"const":{}0}}"#, " ".repeat(16_384))).unwrap();
+    let external = JsonValue::parse(format!(r#"{{"const":{}1}}"#, " ".repeat(16_384))).unwrap();
+    let base = format!("https://schema.test/root/{}", "r".repeat(8_192));
+    let with_base = ComparisonContext::new(root.clone()).with_base(base.clone());
+    assert!(with_base.retained_bytes() >= root.bytes().len() + base.len());
+
+    let uri = format!("https://schema.test/supplied/{}", "s".repeat(8_192));
+    let minimum = root.bytes().len() + external.bytes().len() + base.len() + uri.len();
+    let context = with_base.with_resource(uri, external);
+    assert!(context.retained_bytes() >= minimum);
+}
+
+#[test]
+fn estimate_includes_every_registered_uri_over_one_shared_source() {
+    let root = JsonValue::parse("{}").unwrap();
+    let mut context = ComparisonContext::new(root.clone());
+    let mut minimum = root.bytes().len();
+    for i in 0..1024 {
+        let uri = format!("urn:example:schema:{i}");
+        minimum += uri.len();
+        context = context.with_resource(uri, root.clone());
+    }
+    assert!(context.retained_bytes() >= minimum);
+}

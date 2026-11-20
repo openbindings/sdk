@@ -189,7 +189,10 @@ fn cancelled_and_refused_indexing_leave_contexts_usable() {
         identical(Some(&selected), Some(&expected), &limits),
         Ok(true)
     );
-    assert!(!format!("{context:?}").contains("example.test"));
+    // Debug omits the document's content, including after indexing.
+    for text in [format!("{context:?}"), format!("{selected:?}")] {
+        assert!(!text.contains("example.test"));
+    }
 }
 #[test]
 fn retained_applicators_compare_normalized_targets_and_preserve_authored_data() {

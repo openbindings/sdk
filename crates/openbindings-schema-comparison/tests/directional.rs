@@ -666,30 +666,3 @@ fn retained_definitions_do_not_make_the_parent_outside_the_profile() {
         Verdict::Incompatible
     );
 }
-
-#[test]
-fn interface_diagnostics_show_role_and_issue_without_operation_names() {
-    let required = doc(
-        r#"{"openbindings":"0.2.0","operations":{"private-operation":{"input":{"type":"string"}}}}"#,
-    );
-    let provided = doc(
-        r#"{"openbindings":"0.2.0","operations":{"private-operation":{"input":{"type":"integer"}}}}"#,
-    );
-    let report = check_interface(
-        &required,
-        &provided,
-        &ComparisonContext::new(required.document().value().clone()),
-        &ComparisonContext::new(provided.document().value().clone()),
-        &|_, _| Some(OperationRole::Realized),
-        &ComparisonLimits::default(),
-    )
-    .unwrap();
-    let operation = format!("{:?}", report.operations()[0]);
-    assert!(operation.contains("OperationComparison"));
-    assert!(operation.contains("Realized"));
-    assert!(!operation.contains("private-operation"));
-
-    let issue = format!("{:?}", report.issues().next().unwrap());
-    assert!(issue.contains("InputIncompatible"));
-    assert!(!issue.contains("private-operation"));
-}

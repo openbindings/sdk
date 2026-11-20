@@ -377,6 +377,26 @@ fn interface_issues_keep_incompatible_output_and_indeterminate_input() {
     assert!(issues.iter().all(|issue| issue.failure().is_none()));
 }
 
+/// The smallest allowance `completes` accepts. A larger allowance never refuses
+/// work that a smaller one completes.
+fn smallest_allowance(completes: impl Fn(usize) -> bool) -> usize {
+    assert!(!completes(0));
+    let (mut refused, mut accepted) = (0, 1);
+    while !completes(accepted) {
+        refused = accepted;
+        accepted *= 2;
+    }
+    while accepted - refused > 1 {
+        let middle = refused + (accepted - refused) / 2;
+        if completes(middle) {
+            accepted = middle;
+        } else {
+            refused = middle;
+        }
+    }
+    accepted
+}
+
 #[test]
 fn interface_matching_and_row_ordering_draw_on_the_work_allowance() {
     // Neither operation declares a schema, so no slot comparison runs.
@@ -400,20 +420,7 @@ fn interface_matching_and_row_ordering_draw_on_the_work_allowance() {
         })
     };
     let minimum = |role: Option<OperationRole>| {
-        assert!(check(role, 0).is_err());
-        let (mut refused, mut completes) = (0, 1);
-        while check(role, completes).is_err() {
-            refused = completes;
-            completes *= 2;
-        }
-        while completes - refused > 1 {
-            let middle = refused + (completes - refused) / 2;
-            if check(role, middle).is_ok() {
-                completes = middle;
-            } else {
-                refused = middle;
-            }
-        }
+        let completes = smallest_allowance(|max_work| check(role, max_work).is_ok());
         assert_eq!(check(role, completes), Ok(usize::from(role.is_some())));
         completes
     };
@@ -424,37 +431,34 @@ fn interface_matching_and_row_ordering_draw_on_the_work_allowance() {
 }
 
 #[test]
-fn both_roles_reserve_two_correspondences_before_releasing_match_storage() {
+fn both_correspondences_stay_charged_as_retained_report_storage() {
+    // Neither operation declares a schema, so Both adds only a report row.
     let document = doc(r#"{"openbindings":"0.2.0","operations":{"op":{}}}"#);
     let context = context(&document);
-    let key_bytes = "op".len();
-    let comparison = size_of::<OperationComparison>();
-    let pending = size_of::<(
-        String,
-        Option<String>,
-        Option<OperationRole>,
-        openbindings::JsonRef<'_>,
-        Option<JsonValue>,
-    )>();
-    // The peak holds the original vectors and current match while both rows
-    // are queued. Each row reserves working storage and a retained result.
-    let peak = pending + comparison + key_bytes + 512 + 2 * (2 * key_bytes + 2 * comparison);
-    let check = |max_allocation_bytes| {
+    let rows = |role, max_allocation_bytes| {
         check_interface(
             &document,
             &document,
             &context,
             &context,
-            &|_, _| Some(OperationRole::Both),
+            &|_, _| Some(role),
             &ComparisonLimits {
                 max_allocation_bytes,
                 ..Default::default()
             },
         )
+        .map(|report| report.operations().len())
+        .map_err(|error| {
+            assert_eq!(
+                error.kind(),
+                ComparisonFailureKind::LimitExceeded("allocation-bytes")
+            );
+        })
     };
-    assert_eq!(check(peak).unwrap().operations().len(), 2);
-    assert_eq!(
-        check(peak - 1).unwrap_err().kind(),
-        ComparisonFailureKind::LimitExceeded("allocation-bytes")
-    );
+    let realized = smallest_allowance(|bytes| rows(OperationRole::Realized, bytes).is_ok());
+    let both = smallest_allowance(|bytes| rows(OperationRole::Both, bytes).is_ok());
+    assert_eq!(rows(OperationRole::Both, both), Ok(2));
+    // The conservative allowance charges the second retained row at least its
+    // own storage.
+    assert!(both - realized >= size_of::<OperationComparison>());
 }

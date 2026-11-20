@@ -73,7 +73,14 @@ fn debug_redacts_caller_text_at_every_boundary() {
             "Decimal",
             &openbindings_internal_json::decimal::Decimal::parse(NUMBER),
         ),
+        row(
+            "numeric Bound",
+            &numeric::Bound::parse("minimum", NUMBER).unwrap(),
+        ),
     ];
+    let mut operands = numeric::Operands::default();
+    operands.insert(NUMBER);
+    rows.push(row("numeric Operands", &operands));
 
     // Exercise every current parser reason with malformed input, not constructed codes.
     for (input, code) in [
@@ -135,7 +142,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
         &[("code", "<redacted>")],
     ));
 
-    check_rows(rows, 45);
+    check_rows(rows, 47);
 }
 
 fn row_with_fields(label: &'static str, value: &impl Debug, fields: &[(&str, &str)]) -> Row {
