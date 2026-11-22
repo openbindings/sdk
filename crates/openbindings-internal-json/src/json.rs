@@ -837,7 +837,11 @@ impl Serialize for JsonValue {
                 raw.serialize(serializer)
             }
         }
-        serializer.serialize_newtype_struct("$openbindings::exact", &ExactText(self.text()))
+        let payload = ExactText(self.text());
+        // The SDK's checked conversion admits this value from its arena
+        // instead of parsing its text again; other serializers ignore the offer.
+        let _offer = crate::conversion::Offer::new(self, &payload);
+        serializer.serialize_newtype_struct(crate::conversion::EXACT_TOKEN, &payload)
     }
 }
 impl<'de> Deserialize<'de> for JsonValue {

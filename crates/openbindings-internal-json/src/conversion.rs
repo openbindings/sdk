@@ -4,12 +4,44 @@ use serde::{
     Serialize, Serializer,
     ser::{self, SerializeMap, SerializeSeq},
 };
-use std::{borrow::Cow, collections::BTreeSet, fmt};
+use std::{borrow::Cow, cell::Cell, collections::BTreeSet, fmt};
 const DIAGNOSTIC_LIMIT: usize = 4096;
 const SERDE_MAX_DEPTH: usize = 128;
 // Qualified against the pinned serde_json arbitrary_precision Number protocol.
 const NUMBER_TOKEN: &str = "$serde_json::private::Number";
 const RAW_TOKEN: &str = "$serde_json::private::RawValue";
+/// The newtype name `JsonValue`'s `Serialize` writes its exact text under.
+pub(crate) const EXACT_TOKEN: &str = "$openbindings::exact";
+
+thread_local! {
+    // The value whose `Serialize` call is running on this thread, with the
+    // address of the payload it hands its serializer. Conversion takes it only
+    // for that very payload, so a forged newtype of the same name cannot.
+    static OFFERED: Cell<Option<(usize, JsonValue)>> = const { Cell::new(None) };
+}
+/// Offers `value` to a conversion that receives `payload`, until dropped.
+pub(crate) struct Offer(Option<(usize, JsonValue)>);
+impl Offer {
+    pub(crate) fn new<T>(value: &JsonValue, payload: &T) -> Self {
+        let address = std::ptr::from_ref(payload).addr();
+        Self(OFFERED.replace(Some((address, value.clone()))))
+    }
+}
+impl Drop for Offer {
+    fn drop(&mut self) {
+        OFFERED.set(self.0.take());
+    }
+}
+fn take_offer<T: ?Sized>(payload: &T) -> Option<JsonValue> {
+    let address = std::ptr::from_ref(payload).cast::<()>().addr();
+    match OFFERED.take() {
+        Some((offered, value)) if offered == address => Some(value),
+        other => {
+            OFFERED.set(other);
+            None
+        }
+    }
+}
 
 /// Stable reasons why a Serde value could not enter the JSON value model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,6 +343,57 @@ impl State {
         self.restore_path(parent);
         result
     }
+    /// What remains of each limit for a value written at the current position.
+    fn remaining(&self) -> JsonLimits {
+        JsonLimits {
+            max_bytes: self.limits.max_bytes.saturating_sub(self.bytes.len()),
+            max_nodes: self.limits.max_nodes.saturating_sub(self.nodes),
+            max_depth: self.limits.max_depth.saturating_sub(self.depth),
+        }
+    }
+    /// Admit one complete JSON text from the private RawValue protocol. The
+    /// text is untrusted: parse it under the remaining allowance, then copy it.
+    fn raw_text(&mut self, text: &str) -> Result<(), ValueConversionError> {
+        let parsed = JsonValue::parse_with_limits(text, self.remaining()).map_err(|e| {
+            self.fail(
+                if e.kind() == crate::InputErrorKind::Limit {
+                    ValueConversionErrorKind::Limit
+                } else {
+                    ValueConversionErrorKind::UnsupportedRepresentation
+                },
+                crate::json::input_error_description(e.code()).unwrap_or(e.code()),
+            )
+        })?;
+        self.admit_parsed(&parsed, text)
+    }
+    /// Admit a nested `JsonValue` from its arena. Its text parses to exactly
+    /// its own nodes, so when they fit the remaining node and depth allowances
+    /// parsing the text again could only reproduce them. When they do not, the
+    /// parse decides which limit refuses, as it does for any raw text.
+    fn exact(&mut self, value: &JsonValue) -> Result<(), ValueConversionError> {
+        let text = value.text();
+        let remaining = self.remaining();
+        if text.len() > remaining.max_bytes {
+            return Err(self.byte_limit());
+        }
+        if crate::backend::node_count(value.view()) <= remaining.max_nodes
+            && crate::backend::depth_at_most(value, remaining.max_depth)
+        {
+            self.admit_parsed(value, text)
+        } else {
+            self.raw_text(text)
+        }
+    }
+    fn admit_parsed(&mut self, parsed: &JsonValue, text: &str) -> Result<(), ValueConversionError> {
+        if parsed.has_duplicate_names() {
+            return Err(self.fail(
+                ValueConversionErrorKind::DuplicateKey,
+                "exact JSON contains duplicate members",
+            ));
+        }
+        self.nodes += crate::backend::node_count(parsed.view());
+        self.write(text.as_bytes())
+    }
     fn begin(&mut self, object: bool) -> Result<(), ValueConversionError> {
         self.node()?;
         if self.depth >= self.limits.max_depth {
@@ -548,18 +631,9 @@ impl Compound<'_> {
                 "invalid RawValue serialization protocol",
             ));
         }
-        let limits = JsonLimits {
-            max_bytes: self
-                .state
-                .limits
-                .max_bytes
-                .saturating_sub(self.state.bytes.len()),
-            max_nodes: self.state.limits.max_nodes.saturating_sub(self.state.nodes),
-            max_depth: self.state.limits.max_depth.saturating_sub(self.state.depth),
-        };
         let text = value
             .serialize(KeySerializer {
-                limit: limits.max_bytes,
+                limit: self.state.remaining().max_bytes,
                 string_only: true,
             })
             .map_err(|e| match e.kind() {
@@ -570,26 +644,7 @@ impl Compound<'_> {
                 ValueConversionErrorKind::Limit => self.state.byte_limit(),
                 _ => self.state.latch(e),
             })?;
-        // Treat the private Serde protocol as untrusted: parse one complete value
-        // under the remaining allowance before copying its original token text.
-        let parsed = JsonValue::parse_with_limits(&text, limits).map_err(|e| {
-            self.state.fail(
-                if e.kind() == crate::InputErrorKind::Limit {
-                    ValueConversionErrorKind::Limit
-                } else {
-                    ValueConversionErrorKind::UnsupportedRepresentation
-                },
-                crate::json::input_error_description(e.code()).unwrap_or(e.code()),
-            )
-        })?;
-        if parsed.has_duplicate_names() {
-            return Err(self.state.fail(
-                ValueConversionErrorKind::DuplicateKey,
-                "exact JSON contains duplicate members",
-            ));
-        }
-        self.state.nodes += crate::backend::node_count(parsed.view());
-        self.state.write(text.as_bytes())?;
+        self.state.raw_text(&text)?;
         self.index = 1;
         Ok(())
     }
@@ -709,10 +764,15 @@ impl<'a> Serializer for &'a mut State {
     }
     fn serialize_newtype_struct<T: Serialize + ?Sized>(
         self,
-        _: &'static str,
+        name: &'static str,
         v: &T,
     ) -> Result<(), Self::Error> {
         self.guard()?;
+        if name == EXACT_TOKEN
+            && let Some(value) = take_offer(v)
+        {
+            return self.exact(&value);
+        }
         v.serialize(self)
     }
     fn serialize_newtype_variant<T: Serialize + ?Sized>(
@@ -1026,5 +1086,31 @@ mod tests {
             assert!(map.key(&n.to_string()).is_err());
             assert!(map.admit_key(Cow::Borrowed("static-field")).is_err());
         }
+    }
+    #[test]
+    fn a_forged_exact_newtype_is_checked_while_a_value_is_offered() {
+        // A value can be on offer while a serializer outside the SDK runs a
+        // conversion of its own. A forged newtype under the exact name must
+        // be checked for what it holds, never admitted as the offered value.
+        struct Duplicates;
+        impl Serialize for Duplicates {
+            fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                use ser::SerializeStruct;
+                let mut raw = s.serialize_struct(RAW_TOKEN, 1)?;
+                raw.serialize_field(RAW_TOKEN, r#"{"a":1,"a":2}"#)?;
+                raw.end()
+            }
+        }
+        struct Forged;
+        impl Serialize for Forged {
+            fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_newtype_struct(EXACT_TOKEN, &Duplicates)
+            }
+        }
+        let offered = JsonValue::parse(r#"{"offered":true}"#).unwrap();
+        let elsewhere = 0u8;
+        let _offer = Offer::new(&offered, &elsewhere);
+        let error = JsonValue::from_serializable(&Forged).unwrap_err();
+        assert_eq!(error.kind(), ValueConversionErrorKind::DuplicateKey);
     }
 }
