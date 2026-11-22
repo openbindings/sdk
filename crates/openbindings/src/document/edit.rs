@@ -61,16 +61,22 @@ impl EditPointer {
         }
     }
     fn segments(path: &[&str]) -> Self {
-        let mut pointer = String::new();
+        let unescaped = path.iter().map(|segment| segment.len() + 1).sum();
+        let mut pointer = String::with_capacity(unescaped);
         for segment in path {
             pointer.push('/');
-            for character in segment.chars() {
-                match character {
-                    '~' => pointer.push_str("~0"),
-                    '/' => pointer.push_str("~1"),
-                    other => pointer.push(other),
-                }
+            let mut start = 0;
+            for (index, byte) in segment.bytes().enumerate() {
+                let escaped = match byte {
+                    b'~' => "~0",
+                    b'/' => "~1",
+                    _ => continue,
+                };
+                pointer.push_str(&segment[start..index]);
+                pointer.push_str(escaped);
+                start = index + 1;
             }
+            pointer.push_str(&segment[start..]);
         }
         Self::Text(pointer)
     }
@@ -222,6 +228,16 @@ impl From<InputError> for EditError {
 fn limit(limits: JsonLimits) -> EditError {
     backend::input_error(InputErrorKind::Limit, "byte-limit", limits.max_bytes).into()
 }
+// Whether every `~` begins `~0` or `~1`, as `decode` requires.
+fn escapes_valid(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'~' && !matches!(bytes.next(), Some(b'0' | b'1')) {
+            return false;
+        }
+    }
+    true
+}
 fn decode(s: &str) -> Result<String, EditError> {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
@@ -334,8 +350,8 @@ impl<'a> Address<'a> {
             return Err(EditError::InvalidPointer);
         }
         // Validate every escape, including segments leading to existing values.
-        for token in text.split('/').skip(1) {
-            decode(token)?;
+        if !escapes_valid(text) {
+            return Err(EditError::InvalidPointer);
         }
         Ok(Self::Text(text))
     }
