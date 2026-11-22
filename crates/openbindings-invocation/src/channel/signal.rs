@@ -1,22 +1,27 @@
 //! Wake registrations shared by independently polled channel halves.
 use std::{
-    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     task::{Wake, Waker},
 };
+// One invocation's handles register here, so a signal holds a few waiters at
+// most; a list keyed by waiter identity needs no hashing or table allocation.
 #[derive(Default)]
 pub(super) struct Signal {
     next: AtomicUsize,
-    generation: AtomicUsize,
-    waiters: Mutex<HashMap<usize, Arc<Waker>>>,
+    waiters: Mutex<Vec<(usize, Arc<Waker>)>>,
 }
 impl Signal {
     pub(super) fn notify(&self) {
-        self.generation.fetch_add(1, Ordering::AcqRel);
-        let waiters: Vec<_> = self.waiters.lock().unwrap().values().cloned().collect();
+        let waiters: Vec<_> = self
+            .waiters
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, waker)| waker.clone())
+            .collect();
         for w in waiters {
             w.wake_by_ref();
         }
@@ -40,7 +45,11 @@ impl Waiter {
     }
     pub(super) fn clear(&mut self) {
         if let Some(id) = self.id.take() {
-            let removed = self.signal.waiters.lock().unwrap().remove(&id);
+            let removed = {
+                let mut waiters = self.signal.waiters.lock().unwrap();
+                let at = waiters.iter().position(|(key, _)| *key == id);
+                at.map(|at| waiters.swap_remove(at))
+            };
             drop(removed); // A Waker destructor can reenter just like wake().
         }
     }
@@ -50,18 +59,30 @@ impl Waiter {
             let id = *self.id.get_or_insert_with(|| {
                 loop {
                     let id = self.signal.next.fetch_add(1, Ordering::Relaxed);
-                    if !waiters.contains_key(&id) {
+                    if !waiters.iter().any(|(key, _)| *key == id) {
                         break id;
                     }
                 }
             });
-            if waiters.get(&id).is_some_and(|old| old.will_wake(waker)) {
+            if waiters
+                .iter()
+                .any(|(key, old)| *key == id && old.will_wake(waker))
+            {
                 return;
             }
             id
         };
         let new = Arc::new(waker.clone()); // RawWaker clone may also reenter.
-        let old = self.signal.waiters.lock().unwrap().insert(id, new);
+        let old = {
+            let mut waiters = self.signal.waiters.lock().unwrap();
+            match waiters.iter_mut().find(|(key, _)| *key == id) {
+                Some((_, slot)) => Some(std::mem::replace(slot, new)),
+                None => {
+                    waiters.push((id, new));
+                    None
+                }
+            }
+        };
         drop(old);
     }
 }
