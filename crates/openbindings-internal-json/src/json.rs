@@ -829,17 +829,11 @@ impl fmt::Debug for JsonValue {
 }
 impl Serialize for JsonValue {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        struct ExactText<'a>(&'a str);
-        impl Serialize for ExactText<'_> {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let raw: &serde_json::value::RawValue =
-                    serde_json::from_str(self.0).map_err(serde::ser::Error::custom)?;
-                raw.serialize(serializer)
-            }
-        }
-        let payload = ExactText(self.text());
-        // The SDK's checked conversion admits this value from its arena
-        // instead of parsing its text again; other serializers ignore the offer.
+        let payload = crate::conversion::ExactText(self.text());
+        // Inside a checked conversion on this thread, offer this value so the
+        // conversion can admit it from its arena instead of parsing its text
+        // again. Outside one this costs one thread-local read: nothing is
+        // cloned and the offer slot is untouched. Only the conversion takes it.
         let _offer = crate::conversion::Offer::new(self, &payload);
         serializer.serialize_newtype_struct(crate::conversion::EXACT_TOKEN, &payload)
     }

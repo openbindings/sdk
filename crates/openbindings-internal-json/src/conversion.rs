@@ -12,35 +12,85 @@ const NUMBER_TOKEN: &str = "$serde_json::private::Number";
 const RAW_TOKEN: &str = "$serde_json::private::RawValue";
 /// The newtype name `JsonValue`'s `Serialize` writes its exact text under.
 pub(crate) const EXACT_TOKEN: &str = "$openbindings::exact";
+/// The payload `JsonValue`'s `Serialize` hands its serializer under the
+/// exact newtype name: the value's exact text, written through serde_json's
+/// RawValue protocol so serde_json serializers copy it verbatim.
+pub(crate) struct ExactText<'a>(pub(crate) &'a str);
+impl Serialize for ExactText<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let raw: &serde_json::value::RawValue =
+            serde_json::from_str(self.0).map_err(ser::Error::custom)?;
+        raw.serialize(serializer)
+    }
+}
 
 thread_local! {
-    // The value whose `Serialize` call is running on this thread, with the
-    // address of the payload it hands its serializer. Conversion takes it only
-    // for that very payload, so a forged newtype of the same name cannot.
+    // How many checked conversions are running on this thread. A `usize` cell
+    // has no destructor, so it stays readable while thread-locals are torn down.
+    static CONVERTING: Cell<usize> = const { Cell::new(0) };
+    // The value whose `Serialize` call is running inside a checked conversion
+    // on this thread, with the address of the `ExactText` it hands its
+    // serializer. This slot has a destructor; it is only reached through
+    // `try_with`, and an inaccessible slot means no offer.
     static OFFERED: Cell<Option<(usize, JsonValue)>> = const { Cell::new(None) };
 }
-/// Offers `value` to a conversion that receives `payload`, until dropped.
-pub(crate) struct Offer(Option<(usize, JsonValue)>);
+/// Marks a checked conversion as running on this thread until dropped.
+struct Converting(bool);
+impl Converting {
+    fn enter() -> Self {
+        Self(CONVERTING.try_with(|n| n.set(n.get() + 1)).is_ok())
+    }
+}
+impl Drop for Converting {
+    fn drop(&mut self) {
+        if self.0 {
+            let _ = CONVERTING.try_with(|n| n.set(n.get() - 1));
+        }
+    }
+}
+/// Offers a value to a checked conversion until dropped. Outside a checked
+/// conversion on this thread it does nothing: no clone and no access to the
+/// offer slot, so other serializers see `JsonValue` serialize as before.
+pub(crate) struct Offer(Option<Option<(usize, JsonValue)>>);
 impl Offer {
-    pub(crate) fn new<T>(value: &JsonValue, payload: &T) -> Self {
+    pub(crate) fn new(value: &JsonValue, payload: &ExactText<'_>) -> Self {
+        if CONVERTING.try_with(Cell::get).unwrap_or(0) == 0 {
+            return Self(None);
+        }
         let address = std::ptr::from_ref(payload).addr();
-        Self(OFFERED.replace(Some((address, value.clone()))))
+        Self(
+            OFFERED
+                .try_with(|slot| slot.replace(Some((address, value.clone()))))
+                .ok(),
+        )
     }
 }
 impl Drop for Offer {
     fn drop(&mut self) {
-        OFFERED.set(self.0.take());
-    }
-}
-fn take_offer<T: ?Sized>(payload: &T) -> Option<JsonValue> {
-    let address = std::ptr::from_ref(payload).cast::<()>().addr();
-    match OFFERED.take() {
-        Some((offered, value)) if offered == address => Some(value),
-        other => {
-            OFFERED.set(other);
-            None
+        if let Some(previous) = self.0.take() {
+            let _ = OFFERED.try_with(|slot| slot.set(previous));
         }
     }
+}
+/// The offered value, taken only when `payload` is at the offered address and
+/// its type's name is `ExactText`'s. Another type at that address (a wrapper
+/// whose first field is the payload, or a zero-sized value) has another name,
+/// and a second copy of this crate in one program has its own offer slot.
+fn take_offer<T: ?Sized>(payload: &T) -> Option<JsonValue> {
+    if std::any::type_name::<T>() != std::any::type_name::<ExactText<'static>>() {
+        return None;
+    }
+    let address = std::ptr::from_ref(payload).cast::<()>().addr();
+    OFFERED
+        .try_with(|slot| match slot.take() {
+            Some((offered, value)) if offered == address => Some(value),
+            other => {
+                slot.set(other);
+                None
+            }
+        })
+        .ok()
+        .flatten()
 }
 
 /// Stable reasons why a Serde value could not enter the JSON value model.
@@ -442,6 +492,7 @@ impl JsonValue {
         mut limits: JsonLimits,
     ) -> Result<Self, ValueConversionError> {
         limits.max_depth = limits.max_depth.min(SERDE_MAX_DEPTH);
+        let _converting = Converting::enter();
         let mut state = State {
             bytes: Vec::new(),
             limits,
@@ -1087,30 +1138,108 @@ mod tests {
             assert!(map.admit_key(Cow::Borrowed("static-field")).is_err());
         }
     }
+    // Runs `scenario` against a conversion state while a checked conversion
+    // is marked as running, which is when values are offered.
+    fn inside(
+        scenario: impl Fn(&mut State) -> Result<(), ValueConversionError>,
+    ) -> Result<JsonValue, ValueConversionError> {
+        let _converting = Converting::enter();
+        let mut state = State {
+            bytes: Vec::new(),
+            limits: JsonLimits {
+                max_depth: SERDE_MAX_DEPTH,
+                ..JsonLimits::default()
+            },
+            nodes: 0,
+            depth: 0,
+            path: String::new(),
+            path_omitted: false,
+            first: None,
+        };
+        scenario(&mut state)?;
+        JsonValue::parse_owned_with_limits(state.bytes, JsonLimits::default())
+            .map_err(|_| ValueConversionError::new(ValueConversionErrorKind::Limit, "parse"))
+    }
     #[test]
-    fn a_forged_exact_newtype_is_checked_while_a_value_is_offered() {
-        // A value can be on offer while a serializer outside the SDK runs a
-        // conversion of its own. A forged newtype under the exact name must
-        // be checked for what it holds, never admitted as the offered value.
-        struct Duplicates;
-        impl Serialize for Duplicates {
-            fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-                use ser::SerializeStruct;
-                let mut raw = s.serialize_struct(RAW_TOKEN, 1)?;
-                raw.serialize_field(RAW_TOKEN, r#"{"a":1,"a":2}"#)?;
-                raw.end()
-            }
+    fn an_offer_is_taken_only_for_the_payload_it_was_made_with() {
+        // Another exact payload at another address holds repeated members; it
+        // must be checked for what it holds, not admitted as the offered value.
+        let offered = JsonValue::parse(r#"{"offered":true}"#).unwrap();
+        let error = inside(|state| {
+            let payload = ExactText(offered.text());
+            let _offer = Offer::new(&offered, &payload);
+            let other = ExactText(r#"{"a":1,"a":2}"#);
+            state.serialize_newtype_struct(EXACT_TOKEN, &other)
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), ValueConversionErrorKind::DuplicateKey);
+    }
+    #[test]
+    fn an_offer_is_not_taken_for_another_type_at_the_payload_address() {
+        // A wrapper whose first field is the payload shares its address but
+        // serializes as itself, as a serializer adapter's transformation would.
+        #[repr(C)]
+        struct Adapter<'a> {
+            payload: ExactText<'a>,
+            adapted: &'static str,
         }
-        struct Forged;
-        impl Serialize for Forged {
+        impl Serialize for Adapter<'_> {
             fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-                s.serialize_newtype_struct(EXACT_TOKEN, &Duplicates)
+                s.serialize_str(self.adapted)
             }
         }
         let offered = JsonValue::parse(r#"{"offered":true}"#).unwrap();
-        let elsewhere = 0u8;
-        let _offer = Offer::new(&offered, &elsewhere);
-        let error = JsonValue::from_serializable(&Forged).unwrap_err();
-        assert_eq!(error.kind(), ValueConversionErrorKind::DuplicateKey);
+        let value = inside(|state| {
+            let adapter = Adapter {
+                payload: ExactText(offered.text()),
+                adapted: "adapted",
+            };
+            let _offer = Offer::new(&offered, &adapter.payload);
+            state.serialize_newtype_struct(EXACT_TOKEN, &adapter)
+        })
+        .unwrap();
+        assert_eq!(value.text(), r#""adapted""#);
+    }
+    #[test]
+    fn exact_values_serialize_and_convert_while_their_thread_exits() {
+        // A thread-local registered before the SDK's own is torn down after
+        // them; its destructor still serializes and converts exact values.
+        use std::{cell::RefCell, collections::BTreeMap, sync::mpsc};
+        struct AtExit {
+            value: JsonValue,
+            report: mpsc::Sender<(String, String)>,
+        }
+        impl Drop for AtExit {
+            fn drop(&mut self) {
+                let text = serde_json::to_string(&self.value).unwrap_or_default();
+                let converted =
+                    JsonValue::from_serializable(&BTreeMap::from([("v", self.value.clone())]))
+                        .map(|v| v.text().to_owned())
+                        .unwrap_or_default();
+                let _ = self.report.send((text, converted));
+            }
+        }
+        thread_local! {
+            static AT_EXIT: RefCell<Option<AtExit>> = const { RefCell::new(None) };
+        }
+        let value = JsonValue::parse("[1]").unwrap();
+        let (report, reports) = mpsc::channel();
+        std::thread::spawn(move || {
+            AT_EXIT.with(|slot| {
+                *slot.borrow_mut() = Some(AtExit {
+                    value: value.clone(),
+                    report,
+                });
+            });
+            assert_eq!(serde_json::to_string(&value).unwrap(), "[1]");
+            let nested = JsonValue::from_serializable(&vec![value]).unwrap();
+            assert_eq!(nested.text(), "[[1]]");
+        })
+        .join()
+        .unwrap();
+        assert_eq!(
+            reports.recv().unwrap(),
+            ("[1]".to_owned(), r#"{"v":[1]}"#.to_owned())
+        );
     }
 }
