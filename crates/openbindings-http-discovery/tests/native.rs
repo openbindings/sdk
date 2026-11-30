@@ -1201,7 +1201,15 @@ async fn native_refused_connection_preserves_the_cause() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     drop(listener);
-    let result = client("ok").discover(&origin).await.unwrap();
+    // Windows refuses a connection to a closed loopback port only after its SYN
+    // retransmissions, about two seconds, so the shared two-second timeout would
+    // win the race there.
+    let client = native::Client::new(
+        http("ok", &[], reqwest::redirect::Policy::limited(10)).timeout(Duration::from_secs(30)),
+        ClientOptions::default(),
+    )
+    .unwrap();
+    let result = client.discover(&origin).await.unwrap();
     let DiscoveryOutcome::TransportError { error } = result.outcome else {
         panic!("{:?}", result.outcome);
     };
