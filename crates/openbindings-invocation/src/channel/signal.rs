@@ -10,12 +10,10 @@ use std::{
 #[derive(Default)]
 pub(super) struct Signal {
     next: AtomicUsize,
-    generation: AtomicUsize,
     waiters: Mutex<HashMap<usize, Arc<Waker>>>,
 }
 impl Signal {
     pub(super) fn notify(&self) {
-        self.generation.fetch_add(1, Ordering::AcqRel);
         let waiters: Vec<_> = self.waiters.lock().unwrap().values().cloned().collect();
         for w in waiters {
             w.wake_by_ref();

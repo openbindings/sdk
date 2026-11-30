@@ -179,4 +179,55 @@ mod tests {
             assert_eq!(attempt.vector::<u64>(usize::MAX), Err(refusal.clone()));
         }
     }
+
+    #[test]
+    fn scratch_release_keeps_outer_and_published_storage_charged() {
+        let control = AtomicBool::new(false);
+        let mut attempt = Attempt::new(
+            ComparisonLimits {
+                max_allocation_bytes: 150,
+                ..Default::default()
+            },
+            &control,
+        );
+        // Storage held outside the scratch scope: 64 + 9 - 4 bytes.
+        attempt.allocate(64).unwrap();
+        attempt.retain(9).unwrap();
+        attempt.release(4);
+        attempt.scratch(|attempt| {
+            attempt.allocate(13).unwrap(); // Scratch before publication.
+            let before_publication = attempt.allocation_mark();
+            attempt.allocate(17).unwrap();
+            attempt.retain(5).unwrap(); // Retained directly.
+            // Publishes the other 17 bytes and counts the 5 once.
+            attempt.retain_since(before_publication);
+            attempt.allocate(21).unwrap(); // Scratch after publication.
+        });
+        // Only the two scratch reservations are released.
+        let held = 64 + 9 - 4 + 17 + 5;
+        attempt.allocate(150 - held).unwrap();
+        assert_eq!(
+            attempt.allocate(1).unwrap_err().kind(),
+            FailureKind::LimitExceeded("allocation-bytes")
+        );
+    }
+
+    #[test]
+    fn depth_allowance_includes_the_selected_and_fixed_boundaries() {
+        let control = AtomicBool::new(false);
+        for (configured, admitted) in [(2, 2), (usize::MAX, 128)] {
+            let mut attempt = Attempt::new(
+                ComparisonLimits {
+                    max_depth: configured,
+                    ..Default::default()
+                },
+                &control,
+            );
+            attempt.depth(admitted).unwrap();
+            assert_eq!(
+                attempt.depth(admitted + 1).unwrap_err().kind(),
+                FailureKind::LimitExceeded("depth")
+            );
+        }
+    }
 }

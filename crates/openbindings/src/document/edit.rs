@@ -61,16 +61,22 @@ impl EditPointer {
         }
     }
     fn segments(path: &[&str]) -> Self {
-        let mut pointer = String::new();
+        let unescaped = path.iter().map(|segment| segment.len() + 1).sum();
+        let mut pointer = String::with_capacity(unescaped);
         for segment in path {
             pointer.push('/');
-            for character in segment.chars() {
-                match character {
-                    '~' => pointer.push_str("~0"),
-                    '/' => pointer.push_str("~1"),
-                    other => pointer.push(other),
-                }
+            let mut start = 0;
+            for (index, byte) in segment.bytes().enumerate() {
+                let escaped = match byte {
+                    b'~' => "~0",
+                    b'/' => "~1",
+                    _ => continue,
+                };
+                pointer.push_str(&segment[start..index]);
+                pointer.push_str(escaped);
+                start = index + 1;
             }
+            pointer.push_str(&segment[start..]);
         }
         Self::Text(pointer)
     }
@@ -143,7 +149,10 @@ impl Document {
 /// Atomic editing failure. The document and all its caches remain unchanged.
 ///
 /// [`Self::code`] gives each case a stable identifier. `Debug` shows no caller
-/// values or pointer segments.
+/// values or pointer segments. A limit refusal uses the document's admission
+/// limits. Use [`Document::parse_with_limits`] to admit the document with a
+/// larger setting before editing. [`InputErrorKind::Limit`] lists the settings
+/// for the three limit codes.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum EditError {
@@ -191,24 +200,16 @@ impl fmt::Debug for EditError {
 }
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // An exceeded limit is the document's: name the setting it was
-        // admitted with.
-        if let Self::Input(error) = self
-            && let Some((rust, typescript)) = backend::limit_setting(error.code())
-        {
-            let limit = match error.code() {
-                "byte-limit" => "byte",
-                "node-limit" => "node",
-                _ => "nesting",
-            };
-            return write!(
-                f,
-                "document edit refused: the edited document exceeds its {limit} limit; \
-                 admit the document with a larger JsonLimits::{rust} (limits.{typescript} \
-                 in TypeScript)"
-            );
-        }
-        write!(f, "document edit refused: {}", self.code())
+        let limit = match self.code() {
+            "byte-limit" => "byte",
+            "node-limit" => "node",
+            "depth-limit" => "nesting",
+            code => return write!(f, "document edit refused: {code}"),
+        };
+        write!(
+            f,
+            "document edit refused: the edited document exceeds its {limit} limit"
+        )
     }
 }
 impl std::error::Error for EditError {
@@ -226,6 +227,16 @@ impl From<InputError> for EditError {
 }
 fn limit(limits: JsonLimits) -> EditError {
     backend::input_error(InputErrorKind::Limit, "byte-limit", limits.max_bytes).into()
+}
+// Whether every `~` begins `~0` or `~1`, as `decode` requires.
+fn escapes_valid(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'~' && !matches!(bytes.next(), Some(b'0' | b'1')) {
+            return false;
+        }
+    }
+    true
 }
 fn decode(s: &str) -> Result<String, EditError> {
     let mut out = String::with_capacity(s.len());
@@ -339,8 +350,8 @@ impl<'a> Address<'a> {
             return Err(EditError::InvalidPointer);
         }
         // Validate every escape, including segments leading to existing values.
-        for token in text.split('/').skip(1) {
-            decode(token)?;
+        if !escapes_valid(text) {
+            return Err(EditError::InvalidPointer);
         }
         Ok(Self::Text(text))
     }

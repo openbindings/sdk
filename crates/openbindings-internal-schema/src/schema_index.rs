@@ -111,6 +111,98 @@ fn base_of<T>(bases: &[(u32, Option<T>)], resource: u32) -> Option<&T> {
     bases[at].1.as_ref()
 }
 
+// Interpretation of this occurrence before indexing its resource and children.
+struct Interpretation<'a> {
+    profile: Option<Profile>,
+    declared: Option<JsonRef<'a>>,
+    id_suppressed: bool,
+    reference_object: bool,
+}
+
+impl<'a> Interpretation<'a> {
+    fn at(
+        value: JsonRef<'a>,
+        root: bool,
+        external: bool,
+        inherited: Option<Profile>,
+        ignored_identifiers: bool,
+        resolve_profile: &dyn Fn(&str) -> Option<Profile>,
+    ) -> Self {
+        let candidate_id = value.get("$id");
+        // Contained OBI positions share the 2020-12 profile. In that
+        // edition a $ref never suppresses an identifier or its siblings.
+        if !external {
+            return Self {
+                profile: Some(Profile::standard(Dialect::Draft202012)),
+                declared: candidate_id,
+                id_suppressed: false,
+                reference_object: false,
+            };
+        }
+        let mut profile = if root
+            || (!ignored_identifiers
+                && candidate_id.is_some()
+                && !inherited.is_some_and(|d| d.reference_object(value))
+                && !(inherited == Some(Profile::standard(Dialect::Draft7))
+                    && candidate_id
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|id| id.starts_with('#'))))
+        {
+            value
+                .get("$schema")
+                .map_or(inherited, |v| v.as_str().and_then(resolve_profile))
+        } else {
+            inherited
+        };
+        let reference_object = profile.is_some_and(|d| d.reference_object(value));
+        // A mixed-profile boundary is established by the enclosing
+        // profile. Its new root interpretation cannot erase that boundary.
+        let id_suppressed = ignored_identifiers
+            || if root {
+                reference_object
+            } else {
+                inherited.is_some_and(|d| d.reference_object(value))
+            };
+        let declaring_profile = if root { profile } else { inherited };
+        let fragment =
+            if declaring_profile == Some(Profile::standard(Dialect::Draft7)) && !id_suppressed {
+                candidate_id
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| s.strip_prefix('#'))
+            } else {
+                None
+            };
+        // Draft-07 only assigns a portable meaning to a fragment-only
+        // plain name. Other nonempty-fragment forms stay uninterpreted.
+        let unsupported_identifier = profile == Some(Profile::standard(Dialect::Draft7))
+            && !id_suppressed
+            && candidate_id
+                .and_then(|v| v.as_str())
+                .is_some_and(|id| unsupported_draft7_identifier(id, fragment, declaring_profile));
+        if unsupported_identifier {
+            profile = None;
+        }
+        let declared = candidate_id
+            .filter(|_| !id_suppressed && fragment.is_none() && !unsupported_identifier);
+        Self {
+            profile,
+            declared,
+            id_suppressed,
+            reference_object,
+        }
+    }
+}
+fn unsupported_draft7_identifier(
+    id: &str,
+    fragment: Option<&str>,
+    declaring_profile: Option<Profile>,
+) -> bool {
+    (id.contains('#') && !id.ends_with('#') && !id.starts_with('#'))
+        || fragment.is_some_and(|name| !crate::dialect::draft7_name(name))
+        || (declaring_profile != Some(Profile::standard(Dialect::Draft7))
+            && id.starts_with('#')
+            && id.len() > 1)
+}
 pub fn plain_name(name: &str) -> bool {
     !name.is_empty()
         && name.bytes().enumerate().all(|(i, c)| {
@@ -345,63 +437,19 @@ impl SchemaIndex {
                     };
                 let index =
                     u32::try_from(out.nodes.len()).expect("schemas are bounded by the node count");
-                let candidate_id = value.get("$id");
-                let mut profile = if !external {
-                    Some(Profile::standard(Dialect::Draft202012))
-                } else if parent == u32::MAX
-                    || (!ignored_identifiers
-                        && candidate_id.is_some()
-                        && !inherited.is_some_and(|d| d.reference_object(value))
-                        && !(inherited == Some(Profile::standard(Dialect::Draft7))
-                            && candidate_id
-                                .and_then(|v| v.as_str())
-                                .is_some_and(|id| id.starts_with('#'))))
-                {
-                    value
-                        .get("$schema")
-                        .map_or(inherited, |v| v.as_str().and_then(resolve_profile))
-                } else {
-                    inherited
-                };
-                let reference_object = profile.is_some_and(|d| d.reference_object(value));
-                // A mixed-profile boundary is established by the enclosing
-                // profile. Its new root interpretation cannot erase that boundary.
-                let id_suppressed = ignored_identifiers
-                    || if parent == u32::MAX {
-                        reference_object
-                    } else {
-                        inherited.is_some_and(|d| d.reference_object(value))
-                    };
-                let declaring_profile = if parent == u32::MAX {
-                    profile
-                } else {
-                    inherited
-                };
-                let fragment = if declaring_profile == Some(Profile::standard(Dialect::Draft7))
-                    && !id_suppressed
-                {
-                    candidate_id
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.strip_prefix('#'))
-                } else {
-                    None
-                };
-                // Draft-07 only assigns a portable meaning to a fragment-only
-                // plain name. Other nonempty-fragment forms stay uninterpreted.
-                let unsupported_identifier = profile == Some(Profile::standard(Dialect::Draft7))
-                    && !id_suppressed
-                    && candidate_id.and_then(|v| v.as_str()).is_some_and(|id| {
-                        (id.contains('#') && !id.ends_with('#') && !id.starts_with('#'))
-                            || fragment.is_some_and(|name| !crate::dialect::draft7_name(name))
-                            || (declaring_profile != Some(Profile::standard(Dialect::Draft7))
-                                && id.starts_with('#')
-                                && id.len() > 1)
-                    });
-                if unsupported_identifier {
-                    profile = None;
-                }
-                let declared = candidate_id
-                    .filter(|_| !id_suppressed && fragment.is_none() && !unsupported_identifier);
+                let Interpretation {
+                    profile,
+                    declared,
+                    id_suppressed,
+                    reference_object,
+                } = Interpretation::at(
+                    value,
+                    parent == u32::MAX,
+                    external,
+                    inherited,
+                    ignored_identifiers,
+                    resolve_profile,
+                );
                 let resource = if declared.is_some() {
                     if ACCOUNT {
                         reserve(&mut out.parent_resources, control)?;
@@ -416,39 +464,14 @@ impl SchemaIndex {
                     match &mut bases {
                         Bases::None => {}
                         Bases::Ordinary(of, initial) => {
-                            let parent_base = match parent_resource {
-                                0 => Some(&**initial),
-                                r => base_of(of, r).map(|b| &**b),
-                            };
-                            let normalization = Scratch::new(control);
-                            if ACCOUNT {
-                                use crate::Control;
-                                normalization.charge_allocation(text.map_or(0, |s| {
-                                    parent_base
-                                        .map_or(0, str::len)
-                                        .saturating_add(s.len())
-                                        .saturating_add(1)
-                                        .saturating_mul(8)
-                                }))?;
-                            }
-                            let base = text.and_then(|s| {
-                                crate::input_policy::resolve_identifier(parent_base, s)
-                            });
-                            if ACCOUNT && let Some(base) = &base {
-                                control.charge_allocation((base.len() + 23) & !7)?;
-                            }
-                            let base = base.map(Arc::<str>::from);
-                            drop(normalization);
-                            if let Some(base) = &base {
-                                if ACCOUNT {
-                                    reserve(&mut out.bases, control)?;
-                                }
-                                out.bases.push((index, base.clone()));
-                            }
-                            if ACCOUNT {
-                                reserve(of, &scratch)?;
-                            }
-                            of.push((resource, base));
+                            out.record_ordinary_base::<ACCOUNT>(
+                                of,
+                                initial,
+                                (index, parent_resource),
+                                text,
+                                &scratch,
+                                control,
+                            )?;
                         }
                         Bases::Compared(ids) => {
                             // Register declarations before reference queries. Their
@@ -464,57 +487,13 @@ impl SchemaIndex {
                         }
                     }
                 }
-                for (keyword, dynamic) in [("$anchor", false), ("$dynamicAnchor", true)] {
-                    if full
-                        && !id_suppressed
-                        && profile.is_some_and(|d| d.active(keyword))
-                        && let Some(name) = value.get(keyword)
-                        && name
-                            .as_str()
-                            .is_some_and(|name| profile.is_some_and(|d| d.anchor_name(name)))
-                    {
-                        if ACCOUNT {
-                            reserve(&mut out.anchors, control)?;
-                        }
-                        out.anchors.push(Anchor {
-                            resource,
-                            node: index,
-                            name: ref_id(name) as u32,
-                            dynamic,
-                        });
-                    }
+                if full
+                    && !id_suppressed
+                    && let Some(profile) = profile
+                {
+                    out.record_anchors::<ACCOUNT>(value, profile, resource, index, control)?;
                 }
-                // Push children in reverse so they are visited in document order.
-                let pending = stack.len();
-                let mut stopped = None;
-                let mut visit = |child: JsonRef<'_>| {
-                    if stopped.is_some() {
-                        return;
-                    }
-                    if let Err(error) = check(
-                        out.nodes
-                            .len()
-                            .saturating_add(stack.len())
-                            .saturating_add(1),
-                    ) {
-                        stopped = Some(error);
-                    } else {
-                        if ACCOUNT && let Err(error) = reserve(&mut stack, &scratch) {
-                            stopped = Some(error);
-                            return;
-                        }
-                        stack.push((ref_id(child) as u32, index));
-                    }
-                };
-                if !external {
-                    each_schema_child(value, &mut visit);
-                } else if let Some(profile) = profile {
-                    profile.each_child(value, &mut visit);
-                }
-                if let Some(error) = stopped {
-                    return Err(error);
-                }
-                stack[pending..].reverse();
+                out.push_children::<ACCOUNT>(value, index, profile, &mut stack, check, &scratch)?;
                 if ACCOUNT {
                     reserve(&mut out.nodes, control)?;
                 }
@@ -547,10 +526,126 @@ impl SchemaIndex {
                 .then_with(|| out.anchor_name(a).cmp(out.anchor_name(b)))
         });
         out.anchors = anchors;
-        if let Bases::Compared(mut ids) = bases {
+        // Only an identified contained resource can contribute a duplicate or a missing target.
+        if let Bases::Compared(mut ids) = bases
+            && !compared.is_empty()
+        {
             out.check_identified_references(source, &mut ids, &compared);
         }
         Ok(out)
+    }
+    fn record_ordinary_base<const ACCOUNT: bool>(
+        &mut self,
+        of: &mut Vec<(u32, Option<Arc<str>>)>,
+        initial: &str,
+        node: (u32, u32),
+        text: Option<&str>,
+        scratch: &Scratch<'_>,
+        control: &dyn crate::Control,
+    ) -> Result<(), crate::Failure> {
+        let (index, parent_resource) = node;
+        let parent_base = match parent_resource {
+            0 => Some(initial),
+            r => base_of(of, r).map(|b| &**b),
+        };
+        let normalization = Scratch::new(control);
+        if ACCOUNT {
+            use crate::Control;
+            normalization.charge_allocation(text.map_or(0, |s| {
+                parent_base
+                    .map_or(0, str::len)
+                    .saturating_add(s.len())
+                    .saturating_add(1)
+                    .saturating_mul(8)
+            }))?;
+        }
+        let base = text.and_then(|s| crate::input_policy::resolve_identifier(parent_base, s));
+        if ACCOUNT && let Some(base) = &base {
+            control.charge_allocation((base.len() + 23) & !7)?;
+        }
+        let base = base.map(Arc::<str>::from);
+        drop(normalization);
+        if let Some(base) = &base {
+            if ACCOUNT {
+                reserve(&mut self.bases, control)?;
+            }
+            self.bases.push((index, base.clone()));
+        }
+        if ACCOUNT {
+            reserve(of, scratch)?;
+        }
+        of.push((index + 1, base));
+        Ok(())
+    }
+
+    fn push_children<const ACCOUNT: bool>(
+        &self,
+        value: JsonRef<'_>,
+        index: u32,
+        profile: Option<Profile>,
+        stack: &mut Vec<(u32, u32)>,
+        check: &mut dyn FnMut(usize) -> Result<(), crate::Failure>,
+        scratch: &Scratch<'_>,
+    ) -> Result<(), crate::Failure> {
+        // Push children in reverse so they are visited in document order.
+        let pending = stack.len();
+        let mut stopped = None;
+        let mut visit = |child: JsonRef<'_>| {
+            if stopped.is_some() {
+                return;
+            }
+            if let Err(error) = check(
+                self.nodes
+                    .len()
+                    .saturating_add(stack.len())
+                    .saturating_add(1),
+            ) {
+                stopped = Some(error);
+            } else {
+                if ACCOUNT && let Err(error) = reserve(stack, scratch) {
+                    stopped = Some(error);
+                    return;
+                }
+                stack.push((ref_id(child) as u32, index));
+            }
+        };
+        if self.profiles.is_none() {
+            each_schema_child(value, &mut visit);
+        } else if let Some(profile) = profile {
+            profile.each_child(value, &mut visit);
+        }
+        if let Some(error) = stopped {
+            return Err(error);
+        }
+        stack[pending..].reverse();
+        Ok(())
+    }
+
+    fn record_anchors<const ACCOUNT: bool>(
+        &mut self,
+        value: JsonRef<'_>,
+        profile: Profile,
+        resource: u32,
+        index: u32,
+        control: &dyn crate::Control,
+    ) -> Result<(), crate::Failure> {
+        for (keyword, dynamic) in [("$anchor", false), ("$dynamicAnchor", true)] {
+            if profile.active(keyword)
+                && let Some(name) = value.get(keyword)
+                && name.as_str().is_some_and(|name| profile.anchor_name(name))
+            {
+                if ACCOUNT {
+                    reserve(&mut self.anchors, control)?;
+                }
+                self.anchors.push(Anchor {
+                    resource,
+                    node: index,
+                    name: ref_id(name) as u32,
+                    dynamic,
+                });
+            }
+        }
+        Ok(())
     }
     /// The value this index was built for.
     pub fn source(&self) -> Option<&JsonValue> {

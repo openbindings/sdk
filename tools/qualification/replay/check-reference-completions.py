@@ -13,14 +13,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 INPUTS = ROOT / "crates/openbindings-json-schema-evaluator/tests/fixtures"
-CASES = sum((json.loads((INPUTS / name).read_text()) for name in
-             ["reference-matrix.json", "reference-completions.json"]), [])
-
 ADJUDICATION = json.loads((INPUTS / "reference-adjudication.json").read_text())
 assert ADJUDICATION["spec_revision"] == "c1419c9fc3ae5a00c2b83da710c11bf67dab7934"
+sources = {source["file"]: source for source in ADJUDICATION["sources"]}
+assert len(sources) == len(ADJUDICATION["sources"]) == 2
+CASES = []
+for name in ["reference-matrix.json", "reference-completions.json"]:
+    source = sources[name]
+    data = (INPUTS / name).read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    expected = source["current_sha256"]
+    assert digest == expected, f"{name}: expected SHA-256 {expected}, got {digest}"
+    cases = json.loads(data)
+    assert len(cases) == source["case_count"], name
+    CASES.extend(cases)
 assert len({c["id"] for c in CASES}) == len(CASES) == ADJUDICATION["total_cases"] == 2348
-for source in ADJUDICATION["sources"]:
-    assert hashlib.sha256((INPUTS / source["file"]).read_bytes()).hexdigest() == source["sha256"]
 ADMISSION = json.loads((INPUTS / "reference-admission.json").read_text())
 NEGATIVES = {c["id"]: c for c in ADMISSION["cases"]}
 assert len(NEGATIVES) == len(ADMISSION["cases"]) == 194
@@ -33,7 +40,7 @@ for case in CASES:
         capability = CAPABILITIES[case["id"]]
         assert case == capability["historical_case"]
 
-# Original inputs remain exact; current obligations are selected below.
+# Admission negatives retain their original inputs.
 for case in CASES:
     if case["id"] in NEGATIVES:
         negative = NEGATIVES[case["id"]]

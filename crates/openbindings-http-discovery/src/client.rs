@@ -34,7 +34,7 @@ impl Header {
 /// Later versions may add fields: read them by name and match with `..`.
 #[non_exhaustive]
 pub struct ResponseMetadata {
-    /// Constructed discovery URL sent to the caller's transport.
+    /// Normalized initial URL sent to the caller's transport.
     pub requested_url: String,
     /// Resolved URL of the observed response, metadata only and never a schema
     /// base. Portable discovery follows each hop itself and always records the
@@ -79,14 +79,18 @@ pub enum ErrorKind {
 }
 #[derive(Clone, Serialize)]
 /// Caller-transport failure during request or body reading. Its message is supplied by the adapter, not normative evidence.
-/// Transports build one with [`Self::new`]. Later versions may add fields: read
-/// them by name and match with `..`.
+/// Transports build one with [`Self::new`]. SDK-classified failures carry a
+/// redacted cause through [`std::error::Error::source`]. Later versions may add
+/// fields: read them by name and match with `..`.
 #[non_exhaustive]
 pub struct RequestError {
     /// Transport failure category.
     pub kind: ErrorKind,
-    /// Adapter-provided explanation, available through this field and serialization; diagnostic Display and Debug omit it.
+    /// Adapter-provided explanation, available through this field and serialization.
+    /// Diagnostic formatting uses only the category or an SDK-classified cause.
     pub message: String,
+    #[serde(skip)]
+    cause: Option<RequestCause>,
 }
 impl RequestError {
     /// A transport failure of this category with an adapter-owned explanation.
@@ -94,11 +98,61 @@ impl RequestError {
         Self {
             kind,
             message: message.into(),
+            cause: None,
+        }
+    }
+
+    pub(crate) fn classified(kind: ErrorKind, summary: &'static str, detail: &'static str) -> Self {
+        Self::with_cause(kind, RequestCause::Classified { summary, detail })
+    }
+
+    pub(crate) fn with_cause(kind: ErrorKind, cause: RequestCause) -> Self {
+        Self {
+            kind,
+            message: cause.summary().into(),
+            cause: Some(cause),
         }
     }
 }
+
+#[derive(Clone, Debug)]
+pub(crate) enum RequestCause {
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    ConnectionRefused(Option<i32>),
+    Classified {
+        summary: &'static str,
+        detail: &'static str,
+    },
+}
+impl RequestCause {
+    fn summary(&self) -> &'static str {
+        match self {
+            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+            Self::ConnectionRefused(_) => "connection refused",
+            Self::Classified { summary, .. } => summary,
+        }
+    }
+}
+impl std::fmt::Display for RequestCause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+            Self::ConnectionRefused(Some(code)) => {
+                write!(f, "TCP connect returned OS error {code}")
+            }
+            #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+            Self::ConnectionRefused(None) => f.write_str("TCP connect reported a refusal"),
+            Self::Classified { detail, .. } => f.write_str(detail),
+        }
+    }
+}
+impl std::error::Error for RequestCause {}
+
 impl std::fmt::Display for RequestError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(cause) = &self.cause {
+            return f.write_str(cause.summary());
+        }
         f.write_str(match self.kind {
             ErrorKind::Network => "HTTP transport network failure",
             ErrorKind::Timeout => "HTTP transport deadline expired",
@@ -109,7 +163,11 @@ impl std::fmt::Display for RequestError {
         })
     }
 }
-impl std::error::Error for RequestError {}
+impl std::error::Error for RequestError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.cause.as_ref().map(|cause| cause as _)
+    }
+}
 
 /// A decoded response body. `read` must not write outside `output` and returns
 /// zero only at EOF. Dropping the body must release/cancel host response state.
@@ -158,7 +216,7 @@ impl<B> std::fmt::Debug for HttpResponse<B> {
 /// Later versions may add fields: read them by name and match with `..`.
 #[non_exhaustive]
 pub struct DiscoveryRequest {
-    /// Absolute discovery endpoint derived from the caller's HTTP(S) origin.
+    /// Absolute normalized HTTP(S) URL to request.
     pub url: String,
     /// Companion Accept header value to send with the request.
     pub accept: &'static str,
@@ -179,7 +237,7 @@ pub trait DiscoveryTimer {
 /// Discovery configuration. By default the decoded body is bounded at 1 MiB,
 /// which protects the process, and an attempt has no deadline.
 pub struct ClientOptions {
-    /// Admit plain HTTP origins and HTTP-to-HTTP redirects beyond literal
+    /// Admit plain HTTP requests and HTTP-to-HTTP redirects beyond literal
     /// loopback. Defaults to `false`, which permits HTTP only for normalized
     /// IPv4 127/8 and IPv6 ::1, not names such as localhost.
     /// Plain HTTP exposes requests, credentials and documents to network
@@ -245,8 +303,39 @@ where
     C: DiscoveryTimer,
 {
     options
-        .discover_using(origin, control, timer, transport, true)
+        .retrieve(Target::Origin(origin), control, timer, transport, true)
         .await
+}
+
+/// Fetch and validate an OBI at an explicit URL, using the same transport
+/// contract, admission and limits as [`discover`]. The path and query address
+/// the resource, and the fragment is omitted from HTTP. A 404 is [`DiscoveryOutcome::HttpStatus`].
+///
+/// # Errors
+/// Returns a configuration error for an invalid URL, byte limit, or timeout.
+/// Acquisition and validation failures are represented in the returned outcome.
+pub async fn fetch_document<B, F, T, C>(
+    url: &str,
+    options: &ClientOptions,
+    control: &CancellationToken,
+    timer: &C,
+    transport: T,
+) -> Result<DiscoveryResult, ConfigurationError>
+where
+    B: ResponseBody,
+    F: Future<Output = Result<HttpResponse<B>, RequestError>>,
+    T: FnMut(DiscoveryRequest) -> F,
+    C: DiscoveryTimer,
+{
+    options
+        .retrieve(Target::Document(url), control, timer, transport, true)
+        .await
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Target<'a> {
+    Origin(&'a str),
+    Document(&'a str),
 }
 
 impl ClientOptions {
@@ -260,6 +349,22 @@ impl ClientOptions {
     /// plain-HTTP origin. See [`crate::endpoint`] for the origin grammar.
     pub fn endpoint(&self, origin: &str) -> Result<String, ConfigurationError> {
         endpoint_with_policy(origin, self.allow_http)
+    }
+
+    /// Admit and normalize an absolute RFC 3986 document URL without doing I/O.
+    /// Applies [`Self::allow_http`], refuses user information and removes the
+    /// fragment. It does not substitute the well-known route for a root path.
+    ///
+    /// Private SDK bridge: the TypeScript package admits a `fetchDocument` URL
+    /// through it before its host fetch. Rust callers pass the URL to
+    /// `fetch_document`, which applies this admission itself.
+    ///
+    /// # Errors
+    /// Returns `invalid-document-url` for malformed URLs or credentials and
+    /// `document-url-policy` for a refused scheme or plain-HTTP destination.
+    #[doc(hidden)]
+    pub fn document_url(&self, url: &str) -> Result<String, ConfigurationError> {
+        document_url_with_policy(url, self.allow_http)
     }
 
     /// Resolve the positive decoded-byte limit with room for one over-limit sentinel.
@@ -289,9 +394,9 @@ impl ClientOptions {
         }
     }
 
-    pub(crate) async fn discover_using<B, F, T, C>(
+    pub(crate) async fn retrieve<B, F, T, C>(
         &self,
-        origin: &str,
+        target: Target<'_>,
         control: &CancellationToken,
         timer: &C,
         mut transport: T,
@@ -305,7 +410,10 @@ impl ClientOptions {
     {
         let limit = self.byte_limit()?;
         let duration = self.attempt_timeout()?;
-        let requested_url = self.endpoint(origin)?;
+        let requested_url = match target {
+            Target::Origin(origin) => self.endpoint(origin)?,
+            Target::Document(url) => self.document_url(url)?,
+        };
         let deadline = duration
             .map(|duration| {
                 timer.now().checked_add(duration).ok_or(ConfigurationError {
@@ -399,6 +507,10 @@ impl ClientOptions {
                 && matches!(response.status, 301 | 302 | 303 | 307 | 308)
                 && let Some(location) = metadata.header("location")
             {
+                if followed == MAX_REDIRECTS {
+                    result.outcome = redirect_limit();
+                    return Ok(result);
+                }
                 let next = std::str::from_utf8(location)
                     .ok()
                     .filter(|location| {
@@ -407,10 +519,7 @@ impl ClientOptions {
                     .filter(|location| fluent_uri::UriRef::parse(*location).is_ok())
                     .and_then(|location| current.join(location).ok());
                 let next = match next {
-                    Some(mut next)
-                        if admit_redirect(&current, &next, self.allow_http).is_ok()
-                            && followed < MAX_REDIRECTS =>
-                    {
+                    Some(mut next) if admit_redirect(&current, &next, self.allow_http).is_ok() => {
                         next.set_fragment(None);
                         next
                     }
@@ -430,7 +539,7 @@ impl ClientOptions {
         };
         if response.status != 200 {
             result.outcome = match response.status {
-                404 => DiscoveryOutcome::Absent,
+                404 if matches!(target, Target::Origin(_)) => DiscoveryOutcome::Absent,
                 401 | 403 => DiscoveryOutcome::Gated,
                 _ => DiscoveryOutcome::HttpStatus,
             };
@@ -473,11 +582,10 @@ impl ClientOptions {
                 Ok(Ok(n)) if n <= remaining => body.extend_from_slice(&buffer[..n]),
                 Ok(Ok(_)) => {
                     result.outcome = DiscoveryOutcome::BodyError {
-                        error: RequestError {
-                            kind: ErrorKind::Other,
-                            message: "transport returned more bytes than the provided buffer"
-                                .into(),
-                        },
+                        error: RequestError::new(
+                            ErrorKind::Other,
+                            "transport returned more bytes than the provided buffer",
+                        ),
                     };
                     return Ok(result);
                 }
@@ -509,10 +617,16 @@ fn request_failure(error: RequestError, body: bool) -> DiscoveryOutcome {
 }
 fn policy_failure(message: &str) -> DiscoveryOutcome {
     DiscoveryOutcome::TransportError {
-        error: RequestError {
-            kind: ErrorKind::RedirectPolicy,
-            message: message.into(),
-        },
+        error: RequestError::new(ErrorKind::RedirectPolicy, message),
+    }
+}
+pub(crate) fn redirect_limit() -> DiscoveryOutcome {
+    DiscoveryOutcome::TransportError {
+        error: RequestError::classified(
+            ErrorKind::RedirectPolicy,
+            "HTTP redirect limit reached",
+            "the SDK followed the maximum number of redirects",
+        ),
     }
 }
 fn stopped<C: DiscoveryTimer>(
@@ -624,11 +738,12 @@ pub enum DiscoveryOutcome {
         #[doc = "Declared/supported version information, not conformance evidence."]
         refusal: VersionRefusal,
     },
-    /// HTTP 404; the only status interpreted as absence.
+    /// HTTP 404 from origin discovery; the only status interpreted as absence.
     Absent,
     /// HTTP 401 or 403; authorization is required or denied.
     Gated,
-    /// Any observed status other than 200, 401, 403 or 404; inspect response metadata.
+    /// An HTTP status outside the dedicated outcomes, including a 404 from an
+    /// explicit URL. Inspect response metadata.
     HttpStatus,
     /// The decoded 200 body exceeded the configured byte limit; no partial body is published as a document.
     BodyLimit {
@@ -732,8 +847,8 @@ mod redirect_policy_tests {
         // a Location no parser resolves is refused on exposed and host-followed hops alike.
         for individual_hops in [true, false] {
             let r = ClientOptions::default()
-                .discover_using(
-                    "https://example.test",
+                .retrieve(
+                    Target::Origin("https://example.test"),
                     &CancellationToken::new(),
                     &Clock,
                     |_| async {

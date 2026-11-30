@@ -194,7 +194,7 @@ facts needed later. The borrowed request itself does not survive preparation.
 `SchemaOrigin::new(retrieval_uri, pointer)` takes an exact `Pointer`. If a keyword
 cannot be mapped to an original source, use an established selected-schema origin
 or omit the optional origin; never invent one for unavailable content. Callers
-find line and column on demand with `JsonValue::locate`, `ConformantDocument::locate`
+find the line and UTF-8 byte column on demand with `JsonValue::locate`, `ConformantDocument::locate`
 and `ExternalSchemas::locate`.
 
 These records may gain fields in later versions, so they have no struct-literal

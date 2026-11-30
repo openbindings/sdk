@@ -134,7 +134,7 @@ test("ordinary and exact depth refusals use depth-limit", () => {
     value,
     "[".repeat(10_001) + "null" + "]".repeat(10_001),
     "depth-limit",
-    "Ordinary value exceeds the 10000-level nesting limit; parse it with parseJson and a larger limits.maxDepth.",
+    "Ordinary value exceeds the 10000-level nesting limit.",
   );
 });
 
@@ -143,7 +143,7 @@ test("ordinary and exact node refusals use node-limit", () => {
     Array(1_000_000).fill(null),
     "[" + "null,".repeat(999_999) + "null]",
     "node-limit",
-    "Ordinary value exceeds the 1000000-node limit; parse it with parseJson and a larger limits.maxNodes.",
+    "Ordinary value exceeds the 1000000-node limit.",
   );
 });
 
@@ -153,14 +153,14 @@ test("ordinary character and Rust UTF-8 byte refusals carry byte-limit", () => {
     ascii,
     JSON.stringify(ascii),
     "byte-limit",
-    "Ordinary value exceeds the 33554432-character limit; parse it with parseJson and a larger limits.maxBytes.",
+    "Ordinary value exceeds the 33554432-character limit.",
   );
   const unicode = "☃".repeat(Math.ceil(33_554_432 / 3));
   limitsAgreeOnCause(
     unicode,
     JSON.stringify(unicode),
     "byte-limit",
-    "The ordinary value exceeds the admitted JSON limits; parse it with parseJson and larger limits.",
+    "The ordinary value exceeds the admitted JSON limits.",
   );
 });
 
@@ -172,7 +172,7 @@ test("nested exact owners use the same limit code and caller exceptions are unto
       [exact],
       "[" + text + "]",
       "depth-limit",
-      "The ordinary value exceeds the admitted JSON limits; parse it with parseJson and larger limits.",
+      "The ordinary value exceeds the admitted JSON limits.",
     );
   } finally {
     exact.dispose();
@@ -203,7 +203,7 @@ test("nested exact owners preserve aggregate node and byte limit codes", () => {
         [exact, exact],
         "[" + text + "," + text + "]",
         code,
-        "The ordinary value exceeds the admitted JSON limits; parse it with parseJson and larger limits.",
+        "The ordinary value exceeds the admitted JSON limits.",
       );
     } finally {
       exact.dispose();

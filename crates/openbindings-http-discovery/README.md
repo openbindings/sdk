@@ -49,6 +49,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 # fn main() {}
 ```
 
+When the document's URL is already known, `client.fetch_document(url)` fetches
+and validates it with the same transport, limits and validation. A 404 there is
+`DiscoveryOutcome::HttpStatus`; only origin discovery reports `Absent`.
+
 Publish a document without choosing a server framework:
 
 ```rust

@@ -297,3 +297,61 @@ fn finite_handoff_limits_are_local_failures_and_do_not_dispatch_oversized_reques
         Err(KindError::LimitExceeded("response-bytes"))
     ));
 }
+
+#[test]
+fn listed_kind_limit_includes_its_boundary_and_response_limit_bounds_the_json_array() {
+    struct Listing(Vec<KindSummary>);
+    impl KindDescriptor for Listing {
+        type Error = Infallible;
+        type List<'a> = Ready<Result<Vec<KindSummary>, Infallible>>;
+        type Describe<'a> = Ready<Result<KindDescription, Infallible>>;
+
+        fn handle_list_kinds(&self, _: CancellationToken) -> Self::List<'_> {
+            ready(Ok(self.0.clone()))
+        }
+
+        fn handle_describe_kind(
+            &self,
+            _: DescribeKindRequest,
+            _: CancellationToken,
+        ) -> Self::Describe<'_> {
+            unreachable!("the caller requested a listing")
+        }
+    }
+
+    let listing = Listing(
+        ["a", "b", "c"]
+            .map(|name| {
+                KindSummary::from_json(value(&format!(r#"{{"kind":"{name}","supports":[]}}"#)))
+                    .unwrap()
+            })
+            .to_vec(),
+    );
+    let run = |limits| complete(listing.list_kinds_with_limits(CancellationToken::new(), limits));
+    let count = listing.0.len();
+    assert_eq!(
+        run(DescriptionLimits {
+            max_listed_kinds: count,
+            ..Default::default()
+        })
+        .unwrap()
+        .len(),
+        count
+    );
+
+    // Even a compact JSON array requires two brackets and one separator per
+    // adjacent pair. The three entry objects already use compact JSON.
+    let items = listing
+        .0
+        .iter()
+        .map(|entry| entry.value().value().bytes().len())
+        .sum::<usize>();
+    let minimum_array_bytes = items + (count - 1) + 2;
+    assert!(matches!(
+        run(DescriptionLimits {
+            max_response_bytes: minimum_array_bytes - 1,
+            ..Default::default()
+        }),
+        Err(KindError::LimitExceeded(_))
+    ));
+}

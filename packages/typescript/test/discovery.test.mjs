@@ -70,6 +70,57 @@ function transport(routes) {
 }
 const redirectTo = (location, status = 302) =>
   new Response(null, { status, headers: { location } });
+
+test("explicit document URL uses shared policy and retains its 404 status", async () => {
+  const initial = "https://example.test/api/start?edition=2";
+  const target = "https://example.test/obi?edition=3";
+  const { calls, fetch } = transport({
+    [initial]: () => redirectTo("../obi?edition=3#part", 307),
+    [target]: () => new Response("private body", { status: 404 }),
+  });
+  const result = await discovery.fetchDocument(
+    "HTTPS://EXAMPLE.test:443/api/start?edition=2#ignore",
+    { fetch },
+  );
+  assert.deepEqual(
+    calls.map((call) => call.url),
+    [initial, target],
+  );
+  assert.equal(result.status, "http-status");
+  assert.equal(result.metadata.requestedUrl, initial);
+  assert.equal(result.metadata.finalUrl, target);
+  assert.equal(result.metadata.status, 404);
+  assert.equal(result.body, undefined);
+
+  const body = new TextEncoder().encode(text);
+  for (const maxDocumentBytes of [body.length, body.length - 1]) {
+    const result = await discovery.fetchDocument(target, {
+      maxDocumentBytes,
+      fetch: async () => new Response(body),
+    });
+    if (maxDocumentBytes === body.length) {
+      assert.equal(result.status, "found");
+      result.document.dispose();
+    } else {
+      assert.equal(result.status, "body-limit");
+      assert.equal(result.body, undefined);
+    }
+  }
+  for (const invalid of [
+    "https://@example.test/obi",
+    "https://example.test/%ZZ",
+  ]) {
+    await assert.rejects(discovery.fetchDocument(invalid, { fetch }), {
+      code: "invalid-document-url",
+    });
+  }
+  await assert.rejects(
+    discovery.fetchDocument("http://example.test/obi", { fetch }),
+    { code: "document-url-policy" },
+  );
+  assert.equal(calls.length, 2);
+});
+
 // What a browser returns for a redirect it hides under redirect: "manual".
 const hidden = () =>
   responseUrl(new Response(null, { status: 200 }), "", "opaqueredirect");

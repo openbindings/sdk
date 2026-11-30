@@ -80,7 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let openbindings::ValueOutcome::Fails { problems, .. } = input.explain(&seven) {
         for problem in &problems {
             // The value and the document each find their side's line and
-            // column when asked; Debug of the pointer text quotes it.
+            // UTF-8 byte column when asked. Debug of the pointer text quotes it.
             let at = seven.locate(&problem.instance).ok_or("instance location")?;
             let schema = proof.locate(&problem.schema).ok_or("schema location")?;
             println!("{} at {:?} line {} (schema {:?} line {})", problem.code,
@@ -142,7 +142,10 @@ embedded number tokens and string units, and refuses duplicate object members.
 For a buffer that may contain several values, use
 `JsonValue::parse_prefix(&buffer)`. It returns the first value and its exclusive
 token-end byte offset, leaving trailing whitespace and subsequent bytes to the
-host. A prefix no continuation can make valid returns `Invalid` immediately.
+host. The value's locations and admission-error coordinates start at the
+beginning of the supplied slice, including its leading whitespace. Offsets are
+zero-based. Lines and UTF-8 byte columns are one-based. A prefix no continuation
+can make valid returns `Invalid` immediately.
 After `JsonPrefixError::Incomplete`, retain the buffer. For files or batches
 whose producers keep writing, append at least the current buffer length before
 retrying, unless EOF or a limit is reached first. This geometric rule keeps
@@ -198,7 +201,7 @@ converts the preparation failure to fixed display text before returning it.
 An SDK error's or diagnostic's `Display` and `Debug` hold fixed SDK text plus
 SDK constants: rule IDs, governed codes, the supported specification line, field
 and limit labels written in SDK code, limit numbers, byte offsets, lines and
-columns. Document content,
+UTF-8 byte columns. Document content,
 caller-supplied values (URLs, URIs, names, payloads, versions), provider and
 evaluator output, and anything derived from them are reachable only through
 fields, accessors and serialization the caller invokes. Escaping or truncating a
@@ -211,8 +214,8 @@ disclosure policy before printing that chain.
 
 A value type's own `Display` (`Pointer`, for example) is the rendering a caller
 asked for, not a diagnostic, and is out of scope. A location attached to a
-diagnostic is in scope: `SourceLocation`'s `Display` prints line, column and byte
-only; its pointer stays reachable through `pointer()` and its public field.
+diagnostic is in scope: `SourceLocation`'s `Display` prints the line, UTF-8 byte column and byte
+offset. Its pointer is available through `pointer()` and its public field.
 
 Each preparation is independent. The default validator shares compiled state when
 cloned; custom validators choose their own ownership and thread-safety properties.
@@ -302,7 +305,7 @@ for program logic and messages for explanation. The API reference lists every
 
 Value problems name the failing instance and original schema coordinate.
 `JsonValue::locate`, `ConformantDocument::locate` and `ExternalSchemas::locate` compute
-line and byte positions on demand. The default evaluator's `explain` reports
+zero-based byte offsets and one-based lines and UTF-8 byte columns on demand. The default evaluator's `explain` reports
 established failing assertions at these locations, with at most 100 problems. `problems_complete` is true only when
 all reportable failures were collected; a limit, missing witness or interrupted
 diagnostic work leaves it false without changing the failure verdict. This also

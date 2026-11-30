@@ -119,6 +119,9 @@ error tree participates in document rule evidence.
 
 [Allocation qualification](../tools/diagnostic-memory-probe/README.md) records
 measurement boundaries and fixture-specific thresholds. The
+[input cost gate](../tools/input-cost-gate/README.md) holds allocation on
+caller-supplied input across the public API to frozen budgets and growth bounds;
+`tools/verify.py` runs it on arm64 macOS, where its budgets were calibrated. The
 [performance page](performance-boundaries.md) gives reproducible caller-facing
 measurements. [Stack-test scope](../tools/stack-margin-tests.json) records the
 MSRV exclusion without weakening development-toolchain tests.

@@ -342,3 +342,77 @@ fn empty_references_identify_the_same_root_as_empty_fragments() {
         }
     }
 }
+
+fn standalone(text: &str) -> SchemaInput {
+    let value = json(text);
+    SchemaInput::new(value.clone(), value)
+}
+
+#[test]
+fn unmergeable_conjunction_siblings_stay_at_their_authored_level() {
+    for (sibling, branch_form) in [
+        (
+            r#"{"nullable":true,"allOf":[{"type":"integer"}]}"#,
+            r#"{"allOf":[{"nullable":true},{"type":"integer"}]}"#,
+        ),
+        (
+            r#"{"anyOf":[{"type":"integer"},{"type":"string"}],"allOf":[{"type":"integer"}]}"#,
+            r#"{"allOf":[{"anyOf":[{"type":"integer"},{"type":"string"}]},{"type":"integer"}]}"#,
+        ),
+    ] {
+        let sibling = standalone(sibling);
+        let branch_form = standalone(branch_form);
+        assert!(
+            !identical(
+                Some(&sibling),
+                Some(&branch_form),
+                &ComparisonLimits::default(),
+            )
+            .unwrap()
+        );
+    }
+}
+
+#[test]
+fn foreign_conjunction_branch_can_be_compared_with_itself() {
+    let root = standalone(
+        r#"{"properties":{"owned":true},"additionalProperties":false,"allOf":[{"$ref":"https://schema.test/legacy"}]}"#,
+    )
+    .with_resource(
+        "https://schema.test/legacy",
+        json(r#"{"$schema":"http://json-schema.org/draft-07/schema#","type":"object"}"#),
+    );
+    assert!(identical(Some(&root), Some(&root), &ComparisonLimits::default()).unwrap());
+}
+
+#[test]
+fn nested_property_conjunctions_retain_nonmergeable_branches() {
+    for (a, b) in [
+        (
+            r#"{"additionalProperties":false}"#,
+            r#"{"properties":{"flag":{"type":"integer"}}}"#,
+        ),
+        (
+            r#"{"anyOf":[{"type":"integer"},{"type":"string"}]}"#,
+            r#"{"type":"number"}"#,
+        ),
+    ] {
+        for (left, right) in [(a, b), (b, a)] {
+            let authored = standalone(&format!(
+                r#"{{"allOf":[{{"properties":{{"x":{left}}}}},{{"properties":{{"x":{right}}}}}]}}"#,
+            ));
+            let retained = standalone(&format!(
+                r#"{{"properties":{{"x":{{"allOf":[{left},{right}]}}}}}}"#,
+            ));
+            assert!(
+                identical(
+                    Some(&authored),
+                    Some(&retained),
+                    &ComparisonLimits::default(),
+                )
+                .unwrap(),
+                "{left} and {right}",
+            );
+        }
+    }
+}

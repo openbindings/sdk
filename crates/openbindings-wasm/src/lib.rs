@@ -1329,9 +1329,7 @@ impl WasmPrepared {
     }
     #[wasm_bindgen(js_name=evaluateJson)]
     pub fn evaluate_json(&self, bytes: &[u8], cancelled: bool) -> Result<String, JsValue> {
-        let value = JsonValue::parse(bytes)
-            .map_err(openbindings_internal_json::backend::value_check_refusal)
-            .map_err(input_error)?;
+        let value = JsonValue::parse(bytes).map_err(input_error)?;
         let outcome = self
             .prepared
             .evaluate_with_control(&value, &control(cancelled));
@@ -1345,9 +1343,7 @@ impl WasmPrepared {
     /// Admit exact JSON and explain it without transferring an input owner.
     #[wasm_bindgen(js_name=explainJson)]
     pub fn explain_json(&self, bytes: &[u8], cancelled: bool) -> Result<String, JsValue> {
-        let value = JsonValue::parse(bytes)
-            .map_err(openbindings_internal_json::backend::value_check_refusal)
-            .map_err(input_error)?;
+        let value = JsonValue::parse(bytes).map_err(input_error)?;
         let outcome = self
             .prepared
             .explain_with_control(&value, &control(cancelled));
@@ -1432,6 +1428,15 @@ pub fn discovery_endpoint(origin: &str, allow_http: Option<bool>) -> Result<Stri
         ..Default::default()
     }
     .endpoint(origin)
+    .map_err(|e| error(e.code, e))
+}
+#[wasm_bindgen(js_name=discoveryDocumentUrl)]
+pub fn discovery_document_url(url: &str, allow_http: Option<bool>) -> Result<String, JsValue> {
+    openbindings_http_discovery::ClientOptions {
+        allow_http: allow_http.unwrap_or(false),
+        ..Default::default()
+    }
+    .document_url(url)
     .map_err(|e| error(e.code, e))
 }
 #[wasm_bindgen(js_name=discoveryPolicy)]

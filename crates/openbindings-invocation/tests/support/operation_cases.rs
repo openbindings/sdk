@@ -6,8 +6,8 @@ use openbindings::{
 };
 use openbindings_invocation::{
     BindingInvoker, BindingInvokerExt, BindingRequest, BoundaryFailureKind, CancellationToken,
-    Context, ContextChallenge, DefaultOperationInvoker, InvocationError, InvocationSupport,
-    OperationRequest, OutputEvent, ProviderIo,
+    Context, ContextChallenge, DefaultOperationInvoker, InvocationError, InvocationLimits,
+    InvocationSupport, OperationRequest, OutputEvent, ProviderIo,
     operation::{Direction, ValidationEvidence},
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
@@ -1433,4 +1433,78 @@ async fn empty_operation_addresses_resolve_as_absent_names() {
         Err(OperationPreparationFailure::Resolution(error)) if error.code() == "ERR_OPERATION_NOT_FOUND"
     ));
     assert_eq!(provider.calls.load(Ordering::Relaxed), 0);
+}
+
+/// Counts the emissions its provider io acknowledged.
+struct EmitsFour(Cell<usize>);
+impl InvocationSupport for EmitsFour {
+    fn can_invoke(&self, _: &str) -> bool {
+        true
+    }
+}
+impl BindingInvoker for EmitsFour {
+    type Invoke<'a> = Pin<Box<dyn Future<Output = Result<(), InvocationError>> + 'a>>;
+    type Preflight<'a> = Ready<Result<Option<ContextChallenge>, InvocationError>>;
+    fn handle_invoke<'a>(
+        &'a self,
+        _: BindingRequest,
+        mut io: ProviderIo,
+        _: CancellationToken,
+    ) -> Self::Invoke<'a> {
+        Box::pin(async move {
+            for value in ["1", "2", "3", "4"] {
+                io.send(json(value)).await?;
+                self.0.set(self.0.get() + 1);
+            }
+            Ok(())
+        })
+    }
+    fn handle_preflight<'a>(
+        &'a self,
+        _: BindingRequest,
+        _: CancellationToken,
+    ) -> Self::Preflight<'a> {
+        ready(Ok(None))
+    }
+}
+
+#[tokio::test]
+async fn validated_output_respects_committed_queue_capacity() {
+    let document = Document::parse(
+        r#"{"openbindings":"0.2.0","operations":{"op":{"output":{"type":"integer"}}},"sources":{"s":{"kind":"example"}},"bindings":{"b":{"operation":"op","source":"s"}}}"#,
+    )
+    .unwrap()
+    .validate()
+    .unwrap()
+    .conformant()
+    .unwrap();
+    let provider = EmitsFour(Cell::new(0));
+    let invoker = DefaultOperationInvoker::new(
+        &provider,
+        DefaultEvaluator::new(),
+        ExternalSchemas::default(),
+    )
+    .with_limits(InvocationLimits {
+        output_capacity: 1,
+        ..Default::default()
+    })
+    .unwrap();
+    let (_input, mut output) = invoker
+        .invoke(
+            OperationRequest::binding(document, "b"),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .split();
+    for (delivered, expected) in ["1", "2", "3", "4"].into_iter().enumerate() {
+        let Some(OutputEvent::Output(value)) = output.next().await else {
+            panic!("expected a validated output");
+        };
+        assert_eq!(value.bytes(), expected.as_bytes());
+        assert!(
+            provider.0.get() <= delivered + 2,
+            "at most one acknowledged emission may still be awaiting delivery"
+        );
+    }
+    assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
 }

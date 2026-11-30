@@ -1,5 +1,62 @@
 # Changelog
 
+## 2026-11-20 ob readiness (unreleased)
+
+### Added
+
+- HTTP discovery fetches an OBI at an explicit URL: native `Client::fetch_document` and
+  `fetch_document_with_control`, portable `fetch_document`, and TypeScript `fetchDocument`. They share discovery's
+  transport, HTTP policy, byte limit, deadline and validation, send the URL's path and query (never its fragment) and
+  keep a root path as the target. A 404 at an explicit URL is `HttpStatus` (`http-status`); only origin discovery reports `Absent`. A
+  malformed URL or one with user information is refused with `invalid-document-url`, a refused scheme or plain-HTTP
+  destination with `document-url-policy`. `ResponseMetadata::requested_url` is the normalized initial URL.
+- `tools/input-cost-gate` holds allocation on caller-supplied input to frozen budgets: for 110 input families across
+  the public API, a small and a large size must keep their outcomes, stay under absolute allocation-request and
+  requested-byte ceilings, and grow no faster than `(large / small)^1.2`. It also checks documented limits on both
+  sides of their boundary and caps six finite work counts. `tools/verify.py` runs it on arm64 macOS, where its budgets
+  were calibrated.
+
+### Changed
+
+- TypeScript recovers from a Wasm trap in the same isolate: after `wasm-trap`, calling and awaiting `initialize()`
+  again starts a fresh instance from the last successfully initialized compiled module, without a fetch or
+  recompile. Concurrent calls share the attempt, a failed attempt rejects and can be retried, and SDK work throws
+  `wasm-trap` until one succeeds. Owners from the replaced instance report `disposed` and throw `disposed-handle`;
+  their disposal and late finalizers skip Wasm. Previously `initialize()` rejected and only a fresh isolate could
+  continue. The Workers guide and the workerd service example rebuild cached owners after recovery and answer 503
+  when a request resumes holding an owner that another request's recovery retired. No export is added.
+- Native HTTP discovery names why a request failed: DNS resolution, a refused connection (with the operating
+  system's error code when it has one), other connection setup, the SDK's redirect limit, a redirect the HTTP client
+  refused, or an unreadable response body. `RequestError` exposes that cause through `Error::source()`; its Display
+  and `message` give the fixed summary, and neither layer repeats the other. Portable discovery reports the SDK's
+  redirect limit the same way, apart from a refused redirect destination. `RequestError` keeps its auto traits.
+- Breaking: native request and body-read failures no longer copy reqwest's upstream text into `RequestError::message`,
+  so URL credentials, queries and response bytes cannot reach it. Read the error kind and `source()` instead.
+- JSON admission and edit refusals say what was refused and where, without naming the Rust or TypeScript call that
+  raises the limit: `InputError`'s Display is the description and byte offset, `EditError`'s names the exceeded
+  limit, and the TypeScript ordinary-value and edit encoders drop the same advice. Codes, offsets and verdicts are
+  unchanged. The rustdoc and TypeScript doc comments carry the recovery instead: `InputErrorKind::Limit` maps each
+  limit code to its `JsonLimits` field, `EditError` says to admit the document with a larger setting, and
+  `JsonValue::string` says how to admit a larger string.
+- The docs state the coordinate units: columns are one-based UTF-8 byte columns, lines are one-based and byte
+  offsets zero-based, and a prefix parsed from a subslice counts from that slice's start, its leading whitespace
+  included.
+- Building a document's schema index skips the identified-resource scan when the document declares no comparable
+  schema identifier, since that scan can then report nothing. Results are unchanged.
+
+### Fixed
+
+- Two qualification checks had failed unnoticed because nothing ran them. The native corpus observer now writes an
+  unpaired UTF-16 unit in a finding's source pointer as an exact JSON escape, so native and TypeScript corpus parity
+  holds for OBI-01 case 23, and the default verifier checks that location. The reference adjudication ledger keeps
+  the reviewed baseline digests and pins the current fixture bytes, which the 0.2 budget-key rename had changed. The
+  default verifier checks the native reference receipt; `tools/verify.py --browser` and the package CI job also run
+  live native/TypeScript corpus parity, and `--browser` compares the TypeScript reference receipt.
+- The TypeScript docs said every rejected `initialize()` input promise becomes a retryable `wasm-initialization`
+  failure. Only a call that starts an initialization while no module is established awaits its input. A call that
+  joins a pending initialization, or follows a successful start, including trap recovery, ignores its input without
+  awaiting it, so the caller handles that promise's rejection. Behaviour is unchanged.
+
 ## 2026-11-16 comparison profile amendment (unreleased)
 
 ### Changed

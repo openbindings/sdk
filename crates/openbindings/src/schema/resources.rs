@@ -388,7 +388,7 @@ impl ExternalSchemas {
         self.inner.resources.iter()
     }
     /// Locate a schema location in one of these resources: the node its
-    /// pointer names in the resource with its URI, with line and column in
+    /// pointer names in the resource with its URI, with line and UTF-8 byte column in
     /// that resource's own text. A resource built from a subtree of a larger
     /// value is admitted as its own text, so its coordinates count from the
     /// subtree's start, where [`JsonValue::locate`] on that subtree counts in

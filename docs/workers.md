@@ -6,8 +6,8 @@ entropy before seeding the engine. See the
 [workerd service example](../packages/typescript/examples/workerd-service.mjs).
 
 The platform's **128 MB ceiling is per isolate**, shared by concurrent requests,
-JavaScript and Wasm. **Wasm linear memory only grows**: whatever one request
-makes it grow to stays for the isolate's life. Disposal lets its allocator reuse
+JavaScript and Wasm. **Wasm linear memory only grows** within an instance.
+Its high-water mark lasts for that instance's life. Disposal lets its allocator reuse
 space; it does not shrink `memory.buffer.byteLength`.
 
 The tables below measure linear-memory capacity in fresh Node v22.23.0
@@ -367,22 +367,29 @@ listed completing shapes; they are not a blanket schema admission guarantee.
 
 A trap from SDK Wasm execution, including allocation failure, throws `SdkError` with code
 `wasm-trap` and the fixed message `The OpenBindings WebAssembly instance trapped
-and can no longer be used.` The SDK marks this module instance unusable: every
-later SDK operation, including validation and preparation, fails immediately with
-that code. `initialize()` rejects with the same code and cannot replace it.
-Disposing existing owners remains safe and idempotent; cleanup skips Wasm after
-a trap, and finalizers never throw. The original runtime error is not attached.
+and can no longer be used.` Validation and preparation fail immediately with
+that code until `initialize()` successfully starts a replacement. The SDK
+discards the trapped instance, reuses the previously initialized compiled
+module and seeds the new runtime in request context. Concurrent calls to
+`initialize()` share one attempt. A failed attempt rejects and can be retried.
 
 The failure witness is a 49,000-link preparation under a 64 MiB Wasm cap.
 Before this boundary guard, its bare `RuntimeError: unreachable` left preparation
 broken while small-document validation still worked. That behavior was reproduced
 in Node and local workerd on 2026-11-14. The package's child-Node regression now
 caps memory with `--wasm-max-mem-pages=1024` and checks the stable error, immediate
-follow-up refusals and safe disposal.
+follow-up refusals, safe disposal and successful validation after replacement.
 
-Treat `wasm-trap` as fatal for the isolate: return an error such as 503 and resume
-only in a fresh isolate. Whether the deployed platform recycles an isolate after
-a trap is unmeasured.
+Return an error such as 503 for the operation that trapped. Call and await
+`initialize(module)` at the start of each request, including requests after a
+trap. A promise saved by the application at startup describes only that start.
+Recreate cached documents, resources and prepared schemas from their source inputs.
+After replacement, using an old owner throws `SdkError` with code
+`disposed-handle`. A request suspended at an await while another request
+recovers can resume holding such an owner; answer it with 503 as well, so the
+client retries against the rebuilt state. Its `dispose()` remains safe, as do late finalizers. Detached
+reports and copied bytes stay usable. Reclamation timing and available memory
+for a replacement depend on the host.
 
 For local failure probes, workerd's
 `v8Flags = ["--wasm-max-mem-pages=2048"]` caps linear memory at 128 MiB

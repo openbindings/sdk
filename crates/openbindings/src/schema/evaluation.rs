@@ -233,7 +233,7 @@ pub enum NoVerdictReason {
 #[derive(Clone, PartialEq, Eq, Serialize)]
 /// A keyword or schema in an original schema source, by resource and exact
 /// pointer; generated evaluation-program identities are mapped back before
-/// exposure. Line and column come from the source's holder:
+/// exposure. Line and UTF-8 byte column come from the source's holder:
 /// [`ConformantDocument::locate`] for the document and [`ExternalSchemas::locate`] for a
 /// supplied resource. This record contains coordinates, not source text; a
 /// prepared schema may retain immutable original sources needed by its evaluator.
@@ -441,11 +441,11 @@ pub struct ValueProblem {
     /// Exact RFC 6901 pointer to the failing node, from the value passed to
     /// validation (the instance's root, also when that value is a subtree of
     /// a larger text). The caller holds the value, so it finds the byte offset,
-    /// line and column when asked: [`JsonValue::locate`].
+    /// line and UTF-8 byte column when asked: [`JsonValue::locate`].
     pub instance: Pointer,
     /// The failing keyword in its original schema source, from that
     /// document's or resource's root; [`ConformantDocument::locate`] and
-    /// [`ExternalSchemas::locate`] find its line and column. When an evaluator
+    /// [`ExternalSchemas::locate`] find its line and UTF-8 byte column. When an evaluator
     /// cannot map a keyword to the original source, this names the selected
     /// schema rather than a guessed keyword.
     pub schema: SchemaOrigin,
@@ -594,9 +594,9 @@ impl openbindings_internal_schema::IndexedDocument for ConformantDocument {
 
 impl ConformantDocument {
     /// Locate a schema location in this document: the node its pointer names,
-    /// with line and column in the document's text. `None` for a location in a
+    /// with line and UTF-8 byte column in the document's text. `None` for a location in a
     /// supplied resource, or a pointer that names no node in this revision.
-    /// Line and column are computed on this call from the original text.
+    /// Coordinates are computed on this call from the original text.
     pub fn locate(&self, at: &SchemaOrigin) -> Option<SourceLocation> {
         if at.retrieval_uri.is_some() {
             return None;

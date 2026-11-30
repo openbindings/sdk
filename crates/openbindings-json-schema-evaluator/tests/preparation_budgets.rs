@@ -20,6 +20,11 @@ fn selected(body: &str) -> Schema {
 #[test]
 fn neither_compiled_nor_semantic_preparation_can_ignore_an_exhausted_attempt() {
     assert_eq!(PreparationLimits::default().max_sdk_work_units, None);
+    // The documented default storage allowance is 512 MiB.
+    assert_eq!(
+        PreparationLimits::default().max_sdk_reservation_bytes,
+        512 * 1024 * 1024
+    );
     for body in [
         r#"{"type":"integer"}"#,
         r#"{"anyOf":[{"type":"integer"},{"$ref":"https://missing.test/schema"}]}"#,

@@ -146,8 +146,7 @@ fn observe(request: &Value) -> String {
     }
     out.to_string()
 }
-// Findings in the frozen protocol's vocabulary. Public serialization replaces
-// unpaired pointer units with U+FFFD, consistently with other Rust reports.
+// Findings in the frozen protocol's vocabulary, with exact source pointers.
 fn with_findings(out: Value, findings: &[Finding]) -> String {
     let rows: Vec<String> = findings
         .iter()
@@ -168,6 +167,21 @@ fn with_findings(out: Value, findings: &[Finding]) -> String {
             let mut row = serde_json::to_value(finding).unwrap();
             row["status"] = status;
             row["code"] = json!(code);
+            if let Some(pointer) = finding
+                .location
+                .as_ref()
+                .and_then(SourceLocation::pointer)
+                .filter(|pointer| pointer.as_str().is_none())
+            {
+                // An unpaired unit must stay in a JSON text token.
+                let mut location = row.as_object_mut().unwrap().remove("location").unwrap();
+                location.as_object_mut().unwrap().remove("pointer");
+                let location = extended(
+                    location.to_string(),
+                    &[("pointer", pointer.to_exact_json())],
+                );
+                return extended(row.to_string(), &[("location", location)]);
+            }
             row.to_string()
         })
         .collect();

@@ -361,3 +361,164 @@ fn detached_duplicate_declarations_are_ambiguous_even_with_equal_content() {
         Verdict::Indeterminate
     );
 }
+
+fn standalone(text: &str) -> SchemaInput {
+    let value = json(text);
+    SchemaInput::new(value.clone(), value)
+}
+
+#[test]
+fn same_root_can_resolve_relative_references_against_different_bases() {
+    let root = json(r#"{"$ref":"answer"}"#);
+    let configuration = ComparisonContext::new(root.clone())
+        .with_resource(
+            "https://schema.test/left/answer",
+            json(r#"{"type":"integer"}"#),
+        )
+        .with_resource(
+            "https://schema.test/right/answer",
+            json(r#"{"type":"string"}"#),
+        );
+    let left = configuration
+        .clone()
+        .with_base("https://schema.test/left/root")
+        .schema(root.clone());
+    let right = configuration
+        .with_base("https://schema.test/right/root")
+        .schema(root);
+    assert!(!identical(Some(&left), Some(&right), &ComparisonLimits::default()).unwrap());
+}
+
+#[test]
+fn equal_source_owners_do_not_erase_different_retrieval_uris() {
+    let root = json(r#"{"$ref":"https://schema.test/alias"}"#);
+    let resource = json(r#"{"type":"integer"}"#);
+    let left = ComparisonContext::new(root.clone())
+        .with_resource("https://schema.test/alias", resource.clone())
+        .schema(root.clone());
+    let right = ComparisonContext::new(root.clone())
+        .with_resource("https://schema.test/different", resource)
+        .schema(root);
+    let failure = identical(Some(&left), Some(&right), &ComparisonLimits::default()).unwrap_err();
+    assert_eq!(failure.kind(), ComparisonFailureKind::MissingReference);
+}
+
+#[test]
+fn a_draft7_anchor_id_preserves_the_enclosing_dialect() {
+    let document = json(
+        r##"{"$schema":"http://json-schema.org/draft-07/schema#","properties":{"p":{"$id":"#named","$schema":"https://json-schema.org/draft/2020-12/schema","x-metadata":{"selected":{"type":"integer"}}}}}"##,
+    );
+    let selected = document
+        .at("/properties/p/x-metadata/selected")
+        .unwrap()
+        .to_owned();
+    let input = ComparisonContext::new(document)
+        .with_base("https://schema.test/legacy")
+        .schema(selected);
+    let result = compare(
+        Direction::Input,
+        &input,
+        &standalone(r#"{"type":"integer"}"#),
+        &ComparisonLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(result.verdict(), Verdict::Indeterminate);
+    assert_eq!(result.finding(), Some("outside-profile"));
+}
+
+#[test]
+fn either_obi_marker_alone_keeps_standalone_base_resolution() {
+    for marker in [r#""openbindings":"carrier metadata""#, r#""operations":{}"#] {
+        let root = json(&format!(
+            r#"{{{marker},"properties":{{"selected":{{"$ref":"answer"}}}}}}"#,
+        ));
+        let selected = root.at("/properties/selected").unwrap().to_owned();
+        let input = ComparisonContext::new(root)
+            .with_base("https://schema.test/root")
+            .with_resource("https://schema.test/answer", json(r#"{"type":"integer"}"#))
+            .schema(selected);
+        let expected = standalone(r#"{"type":"integer"}"#);
+        assert!(identical(Some(&input), Some(&expected), &ComparisonLimits::default()).unwrap());
+    }
+}
+
+#[test]
+fn directly_selected_items_and_conjunction_children_keep_the_embedded_resource_base() {
+    let document = json(
+        r#"{
+            "$id":"https://schema.test/root/",
+            "properties":{"resource":{
+                "$id":"https://schema.test/inner/",
+                "items":{"$ref":"answer"},
+                "allOf":[{"$ref":"answer"}]
+            }}
+        }"#,
+    );
+    let context = ComparisonContext::new(document.clone())
+        .with_base("https://schema.test/root/")
+        .with_resource(
+            "https://schema.test/inner/answer",
+            json(r#"{"type":"integer"}"#),
+        )
+        .with_resource(
+            "https://schema.test/root/answer",
+            json(r#"{"type":"string"}"#),
+        );
+    let expected = standalone(r#"{"type":"integer"}"#);
+    for pointer in ["/properties/resource/items", "/properties/resource/allOf/0"] {
+        let child = context.schema(document.at(pointer).unwrap().to_owned());
+        assert!(
+            identical(Some(&child), Some(&expected), &ComparisonLimits::default()).unwrap(),
+            "{pointer}",
+        );
+    }
+}
+
+#[test]
+fn json_pointer_fragments_preserve_escaped_names_and_canonical_array_indexes() {
+    let branches = ["false"; 10].join(",");
+    let document = json(&format!(
+        r#"{{"$defs":{{"a~b/c":{{"type":"integer"}},"array":{{"allOf":[{branches},{{"type":"integer"}}]}}}}}}"#,
+    ));
+    let context = ComparisonContext::new(document);
+    let expected = standalone(r#"{"type":"integer"}"#);
+    let limits = ComparisonLimits::default();
+    for pointer in ["/$defs/a~0b~1c", "/$defs/array/allOf/10"] {
+        let input = context.schema(json(&format!(r##"{{"$ref":"#{pointer}"}}"##)));
+        assert!(
+            identical(Some(&input), Some(&expected), &limits).unwrap(),
+            "{pointer}"
+        );
+    }
+    for pointer in ["/$defs/array/allOf/", "/$defs/array/allOf/00"] {
+        let input = context.schema(json(&format!(r##"{{"$ref":"#{pointer}"}}"##)));
+        let failure = identical(Some(&input), Some(&expected), &limits).unwrap_err();
+        assert_eq!(
+            failure.kind(),
+            ComparisonFailureKind::InvalidReference,
+            "{pointer}"
+        );
+    }
+}
+
+#[test]
+fn json_pointer_targets_require_the_documented_schema_container_shape() {
+    for (document, pointer) in [
+        (r#"{"properties":[{"type":"integer"}]}"#, "/properties/0"),
+        (r#"{"allOf":{"0":{"type":"integer"}}}"#, "/allOf/0"),
+    ] {
+        let reference = json(&format!(r##"{{"$ref":"#{pointer}"}}"##));
+        let input = ComparisonContext::new(json(document)).schema(reference);
+        let error = identical(
+            Some(&input),
+            Some(&standalone(r#"{"type":"integer"}"#)),
+            &ComparisonLimits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.kind(),
+            ComparisonFailureKind::MissingReference,
+            "{pointer}"
+        );
+    }
+}

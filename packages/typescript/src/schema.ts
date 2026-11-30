@@ -6,7 +6,6 @@ import {
   decode,
   failure,
   sdkCall,
-  requireUsable,
   wasmCall,
 } from "./diagnostics.js";
 import type { InputFailure, SourceLocation } from "./diagnostics.js";
@@ -28,7 +27,7 @@ import {
 import type { ExactInput, JsonInput } from "./json.js";
 import { Managed, adopt, freeRaw, handle } from "./ownership.js";
 
-/** A keyword or schema in an original schema source, by retrieval URI and exact pointer. retrievalUri null denotes the OpenBindings document; supplied URIs identify explicit resources and never initiate acquisition. Private evaluator projection identities are not exposed. Line and column come from the source's holder: ConformantDocument.locate() for the document and ExternalSchemas.locate() for a supplied resource; prepared schemas may retain immutable original sources needed for evaluation. Keep the corresponding document or external-schema owner when explicit coordinate lookup is needed. */
+/** A keyword or schema in an original schema source, by retrieval URI and exact pointer. retrievalUri null denotes the OpenBindings document; supplied URIs identify explicit resources and never initiate acquisition. Private evaluator projection identities are not exposed. Line and UTF-8 byte column come from the source's holder: ConformantDocument.locate() for the document and ExternalSchemas.locate() for a supplied resource; prepared schemas may retain immutable original sources needed for evaluation. Keep the corresponding document or external-schema owner when explicit coordinate lookup is needed. */
 export interface SchemaOrigin {
   /** Original source retrieval URI, the published fixed-schema URI for an OBI-02 finding, or null for the OpenBindings document; distinct from a nested resource’s $id. */
   retrievalUri: string | null;
@@ -102,7 +101,7 @@ export type ValueProblemDetails =
 
 /** Established instance failure, located in the value and in the schema. Failure messages avoid echoing instance values by default; pointers still contain source-controlled strings and must be rendered as text. */
 export interface ValueProblem {
-  /** Exact RFC 6901 pointer to the failing node, from the value passed to evaluate/explain (also when that value was acquired from a larger text); it can hold an unpaired UTF-16 unit. ExactJson.locate(instance) gives its byte offset, line and column when asked; an ordinary value is located in its exact JSON serialization. */
+  /** Exact RFC 6901 pointer to the failing node, from the value passed to evaluate/explain (also when that value was acquired from a larger text); it can hold an unpaired UTF-16 unit. ExactJson.locate(instance) gives its byte offset, line and UTF-8 byte column when asked; an ordinary value is located in its exact JSON serialization. */
   instance: string;
   /** The failing keyword in its original schema source, from that document's or resource's root: ConformantDocument.locate() or ExternalSchemas.locate() gives its coordinates. When the evaluator cannot map a keyword to the original source, the selected schema itself rather than a guessed keyword. */
   schema: SchemaOrigin;
@@ -607,6 +606,7 @@ export class ExternalSchemas extends Managed {
       for (const [uri, document] of (entries ?? []) as Iterable<
         readonly [string, ExactJson]
       >) {
+        jsonRaw(document); // Refuse a retired entry before staging any Wasm work.
         const bounded = resourceUri(uri, settings.maxIdentityBytes);
         registrationActive(settings.signal);
         sdkCall(() =>
@@ -640,7 +640,8 @@ export class ExternalSchemas extends Managed {
     document: ExactJson,
     options?: ResourceRegistrationOptions,
   ): ExternalSchemas {
-    requireUsable();
+    resourceRaw(this);
+    jsonRaw(document);
     const settings = registrationOptions(options);
     const bounded = resourceUri(uri, settings.maxIdentityBytes);
     return ExternalSchemas.fromRaw(
@@ -660,7 +661,7 @@ export class ExternalSchemas extends Managed {
       wasmCall(() => handle<wasm.WasmResources>(this).retain()),
     );
   }
-  /** Locate a schema location in one of these resources: the node its pointer names in the resource with its URI, with line and column in that resource's own text. A resource built from a subtree of a larger value is admitted as its own text, so its coordinates count from the subtree's start, where ExactJson.locate on that subtree counts in the whole text it was parsed from. undefined for a document location, a URI this set does not hold (such as a packaged meta-schema's), or a pointer that names no node. Positions are computed on this call. A malformed location throws SdkError with code invalid-schema-location. */
+  /** Locate a schema location in one of these resources: the node its pointer names in the resource with its URI, with line and UTF-8 byte column in that resource's own text. A resource built from a subtree of a larger value is admitted as its own text, so its coordinates count from the subtree's start, where ExactJson.locate on that subtree counts in the whole text it was parsed from. undefined for a document location, a URI this set does not hold (such as a packaged meta-schema's), or a pointer that names no node. Positions are computed on this call. A malformed location throws SdkError with code invalid-schema-location. */
   locate(at: SchemaOrigin): SourceLocation | undefined {
     handle<wasm.WasmResources>(this);
     // Reading the location can run caller code, so the handle is taken after it.
@@ -864,7 +865,7 @@ export class PreparedSchema extends Managed {
   evaluate(value: JsonInput, options: WorkOptions = {}): ValueCheck {
     return checkValue(this, value, options, false);
   }
-  /** Admit exact JSON text or UTF-8 bytes as parseJson does, under the default limits (32 MiB, 10,000 container levels and 1,000,000 nodes), then check it cheaply: evaluateJson("7") checks the number 7. Bytes past the byte limit, or text with more UTF-16 units than it, cross into Wasm only as the prefix that establishes the refusal. Every value outcome is returned, including undefined and no-verdict; input-error is admission failure only. Duplicate members yield no-verdict and numbers are never rounded. Wrong input types and literal unpaired UTF-16 text throw, as for parseJson; exact admission precedes cancellation observation. Parse once with parseJson to check one value repeatedly; cancellation cannot preempt synchronous Wasm. */
+  /** Admit exact JSON text or UTF-8 bytes as parseJson does, under the default limits (32 MiB, 10,000 container levels and 1,000,000 nodes), then check it cheaply: evaluateJson("7") checks the number 7. Bytes past the byte limit, or text with more UTF-16 units than it, cross into Wasm only as the prefix that establishes the refusal. Every value outcome is returned, including undefined and no-verdict; input-error is admission failure only. Duplicate members yield no-verdict and numbers are never rounded. Wrong input types and literal unpaired UTF-16 text throw, as for parseJson; exact admission precedes cancellation observation. Use parseJson with larger limits to admit a value past the defaults. Then pass the resulting ExactJson to evaluate. Cancellation cannot preempt synchronous Wasm. */
   evaluateJson(input: ExactInput, options: WorkOptions = {}): JsonCheck {
     requireReady();
     handle<wasm.WasmPrepared>(this);

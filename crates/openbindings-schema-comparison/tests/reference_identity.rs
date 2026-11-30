@@ -295,3 +295,55 @@ fn shared_targets_match_reference_leaves_at_each_schema_position() {
         assert_eq!(result, Ok(true));
     }
 }
+
+#[test]
+fn same_spelled_references_stay_leaves_only_when_both_are_accounted_for() {
+    let integer = JsonValue::parse(r#"{"type":"integer"}"#).unwrap();
+    let root = JsonValue::parse(r#"{"$ref":"answer"}"#).unwrap();
+    let left = SchemaInput::new(root.clone(), root.clone())
+        .with_base("https://schema.test/left/")
+        .with_resource("https://schema.test/left/answer", integer.clone());
+    let right = SchemaInput::new(root.clone(), root)
+        .with_base("https://schema.test/right/")
+        .with_resource("https://schema.test/right/answer", integer);
+    for approved in ["https://schema.test/left/", "https://schema.test/right/"] {
+        assert!(
+            identical_with_references(
+                Some(&left),
+                Some(&right),
+                &|reference| reference.base() == Some(approved),
+                &ComparisonLimits::default(),
+            )
+            .unwrap()
+        );
+    }
+}
+
+#[test]
+fn reference_accounting_finds_counterparts_after_different_hop_counts() {
+    let left = ComparisonContext::new(JsonValue::parse(
+        r##"{"$defs":{"Start":{"$ref":"#/$defs/Next"},"Next":{"$ref":"#/$defs/Shared"},"Shared":{"type":"integer"}}}"##,
+    ).unwrap()).schema(JsonValue::parse(r##"{"$ref":"#/$defs/Start"}"##).unwrap());
+    let right = ComparisonContext::new(
+        JsonValue::parse(r#"{"$defs":{"Shared":{"type":"string"}}}"#).unwrap(),
+    )
+    .schema(JsonValue::parse(r##"{"$ref":"#/$defs/Shared"}"##).unwrap());
+    let limits = ComparisonLimits::default();
+    assert!(
+        identical_with_references(
+            Some(&left),
+            Some(&right),
+            &|reference| reference.spelling() == "#/$defs/Shared",
+            &limits,
+        )
+        .unwrap()
+    );
+    assert!(!identical_with_references(Some(&left), Some(&right), &|_| false, &limits).unwrap());
+}
+
+#[test]
+fn reference_aware_identity_preserves_two_absent_schema_slots() {
+    assert!(
+        identical_with_references(None, None, &|_| false, &ComparisonLimits::default()).unwrap()
+    );
+}

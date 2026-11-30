@@ -1,6 +1,6 @@
 """Portable source replay. Initial dependency acquisition may use the network."""
 from pathlib import Path
-import argparse, json, os, subprocess, sys
+import argparse, json, os, platform, subprocess, sys
 p = argparse.ArgumentParser()
 p.add_argument('--browser', action='store_true')
 p.add_argument('--tracked-files', type=Path, help='NUL-separated git ls-files list for a source archive')
@@ -8,9 +8,9 @@ a = p.parse_args()
 root = Path(__file__).resolve().parents[1]
 env = os.environ.copy()
 env.setdefault('CARGO_TARGET_DIR', str(root / 'target'))
-def run(args, cwd=root, stdout=None):
+def run(args, cwd=root, stdout=None, extra_env=None):
     print('+ ' + ' '.join(map(str, args)), flush=True)
-    subprocess.run(list(map(str, args)), cwd=cwd, env=env, stdout=stdout, check=True)
+    subprocess.run(list(map(str, args)), cwd=cwd, env={**env, **(extra_env or {})}, stdout=stdout, check=True)
 run([sys.executable, 'tools/verify-product-labels.py', '--self-test',
      *(['--tracked-files', a.tracked_files.resolve()] if a.tracked_files else [])])
 run([sys.executable, 'tools/verify-doc-links.py'])
@@ -27,7 +27,13 @@ run(['cargo', 'fmt', '--manifest-path', 'fuzz/Cargo.toml', '--all', '--check'])
 run(['cargo', 'fmt', '--manifest-path', 'fuzz/seeds/Cargo.toml', '--all', '--check'])
 run(['cargo', 'run', '--locked', '--manifest-path', 'tools/identifier-ranges/Cargo.toml', '--', '--check'])
 run(['cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--features', 'openbindings-http-discovery/native', '--', '-D', 'warnings'])
-run(['cargo', 'test', '--locked', '--workspace', '--no-fail-fast', '--features', 'openbindings-http-discovery/native'])
+qualification = root / Path(env['CARGO_TARGET_DIR']) / 'qualification'
+qualification.mkdir(parents=True, exist_ok=True)
+native_reference = qualification / 'reference-native.json'
+reference_check = [sys.executable, 'tools/qualification/replay/check-reference-completions.py', native_reference]
+run(['cargo', 'test', '--locked', '--workspace', '--no-fail-fast', '--features', 'openbindings-http-discovery/native'],
+    extra_env={'REFERENCE_RECEIPT': str(native_reference)})
+run(reference_check)
 run(['cargo', 'test', '--locked', '--manifest-path', 'fuzz/seeds/Cargo.toml', '--test', 'seed_corpus'])
 # Document::retained_bytes() stays within its stated tolerance of measured heap bytes.
 run(['cargo', 'test', '--locked', '--manifest-path', 'tools/retained-size-qualification/Cargo.toml'])
@@ -41,10 +47,7 @@ for example in ['first_use', 'replacement']:
     run(['cargo', 'run', '--locked', '-p', 'openbindings-json-schema-evaluator', '--example', example])
 # Preserve the full multi-megabyte receipt without feeding one enormous line to
 # the host's console/CI log transport. The example's success assertion still runs.
-replay_receipt = Path(env['CARGO_TARGET_DIR']) / 'qualification' / 'evaluator-replay.json'
-if not replay_receipt.is_absolute():
-    replay_receipt = root / replay_receipt
-replay_receipt.parent.mkdir(parents=True, exist_ok=True)
+replay_receipt = qualification / 'evaluator-replay.json'
 with replay_receipt.open('wb') as output:
     run(['cargo', 'run', '--locked', '-p', 'openbindings-json-schema-evaluator', '--example', 'replay'], stdout=output)
 with replay_receipt.open(encoding='utf-8') as source:
@@ -75,17 +78,29 @@ run(['cargo', 'test', '--locked', '--release', '-p', 'openbindings-json-schema-e
 # by the outgoing compiler's three integration-test targets above.
 run(['cargo', 'test', '--locked', '--release', '-p', 'openbindings-json-schema-evaluator', '--lib',
      'semantic::execution::tests::original_frame', '--', '--ignored', '--nocapture'])
+# Allocation budgets on caller-supplied input. Its absolute ceilings are
+# calibrated on arm64 macOS; other targets can lay out storage differently.
+if sys.platform == 'darwin' and platform.machine() == 'arm64':
+    run(['cargo', 'test', '--locked', '--release', '--manifest-path', 'tools/input-cost-gate/Cargo.toml', '--test', 'cost_gate'])
+else:
+    print('Input cost gate skipped: its budgets are calibrated on arm64 macOS.', flush=True)
 run(['cargo', 'build', '--locked', '--manifest-path', 'tools/conformance-observer/Cargo.toml'])
 run([sys.executable, 'tools/qualification/replay/corpus.py'])
-run([sys.executable, 'tools/qualification/replay/production-corpus.py', '--binary', Path(env['CARGO_TARGET_DIR']) / 'debug' / ('sdk-production-observer.exe' if os.name == 'nt' else 'sdk-production-observer')])
+observer = root / Path(env['CARGO_TARGET_DIR']) / 'debug' / ('sdk-production-observer.exe' if os.name == 'nt' else 'sdk-production-observer')
+production_corpus = [sys.executable, 'tools/qualification/replay/production-corpus.py', '--binary', observer]
+run(production_corpus)
 if a.browser:
     package = root / 'packages/typescript'
     npm = 'npm.cmd' if os.name == 'nt' else 'npm'
+    typescript_reference = qualification / 'reference-typescript.json'
     run([npm, 'ci', '--ignore-scripts'], package)
     for command in ['build:wasm', 'build', 'test', 'test:types', 'format:check', 'test:package']:
-        run([npm, 'run', command], package)
+        run([npm, 'run', command], package,
+            extra_env={'REFERENCE_RECEIPT': str(typescript_reference)} if command == 'test' else None)
+    run([*reference_check, typescript_reference])
+    run([*production_corpus, '--typescript'])
     run([sys.executable, 'tools/verify-api-reference.py', '--typescript-only'])
-    run([sys.executable, 'tools/qualification/replay/check-container-findings.py', '--binary', Path(env['CARGO_TARGET_DIR']) / 'debug' / ('sdk-production-observer.exe' if os.name == 'nt' else 'sdk-production-observer')])
+    run([sys.executable, 'tools/qualification/replay/check-container-findings.py', '--binary', observer])
     run([sys.executable, 'tools/verify-source-pull.py', '--archives', '--wasm'])
     run([sys.executable, 'tools/verify-invocation.py', '--archives', '--wasm'])
     run([sys.executable, 'tools/verify-kind-adapter.py', '--wasm'])

@@ -309,3 +309,156 @@ fn retained_failure_locations_remain_charged_after_each_slot() {
         "retained error pointers must exhaust the allowance"
     );
 }
+
+#[test]
+fn interface_issues_preserve_failed_output_with_its_cause() {
+    let required = doc(
+        r#"{"openbindings":"0.2.0","operations":{"op":{"input":{"$ref":"https://schema.test/input"},"output":{"$ref":"https://schema.test/output"}}}}"#,
+    );
+    let provided =
+        doc(r#"{"openbindings":"0.2.0","operations":{"op":{"input":true,"output":true}}}"#);
+    let report = check_interface(
+        &required,
+        &provided,
+        &context(&required),
+        &context(&provided),
+        &|_, _| Some(OperationRole::Realized),
+        &ComparisonLimits::default(),
+    )
+    .unwrap();
+    let issues: Vec<_> = report.issues().collect();
+    assert_eq!(
+        issues.iter().map(InterfaceIssue::kind).collect::<Vec<_>>(),
+        [
+            InterfaceIssueKind::OutputFailure,
+            InterfaceIssueKind::InputFailure
+        ]
+    );
+    for (issue, slot) in issues.iter().zip(["output", "input"]) {
+        assert_eq!(issue.operation(), "op");
+        assert_eq!(issue.reason(), None);
+        let failure = issue.failure().unwrap();
+        assert_eq!(failure.kind(), ComparisonFailureKind::MissingReference);
+        assert_eq!(failure.side(), Some(ComparisonSide::Required));
+        assert_eq!(
+            failure.origin().unwrap().pointer,
+            format!("/operations/op/{slot}/$ref")
+        );
+    }
+}
+
+#[test]
+fn interface_issues_keep_incompatible_output_and_indeterminate_input() {
+    let required = doc(
+        r#"{"openbindings":"0.2.0","operations":{"op":{"input":{"type":"string"},"output":{"type":"string"}}}}"#,
+    );
+    let provided = doc(
+        r#"{"openbindings":"0.2.0","operations":{"op":{"input":{"pattern":"^a"},"output":{"type":"integer"}}}}"#,
+    );
+    let report = check_interface(
+        &required,
+        &provided,
+        &context(&required),
+        &context(&provided),
+        &|_, _| Some(OperationRole::Realized),
+        &ComparisonLimits::default(),
+    )
+    .unwrap();
+    let issues: Vec<_> = report.issues().collect();
+    assert_eq!(
+        issues.iter().map(InterfaceIssue::kind).collect::<Vec<_>>(),
+        [
+            InterfaceIssueKind::OutputIncompatible,
+            InterfaceIssueKind::InputIndeterminate,
+        ]
+    );
+    assert!(issues[0].reason().unwrap().starts_with("type:"));
+    assert!(issues[1].reason().unwrap().starts_with("outside-profile:"));
+    assert!(issues.iter().all(|issue| issue.failure().is_none()));
+}
+
+/// The smallest allowance `completes` accepts. A larger allowance never refuses
+/// work that a smaller one completes.
+fn smallest_allowance(completes: impl Fn(usize) -> bool) -> usize {
+    assert!(!completes(0));
+    let (mut refused, mut accepted) = (0, 1);
+    while !completes(accepted) {
+        refused = accepted;
+        accepted *= 2;
+    }
+    while accepted - refused > 1 {
+        let middle = refused + (accepted - refused) / 2;
+        if completes(middle) {
+            accepted = middle;
+        } else {
+            refused = middle;
+        }
+    }
+    accepted
+}
+
+#[test]
+fn interface_matching_and_row_ordering_draw_on_the_work_allowance() {
+    // Neither operation declares a schema, so no slot comparison runs.
+    let document = doc(r#"{"openbindings":"0.2.0","operations":{"op":{}}}"#);
+    let context = context(&document);
+    let check = |role: Option<OperationRole>, max_work| {
+        check_interface(
+            &document,
+            &document,
+            &context,
+            &context,
+            &|_, _| role,
+            &ComparisonLimits {
+                max_work: Some(max_work),
+                ..Default::default()
+            },
+        )
+        .map(|report| report.operations().len())
+        .map_err(|error| {
+            assert_eq!(error.kind(), ComparisonFailureKind::LimitExceeded("work"));
+        })
+    };
+    let minimum = |role: Option<OperationRole>| {
+        let completes = smallest_allowance(|max_work| check(role, max_work).is_ok());
+        assert_eq!(check(role, completes), Ok(usize::from(role.is_some())));
+        completes
+    };
+    // Matching alone draws on the allowance, and ordering a selected
+    // operation draws more.
+    let matched = minimum(None);
+    assert!(minimum(Some(OperationRole::Realized)) > matched);
+}
+
+#[test]
+fn both_correspondences_stay_charged_as_retained_report_storage() {
+    // Neither operation declares a schema, so Both adds only a report row.
+    let document = doc(r#"{"openbindings":"0.2.0","operations":{"op":{}}}"#);
+    let context = context(&document);
+    let rows = |role, max_allocation_bytes| {
+        check_interface(
+            &document,
+            &document,
+            &context,
+            &context,
+            &|_, _| Some(role),
+            &ComparisonLimits {
+                max_allocation_bytes,
+                ..Default::default()
+            },
+        )
+        .map(|report| report.operations().len())
+        .map_err(|error| {
+            assert_eq!(
+                error.kind(),
+                ComparisonFailureKind::LimitExceeded("allocation-bytes")
+            );
+        })
+    };
+    let realized = smallest_allowance(|bytes| rows(OperationRole::Realized, bytes).is_ok());
+    let both = smallest_allowance(|bytes| rows(OperationRole::Both, bytes).is_ok());
+    assert_eq!(rows(OperationRole::Both, both), Ok(2));
+    // The conservative allowance charges the second retained row at least its
+    // own storage.
+    assert!(both - realized >= size_of::<OperationComparison>());
+}

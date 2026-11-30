@@ -183,6 +183,26 @@ fn offsets_whitespace_and_locations_are_buffer_relative() {
 }
 
 #[test]
+fn prefix_on_a_subslice_counts_utf8_bytes_from_its_own_start() {
+    let earlier = "{}\n";
+    let source = format!("{earlier} \n [\"é—\",0] [\"é—\" x]");
+    let input = &source.as_bytes()[earlier.len()..];
+    let (value, end) = JsonValue::parse_prefix(input).unwrap();
+    assert_eq!(end, 14);
+    let location = value.locate(&"/1".parse().unwrap()).unwrap();
+    assert_eq!(
+        (location.byte_offset, location.line, location.byte_column),
+        (12, 2, 11)
+    );
+
+    let error = invalid(&input[end..]);
+    assert_eq!(
+        (error.byte_offset(), error.line(), error.byte_column()),
+        (10, 1, 11)
+    );
+}
+
+#[test]
 fn malformed_input_is_invalid_without_waiting_for_eof() {
     for text in [
         "x",

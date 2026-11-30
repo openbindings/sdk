@@ -29,6 +29,8 @@ pub(super) struct Features {
 struct ScalarLiterals {
     bytes: usize,
     nodes: usize,
+    non_scalar: bool,
+    needs_allocation: bool,
 }
 impl ScalarLiterals {
     fn record(&mut self, literal: JsonRef<'_>) -> bool {
@@ -36,6 +38,8 @@ impl ScalarLiterals {
             literal.kind(),
             JsonKind::Null | JsonKind::Boolean | JsonKind::String
         ) {
+            self.non_scalar |= matches!(literal.kind(), JsonKind::Array | JsonKind::Object);
+            self.needs_allocation = true;
             return false;
         }
         self.bytes = self.bytes.saturating_add(literal.text().len());
@@ -47,6 +51,96 @@ impl ScalarLiterals {
         features.literals |= self.nodes != 0;
         features.literal_bytes = features.literal_bytes.saturating_add(self.bytes);
         features.literal_nodes = features.literal_nodes.saturating_add(self.nodes);
+    }
+    fn numeric_weight(
+        &mut self,
+        value: JsonRef<'_>,
+        profile: Profile,
+        features: &mut Features,
+    ) -> Result<usize, &'static str> {
+        let mut weight = 0usize;
+        if let Some(types) = profile.get(value, "type") {
+            let integer = types.as_str() == Some("integer")
+                || types
+                    .elements()
+                    .is_some_and(|mut names| names.any(|n| n.as_str() == Some("integer")));
+            features.scratch |= integer;
+            features.integer |= integer;
+            weight += usize::from(integer);
+        }
+        for keyword in openbindings_internal_json::numeric::KEYWORDS {
+            if let Some(bound) = profile.get(value, keyword).and_then(|v| v.number_text()) {
+                self.needs_allocation = true;
+                features.scratch = true;
+                features.literal_bytes = features.literal_bytes.saturating_add(bound.len());
+                features.literal_nodes = features.literal_nodes.saturating_add(1);
+                features.noninteger_bound |= bound.parse::<i64>().is_err();
+                weight = weight.saturating_add(1);
+                if keyword == "multipleOf" {
+                    features.multiple = true;
+                    if !multiple_token(bound) || !inline_multiple_token(bound) {
+                        return Err("multiple-of-arithmetic-domain");
+                    }
+                } else {
+                    features.longest_comparison_bound =
+                        features.longest_comparison_bound.max(bound.len());
+                }
+            }
+        }
+        Ok(weight)
+    }
+
+    fn weights(
+        &mut self,
+        value: JsonRef<'_>,
+        profile: Profile,
+        features: &mut Features,
+        mut weight: usize,
+        attempt: &dyn Control,
+    ) -> Result<(expansion::Own, expansion::Own), PreparationFailure> {
+        let mut applications = 1usize;
+        let scalar_start = self.nodes;
+        if let Some(literal) = profile.get(value, "const") {
+            if !self.record(literal) {
+                features.literal(literal);
+            }
+            weight = weight.saturating_add(1);
+        }
+        if let Some(choices) = profile.get(value, "enum").and_then(|v| v.elements()) {
+            for literal in choices {
+                applications = applications.saturating_add(1);
+                attempt.check().map_err(PreparationFailure::from)?;
+                if !self.record(literal) {
+                    features.literal(literal);
+                }
+                weight = weight.saturating_add(1);
+            }
+        }
+        if profile.get(value, "uniqueItems").and_then(|v| v.as_bool()) == Some(true) {
+            self.non_scalar = true;
+            self.needs_allocation = true;
+            features.unique = true;
+            features.scratch = true;
+            features.literals = true;
+            weight = weight.saturating_add(1);
+        }
+        // Enum choices are linear alternatives even for a scalar subject.
+        // Required first rejects objects shorter than its list, so its lookups
+        // are bounded by value member count (small scans have a fixed cutoff).
+        // Wide properties walks value members; small properties has a fixed
+        // cutoff too. Neither adds schema-width work independent of value size.
+        // String comparison, indexed lookup and regex cost remain outside this
+        // application coefficient, as do other constant keyword factors.
+        Ok((
+            expansion::Own {
+                scratch: weight,
+                applications,
+            },
+            expansion::Own {
+                scratch: weight.saturating_sub(self.nodes - scalar_start),
+                applications,
+            },
+        ))
     }
 }
 impl Features {
@@ -77,31 +171,8 @@ pub(super) fn select(
     reading: &dyn Fn(&str) -> Result<Option<crate::pattern::Shared>, PreparationFailure>,
 ) -> Result<Selection, PreparationFailure> {
     attempt.check().map_err(PreparationFailure::from)?;
-    let default = crate::Limits::default();
-    if limits.evaluation_sdk_work_units != default.evaluation_sdk_work_units
-        || limits.pattern_search_work_units != default.pattern_search_work_units
-        || limits.evaluation_sdk_reservation_bytes != default.evaluation_sdk_reservation_bytes
-        || limits.pattern_bytes != default.pattern_bytes
-        || limits.pattern_depth != default.pattern_depth
-        || limits.total_pattern_bytes != default.total_pattern_bytes
-        || limits.total_pattern_memory != default.total_pattern_memory
-        || limits.schema_resources != default.schema_resources
-    {
-        return Ok(Err("explicit-evaluator-allowance"));
-    }
-    let default = PreparationLimits::default();
-    if preparation.max_schema_nodes != default.max_schema_nodes
-        || preparation.max_identity_bytes != default.max_identity_bytes
-        || preparation.max_sdk_work_units != default.max_sdk_work_units
-        || preparation.max_sdk_reservation_bytes != default.max_sdk_reservation_bytes
-    {
-        return Ok(Err("explicit-preparation-allowance"));
-    }
-    if !plan.compiled_static_queries() {
-        return Ok(Err("unsettled-or-dynamic-reference"));
-    }
-    if !plan.compiled_known_patterns() {
-        return Ok(Err("local-pattern-effect-or-limit"));
+    if let Some(reason) = plan_refusal(plan, limits, preparation) {
+        return Ok(Err(reason));
     }
     let environment = plan.compiled_environment();
     let space = environment.space();
@@ -144,31 +215,17 @@ pub(super) fn select(
             )
         })
         .collect();
-    let mut forms = BTreeSet::new();
-    let mut accounted_sources = BTreeSet::new();
-    let mut pattern_bytes = 0usize;
-    let mut compiled_patterns = 0usize;
-    let mut matched_bytes = 0usize;
+    let mut patterns = PatternBudget::default();
     let mut features = Features::default();
     let mut source_bytes = 0usize;
     let mut covered = std::collections::BTreeMap::<usize, std::ops::Range<usize>>::new();
-    let mut recursive_scalar_only = true;
-    let mut recursive_allocation_free = true;
     for &node in &nodes {
         attempt.check().map_err(PreparationFailure::from)?;
         let original = space.node(node);
-        let Some(profile) = original.profile else {
-            return Ok(Err("unknown-original-profile"));
+        let profile = match node_profile(space, node) {
+            Ok(profile) => profile,
+            Err(reason) => return Ok(Err(reason)),
         };
-        if profile != Profile::standard(Dialect::Draft202012) {
-            return Ok(Err("custom-or-foreign-profile"));
-        }
-        if !space.eligible(original.resource) || space.query_inventory(original.resource).is_err() {
-            return Ok(Err("unestablished-original-identity"));
-        }
-        if backend::has_unpaired(&original.value) || original.value.has_duplicate_names() {
-            return Ok(Err("exact-schema-text-or-duplicate-names"));
-        }
         let value = original.value.view();
         // Count the reached authored text once. Nested schema positions share
         // their parent's source span and do not own another source-sized copy.
@@ -191,226 +248,33 @@ pub(super) fn select(
         {
             return Ok(Err("original-annotation-or-recursive-scope"));
         }
-        let mut weight = 0usize;
-        let mut applications = 1usize;
-        let scalar_start = scalar_literals.nodes;
-        if let Some(types) = profile.get(value, "type") {
-            let integer = types.as_str() == Some("integer")
-                || types
-                    .elements()
-                    .is_some_and(|mut names| names.any(|n| n.as_str() == Some("integer")));
-            features.scratch |= integer;
-            features.integer |= integer;
-            weight += usize::from(integer);
-        }
-        for keyword in openbindings_internal_json::numeric::KEYWORDS {
-            if let Some(bound) = profile.get(value, keyword).and_then(|v| v.number_text()) {
-                recursive_allocation_free = false;
-                features.scratch = true;
-                features.literal_bytes = features.literal_bytes.saturating_add(bound.len());
-                features.literal_nodes = features.literal_nodes.saturating_add(1);
-                features.noninteger_bound |= bound.parse::<i64>().is_err();
-                weight = weight.saturating_add(1);
-                if keyword == "multipleOf" {
-                    features.multiple = true;
-                    if !multiple_token(bound) || !inline_multiple_token(bound) {
-                        return Ok(Err("multiple-of-arithmetic-domain"));
-                    }
-                } else {
-                    features.longest_comparison_bound =
-                        features.longest_comparison_bound.max(bound.len());
-                }
-            }
-        }
-        if let Some(literal) = profile.get(value, "const") {
-            recursive_scalar_only &= !matches!(literal.kind(), JsonKind::Array | JsonKind::Object);
-            recursive_allocation_free &= matches!(
-                literal.kind(),
-                JsonKind::Null | JsonKind::Boolean | JsonKind::String
-            );
-            if !scalar_literals.record(literal) {
-                features.literal(literal);
-            }
-            weight = weight.saturating_add(1);
-        }
-        if let Some(choices) = profile.get(value, "enum").and_then(|v| v.elements()) {
-            for literal in choices {
-                applications = applications.saturating_add(1);
-                recursive_scalar_only &=
-                    !matches!(literal.kind(), JsonKind::Array | JsonKind::Object);
-                recursive_allocation_free &= matches!(
-                    literal.kind(),
-                    JsonKind::Null | JsonKind::Boolean | JsonKind::String
-                );
-                attempt.check().map_err(PreparationFailure::from)?;
-                if !scalar_literals.record(literal) {
-                    features.literal(literal);
-                }
-                weight = weight.saturating_add(1);
-            }
-        }
-        if profile.get(value, "uniqueItems").and_then(|v| v.as_bool()) == Some(true) {
-            recursive_scalar_only = false;
-            recursive_allocation_free = false;
-            features.unique = true;
-            features.scratch = true;
-            features.literals = true;
-            weight = weight.saturating_add(1);
-        }
-        // Enum choices are linear alternatives even for a scalar subject.
-        // Required first rejects objects shorter than its list, so its lookups
-        // are bounded by value member count (small scans have a fixed cutoff).
-        // Wide properties walks value members; small properties has a fixed
-        // cutoff too. Neither adds schema-width work independent of value size.
-        // String comparison, indexed lookup and regex cost remain outside this
-        // application coefficient, as do other constant keyword factors.
-        own.insert(
+        let weight = match scalar_literals.numeric_weight(value, profile, &mut features) {
+            Ok(weight) => weight,
+            Err(reason) => return Ok(Err(reason)),
+        };
+        let (all, scratch) =
+            scalar_literals.weights(value, profile, &mut features, weight, attempt)?;
+        own.insert(node, all);
+        scratch_own.insert(node, scratch);
+        if let Err(reason) = add_children(
+            space,
             node,
-            expansion::Own {
-                scratch: weight,
-                applications,
-            },
-        );
-        scratch_own.insert(
-            node,
-            expansion::Own {
-                scratch: weight.saturating_sub(scalar_literals.nodes - scalar_start),
-                applications,
-            },
-        );
-        // Reuse resolved reference targets, and add original active child
-        // applications. Keep same-instance edges for projection and every edge
-        // for the cumulative scratch bound, including repeated child paths.
-        for keyword in [
-            "allOf",
-            "anyOf",
-            "oneOf",
-            "not",
-            "if",
-            "then",
-            "else",
-            "dependentSchemas",
-            "properties",
-            "patternProperties",
-            "additionalProperties",
-            "propertyNames",
-            "items",
-            "prefixItems",
-            "contains",
-        ] {
-            if matches!(keyword, "then" | "else") && profile.get(value, "if").is_none() {
-                continue;
-            }
-            let Some(operand) = profile.get(value, keyword) else {
-                continue;
-            };
-            let in_place = matches!(
-                keyword,
-                "allOf" | "anyOf" | "oneOf" | "not" | "if" | "then" | "else" | "dependentSchemas"
-            );
-            let children: Vec<_> = match keyword {
-                "properties" | "patternProperties" | "dependentSchemas" => operand
-                    .members()
-                    .into_iter()
-                    .flatten()
-                    .map(|m| m.value)
-                    .collect(),
-                "prefixItems" | "allOf" | "anyOf" | "oneOf" => {
-                    operand.elements().into_iter().flatten().collect()
-                }
-                _ => vec![operand],
-            };
-            for child in children {
-                if let Some(&target) = space
-                    .source(original.source)
-                    .positions
-                    .get(&backend::ref_id(child))
-                {
-                    if !reach.nodes.contains(&target) {
-                        return Ok(Err("incomplete-prepared-closure"));
-                    }
-                    if in_place {
-                        reach.edges.entry(node).or_default().push(target);
-                    } else {
-                        features.advancing = true;
-                    }
-                    edges.entry(node).or_default().push(recursion::Edge {
-                        to: target,
-                        advances: !in_place,
-                        // Distinct names or indices within this one applicator
-                        // select disjoint subtrees. Different applicator sites,
-                        // patterns, contains and references still add.
-                        exclusive: matches!(keyword, "properties" | "prefixItems"),
-                    });
-                }
-            }
+            profile,
+            &mut reach,
+            &mut edges,
+            &mut features.advancing,
+        ) {
+            return Ok(Err(reason));
         }
-        if let Some(pattern) = profile.get(value, "pattern").and_then(|v| v.as_str()) {
-            if !read_pattern(pattern, attempt, &mut features.readings, reading, false)? {
-                return Ok(Err("pattern-reader-capability"));
-            }
-            if accounted_sources.insert(pattern) {
-                {
-                    let linear = &features.readings[pattern];
-                    attempt
-                        .charge_work(linear.form.len().saturating_mul(2).saturating_add(1))
-                        .map_err(PreparationFailure::from)?;
-                    if !forms.contains(&linear.form) {
-                        attempt
-                            .charge_allocation(linear.form.len().saturating_add(128))
-                            .map_err(PreparationFailure::from)?;
-                        forms.insert(linear.form.clone());
-                        pattern_bytes = pattern_bytes.saturating_add(linear.form.len());
-                        if let Some(simple) = &linear.simple {
-                            matched_bytes =
-                                matched_bytes.saturating_add(operands::run_matcher_bytes(simple));
-                        } else {
-                            compiled_patterns += 1;
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(patterns) = profile
-            .get(value, "patternProperties")
-            .and_then(|v| v.members())
-        {
-            let mut names = BTreeSet::new();
-            for pattern in patterns {
-                let Some(pattern) = pattern.name.as_str() else {
-                    return Ok(Err("exact-pattern-name"));
-                };
-                if !read_pattern(pattern, attempt, &mut features.readings, reading, true)? {
-                    return Ok(Err("pattern-name-reader-capability"));
-                }
-                {
-                    let linear = &features.readings[pattern];
-                    attempt
-                        .charge_work(linear.form.len().saturating_add(1))
-                        .map_err(PreparationFailure::from)?;
-                    let height = names.len().checked_ilog2().unwrap_or(0) as usize + 1;
-                    attempt
-                        .charge_work(
-                            linear
-                                .form
-                                .len()
-                                .saturating_add(1)
-                                .saturating_mul(12 * height),
-                        )
-                        .map_err(PreparationFailure::from)?;
-                    if !names.insert(linear.form.clone()) {
-                        return Ok(Err("normalized-property-name-alias"));
-                    }
-                    pattern_bytes = pattern_bytes.saturating_add(linear.form.len());
-                    compiled_patterns += 1;
-                }
-            }
-        }
-        if pattern_bytes > limits.total_pattern_bytes
-            || pattern::Memory::most_patterns(limits.total_pattern_memory, matched_bytes)
-                .is_none_or(|most| compiled_patterns > most)
-        {
-            return Ok(Err("restored-private-pattern-profile"));
+        if let Some(reason) = patterns.record(
+            profile,
+            value,
+            limits,
+            attempt,
+            &mut features.readings,
+            reading,
+        )? {
+            return Ok(Err(reason));
         }
     }
     if let Some(weight) = expansion::fold(&nodes, &edges, &scratch_own, attempt)? {
@@ -428,7 +292,7 @@ pub(super) fn select(
         scalar_literals.restore(&mut features);
         // Scalar exact predicates have one subject. Container equality and
         // uniqueness add internal value traversals outside this graph proof.
-        if !recursive_scalar_only {
+        if scalar_literals.non_scalar {
             return Ok(Err("recursive-exact-scratch-profile"));
         }
         let proof = match recursion::qualifies(
@@ -444,7 +308,7 @@ pub(super) fn select(
             Err(reason) => return Ok(Err(reason)),
         };
         features.recursive = true;
-        features.recursive_allocation_free = recursive_allocation_free;
+        features.recursive_allocation_free = !scalar_literals.needs_allocation;
         // Discard the partial acyclic fold; only the complete cut-DAG proof
         // supplies this multiplier, summed across distinct productive entries.
         features.multiplier = proof.exact;
@@ -467,6 +331,221 @@ pub(super) fn select(
         .map_err(PreparationFailure::from)?;
     attempt.check().map_err(PreparationFailure::from)?;
     Ok(Ok(Admitted { features, reach }))
+}
+
+fn plan_refusal(
+    plan: &crate::semantic::Plan,
+    limits: &crate::Limits,
+    preparation: &PreparationLimits,
+) -> Option<&'static str> {
+    let default = crate::Limits::default();
+    if limits.evaluation_sdk_work_units != default.evaluation_sdk_work_units
+        || limits.pattern_search_work_units != default.pattern_search_work_units
+        || limits.evaluation_sdk_reservation_bytes != default.evaluation_sdk_reservation_bytes
+        || limits.pattern_bytes != default.pattern_bytes
+        || limits.pattern_depth != default.pattern_depth
+        || limits.total_pattern_bytes != default.total_pattern_bytes
+        || limits.total_pattern_memory != default.total_pattern_memory
+        || limits.schema_resources != default.schema_resources
+    {
+        return Some("explicit-evaluator-allowance");
+    }
+    if *preparation != PreparationLimits::default() {
+        return Some("explicit-preparation-allowance");
+    }
+    if !plan.compiled_static_queries() {
+        return Some("unsettled-or-dynamic-reference");
+    }
+    if !plan.compiled_known_patterns() {
+        return Some("local-pattern-effect-or-limit");
+    }
+    None
+}
+
+fn node_profile(
+    space: &openbindings_internal_schema::SchemaSpace,
+    node: usize,
+) -> Result<Profile, &'static str> {
+    let original = space.node(node);
+    let Some(profile) = original.profile else {
+        return Err("unknown-original-profile");
+    };
+    if profile != Profile::standard(Dialect::Draft202012) {
+        return Err("custom-or-foreign-profile");
+    }
+    if !space.eligible(original.resource) || space.query_inventory(original.resource).is_err() {
+        return Err("unestablished-original-identity");
+    }
+    if backend::has_unpaired(&original.value) || original.value.has_duplicate_names() {
+        return Err("exact-schema-text-or-duplicate-names");
+    }
+    Ok(profile)
+}
+
+fn add_children(
+    space: &openbindings_internal_schema::SchemaSpace,
+    node: usize,
+    profile: Profile,
+    reach: &mut openbindings_internal_schema::Reach,
+    edges: &mut HashMap<usize, Vec<recursion::Edge>>,
+    advancing: &mut bool,
+) -> Result<(), &'static str> {
+    let original = space.node(node);
+    let value = original.value.view();
+    // Reuse resolved reference targets, and add original active child
+    // applications. Keep same-instance edges for projection and every edge
+    // for the cumulative scratch bound, including repeated child paths.
+    for keyword in [
+        "allOf",
+        "anyOf",
+        "oneOf",
+        "not",
+        "if",
+        "then",
+        "else",
+        "dependentSchemas",
+        "properties",
+        "patternProperties",
+        "additionalProperties",
+        "propertyNames",
+        "items",
+        "prefixItems",
+        "contains",
+    ] {
+        if matches!(keyword, "then" | "else") && profile.get(value, "if").is_none() {
+            continue;
+        }
+        let Some(operand) = profile.get(value, keyword) else {
+            continue;
+        };
+        let in_place = matches!(
+            keyword,
+            "allOf" | "anyOf" | "oneOf" | "not" | "if" | "then" | "else" | "dependentSchemas"
+        );
+        let children: Vec<_> = match keyword {
+            "properties" | "patternProperties" | "dependentSchemas" => operand
+                .members()
+                .into_iter()
+                .flatten()
+                .map(|m| m.value)
+                .collect(),
+            "prefixItems" | "allOf" | "anyOf" | "oneOf" => {
+                operand.elements().into_iter().flatten().collect()
+            }
+            _ => vec![operand],
+        };
+        for child in children {
+            if let Some(&target) = space
+                .source(original.source)
+                .positions
+                .get(&backend::ref_id(child))
+            {
+                if !reach.nodes.contains(&target) {
+                    return Err("incomplete-prepared-closure");
+                }
+                if in_place {
+                    reach.edges.entry(node).or_default().push(target);
+                } else {
+                    *advancing = true;
+                }
+                edges.entry(node).or_default().push(recursion::Edge {
+                    to: target,
+                    advances: !in_place,
+                    // Distinct names or indices within this one applicator
+                    // select disjoint subtrees. Different applicator sites,
+                    // patterns, contains and references still add.
+                    exclusive: matches!(keyword, "properties" | "prefixItems"),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct PatternBudget<'a> {
+    forms: BTreeSet<Arc<str>>,
+    accounted_sources: BTreeSet<&'a str>,
+    pattern_bytes: usize,
+    compiled_patterns: usize,
+    matched_bytes: usize,
+}
+impl<'a> PatternBudget<'a> {
+    fn record(
+        &mut self,
+        profile: Profile,
+        value: JsonRef<'a>,
+        limits: &crate::Limits,
+        attempt: &dyn Control,
+        readings: &mut BTreeMap<Arc<str>, pattern::Reading>,
+        reading: &dyn Fn(&str) -> Result<Option<crate::pattern::Shared>, PreparationFailure>,
+    ) -> Result<Option<&'static str>, PreparationFailure> {
+        if let Some(pattern) = profile.get(value, "pattern").and_then(|v| v.as_str()) {
+            if !read_pattern(pattern, attempt, readings, reading, false)? {
+                return Ok(Some("pattern-reader-capability"));
+            }
+            if self.accounted_sources.insert(pattern) {
+                let linear = &readings[pattern];
+                attempt
+                    .charge_work(linear.form.len().saturating_mul(2).saturating_add(1))
+                    .map_err(PreparationFailure::from)?;
+                if !self.forms.contains(&linear.form) {
+                    attempt
+                        .charge_allocation(linear.form.len().saturating_add(128))
+                        .map_err(PreparationFailure::from)?;
+                    self.forms.insert(linear.form.clone());
+                    self.pattern_bytes = self.pattern_bytes.saturating_add(linear.form.len());
+                    if let Some(simple) = &linear.simple {
+                        self.matched_bytes = self
+                            .matched_bytes
+                            .saturating_add(operands::run_matcher_bytes(simple));
+                    } else {
+                        self.compiled_patterns += 1;
+                    }
+                }
+            }
+        }
+        if let Some(patterns) = profile
+            .get(value, "patternProperties")
+            .and_then(|v| v.members())
+        {
+            let mut names = BTreeSet::new();
+            for pattern in patterns {
+                let Some(pattern) = pattern.name.as_str() else {
+                    return Ok(Some("exact-pattern-name"));
+                };
+                if !read_pattern(pattern, attempt, readings, reading, true)? {
+                    return Ok(Some("pattern-name-reader-capability"));
+                }
+                let linear = &readings[pattern];
+                attempt
+                    .charge_work(linear.form.len().saturating_add(1))
+                    .map_err(PreparationFailure::from)?;
+                let height = names.len().checked_ilog2().unwrap_or(0) as usize + 1;
+                attempt
+                    .charge_work(
+                        linear
+                            .form
+                            .len()
+                            .saturating_add(1)
+                            .saturating_mul(12 * height),
+                    )
+                    .map_err(PreparationFailure::from)?;
+                if !names.insert(linear.form.clone()) {
+                    return Ok(Some("normalized-property-name-alias"));
+                }
+                self.pattern_bytes = self.pattern_bytes.saturating_add(linear.form.len());
+                self.compiled_patterns += 1;
+            }
+        }
+        if self.pattern_bytes > limits.total_pattern_bytes
+            || pattern::Memory::most_patterns(limits.total_pattern_memory, self.matched_bytes)
+                .is_none_or(|most| self.compiled_patterns > most)
+        {
+            return Ok(Some("restored-private-pattern-profile"));
+        }
+        Ok(None)
+    }
 }
 
 fn read_pattern(

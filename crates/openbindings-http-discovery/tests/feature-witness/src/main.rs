@@ -125,39 +125,12 @@ async fn main() {
                     r.outcome
                 );
             }
-            // corrupt codecs are Network, with upstream text retained.
+            // Corrupt codecs are Network, with a redacted body-read cause.
             for (bytes, coding) in [
                 (b"corrupt gzip".as_slice(), "gzip"),
                 (b"\xff\xff\xff\xff".as_slice(), "deflate"),
                 (b"\xff\xff\xff\xff".as_slice(), "br"),
             ] {
-                let (origin, worker) = server(bytes, coding);
-                let mut response = reqwest::Client::builder()
-                    .no_proxy()
-                    .build()
-                    .unwrap()
-                    .get(&origin)
-                    .send()
-                    .await
-                    .unwrap();
-                let error = loop {
-                    match response.chunk().await {
-                        Err(error) => break error.without_url(),
-                        Ok(Some(_)) => {}
-                        Ok(None) => panic!("corrupt {coding} unexpectedly reached EOF"),
-                    }
-                };
-                worker.join().unwrap();
-                let mut upstream_messages = vec![error.to_string()];
-                let mut source = std::error::Error::source(&error);
-                while let Some(error) = source {
-                    upstream_messages.push(error.to_string());
-                    source = error.source();
-                }
-                assert!(
-                    upstream_messages.len() > 1,
-                    "no upstream source explanation"
-                );
                 let (origin, worker) = server(bytes, coding);
                 let r = client.discover(&origin).await.unwrap();
                 worker.join().unwrap();
@@ -165,13 +138,14 @@ async fn main() {
                     panic!("corrupt {coding}: {:?}", r.outcome);
                 };
                 assert_eq!(failure.kind, ErrorKind::Network, "corrupt {coding}");
-                for message in upstream_messages {
-                    assert!(
-                        failure.message.contains(&message),
-                        "{coding}: upstream explanation was lost: {message:?} in {:?}",
-                        failure.message
-                    );
-                }
+                assert_eq!(failure.message, "HTTP response body could not be read");
+                assert_eq!(failure.to_string(), failure.message);
+                let source = std::error::Error::source(&failure).expect("missing body-read cause");
+                assert_eq!(
+                    source.to_string(),
+                    "the HTTP client could not supply the next body chunk"
+                );
+                assert!(source.source().is_none());
                 assert_eq!(r.metadata.unwrap().status, 200);
                 assert!(r.body.is_none());
             }

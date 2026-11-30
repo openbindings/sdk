@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { appendFile, readFile, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { discoverRuntimeArtifacts } from "./wasm-artifacts.mjs";
@@ -94,7 +94,7 @@ const bindings = await readFile(bindingsPath, "utf8");
 const callbacks = /new FinalizationRegistry\(ptr => (wasm\.\w+\(ptr, 1\))\)/g;
 const guarded = bindings.replace(
   callbacks,
-  (_, call) => `new FinalizationRegistry(ptr => finalizeWasm(() => ${call}))`,
+  (_, call) => `wasmFinalizer(ptr => ${call})`,
 );
 if (
   !bindings.match(callbacks)?.length ||
@@ -102,14 +102,27 @@ if (
     bindings.match(/new FinalizationRegistry\(/g)?.length
 )
   throw new Error("Unrecognized Wasm finalizer bindings.");
+// Release the singleton and its views before attempting to allocate another
+// memory. Reuse the generator's list of views reset at every installation.
+const views = bindings.match(
+  /wasmModule = module;\n((?:    cached\w+Memory\d+ = null;\n)+)    wasm\.__wbindgen_start\(\);/,
+)?.[1];
+if (!views || !bindings.includes("let wasmModule, wasmInstance, wasm;"))
+  throw new Error("Unrecognized Wasm instance bindings.");
 await writeFile(
   bindingsPath,
-  'import { finalizeWasm } from "../diagnostics.js";\n' + guarded,
+  'import { wasmFinalizer } from "../diagnostics.js";\n' +
+    guarded +
+    "\nexport function discardInstance() {\n" +
+    "    wasm = wasmInstance = wasmModule = undefined;\n" +
+    views +
+    "}\n",
 );
-// The generated bindings keep the first instance they finalize, even when its
-// start then fails, so a module that instantiates but is not this one would
-// leave them unusable. Record this module's imports and exports, which the
-// bindings were generated for, so initialize() refuses any other module first.
+await appendFile(
+  path.join(output, "openbindings_wasm.d.ts"),
+  "\nexport function discardInstance(): void;\n",
+);
+// Refuse a module with different imports or exports before entering its start.
 const compiled = await WebAssembly.compile(
   await readFile(path.join(output, "openbindings_wasm_bg.wasm")),
 );

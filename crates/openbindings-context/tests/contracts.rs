@@ -120,6 +120,21 @@ fn diagnostic_formatting_contains_no_authored_data() {
 }
 
 #[test]
+fn malformed_context_and_challenge_display_fixed_diagnostics() {
+    let context = json(r#"{"PRIVATE_NAME":1,"PRIVATE_NAME":2}"#);
+    let challenge = json(r#"{"message":"PRIVATE_MESSAGE","schema":false}"#);
+    for text in [
+        Context::try_from(context).unwrap_err().to_string(),
+        ContextChallenge::try_from(challenge)
+            .unwrap_err()
+            .to_string(),
+    ] {
+        assert!(!text.trim().is_empty());
+        assert!(!text.contains("PRIVATE_"));
+    }
+}
+
+#[test]
 fn applied_context_authority_is_separate_from_package_version() {
     assert_eq!(openbindings_context::CONTEXT_VERSION, "0.1");
     assert_eq!(

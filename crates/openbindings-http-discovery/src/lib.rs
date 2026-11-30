@@ -39,6 +39,8 @@ impl std::fmt::Debug for ConfigurationError {
             "invalid-allow-origin" => "invalid-allow-origin",
             "invalid-origin" => "invalid-origin",
             "origin-policy" => "origin-policy",
+            "invalid-document-url" => "invalid-document-url",
+            "document-url-policy" => "document-url-policy",
             "http-client-build" => "http-client-build",
             "invalid-timeout" => "invalid-timeout",
             "invalid-byte-limit" => "invalid-byte-limit",
@@ -102,6 +104,34 @@ pub(crate) fn endpoint_with_policy(
         },
     })?;
     url.set_path(WELL_KNOWN_PATH);
+    Ok(url.into())
+}
+
+pub(crate) fn document_url_with_policy(
+    input: &str,
+    allow_http: bool,
+) -> Result<String, ConfigurationError> {
+    let invalid = || ConfigurationError {
+        code: "invalid-document-url",
+        message: "expected a well-formed absolute HTTP(S) URL without user information",
+    };
+    let uri = fluent_uri::Uri::parse(input).map_err(|_| invalid())?;
+    let authority = uri.authority().ok_or_else(invalid)?;
+    if authority.userinfo().is_some()
+        || authority.host().is_empty()
+        || authority
+            .port()
+            .is_some_and(|port| port.as_str().is_empty())
+    {
+        return Err(invalid());
+    }
+    let mut url = url::Url::parse(input).map_err(|_| invalid())?;
+    // The checks above leave only the scheme and plain-HTTP policy to refuse.
+    admit_url(&url, allow_http).map_err(|_| ConfigurationError {
+        code: "document-url-policy",
+        message: "the client policy does not admit this URL's scheme or plain-HTTP destination",
+    })?;
+    url.set_fragment(None);
     Ok(url.into())
 }
 

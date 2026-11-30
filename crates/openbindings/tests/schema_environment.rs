@@ -901,3 +901,63 @@ fn resolution_and_cancellation_display_describe_the_failed_operation() {
     );
     assert_eq!(Cancelled.to_string(), "the caller cancelled this work");
 }
+
+fn supplied(
+    retrieval: &str,
+    schema: &str,
+    max_identity_bytes: usize,
+) -> Result<ExternalSchemas, ExternalSchemaError> {
+    ExternalSchemas::new_with_limits(
+        [ExternalSchema {
+            uri: retrieval.into(),
+            document: value(schema),
+        }],
+        &PreparationLimits {
+            max_identity_bytes,
+            ..PreparationLimits::default()
+        },
+        &AtomicBool::new(false),
+    )
+}
+fn assert_identity_limit(result: Result<ExternalSchemas, ExternalSchemaError>) {
+    assert_eq!(
+        result.unwrap_err().kind,
+        ExternalSchemaErrorKind::Limit {
+            resource: "schema-identity-bytes".into()
+        }
+    );
+}
+
+#[test]
+fn identity_limit_includes_dialect_and_active_anchor_names() {
+    let retrieval = "https://schema.test/retrieval";
+    let modern = "https://json-schema.org/draft/2020-12/schema";
+    let root = format!(r#"{{"$schema":"{modern}"}}"#);
+    assert_identity_limit(supplied(retrieval, &root, retrieval.len()));
+
+    let embedded = "https://schema.test/embedded";
+    let nested =
+        format!(r#"{{"$defs":{{"embedded":{{"$id":"{embedded}","$schema":"{modern}"}}}}}}"#);
+    assert_identity_limit(supplied(
+        retrieval,
+        &nested,
+        retrieval.len() + embedded.len(),
+    ));
+
+    let long_anchor = "a".repeat(4096);
+    let nested_anchor = format!(r#"{{"$defs":{{"anchor":{{"$anchor":"{long_anchor}"}}}}}}"#);
+    assert_identity_limit(supplied(retrieval, &nested_anchor, 1024));
+
+    let draft7 = "http://json-schema.org/draft-07/schema#";
+    let legacy = format!(r##"{{"$schema":"{draft7}","$id":"#{long_anchor}"}}"##);
+    assert_identity_limit(supplied(retrieval, &legacy, 1024));
+}
+
+#[test]
+fn inactive_draft7_anchor_annotation_does_not_spend_identity_budget() {
+    let annotation = "x".repeat(4096);
+    let schema = format!(
+        r#"{{"$schema":"http://json-schema.org/draft-07/schema#","$dynamicAnchor":"{annotation}"}}"#
+    );
+    assert!(supplied("https://schema.test/retrieval", &schema, 1024).is_ok());
+}

@@ -318,6 +318,11 @@ fn pull_and_invocation_disclosures_match_exact_operation_claims() {
                 Some(serde_json::json!({"description":"Reads the named source.","executes":false})),
                 true,
             ),
+            (
+                vec![operation],
+                Some(serde_json::json!({"description":"Runs the named command.","executes":true})),
+                true,
+            ),
             (vec![operation], None, false),
             (
                 vec![operation],
@@ -339,11 +344,16 @@ fn pull_and_invocation_disclosures_match_exact_operation_claims() {
             assert_eq!(admitted.is_ok(), valid, "{value}");
             if valid && supports == [operation] {
                 let admitted = admitted.unwrap();
-                if field == "pull" {
-                    assert!(!admitted.pull().unwrap().executes());
+                let executes = if field == "pull" {
+                    admitted.pull().unwrap().executes()
                 } else {
-                    assert!(!admitted.invoke().unwrap().executes());
-                }
+                    admitted.invoke().unwrap().executes()
+                };
+                assert_eq!(
+                    Some(executes),
+                    value[field]["executes"].as_bool(),
+                    "{value}"
+                );
             }
         }
     }
@@ -392,4 +402,70 @@ fn a_field_name_several_carriers_share_says_which_one() {
             .kind(),
         CarrierErrorKind::FieldType("pull/executes")
     );
+}
+
+#[test]
+fn optional_kind_and_source_descriptions_keep_the_published_string_shape() {
+    let kind = |field: &str| {
+        exact(&format!(
+            r#"{{"kind":"example.reader@1","supports":[]{field}}}"#
+        ))
+    };
+    let source = |field: &str| exact(&format!(r#"{{"kind":"example.reader@1"{field}}}"#));
+
+    assert!(
+        KindSummary::from_json(kind(""))
+            .unwrap()
+            .description()
+            .is_none()
+    );
+    assert!(
+        CheckedSource::from_json(source(""))
+            .unwrap()
+            .description()
+            .is_none()
+    );
+    assert_eq!(
+        KindSummary::from_json(kind(r#","description":"""#))
+            .unwrap()
+            .description()
+            .and_then(|text| text.as_str()),
+        Some("")
+    );
+    assert_eq!(
+        CheckedSource::from_json(source(r#","description":"Reads entries.""#))
+            .unwrap()
+            .description()
+            .and_then(|text| text.as_str()),
+        Some("Reads entries.")
+    );
+    for field in [r#","description":null"#, r#","description":false"#] {
+        assert!(KindSummary::from_json(kind(field)).is_err());
+        assert!(CheckedSource::from_json(source(field)).is_err());
+    }
+}
+
+#[test]
+fn data_schemas_preserve_boolean_and_object_forms() {
+    for field in ["sourceData", "bindingData"] {
+        let descriptor = |schema: &str| {
+            exact(&format!(
+                r#"{{"kind":"example.reader@1","description":"Read entries","supports":[],"{field}":{schema}}}"#
+            ))
+        };
+        for schema in ["false", r#"{"type":"object"}"#] {
+            let kind = KindDescription::from_json(descriptor(schema)).unwrap();
+            let retained = match field {
+                "sourceData" => kind.source_data(),
+                _ => kind.binding_data(),
+            };
+            assert_eq!(retained.unwrap().text(), schema);
+        }
+        for schema in ["null", "[]", r#""type""#] {
+            assert!(
+                KindDescription::from_json(descriptor(schema)).is_err(),
+                "{field}: {schema}"
+            );
+        }
+    }
 }

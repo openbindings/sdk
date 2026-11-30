@@ -813,30 +813,7 @@ pub(crate) fn assess_value(
         return Err(refusal);
     }
     let mut c = Checks::with_limits(limits);
-    // Version declaration follows §8.1's JSON grammar, independently of this
-    // line's OBI-01 exclusions. OBI-02 through OBI-14 require OBI-01 (§10).
-    for at in backend::unpaired_strings(value).take(limits.max_findings.saturating_add(1)) {
-        c.violation(
-            Rule::Obi01,
-            at,
-            "unpaired-surrogate",
-            "member name or string value holds an unpaired surrogate escape",
-        );
-    }
-    let duplicates = backend::duplicate_member_names(value);
-    if duplicates.len() != 0 {
-        c.update_evidence(Rule::Obi01, Evidence::Violated);
-        c.truncated |= duplicates.len() > limits.max_findings.saturating_sub(c.findings.len());
-        for at in duplicates.take(limits.max_findings) {
-            c.mark_at(
-                Rule::Obi01,
-                Evidence::Violated,
-                at,
-                "duplicate-member",
-                "object repeats a decoded member name",
-            );
-        }
-    }
+    c.json_evidence(value);
     if c.evidence[Rule::Obi01 as usize] == Evidence::Violated {
         c.not_applicable_after_json();
         return Ok(c.finish());
@@ -859,31 +836,73 @@ pub(crate) fn assess_value(
         ),
     }
     c.fixed(value.view(), Rule::Obi02, false);
-    let operations = value.get("operations");
-    let sources = value.get("sources");
-    for map in [
-        "schemas",
-        "operations",
-        "dependencies",
-        "sources",
-        "bindings",
-    ] {
-        if let Some(entries) = value.get(map).and_then(|v| v.members()) {
-            for entry in entries {
-                if !entry.name.as_str().is_some_and(is_valid_name) {
-                    c.violation(
-                        Rule::Obi04,
-                        entry.name,
-                        "name-grammar",
-                        NAME_GRAMMAR_MESSAGE,
-                    );
+    c.entry_names(value);
+    c.operation_names(value);
+    c.entry_references(value);
+    c.contained_schemas(document);
+    Ok(c.finish())
+}
+
+impl<'a> Checks<'a> {
+    fn json_evidence(&mut self, value: &'a JsonValue) {
+        // Version declaration follows §8.1's JSON grammar, independently of this
+        // line's OBI-01 exclusions. OBI-02 through OBI-14 require OBI-01 (§10).
+        for at in backend::unpaired_strings(value).take(self.limits.max_findings.saturating_add(1))
+        {
+            self.violation(
+                Rule::Obi01,
+                at,
+                "unpaired-surrogate",
+                "member name or string value holds an unpaired surrogate escape",
+            );
+        }
+        let duplicates = backend::duplicate_member_names(value);
+        if duplicates.len() != 0 {
+            self.update_evidence(Rule::Obi01, Evidence::Violated);
+            self.truncated |=
+                duplicates.len() > self.limits.max_findings.saturating_sub(self.findings.len());
+            for at in duplicates.take(self.limits.max_findings) {
+                self.mark_at(
+                    Rule::Obi01,
+                    Evidence::Violated,
+                    at,
+                    "duplicate-member",
+                    "object repeats a decoded member name",
+                );
+            }
+        }
+    }
+
+    fn entry_names(&mut self, value: &'a JsonValue) {
+        for map in [
+            "schemas",
+            "operations",
+            "dependencies",
+            "sources",
+            "bindings",
+        ] {
+            if let Some(entries) = value.get(map).and_then(|v| v.members()) {
+                for entry in entries {
+                    if !entry.name.as_str().is_some_and(is_valid_name) {
+                        self.violation(
+                            Rule::Obi04,
+                            entry.name,
+                            "name-grammar",
+                            NAME_GRAMMAR_MESSAGE,
+                        );
+                    }
                 }
             }
         }
     }
-    if let Some(operations) = operations
-        && let Some(entries) = operations.members()
-    {
+
+    fn operation_names(&mut self, value: &'a JsonValue) {
+        let Some(operations) = value.get("operations") else {
+            return;
+        };
+        let Some(entries) = operations.members() else {
+            return;
+        };
         // Keys and aliases share one namespace. OBI-01 holds here, so no member
         // name repeats and every string is scalar text: an alias repeats a name
         // exactly when it is a key, found through the map's own index, or an
@@ -918,13 +937,13 @@ pub(crate) fn assess_value(
                     let earlier = repeated[ordinal];
                     ordinal += 1;
                     if !alias.as_str().is_some_and(is_valid_name) {
-                        c.violation(Rule::Obi04, alias, "name-grammar", NAME_GRAMMAR_MESSAGE);
+                        self.violation(Rule::Obi04, alias, "name-grammar", NAME_GRAMMAR_MESSAGE);
                     }
                     let Some(name) = alias.as_str() else {
                         continue;
                     };
                     if earlier || operations.get(name).is_some() {
-                        c.violation(
+                        self.violation(
                             Rule::Obi05,
                             alias,
                             "duplicate-operation-name",
@@ -936,7 +955,7 @@ pub(crate) fn assess_value(
             if let Some(examples) = entry.value.get("examples").and_then(|v| v.members()) {
                 for example in examples {
                     if !example.name.as_str().is_some_and(is_valid_name) {
-                        c.violation(
+                        self.violation(
                             Rule::Obi04,
                             example.name,
                             "name-grammar",
@@ -947,151 +966,168 @@ pub(crate) fn assess_value(
             }
         }
     }
-    // References name primary map keys, including keys whose values are
-    // independently malformed. A large map's lookup uses its member index, so
-    // checking many references stays linear. Every string is scalar here.
-    for (map, field, targets, rule) in [
-        ("bindings", "operation", operations, Rule::Obi06),
-        ("bindings", "source", sources, Rule::Obi07),
-        ("dependencies", "operation", operations, Rule::Obi08),
-    ] {
-        if let Some(entries) = value.get(map).and_then(|v| v.members()) {
-            for entry in entries {
-                if let Some(reference) = entry.value.get(field)
-                    && reference
-                        .as_str()
-                        .is_none_or(|name| targets.and_then(|map| map.get(name)).is_none())
-                {
-                    c.violation(
-                        rule,
-                        reference,
-                        if field == "source" {
-                            "unknown-source"
-                        } else {
-                            "unknown-operation"
-                        },
-                        "reference must name an existing primary map key",
-                    );
-                }
-            }
-        }
-    }
-    let schemas = document.schema_index();
-    // The index visits each contained schema occurrence once. Equal text at
-    // different positions must still be checked at each original location.
-    let mut meta = schemas.meta_checks();
-    for (index, node) in schemas.nodes.iter().enumerate() {
-        let schema = schemas.value(node);
-        c.meta_fixed(&mut meta);
-        if let Some(dialect) = schema.get("$schema")
-            && !matches!(
-                dialect.as_str(),
-                Some(DIALECT) | Some("https://json-schema.org/draft/2020-12/schema#")
-            )
-        {
-            c.violation(
-                Rule::Obi09,
-                dialect,
-                "schema-dialect",
-                "contained schemas must name the 2020-12 dialect",
-            );
-        }
-        if node.resource == 0
-            && let Some(anchor) = schema.get("$dynamicAnchor")
-        {
-            c.violation(
-                Rule::Obi14,
-                anchor,
-                "document-dynamic-anchor",
-                "a dynamic anchor must belong to an identified schema resource",
-            );
-        }
-        if schemas.obi_position(index) {
-            if let Some(id) = schema.get("$id") {
-                if !id.as_str().is_some_and(uri::absolute) {
-                    c.violation(
-                        Rule::Obi11,
-                        id,
-                        "absolute-schema-id",
-                        "a schema $id at an OBI position must be an absolute URI",
-                    );
-                }
-                continue;
-            }
-            for keyword in ["$ref", "$dynamicRef"] {
-                if let Some(reference) = schema.get(keyword) {
-                    let Some(text) = reference.as_str() else {
-                        c.violation(
-                            Rule::Obi11,
-                            reference,
-                            "reference-type",
-                            "schema reference must be a URI-reference string",
-                        );
-                        continue;
-                    };
-                    if !uri::valid(text)
-                        || (!uri::absolute(text) && !text.is_empty() && !text.starts_with('#'))
+
+    fn entry_references(&mut self, value: &'a JsonValue) {
+        let operations = value.get("operations");
+        let sources = value.get("sources");
+        // References name primary map keys, including keys whose values are
+        // independently malformed. A large map's lookup uses its member index, so
+        // checking many references stays linear. Every string is scalar here.
+        for (map, field, targets, rule) in [
+            ("bindings", "operation", operations, Rule::Obi06),
+            ("bindings", "source", sources, Rule::Obi07),
+            ("dependencies", "operation", operations, Rule::Obi08),
+        ] {
+            if let Some(entries) = value.get(map).and_then(|v| v.members()) {
+                for entry in entries {
+                    if let Some(reference) = entry.value.get(field)
+                        && reference
+                            .as_str()
+                            .is_none_or(|name| targets.and_then(|map| map.get(name)).is_none())
                     {
-                        c.violation(
-                            Rule::Obi11,
+                        self.violation(
+                            rule,
                             reference,
-                            "reference-form",
-                            "document-resource references must be absolute or same-document",
-                        );
-                        continue;
-                    }
-                    if (text.is_empty() || text.starts_with('#'))
-                        && matches!(
-                            schemas.same_document(value, text),
-                            SameDocument::Missing | SameDocument::Ambiguous
-                        )
-                    {
-                        c.violation(
-                            Rule::Obi12,
-                            reference,
-                            "reference-target",
-                            "same-document reference identifies no contained schema",
+                            if field == "source" {
+                                "unknown-source"
+                            } else {
+                                "unknown-operation"
+                            },
+                            "reference must name an existing primary map key",
                         );
                     }
                 }
             }
         }
     }
-    meta.finish();
-    for reference in schemas.missing_contained_targets() {
-        c.violation(
-            Rule::Obi12,
-            reference,
-            "reference-target",
-            "reference into a contained resource identifies no contained schema",
-        );
-    }
-    for declarations in schemas.anchor_declarations() {
-        if declarations[0].resource == 0 && declarations.len() > 1 {
-            for anchor in declarations {
-                c.violation(
+
+    fn contained_schemas(&mut self, document: &'a Document) {
+        let value = document.value();
+        let schemas = document.schema_index();
+        // The index visits each contained schema occurrence once. Equal text at
+        // different positions must still be checked at each original location.
+        let mut meta = schemas.meta_checks();
+        for (index, node) in schemas.nodes.iter().enumerate() {
+            let schema = schemas.value(node);
+            self.meta_fixed(&mut meta);
+            if let Some(dialect) = schema.get("$schema")
+                && !matches!(
+                    dialect.as_str(),
+                    Some(DIALECT) | Some("https://json-schema.org/draft/2020-12/schema#")
+                )
+            {
+                self.violation(
+                    Rule::Obi09,
+                    dialect,
+                    "schema-dialect",
+                    "contained schemas must name the 2020-12 dialect",
+                );
+            }
+            if node.resource == 0
+                && let Some(anchor) = schema.get("$dynamicAnchor")
+            {
+                self.violation(
+                    Rule::Obi14,
+                    anchor,
+                    "document-dynamic-anchor",
+                    "a dynamic anchor must belong to an identified schema resource",
+                );
+            }
+            if schemas.obi_position(index) {
+                self.obi_schema_references(value, schemas, schema);
+            }
+        }
+        meta.finish();
+        for reference in schemas.missing_contained_targets() {
+            self.violation(
+                Rule::Obi12,
+                reference,
+                "reference-target",
+                "reference into a contained resource identifies no contained schema",
+            );
+        }
+        for declarations in schemas.anchor_declarations() {
+            if declarations[0].resource == 0 && declarations.len() > 1 {
+                for anchor in declarations {
+                    self.violation(
+                        Rule::Obi13,
+                        schemas.anchor_token(anchor),
+                        "duplicate-anchor",
+                        "plain name is declared more than once in the document resource",
+                    );
+                }
+            }
+        }
+        for declarations in schemas.repeated_identifiers() {
+            for &(_, node) in declarations {
+                self.violation(
                     Rule::Obi13,
-                    schemas.anchor_token(anchor),
-                    "duplicate-anchor",
-                    "plain name is declared more than once in the document resource",
+                    schemas
+                        .value(&schemas.nodes[node as usize])
+                        .get("$id")
+                        .unwrap(),
+                    "duplicate-schema-id",
+                    "schemas declare the same compared identifier",
                 );
             }
         }
     }
-    for declarations in schemas.repeated_identifiers() {
-        for &(_, node) in declarations {
-            c.violation(
-                Rule::Obi13,
-                schemas
-                    .value(&schemas.nodes[node as usize])
-                    .get("$id")
-                    .unwrap(),
-                "duplicate-schema-id",
-                "schemas declare the same compared identifier",
-            );
+
+    fn obi_schema_references(
+        &mut self,
+        value: &JsonValue,
+        schemas: &inventory::SchemaIndex,
+        schema: JsonRef<'a>,
+    ) {
+        if let Some(id) = schema.get("$id") {
+            if !id.as_str().is_some_and(uri::absolute) {
+                self.violation(
+                    Rule::Obi11,
+                    id,
+                    "absolute-schema-id",
+                    "a schema $id at an OBI position must be an absolute URI",
+                );
+            }
+            return;
+        }
+        for keyword in ["$ref", "$dynamicRef"] {
+            if let Some(reference) = schema.get(keyword) {
+                let Some(text) = reference.as_str() else {
+                    self.violation(
+                        Rule::Obi11,
+                        reference,
+                        "reference-type",
+                        "schema reference must be a URI-reference string",
+                    );
+                    continue;
+                };
+                if !uri::valid(text)
+                    || (!uri::absolute(text) && !text.is_empty() && !text.starts_with('#'))
+                {
+                    self.violation(
+                        Rule::Obi11,
+                        reference,
+                        "reference-form",
+                        "document-resource references must be absolute or same-document",
+                    );
+                    continue;
+                }
+                if (text.is_empty() || text.starts_with('#'))
+                    && matches!(
+                        schemas.same_document(value, text),
+                        SameDocument::Missing | SameDocument::Ambiguous
+                    )
+                {
+                    self.violation(
+                        Rule::Obi12,
+                        reference,
+                        "reference-target",
+                        "same-document reference identifies no contained schema",
+                    );
+                }
+            }
         }
     }
-    Ok(c.finish())
 }
 
 #[cfg(test)]

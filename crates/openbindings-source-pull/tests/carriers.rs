@@ -245,6 +245,26 @@ fn binding_carrier_preferences_use_exact_integer_and_safe_range_rules() {
 }
 
 #[test]
+fn added_binding_flags_are_boolean_when_present() {
+    for field in ["idempotent", "deprecated"] {
+        let additions = |value: &str| {
+            json(&format!(
+                r#"{{"bindings":{{"catalog":{{"operation":"read","source":"catalog","{field}":{value}}}}}}}"#
+            ))
+        };
+        for value in ["true", "false"] {
+            assert!(PullAdditions::from_json(additions(value)).is_ok());
+        }
+        for value in ["null", "0", r#""true""#] {
+            assert!(
+                PullAdditions::from_json(additions(value)).is_err(),
+                "{field}: {value}"
+            );
+        }
+    }
+}
+
+#[test]
 fn removal_lists_and_schema_proposals_keep_absence_distinct_from_null() {
     for text in [
         r#"{"remove":[]}"#,
@@ -317,6 +337,24 @@ fn published_closed_status_sets_and_open_metadata_are_distinct() {
             ExistingEntry::from_json(json(text)).is_ok()
         };
         assert!(!admitted, "{text}");
+    }
+}
+
+#[test]
+fn optional_omission_labels_are_nonempty_strings_when_present() {
+    for field in ["item", "existing"] {
+        let row = |value: &str| {
+            json(&format!(
+                r#"{{"status":"invalid","reasonCode":"example.invalid","message":"Invalid item","{field}":{value}}}"#
+            ))
+        };
+        assert!(OmittedEntry::from_json(row(r#""operations/read""#)).is_ok());
+        for value in [r#""""#, "false"] {
+            assert!(
+                OmittedEntry::from_json(row(value)).is_err(),
+                "{field}: {value}"
+            );
+        }
     }
 }
 

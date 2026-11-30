@@ -92,7 +92,10 @@ Rust `JsonValue::parse_prefix(input)` and
 `parse_prefix_with_limits(input, limits)` return `(JsonValue, end)` for the first
 exact value. `end` is its exclusive byte offset, including leading whitespace
 and excluding trailing whitespace. `JsonPrefixError::Incomplete` means its end
-is unknown; `Invalid(InputError)` keeps the usual admission diagnostics.
+is unknown. `Invalid(InputError)` keeps the usual admission diagnostics.
+The returned value's locations and admission-error coordinates count from the
+start of the supplied slice, including its leading whitespace. Offsets are
+zero-based. Lines and UTF-8 byte columns are one-based.
 A number ending at the buffer end is always incomplete. At known EOF, pass an
 incomplete remainder to `JsonValue::parse_with_limits` to accept the final number
 or obtain the ordinary refusal. Complete strings, containers and literals need
@@ -318,13 +321,19 @@ effort; disposal does not promise that process RSS or Wasm capacity shrinks.
 TypeScript catches `WebAssembly.RuntimeError` at its Wasm boundary, including
 allocation traps, and throws `SdkError` with code `wasm-trap` and fixed text:
 `The OpenBindings WebAssembly instance trapped and can no longer be used.` The
-module instance becomes unusable. All later SDK operations fail immediately with
-that code; `initialize()` rejects and cannot replace it. Disposal remains safe
-and idempotent, skips Wasm after a trap, and finalizers never throw. The original
-runtime error is not attached as a cause. Resume work in a fresh module instance.
-A rejection from the caller's initialization promise, even a
+Wasm instance becomes unusable. Call and await `initialize()` again to start a
+fresh instance from the last successfully initialized compiled module. Concurrent
+calls share the attempt. Until success, SDK work throws `wasm-trap`. Afterward,
+access to an owner from the trapped instance throws `disposed-handle`. Disposal
+stays safe and idempotent, and late finalizers skip retired pointers. The
+original runtime error is not attached as a cause.
+`initialize(input)` awaits a promised input only while no module is established,
+on the first start or a retry after it failed. A rejection there, even a
 `WebAssembly.RuntimeError`, is a retryable `wasm-initialization` error with its
-cause retained.
+cause retained. A call that joins a pending initialization, or follows a
+successful start, including trap recovery, ignores its input without awaiting
+it; the SDK never observes that promise, so its rejection stays the caller's to
+handle.
 
 ## Schemas and value results
 
@@ -510,8 +519,8 @@ Value problems have an instance pointer relative to the evaluated value and a
 `SchemaOrigin` with `retrieval_uri` (TypeScript `retrievalUri`) plus an original schema
 pointer. Null retrieval URI means the document. `JsonValue::locate`,
 `ConformantDocument::locate` and `ExternalSchemas::locate` compute source positions
-when requested; TypeScript offers corresponding `locate()` methods with return
-type `SourceLocation | undefined`. An unavailable source or node returns
+when requested, including one-based lines and UTF-8 byte columns. The
+corresponding TypeScript `locate()` methods return `SourceLocation | undefined`. An unavailable source or node returns
 `undefined`. No synthetic
 schema coordinate is substituted for an unavailable origin.
 

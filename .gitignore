@@ -17,5 +17,6 @@
 /examples/rust-consumer/Cargo.lock
 /tools/conformance-observer/target/
 /tools/retained-size-qualification/target/
+/tools/input-cost-gate/target/
 /examples/source-inspection-consumer/target/
 /examples/source-inspection-consumer/Cargo.lock

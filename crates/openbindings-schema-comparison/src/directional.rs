@@ -364,6 +364,26 @@ fn walk_position(
         return unions(direction, t, c, depth, attempt);
     }
     let flowing_value = if input { target } else { candidate };
+    let mut result = compare_constraints(direction, t, c, flowing_value, depth, attempt)?;
+    if receiver_outside {
+        fold(&mut result, boundary(attempt)?);
+    }
+    Ok(result)
+}
+
+fn compare_constraints(
+    direction: Direction,
+    t: &Object,
+    c: &Object,
+    flowing_value: &Value,
+    depth: usize,
+    attempt: &mut Attempt<'_>,
+) -> Result<Comparison, Failure> {
+    let (flow, accepts) = if direction == Direction::Input {
+        (t, c)
+    } else {
+        (c, t)
+    };
     let mut result = Comparison::compatible();
     if crate::normalize::top(flowing_value, depth, attempt)?
         && !length_only_top(accepts, depth, attempt)?
@@ -381,9 +401,23 @@ fn walk_position(
     if let Some(values) = values(direction, t, c, depth, attempt)? {
         fold(&mut result, values);
     }
+    compare_containers(direction, flow, accepts, depth, &mut result, attempt)?;
+    compare_numeric_bounds(direction, t, c, flow, &mut result, attempt)?;
+    compare_length_bounds(direction, t, c, flow, &mut result, attempt)?;
+    Ok(result)
+}
+
+fn compare_containers(
+    direction: Direction,
+    flow: &Object,
+    accepts: &Object,
+    depth: usize,
+    result: &mut Comparison,
+    attempt: &mut Attempt<'_>,
+) -> Result<(), Failure> {
     if includes(flow, "object") {
         let objects = objects(direction, flow, accepts, depth, attempt)?;
-        fold(&mut result, guard(objects, flow, attempt)?);
+        fold(result, guard(objects, flow, attempt)?);
     }
     if includes(flow, "array") && !length_empty(flow, "minItems", "maxItems", attempt)? {
         let items = if get(accepts, "prefixItems").is_some() {
@@ -404,8 +438,19 @@ fn walk_position(
                 attempt,
             )?
         };
-        fold(&mut result, guard(items, flow, attempt)?);
+        fold(result, guard(items, flow, attempt)?);
     }
+    Ok(())
+}
+
+fn compare_numeric_bounds(
+    direction: Direction,
+    t: &Object,
+    c: &Object,
+    flow: &Object,
+    result: &mut Comparison,
+    attempt: &mut Attempt<'_>,
+) -> Result<(), Failure> {
     if includes(flow, "number") || includes(flow, "integer") {
         for (key, exclusive, lower) in [
             ("minimum", "exclusiveMinimum", true),
@@ -414,7 +459,11 @@ fn walk_position(
             let tb = bound(t, key, Some(exclusive), lower, attempt)?;
             let cb = bound(c, key, Some(exclusive), lower, attempt)?;
             if let Some(mut failure) = bounds(direction, key, tb, cb, lower, attempt)? {
-                let (fb, rb) = if input { (tb, cb) } else { (cb, tb) };
+                let (fb, rb) = if direction == Direction::Input {
+                    (tb, cb)
+                } else {
+                    (cb, tb)
+                };
                 if !includes(flow, "number") && !integer_endpoint(fb, rb, attempt)? {
                     failure = unresolved(
                         failure,
@@ -422,10 +471,21 @@ fn walk_position(
                         attempt,
                     )?;
                 }
-                fold(&mut result, guard(failure, flow, attempt)?);
+                fold(result, guard(failure, flow, attempt)?);
             }
         }
     }
+    Ok(())
+}
+
+fn compare_length_bounds(
+    direction: Direction,
+    t: &Object,
+    c: &Object,
+    flow: &Object,
+    result: &mut Comparison,
+    attempt: &mut Attempt<'_>,
+) -> Result<(), Failure> {
     for (ty, min, max) in [
         ("string", "minLength", "maxLength"),
         ("array", "minItems", "maxItems"),
@@ -435,15 +495,12 @@ fn walk_position(
                 let tb = length_bound(t, key, lower, attempt)?;
                 let cb = length_bound(c, key, lower, attempt)?;
                 if let Some(failure) = bounds(direction, key, tb, cb, lower, attempt)? {
-                    fold(&mut result, guard(failure, flow, attempt)?);
+                    fold(result, guard(failure, flow, attempt)?);
                 }
             }
         }
     }
-    if receiver_outside {
-        fold(&mut result, boundary(attempt)?);
-    }
-    Ok(result)
+    Ok(())
 }
 const TYPES: [&str; 7] = [
     "array", "boolean", "integer", "null", "number", "object", "string",

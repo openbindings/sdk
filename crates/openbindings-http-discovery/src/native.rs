@@ -9,7 +9,15 @@
 //! non-200 body for connection reuse. Tokio offers no way to detect a disabled
 //! timer driver before that point, so the SDK cannot return an error instead.
 use crate::CancellationToken;
+use crate::client::RequestCause;
 use crate::*;
+use std::{cell::Cell, error::Error, io};
+
+// A stopped redirect keeps the response metadata, but reqwest does not expose
+// why the policy stopped. Record the limit on the future driving this attempt.
+tokio::task_local! {
+    static REDIRECT_LIMIT_REACHED: Cell<bool>;
+}
 
 #[derive(Clone)]
 /// Reusable reqwest discovery adapter. No global client or response cache is installed.
@@ -58,6 +66,7 @@ impl Client {
                 // Keep a refused hop's response so discovery can retain its
                 // status and Location before reporting the policy failure.
                 if attempt.previous().len() > MAX_REDIRECTS {
+                    let _ = REDIRECT_LIMIT_REACHED.try_with(|reached| reached.set(true));
                     return attempt.stop();
                 }
                 if let Some(previous) = attempt.previous().last()
@@ -117,94 +126,172 @@ impl Client {
         origin: &str,
         control: &CancellationToken,
     ) -> Result<DiscoveryResult, ConfigurationError> {
+        self.retrieve(Target::Origin(origin), control).await
+    }
+    /// Fetch and validate an OBI at an explicit URL using this client's discovery
+    /// policy. The path and query address the resource, and the fragment is omitted.
+    /// A 404 is [`DiscoveryOutcome::HttpStatus`].
+    ///
+    /// # Errors
+    /// Returns a configuration error for an invalid URL, byte limit, or timeout.
+    pub async fn fetch_document(&self, url: &str) -> Result<DiscoveryResult, ConfigurationError> {
+        self.fetch_document_with_control(url, &CancellationToken::new())
+            .await
+    }
+    /// Like [`Self::fetch_document`], with caller cancellation as in
+    /// [`Self::discover_with_control`].
+    ///
+    /// # Errors
+    /// Returns a configuration error for an invalid URL, byte limit, or timeout.
+    pub async fn fetch_document_with_control(
+        &self,
+        url: &str,
+        control: &CancellationToken,
+    ) -> Result<DiscoveryResult, ConfigurationError> {
+        self.retrieve(Target::Document(url), control).await
+    }
+
+    async fn retrieve(
+        &self,
+        target: Target<'_>,
+        control: &CancellationToken,
+    ) -> Result<DiscoveryResult, ConfigurationError> {
         validate_options(self.options)?;
         let timer = Timer(tokio::time::Instant::now());
-        self.options
-            .discover_using(
-                origin,
-                control,
-                &timer,
-                |request| async move {
-                    let response = self
-                        .http
-                        .get(request.url)
-                        .header(reqwest::header::ACCEPT, request.accept)
-                        .send()
-                        .await
-                        .map_err(failure)?;
-                    let status = response.status().as_u16();
-                    let final_url = Some(response.url().as_str().into());
-                    let headers = response
-                        .headers()
-                        .iter()
-                        .map(|(k, v)| Header::new(k.as_str(), v.as_bytes()))
-                        .collect();
-                    let unsupported_coding = response
-                        .headers()
-                        .get_all(reqwest::header::CONTENT_ENCODING)
-                        .iter()
-                        .any(|value| {
-                            value.to_str().map_or(true, |value| {
-                                value
-                                    .split(',')
-                                    .map(str::trim)
-                                    .filter(|coding| !coding.is_empty())
-                                    .any(|coding| !coding.eq_ignore_ascii_case("identity"))
-                            })
-                        });
-                    let may_drain = matches!(
-                        response.version(),
-                        reqwest::Version::HTTP_09
-                            | reqwest::Version::HTTP_10
-                            | reqwest::Version::HTTP_11
-                    ) && response.content_length().is_none_or(|n| n <= 2048);
-                    Ok(HttpResponse {
-                        status,
-                        final_url,
-                        headers,
-                        body: Body {
-                            response,
-                            pending: bytes::Bytes::new(),
-                            offset: 0,
-                            may_drain,
-                            unsupported_coding,
-                        },
-                    })
-                },
-                false,
-            )
+        let attempt = self.options.retrieve(
+            target,
+            control,
+            &timer,
+            |request| async move {
+                let response = self
+                    .http
+                    .get(request.url)
+                    .header(reqwest::header::ACCEPT, request.accept)
+                    .send()
+                    .await
+                    .map_err(failure)?;
+                let status = response.status().as_u16();
+                let final_url = Some(response.url().as_str().into());
+                let headers = response
+                    .headers()
+                    .iter()
+                    .map(|(k, v)| Header::new(k.as_str(), v.as_bytes()))
+                    .collect();
+                let unsupported_coding = response
+                    .headers()
+                    .get_all(reqwest::header::CONTENT_ENCODING)
+                    .iter()
+                    .any(|value| {
+                        value.to_str().map_or(true, |value| {
+                            value
+                                .split(',')
+                                .map(str::trim)
+                                .filter(|coding| !coding.is_empty())
+                                .any(|coding| !coding.eq_ignore_ascii_case("identity"))
+                        })
+                    });
+                let may_drain = matches!(
+                    response.version(),
+                    reqwest::Version::HTTP_09
+                        | reqwest::Version::HTTP_10
+                        | reqwest::Version::HTTP_11
+                ) && response.content_length().is_none_or(|n| n <= 2048);
+                Ok(HttpResponse {
+                    status,
+                    final_url,
+                    headers,
+                    body: Body {
+                        response,
+                        pending: bytes::Bytes::new(),
+                        offset: 0,
+                        may_drain,
+                        unsupported_coding,
+                    },
+                })
+            },
+            false,
+        );
+        REDIRECT_LIMIT_REACHED
+            .scope(Cell::new(false), async {
+                let mut result = attempt.await?;
+                if REDIRECT_LIMIT_REACHED.with(Cell::get)
+                    && matches!(
+                        &result.outcome,
+                        DiscoveryOutcome::TransportError { error }
+                            if error.kind == ErrorKind::RedirectPolicy
+                    )
+                {
+                    result.outcome = crate::client::redirect_limit();
+                }
+                Ok(result)
+            })
             .await
     }
 }
 fn failure(error: reqwest::Error) -> RequestError {
-    let error = error.without_url();
-    RequestError {
-        kind: if error.is_timeout() {
-            ErrorKind::Timeout
-        } else if error.is_redirect() {
-            ErrorKind::RedirectPolicy
-        } else if error.is_builder() {
-            ErrorKind::Other
-        } else {
-            ErrorKind::Network
-        },
-        // reqwest displays every refused redirect as "error following redirect"
-        // and keeps the policy's reason as its source, so name the rule.
-        message: if error.is_redirect() {
-            message_with_sources(&error)
-        } else {
-            error.to_string()
-        },
+    let (kind, summary, detail) = if error.is_timeout() {
+        return RequestError::new(ErrorKind::Timeout, "HTTP transport deadline expired");
+    } else if error.is_redirect() {
+        (
+            ErrorKind::RedirectPolicy,
+            "HTTP redirect policy refused the request",
+            "the HTTP client rejected a redirect hop",
+        )
+    } else if error.is_builder() {
+        (
+            ErrorKind::Other,
+            "could not build the HTTP request",
+            "the HTTP client rejected the request configuration",
+        )
+    } else if error.is_dns() {
+        (
+            ErrorKind::Network,
+            "DNS resolution failed",
+            "the resolver could not supply an address",
+        )
+    } else if error.is_connect() {
+        if let Some(cause) = error.source().and_then(connection_refusal) {
+            return RequestError::with_cause(ErrorKind::Network, cause);
+        }
+        (
+            ErrorKind::Network,
+            "HTTP connection setup failed",
+            "the connector could not establish a connection",
+        )
+    } else {
+        (
+            ErrorKind::Network,
+            "HTTP transport network failure",
+            "the HTTP exchange ended before a response was obtained",
+        )
+    };
+    RequestError::classified(kind, summary, detail)
+}
+
+fn connection_refusal(mut error: &(dyn Error + 'static)) -> Option<RequestCause> {
+    loop {
+        if let Some(io) = error.downcast_ref::<io::Error>() {
+            if io.kind() == io::ErrorKind::ConnectionRefused {
+                return Some(RequestCause::ConnectionRefused(io.raw_os_error()));
+            }
+            if let Some(inner) = io.get_ref() {
+                error = inner;
+                continue;
+            }
+        }
+        error = error.source()?;
     }
 }
+
 fn body_failure(error: reqwest::Error) -> RequestError {
-    RequestError {
-        kind: if error.is_timeout() {
-            ErrorKind::Timeout
-        } else {
-            ErrorKind::Network
-        },
-        message: message_with_sources(&error.without_url()),
+    if error.is_timeout() {
+        RequestError::new(ErrorKind::Timeout, "HTTP transport deadline expired")
+    } else {
+        RequestError::classified(
+            ErrorKind::Network,
+            "HTTP response body could not be read",
+            "the HTTP client could not supply the next body chunk",
+        )
     }
 }
 fn same_origin(a: &url::Url, b: &url::Url) -> bool {
@@ -218,18 +305,6 @@ fn credential_replay_hop(first: &url::Url, previous: &url::Url, next: &url::Url)
     // to the immediately previous origin. A -> B -> B therefore restores A's secrets.
     same_origin(previous, next) && !same_origin(first, previous)
 }
-fn message_with_sources(error: &(dyn std::error::Error + 'static)) -> String {
-    // reqwest exposes no documented codec diagnosis for chunk errors.
-    // Retain upstream Display/source explanations for humans without interpreting them.
-    let mut message = error.to_string();
-    let mut source = error.source();
-    while let Some(error) = source {
-        message.push_str(": ");
-        message.push_str(&error.to_string());
-        source = error.source();
-    }
-    message
-}
 struct Body {
     response: reqwest::Response,
     pending: bytes::Bytes,
@@ -240,10 +315,11 @@ struct Body {
 impl ResponseBody for Body {
     async fn read(&mut self, output: &mut [u8]) -> Result<usize, RequestError> {
         if self.unsupported_coding {
-            return Err(RequestError {
-                kind: ErrorKind::Decode,
-                message: "host did not decode the response content coding".into(),
-            });
+            return Err(RequestError::classified(
+                ErrorKind::Decode,
+                "host did not decode the response content coding",
+                "the response still had an unsupported content coding",
+            ));
         }
         if output.is_empty() {
             return Ok(0);
@@ -327,24 +403,20 @@ mod review_tests {
         }
     }
     #[test]
-    fn upstream_body_messages_are_retained_without_interpretation() {
-        // arbitrary upstream wording survives for human diagnosis.
-        #[derive(Debug)]
-        struct Frame(std::io::Error);
-        impl std::fmt::Display for Frame {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("response frame failed")
-            }
-        }
-        impl std::error::Error for Frame {
-            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-                Some(&self.0)
-            }
-        }
-        let detail = "arbitrary upstream explanation";
-        let error = Frame(std::io::Error::other(detail));
-        let message = message_with_sources(&error);
-        assert!(message.contains(&error.to_string()));
-        assert!(message.contains(detail));
+    fn native_refusal_cause_contains_only_owned_classification() {
+        let refused = io::Error::other(io::Error::new(
+            io::ErrorKind::ConnectionRefused,
+            "private address and response body",
+        ));
+        let cause = connection_refusal(&refused).unwrap();
+        let failure = RequestError::with_cause(ErrorKind::Network, cause);
+        assert_eq!(failure.to_string(), "connection refused");
+        let cause = failure.source().unwrap();
+        assert_eq!(cause.to_string(), "TCP connect reported a refusal");
+        assert!(!format!("{cause:?}").contains("private"));
+
+        let cause = RequestCause::ConnectionRefused(Some(123));
+        assert_eq!(cause.to_string(), "TCP connect returned OS error 123");
+        assert!(connection_refusal(&io::Error::other("connection refused")).is_none());
     }
 }

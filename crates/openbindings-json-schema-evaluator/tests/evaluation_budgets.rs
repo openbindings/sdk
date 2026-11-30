@@ -272,3 +272,90 @@ fn long_alias_chains_do_not_inherit_the_retired_compiler_stack_bound() {
         ValueOutcome::Satisfies
     ));
 }
+
+#[test]
+fn long_decimal_divisibility_reserves_more_storage_than_comparison() {
+    // Each instance meets both keywords, so only the decision itself differs.
+    let operand = format!("0.{}125", "0".repeat(75));
+    let instance = format!("{}.1", "1234567890".repeat(4));
+    // The smallest reservation allowance that decides `keyword` on these tokens.
+    let smallest = |keyword: &str, operand: &str, instance: &str| {
+        let schema = format!(r#"{{"{keyword}":{operand}}}"#);
+        let value = JsonValue::parse(instance).unwrap();
+        let decides = |bytes| {
+            let limits = Limits {
+                evaluation_sdk_reservation_bytes: bytes,
+                ..Limits::default()
+            };
+            let outcome = prepared(&schema, limits).evaluate(&value);
+            match code(&outcome) {
+                None => {
+                    assert!(
+                        matches!(outcome, ValueOutcome::Satisfies),
+                        "{schema} on {instance}"
+                    );
+                    true
+                }
+                Some(code) => {
+                    assert_eq!(
+                        code, "semantic-analysis-memory-limit",
+                        "{schema} on {instance}"
+                    );
+                    false
+                }
+            }
+        };
+        assert!(!decides(0));
+        let (mut refused, mut accepted) = (0, 1);
+        while !decides(accepted) {
+            refused = accepted;
+            accepted *= 2;
+        }
+        while accepted - refused > 1 {
+            let middle = refused + (accepted - refused) / 2;
+            if decides(middle) {
+                accepted = middle;
+            } else {
+                refused = middle;
+            }
+        }
+        accepted
+    };
+    // Exact division holds temporary storage that comparing the same long
+    // operand or instance does not, and the reservation covers it.
+    for (operand, instance) in [(operand.as_str(), "1"), ("0.1", instance.as_str())] {
+        assert!(
+            smallest("multipleOf", operand, instance) > smallest("minimum", operand, instance),
+            "{operand} on {instance}"
+        );
+    }
+}
+
+#[test]
+fn dependent_required_is_inactive_without_its_trigger() {
+    let contract = prepared(
+        r#"{"dependentRequired":{"trigger":["prerequisite"]}}"#,
+        Limits {
+            evaluation_sdk_work_units: Some(100_000),
+            ..Limits::default()
+        },
+    );
+    for value in [
+        "{}",
+        r#"{"unrelated":true}"#,
+        r#"{"trigger":null,"prerequisite":null}"#,
+        "[]",
+    ] {
+        assert!(
+            matches!(
+                contract.evaluate(&JsonValue::parse(value).unwrap()),
+                ValueOutcome::Satisfies
+            ),
+            "{value}"
+        );
+    }
+    assert!(matches!(
+        contract.evaluate(&JsonValue::parse(r#"{"trigger":null}"#).unwrap()),
+        ValueOutcome::Fails { .. }
+    ));
+}

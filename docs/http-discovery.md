@@ -87,12 +87,15 @@ configures its supplied builder/client. Decoded bytes remain bounded at 1 MiB by
 default; `ClientOptions::default()` selects that byte default; explicit zero and `usize::MAX` are refused. Native
 responses yield `ErrorKind::Decode` only when the SDK refuses a response whose
 Content-Encoding the host left undecoded. Native body-read errors, including
-truncated and corrupt-coded bodies, yield `BodyError` with `ErrorKind::Network`
-and retain upstream error and source messages in the structured error field for
-deliberate inspection; diagnostic formatting omits them. Reqwest exposes no
-documented API establishing a codec failure behind `Response::chunk`; its decode
-label alone is insufficient. Identified transport deadlines still yield `Timeout`.
-Portable transports may report their own decoding failures as `Decode`.
+truncated and corrupt-coded bodies, yield `BodyError` with `ErrorKind::Network`.
+The native adapter uses a fixed body-read diagnostic because reqwest's chunk
+errors do not establish the codec as the cause. Native request diagnostics
+identify connection refusal and DNS failure. Other connector failures use the
+connection setup diagnostic. SDK-classified failures expose a redacted cause
+through `RequestError::source`. A refused connection's cause includes the raw
+operating-system error code when available.
+Identified transport deadlines yield `Timeout`. Portable transports may report
+their own decoding failures as `Decode`.
 A transport may buffer larger chunks internally. Only complete bounded 200 bodies
 enter validation; oversized or incomplete prefixes never become OBIs.
 
@@ -197,8 +200,9 @@ late success. A hard CPU latency bound requires isolated validation and a
 responsive supervisor, such as a browser Worker. Complete bounded bytes and
 observed metadata survive validation-boundary expiry.
 
-Only 404 means absence and 401/403 mean gated discovery. Other statuses remain
-explicit. An observed status is committed before best-effort cleanup; timeout or
+Only an origin-discovery 404 means absence. A 404 at an explicit document URL
+remains an HTTP status. A 401 or 403 means the server gated the request.
+Other statuses remain explicit. An observed status is committed before best-effort cleanup; timeout or
 cancellation stops cleanup without replacing the status. Native HTTP/1 cleanup
 has a 2 KiB / 100 ms bound, further limited by the attempt's remaining time when
 a deadline is set.
@@ -206,6 +210,16 @@ Dropping other bodies closes response state. TypeScript clears timers and
 listeners, cancels readers/late bodies and releases locks without awaiting an
 unbounded cancellation promise. No response cache or global client is installed.
 
+## Fetching an explicit document URL
+
+Use native `Client::fetch_document(url)`, portable
+`fetch_document(url, &options, &control, &timer, transport)`, or TypeScript
+`fetchDocument(url, options)` when the document's URL is already known.
+These operations use the discovery client's transport and validation policy.
+They send the URL's path and query after URL normalization, remove its
+fragment for HTTP, and accept a root path as an explicit target. The initial
+URL must be an absolute ASCII URI with a host and without user information.
+Use the origin operations to look up `/.well-known/openbindings`.
 
 ## Publication
 

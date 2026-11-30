@@ -224,20 +224,30 @@ request context. [The workerd example](examples/workerd-service.mjs) shows this.
 Initialization is shared across concurrent calls. Loading and entropy failures
 reject with `SdkError`, as does a WebAssembly module that is not this package's,
 which is refused before it is instantiated; retry after correcting the host
-condition. A rejected caller input promise, including a `WebAssembly.RuntimeError`,
-is a retryable `wasm-initialization` failure with its cause retained.
+condition. `initialize(input)` awaits a promised input only while no module is
+established: on the first start and on retries after it fails. A rejection
+there, including a `WebAssembly.RuntimeError`, is a retryable
+`wasm-initialization` failure with its cause retained. A call that joins a
+pending initialization, or comes after a successful start, including trap
+recovery, ignores its input without awaiting it. The SDK then never observes
+that promise, so handle its rejection yourself.
 
 A `WebAssembly.RuntimeError` from SDK Wasm execution, including an allocation trap, becomes `SdkError`
 with code `wasm-trap` and fixed text: `The OpenBindings WebAssembly instance
-trapped and can no longer be used.` Every later SDK operation immediately fails
-with that code. `initialize()` cannot replace the trapped instance. Disposal is
-safe and idempotent after a trap, finalizers never throw, and the runtime error
-is not attached as a cause. Resume SDK work only in a fresh module instance.
+trapped and can no longer be used.` Return from the failed operation. On the
+next request, call and await `initialize()` again. It starts a fresh instance
+from the last successfully initialized compiled module. Concurrent callers
+share that attempt. If the first start itself traps, a call without input reuses
+its compiled module and a call with input can correct the bootstrap source.
+Operations during recovery still throw `wasm-trap`.
+After recovery, old owners throw `SdkError` with code `disposed-handle` and can
+be disposed safely. Reparse documents and prepare schemas from retained input.
+Detached reports, entry records and copied bytes remain usable.
 
 For Cloudflare Workers, follow the
 [Workers guide](https://github.com/openbindings/sdk/blob/main/docs/workers.md)
-for admission, `preparationLimits`, evaluation work, disposal and fatal Wasm
-traps. The defaults can exceed the isolate's memory ceiling; local workerd
+for admission, `preparationLimits`, evaluation work, disposal and recovery from
+Wasm traps. The defaults can exceed the isolate's memory ceiling; local workerd
 does not enforce the platform's memory or CPU limits.
 
 ## Exact values and editing
@@ -626,14 +636,18 @@ try {
 ```
 
 Import `discover` and `DiscoveryPublication` from
-`@openbindings/sdk/http-discovery`. Discovery uses Fetch with a default 1 MiB
+`@openbindings/sdk/http-discovery`. When the document's URL is already known,
+`fetchDocument(url, options)` fetches and validates it with the same options and
+policy; its path and query address the resource, and its fragment is not sent.
+Discovery uses Fetch with a default 1 MiB
 decoded body limit. An attempt has no deadline unless you pass `timeoutMs`; a
 host that needs a bound sets it. Where the host exposes
 redirect responses, as Node does, the SDK checks every hop before dispatching it
 and calls a supplied Fetch callback once per hop, so the callback scopes
 credentials to each URL's origin; with the default policy, browsers follow
-redirects under their own policy and the SDK checks the final URL. Only 404 means absence;
-401 and 403 mean gated discovery. Dispose returned document owners. Publication
+redirects under their own policy and the SDK checks the final URL. Only a 404 from
+`discover` means absence; `fetchDocument` reports a 404 as `http-status`. 401 and
+403 mean gated discovery. Dispose returned document owners. Publication
 copies conformant document bytes and defaults to CORS `*`; application middleware owns
 authentication and credentialed CORS.
 

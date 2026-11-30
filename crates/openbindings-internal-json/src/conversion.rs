@@ -4,12 +4,94 @@ use serde::{
     Serialize, Serializer,
     ser::{self, SerializeMap, SerializeSeq},
 };
-use std::{borrow::Cow, collections::BTreeSet, fmt};
+use std::{borrow::Cow, cell::Cell, collections::BTreeSet, fmt};
 const DIAGNOSTIC_LIMIT: usize = 4096;
 const SERDE_MAX_DEPTH: usize = 128;
 // Qualified against the pinned serde_json arbitrary_precision Number protocol.
 const NUMBER_TOKEN: &str = "$serde_json::private::Number";
 const RAW_TOKEN: &str = "$serde_json::private::RawValue";
+/// The newtype name `JsonValue`'s `Serialize` writes its exact text under.
+pub(crate) const EXACT_TOKEN: &str = "$openbindings::exact";
+/// The payload `JsonValue`'s `Serialize` hands its serializer under the
+/// exact newtype name: the value's exact text, written through serde_json's
+/// RawValue protocol so serde_json serializers copy it verbatim.
+pub(crate) struct ExactText<'a>(pub(crate) &'a str);
+impl Serialize for ExactText<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let raw: &serde_json::value::RawValue =
+            serde_json::from_str(self.0).map_err(ser::Error::custom)?;
+        raw.serialize(serializer)
+    }
+}
+
+thread_local! {
+    // How many checked conversions are running on this thread. A `usize` cell
+    // has no destructor, so it stays readable while thread-locals are torn down.
+    static CONVERTING: Cell<usize> = const { Cell::new(0) };
+    // The value whose `Serialize` call is running inside a checked conversion
+    // on this thread, with the address of the `ExactText` it hands its
+    // serializer. This slot has a destructor; it is only reached through
+    // `try_with`, and an inaccessible slot means no offer.
+    static OFFERED: Cell<Option<(usize, JsonValue)>> = const { Cell::new(None) };
+}
+/// Marks a checked conversion as running on this thread until dropped.
+struct Converting(bool);
+impl Converting {
+    fn enter() -> Self {
+        Self(CONVERTING.try_with(|n| n.set(n.get() + 1)).is_ok())
+    }
+}
+impl Drop for Converting {
+    fn drop(&mut self) {
+        if self.0 {
+            let _ = CONVERTING.try_with(|n| n.set(n.get() - 1));
+        }
+    }
+}
+/// Offers a value to a checked conversion until dropped. Outside a checked
+/// conversion on this thread it does nothing: no clone and no access to the
+/// offer slot, so other serializers see `JsonValue` serialize as before.
+pub(crate) struct Offer(Option<Option<(usize, JsonValue)>>);
+impl Offer {
+    pub(crate) fn new(value: &JsonValue, payload: &ExactText<'_>) -> Self {
+        if CONVERTING.try_with(Cell::get).unwrap_or(0) == 0 {
+            return Self(None);
+        }
+        let address = std::ptr::from_ref(payload).addr();
+        Self(
+            OFFERED
+                .try_with(|slot| slot.replace(Some((address, value.clone()))))
+                .ok(),
+        )
+    }
+}
+impl Drop for Offer {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0.take() {
+            let _ = OFFERED.try_with(|slot| slot.set(previous));
+        }
+    }
+}
+/// The offered value, taken only when `payload` is at the offered address and
+/// its type's name is `ExactText`'s. Another type at that address (a wrapper
+/// whose first field is the payload, or a zero-sized value) has another name,
+/// and a second copy of this crate in one program has its own offer slot.
+fn take_offer<T: ?Sized>(payload: &T) -> Option<JsonValue> {
+    if std::any::type_name::<T>() != std::any::type_name::<ExactText<'static>>() {
+        return None;
+    }
+    let address = std::ptr::from_ref(payload).cast::<()>().addr();
+    OFFERED
+        .try_with(|slot| match slot.take() {
+            Some((offered, value)) if offered == address => Some(value),
+            other => {
+                slot.set(other);
+                None
+            }
+        })
+        .ok()
+        .flatten()
+}
 
 /// Stable reasons why a Serde value could not enter the JSON value model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,6 +393,57 @@ impl State {
         self.restore_path(parent);
         result
     }
+    /// What remains of each limit for a value written at the current position.
+    fn remaining(&self) -> JsonLimits {
+        JsonLimits {
+            max_bytes: self.limits.max_bytes.saturating_sub(self.bytes.len()),
+            max_nodes: self.limits.max_nodes.saturating_sub(self.nodes),
+            max_depth: self.limits.max_depth.saturating_sub(self.depth),
+        }
+    }
+    /// Admit one complete JSON text from the private RawValue protocol. The
+    /// text is untrusted: parse it under the remaining allowance, then copy it.
+    fn raw_text(&mut self, text: &str) -> Result<(), ValueConversionError> {
+        let parsed = JsonValue::parse_with_limits(text, self.remaining()).map_err(|e| {
+            self.fail(
+                if e.kind() == crate::InputErrorKind::Limit {
+                    ValueConversionErrorKind::Limit
+                } else {
+                    ValueConversionErrorKind::UnsupportedRepresentation
+                },
+                crate::json::input_error_description(e.code()).unwrap_or(e.code()),
+            )
+        })?;
+        self.admit_parsed(&parsed, text)
+    }
+    /// Admit a nested `JsonValue` from its arena. Its text parses to exactly
+    /// its own nodes, so when they fit the remaining node and depth allowances
+    /// parsing the text again could only reproduce them. When they do not, the
+    /// parse decides which limit refuses, as it does for any raw text.
+    fn exact(&mut self, value: &JsonValue) -> Result<(), ValueConversionError> {
+        let text = value.text();
+        let remaining = self.remaining();
+        if text.len() > remaining.max_bytes {
+            return Err(self.byte_limit());
+        }
+        if crate::backend::node_count(value.view()) <= remaining.max_nodes
+            && crate::backend::depth_at_most(value, remaining.max_depth)
+        {
+            self.admit_parsed(value, text)
+        } else {
+            self.raw_text(text)
+        }
+    }
+    fn admit_parsed(&mut self, parsed: &JsonValue, text: &str) -> Result<(), ValueConversionError> {
+        if parsed.has_duplicate_names() {
+            return Err(self.fail(
+                ValueConversionErrorKind::DuplicateKey,
+                "exact JSON contains duplicate members",
+            ));
+        }
+        self.nodes += crate::backend::node_count(parsed.view());
+        self.write(text.as_bytes())
+    }
     fn begin(&mut self, object: bool) -> Result<(), ValueConversionError> {
         self.node()?;
         if self.depth >= self.limits.max_depth {
@@ -359,6 +492,7 @@ impl JsonValue {
         mut limits: JsonLimits,
     ) -> Result<Self, ValueConversionError> {
         limits.max_depth = limits.max_depth.min(SERDE_MAX_DEPTH);
+        let _converting = Converting::enter();
         let mut state = State {
             bytes: Vec::new(),
             limits,
@@ -548,18 +682,9 @@ impl Compound<'_> {
                 "invalid RawValue serialization protocol",
             ));
         }
-        let limits = JsonLimits {
-            max_bytes: self
-                .state
-                .limits
-                .max_bytes
-                .saturating_sub(self.state.bytes.len()),
-            max_nodes: self.state.limits.max_nodes.saturating_sub(self.state.nodes),
-            max_depth: self.state.limits.max_depth.saturating_sub(self.state.depth),
-        };
         let text = value
             .serialize(KeySerializer {
-                limit: limits.max_bytes,
+                limit: self.state.remaining().max_bytes,
                 string_only: true,
             })
             .map_err(|e| match e.kind() {
@@ -570,26 +695,7 @@ impl Compound<'_> {
                 ValueConversionErrorKind::Limit => self.state.byte_limit(),
                 _ => self.state.latch(e),
             })?;
-        // Treat the private Serde protocol as untrusted: parse one complete value
-        // under the remaining allowance before copying its original token text.
-        let parsed = JsonValue::parse_with_limits(&text, limits).map_err(|e| {
-            self.state.fail(
-                if e.kind() == crate::InputErrorKind::Limit {
-                    ValueConversionErrorKind::Limit
-                } else {
-                    ValueConversionErrorKind::UnsupportedRepresentation
-                },
-                crate::json::input_error_description(e.code()).unwrap_or(e.code()),
-            )
-        })?;
-        if parsed.has_duplicate_names() {
-            return Err(self.state.fail(
-                ValueConversionErrorKind::DuplicateKey,
-                "exact JSON contains duplicate members",
-            ));
-        }
-        self.state.nodes += crate::backend::node_count(parsed.view());
-        self.state.write(text.as_bytes())?;
+        self.state.raw_text(&text)?;
         self.index = 1;
         Ok(())
     }
@@ -709,10 +815,15 @@ impl<'a> Serializer for &'a mut State {
     }
     fn serialize_newtype_struct<T: Serialize + ?Sized>(
         self,
-        _: &'static str,
+        name: &'static str,
         v: &T,
     ) -> Result<(), Self::Error> {
         self.guard()?;
+        if name == EXACT_TOKEN
+            && let Some(value) = take_offer(v)
+        {
+            return self.exact(&value);
+        }
         v.serialize(self)
     }
     fn serialize_newtype_variant<T: Serialize + ?Sized>(
@@ -1026,5 +1137,109 @@ mod tests {
             assert!(map.key(&n.to_string()).is_err());
             assert!(map.admit_key(Cow::Borrowed("static-field")).is_err());
         }
+    }
+    // Runs `scenario` against a conversion state while a checked conversion
+    // is marked as running, which is when values are offered.
+    fn inside(
+        scenario: impl Fn(&mut State) -> Result<(), ValueConversionError>,
+    ) -> Result<JsonValue, ValueConversionError> {
+        let _converting = Converting::enter();
+        let mut state = State {
+            bytes: Vec::new(),
+            limits: JsonLimits {
+                max_depth: SERDE_MAX_DEPTH,
+                ..JsonLimits::default()
+            },
+            nodes: 0,
+            depth: 0,
+            path: String::new(),
+            path_omitted: false,
+            first: None,
+        };
+        scenario(&mut state)?;
+        JsonValue::parse_owned_with_limits(state.bytes, JsonLimits::default())
+            .map_err(|_| ValueConversionError::new(ValueConversionErrorKind::Limit, "parse"))
+    }
+    #[test]
+    fn an_offer_is_taken_only_for_the_payload_it_was_made_with() {
+        // Another exact payload at another address holds repeated members; it
+        // must be checked for what it holds, not admitted as the offered value.
+        let offered = JsonValue::parse(r#"{"offered":true}"#).unwrap();
+        let error = inside(|state| {
+            let payload = ExactText(offered.text());
+            let _offer = Offer::new(&offered, &payload);
+            let other = ExactText(r#"{"a":1,"a":2}"#);
+            state.serialize_newtype_struct(EXACT_TOKEN, &other)
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), ValueConversionErrorKind::DuplicateKey);
+    }
+    #[test]
+    fn an_offer_is_not_taken_for_another_type_at_the_payload_address() {
+        // A wrapper whose first field is the payload shares its address but
+        // serializes as itself, as a serializer adapter's transformation would.
+        #[repr(C)]
+        struct Adapter<'a> {
+            payload: ExactText<'a>,
+            adapted: &'static str,
+        }
+        impl Serialize for Adapter<'_> {
+            fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_str(self.adapted)
+            }
+        }
+        let offered = JsonValue::parse(r#"{"offered":true}"#).unwrap();
+        let value = inside(|state| {
+            let adapter = Adapter {
+                payload: ExactText(offered.text()),
+                adapted: "adapted",
+            };
+            let _offer = Offer::new(&offered, &adapter.payload);
+            state.serialize_newtype_struct(EXACT_TOKEN, &adapter)
+        })
+        .unwrap();
+        assert_eq!(value.text(), r#""adapted""#);
+    }
+    #[test]
+    fn exact_values_serialize_and_convert_while_their_thread_exits() {
+        // A thread-local registered before the SDK's own is torn down after
+        // them; its destructor still serializes and converts exact values.
+        use std::{cell::RefCell, collections::BTreeMap, sync::mpsc};
+        struct AtExit {
+            value: JsonValue,
+            report: mpsc::Sender<(String, String)>,
+        }
+        impl Drop for AtExit {
+            fn drop(&mut self) {
+                let text = serde_json::to_string(&self.value).unwrap_or_default();
+                let converted =
+                    JsonValue::from_serializable(&BTreeMap::from([("v", self.value.clone())]))
+                        .map(|v| v.text().to_owned())
+                        .unwrap_or_default();
+                let _ = self.report.send((text, converted));
+            }
+        }
+        thread_local! {
+            static AT_EXIT: RefCell<Option<AtExit>> = const { RefCell::new(None) };
+        }
+        let value = JsonValue::parse("[1]").unwrap();
+        let (report, reports) = mpsc::channel();
+        std::thread::spawn(move || {
+            AT_EXIT.with(|slot| {
+                *slot.borrow_mut() = Some(AtExit {
+                    value: value.clone(),
+                    report,
+                });
+            });
+            assert_eq!(serde_json::to_string(&value).unwrap(), "[1]");
+            let nested = JsonValue::from_serializable(&vec![value]).unwrap();
+            assert_eq!(nested.text(), "[[1]]");
+        })
+        .join()
+        .unwrap();
+        assert_eq!(
+            reports.recv().unwrap(),
+            ("[1]".to_owned(), r#"{"v":[1]}"#.to_owned())
+        );
     }
 }

@@ -614,16 +614,9 @@ test("evaluateJson admits JSON text as parseJson does, then validates", () => {
   ]) {
     const admitted = sdk.parseJson(input);
     assert.equal(admitted.status, "input-error");
-    // A limit names parseJson with limits, which evaluateJson does not take;
-    // every other refusal is parseJson's.
-    const message =
-      input === deep
-        ? "the input nests deeper than the admitted depth limit at byte 10000; parse the value with JsonValue::parse_with_limits and a larger JsonLimits::max_depth, then validate it (parseJson with a larger limits.maxDepth in TypeScript)"
-        : admitted.error.message;
-    assert.deepEqual(contract.evaluateJson(input), {
-      status: "input-error",
-      error: { ...admitted.error, message },
-    });
+    // The detailed code identifies the limit in the structured refusal.
+    if (input === deep) assert.equal(admitted.error.code, "depth-limit");
+    assert.deepEqual(contract.evaluateJson(input), admitted);
   }
   assert.throws(() => contract.evaluateJson("\ud800"), TypeError);
   assert.throws(() => contract.evaluateJson(7), TypeError);

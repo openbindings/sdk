@@ -102,6 +102,124 @@ async fn get(status: u16, bytes: &[u8], limit: usize) -> (DiscoveryResult, Rc<Re
     .unwrap();
     (result, counts)
 }
+
+#[test]
+fn document_urls_use_strict_admission_but_keep_path_and_query() {
+    let options = ClientOptions::default();
+    for (input, expected) in [
+        (
+            "HTTPS://EXAMPLE.test:443/a%2Fb?x=%2f#part",
+            "https://example.test/a%2Fb?x=%2f",
+        ),
+        ("https://example.test#part", "https://example.test/"),
+        ("https://example.test?", "https://example.test/?"),
+        ("http://127.1/obi", "http://127.0.0.1/obi"),
+    ] {
+        assert_eq!(options.document_url(input).unwrap(), expected);
+    }
+    for (input, code) in [
+        (
+            "https://user:secret@example.test/obi",
+            "invalid-document-url",
+        ),
+        ("https://@example.test/obi", "invalid-document-url"),
+        ("https:///example.test/obi", "invalid-document-url"),
+        ("https://example.test:/obi", "invalid-document-url"),
+        ("https://example.test/a b", "invalid-document-url"),
+        ("https://example.test/a%ZZ", "invalid-document-url"),
+        ("https://bücher.test/obi", "invalid-document-url"),
+        ("//example.test/obi", "invalid-document-url"),
+        ("ftp://example.test/obi", "document-url-policy"),
+        ("http://example.test/obi", "document-url-policy"),
+    ] {
+        let error = options.document_url(input).unwrap_err();
+        assert_eq!(error.code, code, "{input}");
+        assert!(!format!("{error} {error:?}").contains("secret"));
+    }
+    let options = ClientOptions {
+        allow_http: true,
+        ..options
+    };
+    assert_eq!(
+        options.document_url("http://example.test/obi").unwrap(),
+        "http://example.test/obi"
+    );
+    // With plain HTTP admitted, a refused scheme is not told HTTPS is required.
+    let refused = options.document_url("ftp://example.test/obi").unwrap_err();
+    assert_eq!(refused.code, "document-url-policy");
+    assert!(!refused.to_string().contains("HTTPS"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn explicit_url_follows_relative_hops_and_distinguishes_404() {
+    let initial = "https://example.test/api/start?publish=1";
+    let final_url = "https://example.test/doc?revision=2";
+    let mut dispatch = Vec::new();
+    let counts = Rc::new(RefCell::new(Counts::default()));
+    let result = fetch_document(
+        &format!("{initial}#part"),
+        &ClientOptions::default(),
+        &CancellationToken::new(),
+        &Timer::new(),
+        |request| {
+            dispatch.push(request.url.clone());
+            assert_eq!(request.accept, ACCEPT);
+            let mut response = response(404, b"private body", counts.clone());
+            response.final_url = Some(request.url.clone());
+            if request.url == initial {
+                response.status = 307;
+                response
+                    .headers
+                    .push(Header::new("location", "../doc?revision=2#ignored"));
+            }
+            std::future::ready(Ok(response))
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(dispatch, [initial, final_url]);
+    assert!(matches!(result.outcome, DiscoveryOutcome::HttpStatus));
+    let metadata = result.metadata.unwrap();
+    assert_eq!(metadata.requested_url, initial);
+    assert_eq!(metadata.final_url.as_deref(), Some(final_url));
+    assert_eq!(metadata.status, 404);
+    assert!(result.body.is_none());
+    assert_eq!(counts.borrow().read, 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn explicit_url_counts_the_limit_sentinel_before_validation() {
+    let url = "https://example.test/obi";
+    for limit in [DOCUMENT.len(), DOCUMENT.len() - 1] {
+        let counts = Rc::new(RefCell::new(Counts::default()));
+        let result = fetch_document(
+            url,
+            &ClientOptions {
+                max_document_bytes: limit,
+                ..ClientOptions::default()
+            },
+            &CancellationToken::new(),
+            &Timer::new(),
+            |request| {
+                let mut response = response(200, DOCUMENT, counts.clone());
+                response.final_url = Some(request.url);
+                std::future::ready(Ok(response))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(counts.borrow().read, DOCUMENT.len());
+        if limit == DOCUMENT.len() {
+            assert!(matches!(result.outcome, DiscoveryOutcome::Found { .. }));
+            assert_eq!(result.body.as_deref(), Some(DOCUMENT));
+        } else {
+            assert!(
+                matches!(result.outcome, DiscoveryOutcome::BodyLimit { limit: n } if n == limit)
+            );
+            assert!(result.body.is_none());
+        }
+    }
+}
 #[test]
 fn origins_normalize_hosts_and_reject_non_loopback_http() {
     for (origin, expected) in [
@@ -1400,13 +1518,28 @@ async fn portable_plain_http_opt_in_keeps_redirect_cap() {
     .await
     .unwrap();
     assert_eq!(calls, MAX_REDIRECTS + 1);
-    assert!(matches!(
-        result.outcome,
-        DiscoveryOutcome::TransportError {
-            error: RequestError {
-                kind: ErrorKind::RedirectPolicy,
-                ..
-            }
-        }
-    ));
+    let DiscoveryOutcome::TransportError { error } = result.outcome else {
+        panic!("{:?}", result.outcome);
+    };
+    assert_eq!(error.kind, ErrorKind::RedirectPolicy);
+    assert_eq!(error.to_string(), "HTTP redirect limit reached");
+    assert_eq!(
+        std::error::Error::source(&error).unwrap().to_string(),
+        "the SDK followed the maximum number of redirects"
+    );
+    assert_eq!(result.metadata.unwrap().status, 302);
+}
+
+#[test]
+fn encoded_route_byte_must_decode_to_the_literal_route_character() {
+    let publication = Publication::from_bytes(DOCUMENT, PublicationOptions::default()).unwrap();
+    for byte in 0..=u8::MAX {
+        let path = format!("/.well-known/open%{byte:02x}indings");
+        let response = publication.respond("GET", &path);
+        assert_eq!(
+            response.status,
+            if byte == b'b' { 200 } else { 404 },
+            "{path}"
+        );
+    }
 }

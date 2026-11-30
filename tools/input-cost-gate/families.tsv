@@ -1,0 +1,111 @@
+id	group	sizes	entry_point	unit_and_fixture
+json-depth	json	1,10,100,1000,10000,10001	JsonValue::parse	array levels around null
+json-nodes	json	99,999,9999,99999,999999,1000000	JsonValue::parse	zero elements plus one array node
+json-keys	json	8,32,128,512,2048,8192,65536,499999	JsonValue::parse	reverse-ordered fixed-width keys with a common prefix
+json-escapes	json	8,32,128,512,2048,8192,65536,524288	JsonValue::parse	string blocks with slash, scalar, paired and unpaired surrogate escapes
+json-convert	json	8,32,128,512,2048,8192	JsonValue::from_serializable	array of fixed-width scalar names
+json-string	json	8,32,128,512,2048,8192	JsonValue::string	repeated newline, quote and multibyte scalar blocks
+json-equal	lookup	8,32,128,512,2048,8192	JsonValue::semantic_eq	equal objects in opposite key order
+lookup-location	lookup	1,4,16,64,256,1024,4096,10000	JsonValue::locate	RFC 6901 segments in an array path
+lookup-member	lookup	8,32,128,512,2048,8192	JsonObject::member	lookup in reverse-ordered indexed keys
+prefix-tail	prefix	256,1024,8192,65536,524288,4194304,33554432,33554433	JsonValue::parse_prefix	unexamined suffix bytes after a delimited number
+prefix-incomplete	prefix	8,32,128,512,2048,8192	JsonValue::parse_prefix	elements before a missing final array bracket
+sequence-frames	sequence	8,32,128,512,2048,8192	JsonValue::parse_prefix (host sequence)	complete delimited records in a resident buffer
+sequence-geometric	sequence	64,256,1024,4096,16384,65536,262144	JsonValue::parse_prefix_with_limits (host retries)	string bytes delivered in doubling prefixes
+doc-borrow	document	256,1024,8192,65536,524288,4194304,33554432,33554433	Document::parse	exact total document bytes with a scalar description
+doc-owned	document	256,1024,8192,65536,524288,4194304,33554432,33554433	Document::parse_owned	same document bytes transferred to the SDK
+validate-bytes	validation	8,32,128,512,2048,8192	validate_document	conformant operations with integer inputs
+validate-owned	validation	8,32,128,512,2048,8192	validate_document_owned	same operations passed by ownership
+validate-duplicates	validation	8,32,128,512,2048,8192	Document::validate	distinct operation names then one escaped equivalent of the first
+validate-findings	validation	8,32,128,512,2048,4096,4097,8192	Document::validate_with_limits	invalid operation values in source order
+edit-batch	edit	2,8,32,128,256	Document::edit	sibling operation insertions in one transaction
+edit-replace	edit	8,32,128,512,2048,8192	Document::set	one replacement after a wide operations map
+doc-lookup	lookup	8,32,128,512,2048,8192	ConformantDocument::resolve_operation	cold lookup of the final operation alias
+references-chain	references	8,32,128,512,2048,8192	Document::references_with_resources_and_limits	flat, local forward references ending in a Boolean
+references-cycle	references	8,32,128,512,2048,8192	Document::references_with_resources_and_limits	independent pairs of mutually referring schemas
+references-report-limit	references	8,32,128,512,2048,8192	Document::references_with_resources_and_limits	local references with 256 retained-text bytes
+register-shared	registration	8,32,128,512,2048,8192,100000,100001	ExternalSchemas::new_with_limits	retrieval URIs sharing one exact Boolean owner
+prepare-record	preparation	2,8,32,128,256,1024,4096	Schema::prepare_with_control	contained record with named scalar properties
+prepare-chain	preparation	2,8,32,128,256,1024,4096	ExternalSchemas::prepare_with_control	supplied root with flat local reference chain
+prepare-work-limit	preparation	2,8,32,128,256	Schema::prepare_with_control	record under a 128-unit preparation work allowance
+eval-all	evaluation	2,8,32,128,256	PreparedSchema::evaluate_with_control	allOf numeric bounds, all applicable
+eval-any	evaluation	2,8,32,128,256	PreparedSchema::evaluate_with_control	anyOf integer constants, value outside choices
+eval-one	evaluation	2,8,32,128,256	PreparedSchema::evaluate_with_control	oneOf integer constants, one matching branch
+eval-enum	evaluation	2,8,32,128,256	PreparedSchema::evaluate_with_control	enum of distinct, fixed-width compound records
+eval-const	evaluation	8,32,128,512,2048	PreparedSchema::evaluate_with_control	const array of exact, nested records
+eval-unique	evaluation	8,32,128,512,2048,8192	PreparedSchema::evaluate_with_control	uniqueItems array of distinct integers
+eval-unique-repeat	evaluation	8,32,128,512,2048,8192	PreparedSchema::evaluate_with_control	same array with a repeated last element
+eval-pattern	evaluation	8,32,128,512,2048,8192,65536	PreparedSchema::evaluate_with_control	ordinary anchored ASCII class and a final punctuation character
+eval-names	evaluation	8,32,128,512,2048	PreparedSchema::evaluate_with_control	propertyNames on fixed-width object keys
+eval-dependencies	evaluation	2,8,32,128,256	PreparedSchema::evaluate_with_control	independent dependentSchemas with present triggers
+eval-mixed	evaluation	8,32,128,512,2048	PreparedSchema::evaluate_with_control	typed records with propertyNames and an enum field
+eval-work-limit	evaluation	2,8,32,128,256	PreparedSchema::evaluate_with_control	record array under a 64-unit evaluation allowance
+explain-required	explanation	1,4,16,64,100,101,256,1024	PreparedSchema::explain_with_control	missing required names across the 100-problem cap
+explain-enum	explanation	2,8,32,128,256	PreparedSchema::explain_with_control	one enum failure with complete compound choices
+compare-enum	comparison	8,32,128,512,2048	compare_with_control	oppositely ordered equal finite sets
+compare-identity	comparison	8,32,128,512,2048	identical_with_control	separate equal records with nested scalar schemas
+compare-refs	comparison	2,8,32,128,256	identical_with_references_and_control	separately registered roots with the same local target
+compare-interface	comparison	2,8,32,128,256	check_interface_with_control	two conformant documents with matched typed operations
+pull-request	pull	8,32,128,512,2048,8192	PullRequest::from_json	whole request with a wide conformant interface
+pull-carrier	pull	8,32,128,512,2048,8192	PullResult::from_json	report and named Boolean schema additions
+pull-relationships	pull	2,8,32,128,256	PullResult::validate_for	new binding-operation pairs with one declared schema use per row
+pull-checked	pull	2,8,32,128,256	SourcePullerExt::pull_source	same additions through a ready in-memory provider
+kind-description	kind	8,32,128,512,2048,8192	KindDescription::from_json	distinct support claims with common-prefix names
+kind-duplicate	kind	8,32,128,512,2048,8192	KindSummary::from_json	support claims with a final duplicate
+kind-request	kind	8,32,128,512,2048,8192	CheckSourceRequest::from_json	opaque context with nested object members
+kind-list	kind	10,100,1000,10000,100000,100001	KindDescriptorExt::list_kinds	already-admitted summaries in a ready provider vector
+context	context	8,32,128,512,2048,8192	Context::try_from	opaque object with arrays of small objects
+challenge	context	8,32,128,512,2048,8192	ContextChallenge::try_from	required message and a wide schema object
+binding-request	invocation	8,32,128,512,2048,8192	BindingRequest::from_json	conformant interface and separately supplied context
+operation-request	invocation	8,32,128,512,2048,8192	OperationRequest::from_json	request naming an operation and a wide context
+invocation-error	invocation	8,32,128,512,2048,8192	InvocationError::from_json	application code with opaque exact data
+discovery-body	discovery	128,512,4096,32768,131072,524288,1048576,1048577	discover	exact decoded body bytes supplied in 256-byte reads
+publication	discovery	256,1024,8192,65536,524288,4194304,33554432	Publication::from_bytes	conformant document bytes for publication
+version-name	lookup	8,32,128,512,2048,8192	check_version	SemVer build metadata characters
+valid-key	lookup	8,32,128,512,2048,8192	is_valid_name	ASCII characters in a document entry name
+pointer-units	lookup	8,32,128,512,2048,8192	Pointer::from_utf16	escaped segments containing an unpaired surrogate
+json-invalid-utf8	json	8,32,128,512,2048,8192	JsonValue::parse	leading whitespace bytes before a single invalid UTF-8 byte
+json-to-document	document	8,32,128,512,2048,8192	Document::from_json	already-admitted exact document with a wide operations map
+environment	preparation	2,8,32,128,256,1024	Schema::environment	contained properties with individual scalar type declarations
+resolve	references	2,8,32,128,256,1024	SchemaEnvironment::resolve_with_control	single anchored lookup in a resource with many declarations
+dynamic-anchor	references	2,8,32,128,256,1024	SchemaEnvironment::dynamic_anchor_with_control	single dynamic-anchor lookup after environment construction
+subschema	references	2,8,32,128,256,1024	SchemaNode::subschema_at	single relative pointer into many named properties
+prepare-depth	preparation	1,4,16,64,128,256,257,512	Schema::prepare_with_control	nested item schemas ending in a Boolean
+compare-depth	comparison	1,4,16,64,128,129,256	identical_with_control	nested item schemas across the normalization depth limit
+pull-entry-limit	pull	2,8,32,128,256	PullResult::validate_for	relationship rows with a 16-entry handoff bound
+kind-check	kind	8,32,128,512,2048,8192	SourceCheckerExt::check_source	ready provider returns the admitted source data unchanged
+kind-describe	kind	8,32,128,512,2048,8192	KindDescriptorExt::describe_kind	checked description with a long scalar kind name
+heap-cheap	evaluation	8,32,128,512,1000,2048,8192,50000	PreparedSchema::evaluate	ordinary zero array from the documented cheap-value heap qualification
+heap-referenced	evaluation	8,32,128,512,1000,2048,8192,50000	PreparedSchema::evaluate	same qualification through a local schema reference
+heap-capped	evaluation	8,32,128,512,1000,2048,8192,50000	PreparedSchema::evaluate	same qualification with 1000 evaluation work units
+invoke-frame	invocation	8,32,128,512,2048,8192	DefaultOperationInvoker::invoke	one exact input and output checked on an in-memory echo operation
+invoke-terminal	invocation	256,1024,4096,16384,65536,65537,131072	InvocationOutput::next	encoded provider terminal with growing opaque string data
+operation-prepare	invocation	2,8,32,128,256	DefaultOperationInvoker::prepare	operation with a wide input schema and a scalar output
+operation-preflight	invocation	2,8,32,128,256	DefaultOperationInvoker::preflight	single operation with multiple ordered binding choices
+serde-depth	json	1,4,16,64,128,129,256	JsonValue::from_serializable_with_limits	Serde array containers across its independent depth ceiling
+register-identity	registration	256,1024,8192,65536,524288,4194304,8388608,8388609	ExternalSchemas::new	exact retrieval URI bytes for one Boolean resource
+pull-report-rows	pull	2,8,32,128,256,1024	PullReport::from_json	added losses, stale proposals, omitted rows and a non-exhaustive limitation
+kind-disclosures	kind	8,32,128,512,2048,8192	KindDescription::from_json	characters in each of the checked check, pull and invoke disclosures
+kind-rejection	kind	8,32,128,512,2048,8192	CheckRejection::from_json	kind-supplied message bytes with separately retained data
+publication-route	discovery	8,32,128,512,2048,8192	Publication::respond	decoded route prefix followed by an unrelated suffix of n characters
+origin	discovery	8,32,128,512,2048,8192	ClientOptions::endpoint	origin presented with an n-character non-origin path
+edit-remove	edit	8,32,128,512,2048,8192	Document::remove	exact pointer naming the last member of a wide operations map
+prepare-cycle	preparation	2,8,32,128,256	ExternalSchemas::prepare	recursive record with n scalar fields and one self reference
+eval-wide-choices	evaluation	8,32,128,512,2048	PreparedSchema::evaluate_with_control	two enum candidates each containing n nested records
+exact-owned	json	256,1024,8192,65536,524288,4194304,33554432,33554433	JsonValue::parse_owned_with_limits	complete document-shaped JSON transferred as owned bytes
+exact-deserialize	json	8,32,128,512,2048,8192	JsonValue::deserialize	Serde RawValue admission of an array of identical scalars
+validate-limited	validation	8,32,128,512,2048,8192	validate_document_with_limits	borrowed document under a 2048-byte admission allowance
+validate-limited-owned	validation	8,32,128,512,2048,8192	validate_document_owned_with_limits	same allowance with an owned input
+canonical-entries	lookup	2,8,32,128,256,1024	ConformantDocument::operations	canonical records and keyed navigation on matched operations, schemas, dependencies, bindings and examples
+compare-external	comparison	2,8,32,128,256	compare	output direction across separately configured external record schemas
+external-locate	registration	8,32,128,512,2048,8192	ExternalSchemas::locate	resolve a source coordinate for the last of n registered resource URIs
+binding-encode	invocation	8,32,128,512,2048,8192	BindingRequest::to_json	with exact context encoded alongside the original interface
+operation-encode	invocation	8,32,128,512,2048,8192	OperationRequest::to_json_with_limits	ordered selection of n distinct keys under the default admission policy
+terminal-encode	invocation	8,32,128,512,2048,8192	InvocationError::to_json_with_limits	round-trip an opaque array of n values as error data
+prefix-number	prefix	256,1024,8192,65536,524288,4194304,33554432,33554433	JsonValue::parse_prefix_with_limits	bytes through a whitespace-prefixed number followed by one delimiter
+number-eof	json	256,1024,8192,65536,524288,4194304,33554432,33554433	JsonValue::parse_with_limits	same number and leading whitespace at known end of input
+kind-request-bytes	kind	256,1024,8192,65536,524288,4194304,33554432,33554433	SourceCheckerExt::check_source_with_limits	exact request bytes with one opaque text member and a small response
+kind-response-bytes	kind	256,1024,8192,65536,524288,4194304,33554432,33554433	SourceCheckerExt::check_source_with_limits	small checked request and n exact response bytes with opaque text
+pull-request-bytes	pull	256,1024,8192,65536,524288,4194304,33554432,33554433	SourcePullerExt::pull_source_with_limits	compact checked request bytes with separately supplied padded context
+pull-response-bytes	pull	256,1024,8192,65536,524288,4194304,33554432,33554433	SourcePullerExt::pull_source_with_limits	small checked request and n original response bytes with disclosed limitation text
+compare-collapse	comparison	8,32,128,512,2048,8192	Verdict::collapse	prebuilt compatible verdicts with one final incompatible verdict

@@ -301,3 +301,56 @@ fn detached_references_use_the_configured_targets_dialect_and_obi_policy() {
         }
     }
 }
+
+#[test]
+fn unrestricted_shared_property_keeps_the_object_flow_compatible() {
+    let flow = input(&json!({
+        "type": "object",
+        "properties": {"shared": true, "count": {"type": "integer"}}
+    }));
+    let receiver = input(&json!({
+        "type": "object",
+        "properties": {"shared": true, "count": {"type": "number"}}
+    }));
+    assert_flow(&flow, &receiver, Verdict::Compatible);
+}
+
+#[test]
+fn top_obligation_remains_for_a_nonempty_properties_map() {
+    let flow = input(&json!(true));
+    let receiver = input(&json!({"properties": {"anything": true}}));
+    // The profile's Top rule treats an empty properties map as Top. Passing
+    // the member check for a declared unconstrained property does not
+    // discharge that separate obligation.
+    assert_flow(&flow, &receiver, Verdict::Indeterminate);
+}
+
+#[test]
+fn included_integral_endpoint_proves_a_failure_against_an_exclusive_receiver() {
+    for (inclusive, exclusive) in [
+        ("minimum", "exclusiveMinimum"),
+        ("maximum", "exclusiveMaximum"),
+    ] {
+        let flow = input(&json!({"type": "integer", (inclusive): 3}));
+        let receiver = input(&json!({"type": "integer", (exclusive): 3}));
+        assert_flow(&flow, &receiver, Verdict::Incompatible);
+    }
+}
+
+#[test]
+fn combined_bounds_use_the_stricter_endpoint_and_prefer_exclusive_on_ties() {
+    for (inclusive, exclusive, weak, strong) in [
+        ("minimum", "exclusiveMinimum", 3, 4),
+        ("maximum", "exclusiveMaximum", 4, 3),
+    ] {
+        for (plain, strict, winner, endpoint) in [
+            (weak, strong, exclusive, strong),
+            (strong, weak, inclusive, strong),
+            (strong, strong, exclusive, strong),
+        ] {
+            let flow = input(&json!({"type": "number", (inclusive): plain, (exclusive): strict}));
+            let receiver = input(&json!({"type": "number", (winner): endpoint}));
+            assert_flow(&flow, &receiver, Verdict::Compatible);
+        }
+    }
+}

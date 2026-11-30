@@ -241,6 +241,11 @@ impl Shared {
         released
     }
     pub(crate) fn settle(&self, outcome: Outcome) -> bool {
+        // A settled invocation keeps its terminal. Dropping a completed
+        // invocation offers a cancellation; do not encode one to discard it.
+        if self.state.lock().unwrap().terminal.is_some() {
+            return false;
+        }
         let (outcome, finding) = self.normalize(outcome);
         let released = {
             let mut state = self.state.lock().unwrap();

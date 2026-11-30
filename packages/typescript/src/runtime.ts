@@ -4,8 +4,9 @@ import * as wasm from "./wasm/openbindings_wasm.js";
 import signature from "./wasm/openbindings_wasm_signature.js";
 import {
   SdkError,
+  recovered,
   requireUsable,
-  wasmCall,
+  trapped,
   wasmFailure,
 } from "./diagnostics.js";
 
@@ -19,20 +20,25 @@ export type WasmInput =
   | string;
 
 let initialization: Promise<void> | undefined;
-
+let compiledModule: WebAssembly.Module | undefined;
+// A trap in the very first start may have consumed a Response. A retry can
+// use its compiled module or explicitly supply corrected bootstrap input.
+let bootstrapRetry: WebAssembly.Module | undefined;
 let ready = false;
 
-/** Initialize this module instance once before using SDK APIs. Concurrent calls share one promise; loading/configuration failures can be retried, including one given a WebAssembly module that is not this package's, which is refused before it is instantiated. Only a trap from SDK Wasm execution permanently rejects with SdkError code wasm-trap; initialize cannot replace that instance. Requires host crypto.getRandomValues (request-scoped hosts should call inside a request). Throws SdkError for initialization/entropy failures. Without input, Node reads the installed Wasm asset from disk; browsers fetch the module-relative asset. Supplying bytes/module bypasses default loading in every host. */
+/** Initialize before using SDK APIs. Concurrent calls share one promise. After an SDK wasm-trap, call again to start a fresh instance from the last successfully initialized module. Input is awaited only while no module is established; a call that joins a pending initialization, or follows a successful start, ignores its input without awaiting it. Reacquire all owners after recovery. A trap during the first start can retry its compiled module or accept corrected bootstrap input. Failed initialization can be retried. Requires host crypto.getRandomValues (request-scoped hosts should call inside a request). Without input, Node reads the installed Wasm asset from disk and browsers fetch the module-relative asset. Supplying bytes/module bypasses default loading. */
 export function initialize(
   input?: WasmInput | Promise<WasmInput>,
 ): Promise<void> {
-  try {
-    requireUsable();
-  } catch (error) {
-    return Promise.reject(error);
+  if (ready && trapped) {
+    ready = false;
+    initialization = undefined;
   }
   return (initialization ??= (async () => {
-    let module = await input;
+    // Always yield before changing the glue. A reentrant caller can request
+    // recovery while a synchronous operation is still unwinding.
+    let module = await (compiledModule ?? input ?? bootstrapRetry);
+    if (trapped) wasm.discardInstance();
     // Check before entering Rust: the engine's randomized hash tables require
     // host entropy, and some hosts only permit it inside a request handler.
     try {
@@ -58,13 +64,20 @@ export function initialize(
         new URL("./wasm/openbindings_wasm_bg.wasm", import.meta.url),
       );
     }
-    const compiled = await packageModule(module);
+    const compiled = compiledModule ?? (await packageModule(module));
     try {
       await init({ module_or_path: compiled });
+      // Keep the public trap guard up until the replacement has host entropy.
+      wasm.initializeRuntime();
     } catch (error) {
+      wasm.discardInstance(); // start can fail after bindgen installs exports
+      if (!compiledModule && error instanceof WebAssembly.RuntimeError)
+        bootstrapRetry = compiled;
       throw wasmFailure(error);
     }
-    wasmCall(() => wasm.initializeRuntime());
+    compiledModule = compiled;
+    bootstrapRetry = undefined;
+    if (trapped) recovered();
     ready = true;
   })().catch((error) => {
     initialization = undefined;
@@ -83,10 +96,8 @@ export function initialize(
 
 /**
  * Compile initialization input and refuse a module that is not this package's.
- * The generated bindings keep the first instance they finalize, even when its
- * start then fails, so a module that instantiates but is not this one would leave
- * every later attempt unusable. Its imports and exports must be exactly those the
- * bindings were generated for. Loading mirrors the bindings' own: URL, string and
+ * Its imports and exports must be exactly those the bindings were generated
+ * for. Loading mirrors the bindings' own: URL, string and
  * Request inputs are fetched, and a Response compiles as a stream when served as
  * application/wasm.
  */

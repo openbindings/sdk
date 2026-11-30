@@ -376,4 +376,66 @@ mod tests {
             Ok(())
         );
     }
+
+    #[test]
+    fn released_and_dropped_scratch_storage_is_reusable() {
+        let result = Attempt::run(None, 10, &|| false, |attempt| {
+            {
+                let scratch = Scratch::new(attempt);
+                scratch.charge_allocation(6).unwrap();
+                scratch.release_allocation(2);
+                attempt.charge_allocation(6).unwrap();
+                attempt.release_allocation(6);
+            }
+            attempt.charge_allocation(10)
+        });
+        assert!(matches!(result, Ok(Ok(()))));
+    }
+
+    #[test]
+    fn scratch_observes_its_parents_cancellation_and_refusals() {
+        use std::sync::atomic::AtomicBool;
+
+        let signal = AtomicBool::new(false);
+        let cancellation = Attempt::run(None, 10, &signal, |attempt| {
+            let scratch = Scratch::new(attempt);
+            assert!(!attempt.is_cancelled());
+            assert!(!scratch.is_cancelled());
+            assert!(!scratch.allocation_is_exhausted());
+            signal.store(true, Ordering::Release);
+            assert!(attempt.is_cancelled());
+            assert!(scratch.is_cancelled());
+            assert_eq!(
+                scratch.check().unwrap_err().reason,
+                FailureReason::Cancelled
+            );
+        });
+        assert_eq!(cancellation.unwrap_err().reason, FailureReason::Cancelled);
+
+        let work = Attempt::run(Some(10), 10, &|| false, |attempt| {
+            let scratch = Scratch::new(attempt);
+            assert_eq!(
+                scratch.charge_work(11).unwrap_err().reason,
+                FailureReason::LimitExceeded
+            );
+        });
+        assert_eq!(work.unwrap_err().reason, FailureReason::LimitExceeded);
+
+        let storage = Attempt::run(None, 10, &|| false, |attempt| {
+            let scratch = Scratch::new(attempt);
+            assert_eq!(
+                scratch.charge_allocation(11).unwrap_err().reason,
+                FailureReason::LimitExceeded
+            );
+            assert!(scratch.allocation_is_exhausted());
+        });
+        assert_eq!(storage.unwrap_err().reason, FailureReason::LimitExceeded);
+
+        let spent = Attempt::run(None, 10, &|| false, |attempt| {
+            let scratch = Scratch::new(attempt);
+            scratch.allocation_limit_reached();
+            assert!(scratch.allocation_is_exhausted());
+        });
+        assert_eq!(spent.unwrap_err().reason, FailureReason::LimitExceeded);
+    }
 }
