@@ -542,7 +542,7 @@ use the finding pointer and `additionalProperties`, with no rejected name or val
 in details. Failed `anyOf` and `oneOf` stay at their applicator without branch
 facts. The pinned OBI-02 schema contains `anyOf` only. `pattern` and `uniqueItems`
 also have no detail variant. Numeric/size bounds and complete enum choices use
-exact schema JSON token strings. Core does not evaluate example or caller values.
+exact schema JSON token strings. Document validation does not evaluate example or caller values.
 
 Admission limits emit `byte-limit`, `depth-limit` or `node-limit` for every rule,
 with the parser offset and null pointer. Messages contain plain limit explanations,

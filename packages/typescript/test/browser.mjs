@@ -217,7 +217,7 @@ try {
           }
         });
       return {
-        core: run(requests.core),
+        openbindings: run(requests.openbindings),
         suite: run(requests.suite),
         executionFrames: executionFrameCases(sdk),
         compiledDepth: compiledDepthCases(sdk),
@@ -291,8 +291,8 @@ try {
     ),
   );
   await fs.writeFile(
-    path.join(output, "core.json"),
-    JSON.stringify(result.core, null, 2),
+    path.join(output, "openbindings.json"),
+    JSON.stringify(result.openbindings, null, 2),
   );
   await fs.writeFile(
     path.join(output, "evaluator.json"),
@@ -344,9 +344,9 @@ try {
     ),
   );
   console.log(
-    `${engine}: observed ${result.core.length} core cases and ${result.suite.length} evaluator groups; run the independent judge next.`,
+    `${engine}: observed ${result.openbindings.length} OpenBindings cases and ${result.suite.length} evaluator groups; run the independent judge next.`,
   );
-  if ([...result.core, ...result.suite].some((row) => !row.executed))
+  if ([...result.openbindings, ...result.suite].some((row) => !row.executed))
     process.exitCode = 1;
 } finally {
   if (browser) await browser.close();

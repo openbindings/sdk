@@ -52,7 +52,7 @@ views and proofs retain their revision.
 
 ## Choose the work you need
 
-Core owns document semantics, exact JSON, immutable authoring and operation lookup.
+The `openbindings` crate provides document semantics, exact JSON, immutable authoring and operation lookup.
 Value evaluation is an explicit companion or a caller-provided implementation.
 HTTP discovery acquires interface documents and publishes their immutable bytes.
 
@@ -69,7 +69,7 @@ returns exact additions and reports against an original document, with checked
 relationships and prospective conformance. Applying changes remains explicit.
 
 Start with the crate guide for
-[core](crates/openbindings/README.md),
+[document crate](crates/openbindings/README.md),
 [value evaluation](crates/openbindings-json-schema-evaluator/README.md),
 [evaluator qualification](crates/openbindings-schema-evaluator-test-support/README.md),
 [HTTP discovery](crates/openbindings-http-discovery/README.md),
@@ -85,7 +85,7 @@ and its [tested external example](examples/kind-adapter/README.md).
 ## Limits and compatibility
 
 Parsing, document conformance and value validation are separate steps. A prepared
-schema can still return no-verdict for a value. Core never fetches schema
+schema can still return no-verdict for a value. The document crate never fetches schema
 references. Document validation works without an operation value evaluator;
 [the evaluator guide](docs/schema-evaluators.md) explains that boundary.
 

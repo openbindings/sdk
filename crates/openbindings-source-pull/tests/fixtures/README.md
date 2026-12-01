@@ -7,6 +7,6 @@ they are test evidence, not replacements for the pinned publication.
 
 | Fixture | Evidence owner | SHA-256 |
 | --- | --- | --- |
-| `design-controls.json` | SDK controls | `1b14c4537f8664a8c98e5f65ef330b82f78a39202ab947983004bb6ab9528e13` |
+| `design-controls.json` | SDK controls | `9bbd35b311621e66b1788b405b87fdc62ea2e4848f6229e41dfffd8787a7f1f2` |
 | `pull-report.json` | Pinned interfaces | `7434a0586b0a1d5247818485957329303b19deb5d03980e3604c448d1484bf77` |
 | `source-puller.json` | Pinned interfaces | `e76918d0d897a5ac7df7ad0165e943ccc9acaf4a105fb8019a9470629ccb4929` |

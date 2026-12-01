@@ -46,7 +46,7 @@ build outputs.
 
 The independent Python judge decodes the pinned specification fixtures and rejects
 missing/duplicate/unexpected/wrong results; the Rust/JS observers only exercise
-public APIs. Both browsers use the current core inventory and evaluator suite,
+public APIs. Both browsers use the current OpenBindings conformance inventory and evaluator suite,
 including the retained document-admission regressions. The reusable
 Rust evaluator kit additionally supplies its own exact-case refusal declarations
 and source-location checks. A test filter or ignored TLS test is not a full pass.

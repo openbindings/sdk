@@ -33,10 +33,12 @@ sys.path.insert(0,"tools/qualification/replay")
 import corpus
 `;
 
-const core = python(`answer([corpus.request(c) for c in corpus.load()])`);
+const documentCases = python(
+  `answer([corpus.request(c) for c in corpus.load()])`,
+);
 test("all 505 corpus documents use the same admission and proof evidence", () => {
-  assert.equal(core.length, 505);
-  for (const request of core) {
+  assert.equal(documentCases.length, 505);
+  for (const request of documentCases) {
     const bytes = Buffer.from(request.given.documentBase64, "base64");
     const opened = sdk.Document.parse(bytes);
     const expected = sdk.validateDocument(bytes);

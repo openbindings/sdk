@@ -647,7 +647,7 @@ pub(crate) fn original_location(at: openbindings_internal_schema::Location) -> S
 /// Optional evaluator implementation. Its validator type is concrete and may
 /// contain local state such as `Rc`; neither trait imposes thread-safety bounds.
 /// An evaluator owns compilation strategy, value evaluation and dynamic scope.
-/// Core supplies original schemas and reference interpretation through
+/// The SDK supplies original schemas and reference interpretation through
 /// [`EvaluationRequest::environment`], without a vendor projection API.
 ///
 /// ```

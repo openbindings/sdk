@@ -1,4 +1,4 @@
-/** Core OpenBindings SDK. HTTP acquisition is available from the separate http-discovery entry. */
+/** OpenBindings document SDK. HTTP acquisition is available from the separate http-discovery entry. */
 export { WasmInput, initialize } from "./runtime.js";
 export {
   InputFailure,

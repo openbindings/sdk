@@ -27,7 +27,7 @@ Invalid limits return `BoundaryFailureKind::InvalidLimits` before provider work.
 
 This implementation targets the binding-invoker and operation-invoker **0.1.0**
 interfaces at revision `8be6f6837f90da7091e5496a1686e34bf3b57c15`, independently of
-OpenBindings core **0.2** and the package version.
+OpenBindings **0.2** and the package version.
 
 ```rust
 use openbindings::{Document, JsonValue};
@@ -122,9 +122,9 @@ an object anywhere in it that repeats a decoded member name is refused as
 `DuplicateMember` at `/context`. Malformed requests return local
 `BoundaryFailure`; well-shaped missing names or keys, including empty operation-invoker
 `operation` and `binding` names, produce the appropriate invocation terminal.
-Core's OBI-02 name grammar excludes empty keys and aliases.
+The name grammar in OpenBindings OBI-02 excludes empty keys and aliases.
 The binding-invoker carrier requires a nonempty binding name. Exact data preserves absence, null and original
-number spelling. A document's opaque data still obeys core document admission.
+number spelling. A document's opaque data still must satisfy the OpenBindings document rules.
 
 Operation-name selection uses the provider's optional native `InvocationSupport`
 facet. Every ordered selection key must belong to that operation, including keys
@@ -138,7 +138,7 @@ and `OperationInvoker` implementation need `BindingInvoker + InvocationSupport`,
 even with an explicit binding; `PreparedOperation::invoke` also requires both traits.
 
 Call `DefaultOperationInvoker::select(&interface, &address)` before loading
-source-specific context. It returns the core `openbindings::Binding`, with its
+source-specific context. It returns an `openbindings::Binding`, with its
 key, source and operation, using only the document, address and the provider's
 `InvocationSupport::can_invoke`. It performs no schema work, context access or
 provider invocation. Read `binding.source()`, load that source's stored context,

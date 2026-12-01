@@ -18,7 +18,7 @@ import {
 import type { ValidationReport } from "./document.js";
 import { Managed, freeRaw, handle } from "./ownership.js";
 
-/** Pinned HTTP discovery companion identity and wire defaults, independent of package/spec core versions. */
+/** Pinned HTTP discovery companion identity and wire defaults, independent of SDK and OpenBindings specification versions. */
 export interface DiscoveryPolicy {
   /** Applied companion version. */
   version: string;

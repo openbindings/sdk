@@ -47,7 +47,7 @@ for relative references and diagnostics; its own `$id` governs the reference bas
 when present. Supply referenced resources in the same set. The resource is its own
 schema root, so `#/$defs/...` and `{"$ref":"#"}` stay inside it. Preparation failure is
 separate from every data value outcome. This uses the same evaluator seam as
-contained operation schemas and needs no synthetic OBI or core `Schema`.
+contained operation schemas and needs no synthetic OBI or `openbindings::Schema`.
 
 `KindDescriptor` provides the two capability queries; `SourceChecker` provides
 source checking. Their borrowed futures require no async runtime, `Send` bound or

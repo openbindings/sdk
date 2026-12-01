@@ -26,7 +26,7 @@ package carries it as `licenses/JSON-SCHEMA-SPEC-LICENSE`).
 
 These files were originally copied from the distribution carried by
 `github.com/santhosh-tekuri/jsonschema/v6` v6.0.3. The acquisition history is
-retained here with `LICENSE-jsonschema-go`. Core embeds the meta-schemas in a
+retained here with `LICENSE-jsonschema-go`. The document crate embeds the meta-schemas in a
 value schema's bundle when a schema references one the document and its
 resources do not declare.
 
