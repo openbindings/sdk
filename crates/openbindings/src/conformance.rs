@@ -84,7 +84,7 @@ pub enum Conformance {
 #[derive(Clone, PartialEq, Eq, Serialize)]
 /// One explanatory normative-rule finding. OBI-02 carries the failed fixed-schema
 /// keyword, its published schema origin and optional [`ValueProblemDetails`].
-/// This assessment checks document conformance only.
+/// This assessment checks document conformance only, never example or caller values.
 /// Findings may be bounded; the report's independent rule evidence determines its conclusion. Serializes pointer fields as ordinary JSON strings, replacing unpaired UTF-16 units with U+FFFD; the stored [`Pointer`] stays exact for locating and editing.
 ///
 /// Only validation builds findings. Later versions may add fields: read them by

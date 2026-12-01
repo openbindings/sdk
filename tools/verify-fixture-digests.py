@@ -3,9 +3,10 @@
 Each `crates/*/tests/fixtures/README.md` table lists the fixture files beside it
 with their SHA-256 digests. A file whose bytes drift from its row, a row naming a
 missing file, or a fixture file without a row fails the check.
-The required interface ledgers cannot disappear with their coverage. Separate
-gates check the pinned OpenBindings and evaluator corpora. The ledgers identify
-which fixture files came from the interfaces repository.
+The required interface ledgers cannot disappear with their coverage. The pinned
+OpenBindings and evaluator corpora have separate pinned-input gates; SDK-authored
+test data does not acquire an interface provenance claim merely by living in a
+fixtures folder.
 """
 import argparse
 import hashlib
