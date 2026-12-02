@@ -21,11 +21,29 @@
   `InvocationLimits`, `PullLimits` and `DescriptionLimits` are `#[non_exhaustive]`, so a later limit is not a breaking
   change. Outside their crates, start from `Default` and set the fields to change; a struct expression no longer
   compiles. `ComparisonLimits` is unchanged for now.
+- The interface companions (context, invocation, kind description, schema comparison, source pull) and their
+  vendored fixtures are pinned to interfaces revision `aea32675cd95526897be66b7a39901f73324ead3`, which amends the
+  OB-2020-12 schema-comparison profile 0.1 in place, replaces two comparison fixtures' invalid schemas, and carries
+  the interface prose, naming and example changes made since `8be6f6837f90da7091e5496a1686e34bf3b57c15`. The
+  `APPLIED_INTERFACE_REVISION` constants change; the profile identifier and version do not. The comparison corpus
+  grows to 287 groups, and its harness now requires every corpus document to be a conformant OBI.
 - TypeScript text holding a literal unpaired UTF-16 unit throws a `TypeError` with `.code` `unpaired-surrogate`, from
   `validateDocument`, `Document.parse`, `parseJson` and the calls that take a key, name or URL. It had no code.
 - `UndefinedResult`'s `Debug` shows the default evaluator's `semantic-dependence` code. It showed only
   `static-reference-defect`, which no SDK code writes any more, and redacted the code the evaluator does write.
 - The TypeScript README's install step names the archive by its path in the SDK checkout, where `npm pack` writes it.
+
+### Fixed
+
+- Schema comparison no longer calls two schemas identical, and so `Compatible`, when they accept different values in
+  two cases. A `$ref` beside `unevaluatedProperties` or `unevaluatedItems` stays beside them instead of becoming its
+  own `allOf` branch, because those keywords see the annotations its target produces:
+  `{"$ref":"#/schemas/T","unevaluatedProperties":false}` with `T` declaring property `x` accepts `{"x":1}`, yet it
+  was identical to the split form, which refuses it. A `$dynamicRef` whose initial target was created by
+  `$dynamicAnchor` is compared at the target its dynamic scope selects, as the evaluator selects it: that name in the
+  outermost resource entered on the path from the compared schema. It was compared at its initial target, so
+  documents whose overriding anchors differed were identical. Two such references whose initial targets differ but
+  are replaced by identical targets are now identical.
 
 ## 2026-12-02 alternatives in value problems (unreleased)
 

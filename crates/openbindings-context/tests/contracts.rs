@@ -139,7 +139,7 @@ fn applied_context_authority_is_separate_from_package_version() {
     assert_eq!(openbindings_context::CONTEXT_VERSION, "0.1");
     assert_eq!(
         openbindings_context::APPLIED_INTERFACE_REVISION,
-        "8be6f6837f90da7091e5496a1686e34bf3b57c15"
+        "aea32675cd95526897be66b7a39901f73324ead3"
     );
 }
 

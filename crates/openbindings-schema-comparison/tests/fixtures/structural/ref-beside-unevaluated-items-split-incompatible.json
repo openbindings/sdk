@@ -1,0 +1,50 @@
+{
+  "version": "1.0",
+  "description": "A $ref beside unevaluatedItems stays beside it rather than becoming its own allOf branch: the keyword sees the annotations the reference's target produces, so {$ref: Base, unevaluatedItems: false} with Base declaring one prefixItems schema accepts [1], which the split allOf form refuses.",
+  "mode": "identical",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Base": {
+        "prefixItems": [
+          true
+        ]
+      }
+    },
+    "operations": {
+      "submit": {
+        "input": {
+          "$ref": "#/schemas/Base",
+          "unevaluatedItems": false
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "operations": {
+      "submit": {
+        "input": {
+          "allOf": [
+            {
+              "prefixItems": [
+                true
+              ]
+            },
+            {
+              "unevaluatedItems": false
+            }
+          ]
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "incompatible"
+    }
+  }
+}

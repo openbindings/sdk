@@ -27,7 +27,7 @@ pub use value::BindingRequest;
 /// Version of the binding and operation invocation interfaces, independent of the OpenBindings specification version.
 pub const INTERFACE_VERSION: &str = "0.1.0";
 /// Immutable current interfaces revision targeted by this implementation.
-pub const APPLIED_INTERFACE_REVISION: &str = "8be6f6837f90da7091e5496a1686e34bf3b57c15";
+pub const APPLIED_INTERFACE_REVISION: &str = "aea32675cd95526897be66b7a39901f73324ead3";
 
 pub use openbindings_internal_cancellation::{Cancellation, CancellationToken};
 

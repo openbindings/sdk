@@ -42,7 +42,7 @@ fn document_identity(left: &JsonValue, right: &JsonValue) -> Result<bool, Compar
     Ok(answer)
 }
 #[test]
-fn all_63_identity_and_208_directional_groups_preserve_the_published_verdicts() {
+fn all_70_identity_and_217_directional_groups_preserve_the_published_verdicts() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let manifest: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/manifest.json")).unwrap();
@@ -77,37 +77,36 @@ fn all_63_identity_and_208_directional_groups_preserve_the_published_verdicts() 
                     .as_str()
                     .unwrap()
             );
-            // Profile normalization includes duplicate required names, which
-            // core schema admission rejects. Exercise every group directly;
-            // also check the public interface fold for conformant carriers.
-            if let (Some(required), Some(provided)) =
-                (try_conformant(&left), try_conformant(&right))
-            {
-                let report = check_interface(
-                    &required,
-                    &provided,
-                    &ComparisonContext::new(required.document().value().clone()),
-                    &ComparisonContext::new(provided.document().value().clone()),
-                    &|_, _| Some(OperationRole::Realized),
-                    &ComparisonLimits::default(),
-                )
-                .unwrap();
-                assert_eq!(
-                    summary(&report),
-                    document_directional(required.document().value(), provided.document().value()),
-                    "{}",
-                    record["path"]
-                );
-            }
+            // Every corpus document is a conformant OBI, so the public
+            // interface fold must agree with the direct schema comparisons.
+            let (required, provided) = (conformant(&left), conformant(&right));
+            let report = check_interface(
+                &required,
+                &provided,
+                &ComparisonContext::new(required.document().value().clone()),
+                &ComparisonContext::new(provided.document().value().clone()),
+                &|_, _| Some(OperationRole::Realized),
+                &ComparisonLimits::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                summary(&report),
+                document_directional(required.document().value(), provided.document().value()),
+                "{}",
+                record["path"]
+            );
             continue;
         }
         identity += 1;
         let fixture =
             json(&std::fs::read_to_string(root.join(record["path"].as_str().unwrap())).unwrap());
-        let result = document_identity(
-            &fixture.get("left").unwrap().to_owned(),
-            &fixture.get("right").unwrap().to_owned(),
+        let (left, right) = (
+            fixture.get("left").unwrap().to_owned(),
+            fixture.get("right").unwrap().to_owned(),
         );
+        conformant(&left);
+        conformant(&right);
+        let result = document_identity(&left, &right);
         let expected = record["verdict"] == "compatible";
         if result != Ok(expected) {
             mismatches.push(format!(
@@ -118,7 +117,7 @@ fn all_63_identity_and_208_directional_groups_preserve_the_published_verdicts() 
     }
     assert_eq!(
         (identity, directional),
-        (63, 208),
+        (70, 217),
         "every identity and directional group ran"
     );
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
@@ -211,12 +210,6 @@ fn summary(report: &InterfaceComparison) -> Result<Verdict, ComparisonFailure> {
     Ok(Verdict::collapse(verdicts))
 }
 
-fn try_conformant(value: &JsonValue) -> Option<ConformantDocument> {
-    Document::from_json(value.clone())
-        .validate()
-        .unwrap()
-        .conformant()
-}
 fn document_directional(left: &JsonValue, right: &JsonValue) -> Result<Verdict, ComparisonFailure> {
     let mut outcomes = Vec::new();
     let operations = right.get("operations").unwrap();

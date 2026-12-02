@@ -5,7 +5,7 @@ unknown issue as a refusal or propagate it rather than infer compatibility.
 
 Compare schemas by normalized identity or directional compatibility under profile
 `OB-2020-12` version `0.1`, pinned at interfaces revision
-`8be6f6837f90da7091e5496a1686e34bf3b57c15`. This unpublished companion is independent
+`aea32675cd95526897be66b7a39901f73324ead3`. This unpublished companion is independent
 of OpenBindings document conformance and the value evaluator. It implements the profile's
 directional rules and interface-level fold, plus the source puller's reference
 rule for reuse and existing-entry identity.
@@ -111,7 +111,9 @@ References resolve within their containing schema resource, including nested `$i
 resources and plain-name anchors. Without `$id`, fragments use the supplied document
 root. Relative references need a resource base; external content must be supplied
 with `with_resource`. Nothing is fetched. At 2020-12 positions, a `$ref` target is
-conjoined with its siblings using the profile's `allOf` rules. Missing content, cycles and malformed
+conjoined with its siblings using the profile's `allOf` rules, except beside
+`unevaluatedProperties` or `unevaluatedItems`: those keywords see the target's
+annotations, so the reference stays beside them. Missing content, cycles and malformed
 references fail normalization. Duplicate supplied URI identities are refused.
 Resource IDs, supplied names, initial bases and references share the evaluator's
 URI canonicalization, including scheme/host case, unreserved percent encodings,
@@ -131,8 +133,13 @@ required, resolves references, and merges eligible allOf branches in authored
 order. Retained operators preserve authored order. At their schema positions, Boolean
 mapping, annotation/extension stripping and canonical type/required still apply.
 Unknown-keyword payloads and const/enum instance data remain authored data. References at schema positions
-inside retained 2020-12 applicators, and initial `$dynamicRef` targets, must resolve
-and have identical normalized targets for identity. They remain uninlined.
+inside retained 2020-12 applicators, references beside `unevaluatedProperties` or
+`unevaluatedItems`, and `$dynamicRef` targets must resolve and have identical
+normalized targets for identity. They remain uninlined. A `$dynamicRef` whose initial
+target was created by `$dynamicAnchor` is compared at the target its dynamic scope
+selects, as evaluation selects it: that name in the outermost resource entered on
+the path from the compared schema, or the initial target where none declares it.
+A normalized reference target that depends on that path is not shared between paths.
 Missing targets and cycles fail, including when the authored content is equal.
 A `$ref` inside a non-applicator keyword is data.
 An allOf with an outside-profile sibling or branch, a union, or an additionalProperties
@@ -190,8 +197,8 @@ values. Each fourfold increase may use at most eight times the work: fixed-width
 cancellation polls by four, independently of input width. These are deterministic
 SDK work and poll checks, not duration guarantees.
 
-The fixture harness passes all 63 ordinary and 12 exact identity groups, and all
-208 ordinary and 32 exact directional groups. The nine supplied-resource and
+The fixture harness passes all 70 ordinary and 12 exact identity groups, and all
+217 ordinary and 32 exact directional groups. Every corpus document is a conformant OBI. The nine supplied-resource and
 non-OBI prose vectors also pass. No groups are skipped. All copied inputs are byte-identical to the pin,
 with hashes in `tests/fixtures/README.md`.
 

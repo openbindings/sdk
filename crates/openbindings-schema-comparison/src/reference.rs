@@ -200,6 +200,21 @@ impl Resources {
                 .with_side(self.side)
         })
     }
+    /// The schema declaring `$dynamicAnchor` `name` in the resource at `scope`,
+    /// if that resource declares one. `fragment` is the plain name as written.
+    pub(crate) fn dynamic_anchor(
+        &self,
+        scope: usize,
+        fragment: &str,
+        name: &str,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<Option<(JsonValue, usize)>, Failure> {
+        self.index
+            .lock()
+            .expect("comparison index")
+            .dynamic_anchor(scope, fragment, name, attempt)
+            .map_err(|e| e.with_side(self.side))
+    }
     // The origin distinguishes document-contained positions from external ones.
     // Walk JSON ancestry, including opaque members, so selected positions and
     // embedded resources inherit their containing resource's dialect.
@@ -986,6 +1001,38 @@ impl Index {
             }
         }
         self.target(own.ok_or(FailureKind::MissingReference)?, fragment, attempt)
+    }
+    // A plain name declared with `$anchor` alone, or not at all, binds nothing
+    // dynamically. A name declared twice is ambiguous, as for any reference.
+    fn dynamic_anchor(
+        &mut self,
+        scope: usize,
+        fragment: &str,
+        name: &str,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<Option<(JsonValue, usize)>, Failure> {
+        if scope != 0
+            && let Some(parent) = self.parent.clone()
+            && let Some(parent_scope) = self
+                .imports
+                .iter()
+                .find_map(|(p, local)| (*local == scope).then_some(*p))
+        {
+            let mut parent = parent.lock().expect("comparison index");
+            return match parent.dynamic_anchor(parent_scope, fragment, name, attempt)? {
+                Some((target, target_scope)) => {
+                    Ok(Some((target, self.import(&parent, target_scope, attempt)?)))
+                }
+                None => Ok(None),
+            };
+        }
+        match self.target(scope, fragment, attempt) {
+            Ok((target, scope)) => Ok((target.get("$dynamicAnchor").and_then(|v| v.as_str())
+                == Some(name))
+            .then_some((target, scope))),
+            Err(failure) if failure.kind() == FailureKind::MissingReference => Ok(None),
+            Err(failure) => Err(failure),
+        }
     }
 }
 fn fragment_target(

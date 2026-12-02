@@ -6,8 +6,9 @@ use crate::{
     reference::Resources,
     value::{self, Name, Object, Value},
 };
-use openbindings::{JsonKind, JsonRef};
+use openbindings::{JsonKind, JsonRef, JsonValue};
 use openbindings_internal_json::backend;
+use openbindings_internal_schema::uri;
 use std::collections::BTreeMap;
 
 pub(crate) fn is(name: &[u16], text: &str) -> bool {
@@ -189,6 +190,8 @@ pub(crate) fn normalize(
         leaves: None,
         accounted_for: None,
         path: Vec::new(),
+        scope: Vec::new(),
+        dynamic: false,
     }
     .schema(input.schema.view(), 0, 0, attempt)
 }
@@ -207,6 +210,8 @@ pub(crate) fn normalize_with_references(
         leaves: Some(leaves),
         accounted_for: Some(accounted_for),
         path: Vec::new(),
+        scope: Vec::new(),
+        dynamic: false,
     }
     .schema(input.schema.view(), 0, 0, attempt)
 }
@@ -216,8 +221,24 @@ struct Engine<'a, const REFERENCES: bool> {
     accounted_for: Option<&'a dyn Fn(crate::ReferenceContext<'_>) -> bool>,
     resources: Resources,
     active: Vec<((usize, usize), usize)>,
+    /// The dynamic scope of the schema being normalized: the resources entered
+    /// on the path from the compared schema, outermost first, each once.
+    scope: Vec<usize>,
+    /// Whether the target being normalized resolved a `$dynamicRef` through
+    /// the dynamic scope, so its normalized form depends on the path to it.
+    dynamic: bool,
 }
 impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
+    /// Record entering `scope`'s resource; true when the caller must leave it.
+    fn enter_scope(&mut self, scope: usize, attempt: &mut Attempt<'_>) -> Result<bool, Failure> {
+        attempt.work(self.scope.len().saturating_add(1))?;
+        if self.scope.contains(&scope) {
+            return Ok(false);
+        }
+        attempt.allocate(std::mem::size_of::<usize>())?;
+        self.scope.push(scope);
+        Ok(true)
+    }
     fn child(
         &mut self,
         schema: JsonRef<'_>,
@@ -266,9 +287,13 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
                 attempt,
             ));
         }
+        let entered = self.enter_scope(scope, attempt)?;
         self.active.push(identity);
         let result = self.inner(schema, scope, depth, attempt);
         self.active.pop();
+        if entered {
+            self.scope.pop();
+        }
         result.map_err(|failure| {
             self.resources
                 .locate_failure(failure, schema, scope, attempt)
@@ -288,15 +313,21 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
             scope,
             depth,
         );
+        // Only a target whose normalization never consulted the dynamic scope
+        // is cached, so a cached target is the same on every path to it.
         if !REFERENCES {
             attempt.work(attempt.normalized.len().saturating_add(1).ilog2() as usize + 1)?;
             if let Some(value) = attempt.normalized.get(&key).cloned() {
                 return Ok(Value::Shared(value));
             }
         }
+        let outer = std::mem::replace(&mut self.dynamic, false);
         let mark = attempt.allocation_mark();
-        let result = self.schema(schema, scope, depth, attempt)?;
-        if !REFERENCES {
+        let result = self.schema(schema, scope, depth, attempt);
+        let dynamic = self.dynamic;
+        self.dynamic = outer || dynamic;
+        let result = result?;
+        if !REFERENCES && !dynamic {
             attempt.allocate(2048)?;
             let cached = match result {
                 Value::Shared(value) => value,
@@ -339,13 +370,51 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
         reference: JsonRef<'_>,
         scope: usize,
         depth: usize,
+        dynamic: bool,
         attempt: &mut Attempt<'_>,
     ) -> Result<Value, Failure> {
-        let (target, target_scope) = self.resources.resolve(scope, reference, attempt)?;
+        let (mut target, mut target_scope) = self.resources.resolve(scope, reference, attempt)?;
+        if dynamic {
+            (target, target_scope) =
+                self.dynamic_target(reference, target, target_scope, attempt)?;
+        }
         let authored = value::import(reference, depth, attempt)?;
         let target = self.target_schema(target.view(), target_scope, depth + 1, attempt)?;
         attempt.allocate(2 * std::mem::size_of::<Value>())?;
         Ok(Value::Reference(Box::new(authored), Box::new(target)))
+    }
+    // JSON Schema Core §8.2.3.2: when the initial target's plain-name fragment
+    // was created by `$dynamicAnchor`, the target is that name's declaration in
+    // the outermost resource of the dynamic scope declaring it, if any.
+    fn dynamic_target(
+        &mut self,
+        reference: JsonRef<'_>,
+        initial: JsonValue,
+        initial_scope: usize,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<(JsonValue, usize), Failure> {
+        let text = reference.as_str().ok_or(FailureKind::InvalidReference)?;
+        let fragment = text.split_once('#').map_or("", |(_, fragment)| fragment);
+        attempt.work(fragment.len().saturating_mul(4).saturating_add(1))?;
+        attempt.allocate(fragment.len().saturating_mul(4))?;
+        let name = uri::decode_fragment(fragment).ok_or(FailureKind::InvalidReference)?;
+        if name.is_empty()
+            || name.starts_with('/')
+            || initial.get("$dynamicAnchor").and_then(|v| v.as_str()) != Some(name.as_str())
+        {
+            return Ok((initial, initial_scope));
+        }
+        self.dynamic = true;
+        for position in 0..self.scope.len() {
+            let scope = self.scope[position];
+            if let Some(found) = self
+                .resources
+                .dynamic_anchor(scope, fragment, &name, attempt)?
+            {
+                return Ok(found);
+            }
+        }
+        Ok((initial, initial_scope))
     }
     fn retained_keyword(
         &mut self,
@@ -402,9 +471,13 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
                 attempt,
             ));
         }
+        let entered = self.enter_scope(scope, attempt)?;
         self.active.push(identity);
         let result = self.retained_inner(schema, scope, depth, attempt);
         self.active.pop();
+        if entered {
+            self.scope.pop();
+        }
         result.map_err(|failure| {
             self.resources
                 .locate_failure(failure, schema, scope, attempt)
@@ -434,10 +507,11 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
             } else if is(&key, "required") {
                 strings(member.value, false, attempt)?
             } else if is(&key, "$ref") || is(&key, "$dynamicRef") {
-                if self.keep_reference(schema, scope, is(&key, "$dynamicRef"), attempt)? {
+                let dynamic = is(&key, "$dynamicRef");
+                if self.keep_reference(schema, scope, dynamic, attempt)? {
                     value::import(member.value, depth + 1, attempt)?
                 } else {
-                    self.retained_reference(member.value, scope, depth + 1, attempt)?
+                    self.retained_reference(member.value, scope, depth + 1, dynamic, attempt)?
                 }
             } else if retained_applicator(&key)
                 || [
@@ -484,7 +558,14 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
         }
         let keep =
             get(&raw, "$ref").is_some() && self.keep_reference(schema, scope, false, attempt)?;
-        let target = if let Some(reference) = get(&raw, "$ref").filter(|_| !keep) {
+        // Beside `unevaluatedProperties` or `unevaluatedItems`, the reference
+        // stays in place: those keywords see the annotations its target
+        // produces, which a separate allOf branch would not.
+        let adjacent = !keep
+            && get(&raw, "$ref").is_some()
+            && (get(&raw, "unevaluatedProperties").is_some()
+                || get(&raw, "unevaluatedItems").is_some());
+        let target = if let Some(reference) = get(&raw, "$ref").filter(|_| !keep && !adjacent) {
             let (target, target_scope) =
                 self.resources.resolve(scope, reference.view(), attempt)?;
             Some(self.target_schema(target.view(), target_scope, depth + 1, attempt)?)
@@ -495,12 +576,17 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
         let mut branches = None;
         for (key, raw) in raw {
             if stripped(&key)
-                || (is(&key, "$ref") && !keep)
+                || (is(&key, "$ref") && !keep && !adjacent)
                 || (is(&key, "$defs") && !keep_defs(schema, depth, attempt)?)
             {
                 continue;
             }
             let raw = raw.view();
+            if is(&key, "$ref") && adjacent {
+                let reference = self.retained_reference(raw, scope, depth + 1, false, attempt)?;
+                value::insert(&mut object, key, reference, attempt)?;
+                continue;
+            }
             if is(&key, "allOf") {
                 branches = Some(self.branches(&key, raw, scope, depth + 1, attempt)?);
                 continue;
@@ -551,7 +637,7 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
                 .map(Value::Union);
         }
         if is(key, "$dynamicRef") && !self.keep_reference(schema, scope, true, attempt)? {
-            return self.retained_reference(raw, scope, depth + 1, attempt);
+            return self.retained_reference(raw, scope, depth + 1, true, attempt);
         }
         literal_keyword(key, raw, depth + 1, attempt)
     }

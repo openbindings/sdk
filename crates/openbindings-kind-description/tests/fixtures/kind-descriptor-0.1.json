@@ -144,6 +144,26 @@
             "description": "Opaque context supplied by value for one check, as the context document defines it: values the kind needs to reach what the source data names. Which values a kind needs and what they mean is the kind's; this interface defines none of them. A check that cannot proceed without a value it was not given completes unsuccessfully with CONTEXT_REQUIRED and the context document's challenge, message and schema, as its data, and a later call carries the values the schema described here.",
             "additionalProperties": true
         },
+        "ContextRequiredDetails": {
+            "type": "object",
+            "description": "The data of a CONTEXT_REQUIRED error or a preflight result, as the context document defines it: why the attempt could not proceed, in the producer's words, and a JSON Schema of the context object to supply on the next attempt. The schema is ordinary JSON Schema 2020-12: oneOf branches with a title each for alternatives, required for values needed together, writeOnly on secrets, and a property description for where a person obtains a value. It describes the context requested for one attempt, not permission to disclose anything else. Acquisition, trust, storage and retry decisions belong to the caller.",
+            "properties": {
+                "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Why the attempt could not proceed, in the producer's words, for a person to read."
+                },
+                "schema": {
+                    "type": "object",
+                    "description": "A JSON Schema 2020-12 schema, in object form, of the context object to supply on the next attempt. The context document defines the conventions it uses and the oauth2 annotation an application may act on."
+                }
+            },
+            "required": [
+                "message",
+                "schema"
+            ],
+            "additionalProperties": false
+        },
         "CheckSourceInput": {
             "type": "object",
             "description": "A proposed source entry, as a sources entry would carry it, and context to apply.",
@@ -167,7 +187,7 @@
         },
         "SourceEntry": {
             "type": "object",
-            "description": "A sources entry as an OpenBindings 0.2 document carries it: the kind, the data the kind stands behind, and a description the kind derives. Absent data and present JSON null are distinct. Only core source fields and x- extensions may appear; the open carrier schema does not fully check that boundary.",
+            "description": "A sources entry as an OpenBindings 0.2 document carries it: the kind, the data the kind stands behind, and a description the kind derives. Absent data and present JSON null are distinct. Only OpenBindings source fields and x- extensions may appear; the open carrier schema does not fully check that boundary.",
             "properties": {
                 "kind": {
                     "type": "string",
@@ -190,7 +210,7 @@
     },
     "operations": {
         "openbindings.kind-descriptor.listKinds": {
-            "description": "Return the kinds this implementation reads, each with the operations it performs under it, named by their keys. The list is this implementation's claim about itself: a listed kind and key mean the implementation performs that operation under that kind; absence makes no claim. Kind equality is the core's exact string equality. This is a capability query and performs no operation under any kind.",
+            "description": "Return the kinds this implementation reads, each with the operations it performs under it, named by their keys. The list is this implementation's claim about itself: a listed kind and key mean the implementation performs that operation under that kind; absence makes no claim. OpenBindings compares kinds by exact string equality. This is a capability query and performs no operation under any kind.",
             "output": {
                 "type": "array",
                 "items": {
@@ -240,7 +260,7 @@
             }
         },
         "openbindings.kind-descriptor.describeKind": {
-            "description": "Describe one kind this implementation reads: its description, the operations this implementation performs under it, what its check and its pull do, and the schemas of its source data and binding data. The schemas are the two shapes the kind reads and are written to be filled: an application renders them as prompts, an agent fills them as it fills any schema. An absent sourceData means sources of the kind carry no data; an absent bindingData means its bindings carry none; an absent check means this implementation does not check entries of the kind. A kind this implementation does not read completes unsuccessfully. Kind equality is the core's exact string equality. This is a capability query and performs no operation under the kind.",
+            "description": "Describe one kind this implementation reads: its description, the operations this implementation performs under it, what its check and its pull do, and the schemas of its source data and binding data. The schemas are the two shapes the kind reads and are written to be filled: an application renders them as prompts, an agent fills them as it fills any schema. An absent sourceData means sources of the kind carry no data; an absent bindingData means its bindings carry none; an absent check means this implementation does not check entries of the kind. A kind this implementation does not read completes unsuccessfully. OpenBindings compares kinds by exact string equality. This is a capability query and performs no operation under the kind.",
             "input": {
                 "type": "object",
                 "properties": {
@@ -388,7 +408,7 @@
             }
         },
         "openbindings.kind-descriptor.checkSource": {
-            "description": "Check a proposed source entry under its kind and return the entry the kind stands behind: the proposed data completed as the kind defines, for example fetched and embedded, defaults filled or normalized, with a description the kind derives from what it read. The output's kind equals the input's. An application records what the check returns; it never interprets the data itself. What the kind consults to check an entry, including anything outside the document that the data names, is the kind's definition, and describeKind's check member discloses it. A kind that needs values it was not given completes unsuccessfully with CONTEXT_REQUIRED, carrying the context document's challenge (message and schema), and a later call supplies them as context. An entry the kind rejects completes unsuccessfully with a message a person can read and a code the kind or the implementation defines; this interface owns no code for it. A kind this implementation does not check completes unsuccessfully. Checking changes no document and performs none of the source's operations.",
+            "description": "Check a proposed source entry under its kind and return the entry the kind stands behind: the proposed data completed as the kind defines, for example fetched and embedded, defaults filled or normalized, with a description the kind derives from what it read. The output's kind equals the input's. An application records what the check returns; it never interprets the data itself. What the kind consults to check an entry, including anything outside the document that the data names, is the kind's definition, and describeKind's check member discloses it. A kind that needs values it was not given completes unsuccessfully with CONTEXT_REQUIRED, carrying ContextRequiredDetails, the context document's challenge (message and schema), and a later call supplies them as context. An entry the kind rejects completes unsuccessfully with a message a person can read and a code the kind or the implementation defines; this interface owns no code for it. A kind this implementation does not check completes unsuccessfully. Checking changes no document and performs none of the source's operations.",
             "input": {
                 "$ref": "#/schemas/CheckSourceInput"
             },

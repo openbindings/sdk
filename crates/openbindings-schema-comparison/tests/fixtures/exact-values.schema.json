@@ -40,7 +40,7 @@
           "type": "object", "required": ["instanceJSON", "targetValid", "candidateValid"], "additionalProperties": false,
           "properties": {"instanceJSON": {"type": "string", "minLength": 1}, "targetValid": {"type": "boolean"}, "candidateValid": {"type": "boolean"}}
         },
-        "reason": {"type": "string", "minLength": 1, "description": "Additional official Go/TS diagnostic alignment assertion; third parties need only the profile's deciding-keyword floor."},
+        "reason": {"type": "string", "minLength": 1, "description": "Additional diagnostic alignment assertion held by the maintained Rust SDK; third parties need only the profile's deciding-keyword floor."},
         "leftUnionConstOrder": {"$ref": "#/$defs/tokens"}
       },
       "dependentRequired": {"witness": ["numberTokens"]}
