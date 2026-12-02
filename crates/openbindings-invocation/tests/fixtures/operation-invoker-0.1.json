@@ -61,7 +61,7 @@
                 },
                 "operation": {
                     "type": "string",
-                    "description": "Operation name to invoke: an operation key or any of its aliases, resolved equally against the interface's flat identifier namespace (core §5.1). A binding is resolved by the caller's ordered selection or by sole-candidate inference; ambiguity is refused."
+                    "description": "Operation name to invoke: an operation key or any of its aliases, resolved equally against the interface's flat identifier namespace (OpenBindings §5.1). A binding is resolved by the caller's ordered selection or by sole-candidate inference; ambiguity is refused."
                 },
                 "binding": {
                     "type": "string",
@@ -237,7 +237,7 @@
     },
     "operations": {
         "openbindings.operation-invoker.invokeOperation": {
-            "description": "Invoke an operation or explicit binding from the supplied interface document, exchanging OperationInvokerInputFrame and OperationInvokerOutputFrame values. The frame meanings are those of binding-invoker.invokeBinding.\n\nAn operation name is resolved under the core key-and-alias rules; a binding refers to its operation by primary key. An explicit binding identifies that binding without fallback. The candidate set is the operation's bindings whose sources' kinds the invoker can act on. An ordered selection identifies the first supported binding in that list; its entries name bindings of the requested operation. With no explicit choice, a sole supported binding is selected; zero candidates is ERR_BINDING_NOT_FOUND and multiple candidates is ERR_BINDING_SELECTION_REQUIRED. These input meanings do not choose a ranking based on metadata or registration order.\n\nInputs forwarded to the selected binding and successful outputs relayed to the caller satisfy the operation's declared schemas where present, read under the core schema rules. ERR_OPERATION_VALIDATION_FAILED reports an established mismatch; ERR_SCHEMA_UNRESOLVED reports inability to determine validity. An absent schema makes no validation claim. Validation implementation, preparation timing, caching and admission of documents outside the described input are implementation choices. A later failure does not retract earlier delivered values or imply absence of effects.\n\nAfter resolution, the same document and the selected binding's key drive binding invocation; the binding's data and its source's data, including absence versus null, retain their meaning. Context is forwarded without reinterpretation; kind-defined adaptation belongs to binding invocation. The implementation may compose a binding invoker or provide the behavior itself.\n\nERR_OPERATION_NOT_FOUND describes an unresolved operation name; ERR_BINDING_NOT_FOUND an unresolved binding choice, a broader meaning than binding invocation's; ERR_BINDING_SELECTION_REQUIRED a choice still needed. These and the two validation codes have no data shape defined here. Binding-invoker and kind-defined error meanings remain applicable. Error precedence on malformed documents and internal resolution algorithms are not specified.",
+            "description": "Invoke an operation or explicit binding from the supplied interface document, exchanging OperationInvokerInputFrame and OperationInvokerOutputFrame values. The frame meanings are those of binding-invoker.invokeBinding.\n\nAn operation name is resolved under OpenBindings' rules for operation keys and aliases; a binding refers to its operation by primary key. An explicit binding identifies that binding without fallback. The candidate set is the operation's bindings whose sources' kinds the invoker can act on. An ordered selection identifies the first supported binding in that list; its entries name bindings of the requested operation. With no explicit choice, a sole supported binding is selected; zero candidates is ERR_BINDING_NOT_FOUND and multiple candidates is ERR_BINDING_SELECTION_REQUIRED. These input meanings do not choose a ranking based on metadata or registration order.\n\nInputs forwarded to the selected binding and successful outputs relayed to the caller satisfy the operation's declared schemas where present, read under the schema rules in OpenBindings. ERR_OPERATION_VALIDATION_FAILED reports an established mismatch; ERR_SCHEMA_UNRESOLVED reports inability to determine validity. An absent schema makes no validation claim. Validation implementation, preparation timing, caching and admission of documents outside the described input are implementation choices. A later failure does not retract earlier delivered values or imply absence of effects.\n\nAfter resolution, the same document and the selected binding's key drive binding invocation; the binding's data and its source's data, including absence versus null, retain their meaning. Context is forwarded without reinterpretation; kind-defined adaptation belongs to binding invocation. The implementation may compose a binding invoker or provide the behavior itself.\n\nERR_OPERATION_NOT_FOUND describes an unresolved operation name; ERR_BINDING_NOT_FOUND an unresolved binding choice, a broader meaning than binding invocation's; ERR_BINDING_SELECTION_REQUIRED a choice still needed. These and the two validation codes have no data shape defined here. Binding-invoker and kind-defined error meanings remain applicable. Error precedence on malformed documents and internal resolution algorithms are not specified.",
             "input": {
                 "$ref": "#/schemas/OperationInvokerInputFrame"
             },
@@ -417,6 +417,76 @@
                         "type": "null"
                     }
                 ]
+            },
+            "examples": {
+                "byOperation": {
+                    "description": "Preflight addressed by operation name in the illustrative text document. An invoker that acts on example.text@1 resolves repeat to its sole binding, repeatText, and predicts no context. A later invocation is a separate attempt; preflight does not pin its selection.",
+                    "input": {
+                        "interface": {
+                            "openbindings": "0.2.0",
+                            "name": "Text tools",
+                            "operations": {
+                                "repeat": {
+                                    "description": "Return the input string.",
+                                    "input": {
+                                        "type": "string"
+                                    },
+                                    "output": {
+                                        "type": "string"
+                                    }
+                                },
+                                "count": {
+                                    "description": "Count Unicode code points in the input string.",
+                                    "input": {
+                                        "type": "string"
+                                    },
+                                    "output": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    }
+                                }
+                            },
+                            "sources": {
+                                "text": {
+                                    "kind": "example.text@1"
+                                }
+                            },
+                            "bindings": {
+                                "repeatText": {
+                                    "operation": "repeat",
+                                    "source": "text",
+                                    "data": "echo"
+                                },
+                                "countText": {
+                                    "operation": "count",
+                                    "source": "text",
+                                    "data": "length"
+                                }
+                            }
+                        },
+                        "operation": "repeat"
+                    },
+                    "output": null
+                },
+                "accessToken": {
+                    "description": "A separate illustrative protected service: the selected binding's preflight asks for an access token, and the operation invoker reports that challenge unchanged.",
+                    "output": {
+                        "message": "The text service needs an access token.",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "accessToken": {
+                                    "type": "string",
+                                    "writeOnly": true,
+                                    "description": "A bearer token for the text service."
+                                }
+                            },
+                            "required": [
+                                "accessToken"
+                            ]
+                        }
+                    }
+                }
             }
         }
     }

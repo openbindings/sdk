@@ -1,0 +1,71 @@
+{
+  "version": "1.0",
+  "description": "A $dynamicRef whose initial target was created by $dynamicAnchor is compared at its dynamic target: entering Wrapper, whose $dynamicAnchor value replaces Base's, selects Wrapper's value schema, which is a string on one side and an integer on the other. The dynamic targets differ, so the outside-profile output comparison is indeterminate.",
+  "mode": "subsume",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Wrapper": {
+        "$id": "urn:example:wrapper",
+        "$defs": {
+          "entry": {
+            "$dynamicRef": "urn:example:base#value"
+          },
+          "value": {
+            "$dynamicAnchor": "value",
+            "type": "string"
+          }
+        }
+      },
+      "Base": {
+        "$id": "urn:example:base",
+        "$dynamicAnchor": "value",
+        "type": "boolean"
+      }
+    },
+    "operations": {
+      "submit": {
+        "output": {
+          "$ref": "urn:example:wrapper#/$defs/entry"
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Wrapper": {
+        "$id": "urn:example:wrapper",
+        "$defs": {
+          "entry": {
+            "$dynamicRef": "urn:example:base#value"
+          },
+          "value": {
+            "$dynamicAnchor": "value",
+            "type": "integer"
+          }
+        }
+      },
+      "Base": {
+        "$id": "urn:example:base",
+        "$dynamicAnchor": "value",
+        "type": "boolean"
+      }
+    },
+    "operations": {
+      "submit": {
+        "output": {
+          "$ref": "urn:example:wrapper#/$defs/entry"
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "indeterminate"
+    }
+  }
+}

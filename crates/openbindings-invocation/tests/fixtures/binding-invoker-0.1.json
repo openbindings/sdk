@@ -324,6 +324,76 @@
                         "type": "null"
                     }
                 ]
+            },
+            "examples": {
+                "noPrediction": {
+                    "description": "Preflight for the repeatText binding of the illustrative text document. Under example.text@1 nothing beyond the binding's data is needed, so this invoker predicts no context. null is no promise: an invocation may still ask for context.",
+                    "input": {
+                        "interface": {
+                            "openbindings": "0.2.0",
+                            "name": "Text tools",
+                            "operations": {
+                                "repeat": {
+                                    "description": "Return the input string.",
+                                    "input": {
+                                        "type": "string"
+                                    },
+                                    "output": {
+                                        "type": "string"
+                                    }
+                                },
+                                "count": {
+                                    "description": "Count Unicode code points in the input string.",
+                                    "input": {
+                                        "type": "string"
+                                    },
+                                    "output": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    }
+                                }
+                            },
+                            "sources": {
+                                "text": {
+                                    "kind": "example.text@1"
+                                }
+                            },
+                            "bindings": {
+                                "repeatText": {
+                                    "operation": "repeat",
+                                    "source": "text",
+                                    "data": "echo"
+                                },
+                                "countText": {
+                                    "operation": "count",
+                                    "source": "text",
+                                    "data": "length"
+                                }
+                            }
+                        },
+                        "binding": "repeatText"
+                    },
+                    "output": null
+                },
+                "accessToken": {
+                    "description": "A separate illustrative protected service: preflight reports the access token an attempt would ask for, without performing the operation. The schema describes what to supply on an attempt, not permission to disclose anything else.",
+                    "output": {
+                        "message": "The text service needs an access token.",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "accessToken": {
+                                    "type": "string",
+                                    "writeOnly": true,
+                                    "description": "A bearer token for the text service."
+                                }
+                            },
+                            "required": [
+                                "accessToken"
+                            ]
+                        }
+                    }
+                }
             }
         }
     }

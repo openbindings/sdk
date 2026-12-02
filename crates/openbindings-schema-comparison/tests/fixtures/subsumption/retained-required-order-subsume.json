@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "description": "Required names are sorted and deduplicated at schema positions inside not.",
+  "description": "Required names are sorted at schema positions inside not.",
   "mode": "subsume",
   "options": {
     "profile": "OB-2020-12"
@@ -13,7 +13,6 @@
           "not": {
             "required": [
               "b",
-              "a",
               "a"
             ]
           }

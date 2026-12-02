@@ -1,7 +1,7 @@
 # Pinned schema-comparison test inputs
 
 Interface-derived inputs target revision
-`8be6f6837f90da7091e5496a1686e34bf3b57c15`. The crate's tests and guide state the
+`6e42c0ab322f896a9d3497cf640bffe46861eda5`. The crate's tests and guide state the
 supported interface/profile scope. All copied inputs retain the publication's bytes.
 Additional SDK controls are identified below;
 they are test evidence, not replacements for the pinned publication.
@@ -9,15 +9,19 @@ they are test evidence, not replacements for the pinned publication.
 | Fixture | Evidence owner | SHA-256 |
 | --- | --- | --- |
 | `exact-values.json` | Pinned interfaces | `3503c02d8c5895a95674409a6cbbb7f90b97f466ccffa3e73d93c18701a0a987` |
-| `exact-values.schema.json` | Pinned interfaces | `17189cb7a1acc6cca81e840935c0c05548d891f2f28553d657b07c9c156ce000` |
+| `exact-values.schema.json` | Pinned interfaces | `67b8c8efae79446c05b6bd9337a3c1ee75250f6cca1b4e18ac48b1b7f26c7c58` |
 | `fixture.schema.json` | Pinned interfaces | `a738f791905fb18fefd25434cd4de98073541bb39d2790fc6c6a03b6ab8fd683` |
 | `independent.json` | SDK controls | `b1fb34faa3480283135ea23d28dd97e0caf11c4712606fc3a71cbe70e31de185` |
-| `manifest.json` | Pinned interfaces | `57ef49a3df826ac4f4a39d8bcdc2de1c6ec7e3e26eb8f86d22144053064ba719` |
+| `manifest.json` | Pinned interfaces | `4aa05acf55dd26e8df2f4c1f07e2913bd0099afe2590085e2b8d319daee67583` |
 | `manifest.schema.json` | Pinned interfaces | `d1cf9514daf1c78321736d38383181cddecc4e1e9a865d1458618f389734ae5e` |
 | `profile/allof-ref-pattern-indeterminate.json` | Pinned interfaces | `0861640e3213333d5f5c18c3dc67324a381d7e3de89213fb63f99becfc679b19` |
 | `profile/allof-ref-union-indeterminate.json` | Pinned interfaces | `28a8bdda62e767ba9016aa0551e7ed369cbc3af342bb02e76a0cf75908328e98` |
 | `profile/annotations-ignored-compatible.json` | Pinned interfaces | `55750dd9e5630ac7977e049821fcf1f498aa5e5503301099bc1ebb4c5f6f4281` |
 | `profile/boolean-false-outside-profile-indeterminate.json` | Pinned interfaces | `de4e39124fc0fbf1a707cd6be89564480f94ae81c5829780e0bbbb218e6b7bf6` |
+| `profile/dynamic-ref-override-identity-compatible.json` | Pinned interfaces | `15df72c91e15d2e2472e6001d5509599b8622a7e58a43ea69b9fe31628808bcb` |
+| `profile/dynamic-ref-override-input-indeterminate.json` | Pinned interfaces | `d1fdcb277af72bfdecfb2e1ffa4d72150ee3f456c5162ce132fadcf39ba44959` |
+| `profile/dynamic-ref-override-output-indeterminate.json` | Pinned interfaces | `1e0f584925bfd6d39f7b69cc87ed04c16be3b4ebcec14961326c3bd602140e1b` |
+| `profile/dynamic-ref-scope-path-indeterminate.json` | Pinned interfaces | `326118a947e60367d77cd82425ea6e4c488cff625b7bf85ebedd1f2221a7443c` |
 | `profile/extension-keywords-ignored-compatible.json` | Pinned interfaces | `6a496ace1bd42dedbf5a85d4f5487caeb82c97256b82f2368264646de3525776` |
 | `profile/identity-nested-pattern-differs-indeterminate.json` | Pinned interfaces | `ec32f9cf34d43257a34adc71ed3ddaa58311834a8e3499c2744a1e207c89b8c3` |
 | `profile/identity-nested-pattern-sibling-compatible.json` | Pinned interfaces | `02e2b522142f24a9e6d917e3869b6a57c68ee1bf864ffea07d796a52e8dcf842` |
@@ -26,6 +30,11 @@ they are test evidence, not replacements for the pinned publication.
 | `profile/outside-profile-candidate-output-indeterminate.json` | Pinned interfaces | `81bf0cdc81b1e2ac9cb2f410ab3224ffa717fa88f7251ddf6d62fa9ae6649c6a` |
 | `profile/outside-profile-keywords-indeterminate.json` | Pinned interfaces | `164da9719aff01309786469462da67912b90773a907a9ce347ac4084430069c6` |
 | `profile/outside-profile-pattern-indeterminate.json` | Pinned interfaces | `4a4b2dd8ec45d2155b5bb707994db202edfa1bb5c99c23a97eecd9c4d48ca943` |
+| `profile/ref-beside-unevaluated-properties-bare-indeterminate.json` | Pinned interfaces | `8ccbdd97d300670cd953d5b584f8510fc08feef66d5d8a3ff5133b1a9a8c1c56` |
+| `profile/ref-beside-unevaluated-properties-identity-compatible.json` | Pinned interfaces | `ad49ad2c8b600cc54ac10a88f38c08ac71fa1b592baab3962e66815a99ebe4b8` |
+| `profile/ref-beside-unevaluated-properties-inline-indeterminate.json` | Pinned interfaces | `94d3f5cdc7c1a2b49b2cd0e39947cc093f3f2f1cfe0cf9dfcc1cbfdd55bcb44c` |
+| `profile/ref-beside-unevaluated-properties-split-input-indeterminate.json` | Pinned interfaces | `f322bbd85b93a55937299be52529daeea156994fe8b229ce302bcf04a4221b01` |
+| `profile/ref-beside-unevaluated-properties-split-output-indeterminate.json` | Pinned interfaces | `d55ca2e798e9bd337e27cf5c6fdb800a4c154523830168ab89a4a25aba84ea61` |
 | `profile/retained-reference-target-differs-indeterminate.json` | Pinned interfaces | `aadb2b0b0e9b2f5f73f3172fa01654b7cb56bd4eaa6dd1456ac5c0cc528d9faa` |
 | `profile/schema-2020-12-stripped-compatible.json` | Pinned interfaces | `3268e8ea605cc859b81c9f117814da0f8b28c4d3858d9810ac76cd5c4c187ed4` |
 | `profile/union-both-keywords-identity-compatible.json` | Pinned interfaces | `f62c9f30647b8f8269efd663ba48c4e113a565072ebc05938c3ef0c2dd13a157` |
@@ -37,13 +46,17 @@ they are test evidence, not replacements for the pinned publication.
 | `structural/boolean-property-retention-identity.json` | Pinned interfaces | `461086451c3c836413c318ca007fa74117c7e4036a1dcea76d3abf67caa5c1e2` |
 | `structural/boolean-true-empty-identical.json` | Pinned interfaces | `1cb19206e7269ee4df28dd4346c590f42149901e4b7924ab685706e44260836f` |
 | `structural/comment-identical.json` | Pinned interfaces | `54b3d7dc1f031c95fe37c1f745af91591024689613488622f32cf06fc64b4af1` |
+| `structural/dynamic-ref-initial-target-difference-incompatible.json` | Pinned interfaces | `5287991bd50fc5a773eac64b3611c9f1893a04c966f02c80ec22c0531c1015f0` |
+| `structural/dynamic-ref-override-difference-incompatible.json` | Pinned interfaces | `2cdf1e8cad432ae9a82a98ed74f1d1236c86ce0bfbaa0cdbfdef92ce077f9b87` |
+| `structural/dynamic-ref-replaced-initial-target-identical.json` | Pinned interfaces | `19f170bc067141252817fe58ab697fb45e6f1b01b093f7e7cf26838bfba4279d` |
+| `structural/dynamic-ref-scope-path-incompatible.json` | Pinned interfaces | `23071a1294ca4b67cd7c6de500470f8fd8c1ef8a931691101e1025629ac3dd4e` |
 | `structural/empty-summary.json` | Pinned interfaces | `79e8b3b3fb482221e3a42c02fad987519c918fb6a888c5b39923b002d2562101` |
 | `structural/enum-intersection-discarded-duplicates.json` | Pinned interfaces | `83f2895f5758d266a26c90f1faefa55908eddb0dc86f340da620548fdb79bdd2` |
 | `structural/enum-intersection-literal-array-order.json` | Pinned interfaces | `4f942b6fed39b3cab7030a500599e4223c4e8c7e21f1af63bc08616a4ad026da` |
 | `structural/enum-intersection-sibling-first.json` | Pinned interfaces | `c2620de446683e9c0911b02a4cd11cd714044d18153f04fc637fd6ae1aaad79a` |
 | `structural/enum-intersection-single-branch.json` | Pinned interfaces | `ffeccb39a098cc8b654113f6f82da661a07447c28a182d602675802a7c8b39f1` |
 | `structural/enum-intersection-stable-dedup.json` | Pinned interfaces | `9b77c1e9b51e0d73088b46bb69a013e732caa580c6b9f17c656e1b300feb77fb` |
-| `structural/identical-absent-slot-difference-incompatible.json` | Pinned interfaces | `c65413f99e47d8783179902fbcfaa2870f47550a515edbcf5593bd004e04143e` |
+| `structural/identical-absent-slot-difference-incompatible.json` | Pinned interfaces | `52017f4c599728654411314f66af85c92187156f2457af9134ab7159a744ba0a` |
 | `structural/identical-absent-slots-identical.json` | Pinned interfaces | `15d268f2afb264ed79bdd5ce35e9640f502a5ed549b5bdf035b49eabeaea2a81` |
 | `structural/identical-detects-difference-incompatible.json` | Pinned interfaces | `bf020c92210d71cd15304150e6273a29c0ede283dd81d1a9a7d471728c15d70f` |
 | `structural/identity-pattern-difference-incompatible.json` | Pinned interfaces | `326f544565328f71c81202f53534099137536c14c8e5ab558cb3cfaecbeba9ff` |
@@ -62,16 +75,19 @@ they are test evidence, not replacements for the pinned publication.
 | `structural/normalize-defs-unused-beside-other-retained-keyword-identical.json` | Pinned interfaces | `98331694e324d29c72f802b8a4e8b2f9dd0c0ffc955242bc0f4117f7cd83880e` |
 | `structural/normalize-ref-inline-identical.json` | Pinned interfaces | `1aa7483dfbeded626be3aae98d8d5abc6ed7be5a3defe0c392b5258bcbe359ac` |
 | `structural/normalize-ref-resource-difference-incompatible.json` | Pinned interfaces | `96e832d75efc5e6bc9f184dad29794b23e3ec8279fd2ce8836bdd7ec9c7afdf9` |
-| `structural/normalize-ref-resource-identical.json` | Pinned interfaces | `164634563ce8d0bf0271d4149664fc71cb11e2d3cdb75e72c34cf723e3c486de` |
+| `structural/normalize-ref-resource-identical.json` | Pinned interfaces | `79552324220db8043c5654880ca0de54d3dce10ef444572539c0218c97082f67` |
 | `structural/normalize-ref-siblings-difference-incompatible.json` | Pinned interfaces | `7f2ad2cf13e7d80e965ca27c1ca8cbfecbba285915057c15aae9e7a8d4d36b3f` |
 | `structural/normalize-ref-siblings-identical.json` | Pinned interfaces | `22f34a989475acda60b31de2b10b2a0fa8c41249a86a547901c86bd5a2f9fc06` |
 | `structural/normalize-required-canonical-identical.json` | Pinned interfaces | `c415913c8c91bf15c1f100d416d3bdb3c5d79aa020fce0973098b3eac5903766` |
 | `structural/normalize-type-canonical-identical.json` | Pinned interfaces | `e6d5fe3a3d748be0de144dab06bcbf7765efa05267512cc5de05217f745825e0` |
 | `structural/normalize-union-ordering-identical.json` | Pinned interfaces | `3e2b013096aa00130aea8243937561395ad7cd15e48dd69b2044d1dba0313062` |
 | `structural/nullable-outside-profile-difference-incompatible.json` | Pinned interfaces | `5d43fe3ae410270a641550ab2dabe8ef2c7aadcc9407145403e0c30b0275bb15` |
-| `structural/nullable-outside-profile-identical.json` | Pinned interfaces | `db8a28e6ab315cd60bd0ac9d91ab247fc9951c4933304327335b628d88b10695` |
-| `structural/operation-pairing-compatible.json` | Pinned interfaces | `05f7363c8a1376d31e75d8ef5ae9bd75b689bfed42478746fc9eebaffead3cb5` |
+| `structural/nullable-outside-profile-identical.json` | Pinned interfaces | `6138fc9cf1324a1bb7c2efe3442e7f2ad1072c984f466e15a8c1c715e0e521de` |
+| `structural/operation-pairing-compatible.json` | Pinned interfaces | `4ceaa64bbd4fa16bf4df88483866f19355f7743665016e0cccbaa88daaf82d7e` |
 | `structural/operation-removed-incompatible.json` | Pinned interfaces | `0256b4501cafa420fb9e29e14f2267d0ac643939fc8dc4cf5d3ef20a62354c39` |
+| `structural/ref-beside-unevaluated-items-split-incompatible.json` | Pinned interfaces | `a27619e6df9a6966c8fecde3134b3ba90423dd70036e78a5c9f3027f90337896` |
+| `structural/ref-beside-unevaluated-properties-identical.json` | Pinned interfaces | `f305a873919c5c60936e63375e542be6681d25f96c92e6c94f41f652c41a3399` |
+| `structural/ref-beside-unevaluated-properties-split-incompatible.json` | Pinned interfaces | `f29feb58ecb2844af253c6ec866219d72e88dbf27fb59c3e2abc884419cb7686` |
 | `structural/retained-array-order.json` | Pinned interfaces | `7cd26e5d449cb1c6e5be3846d9c4bb49643a1d3031d7c805f0d888afefd25a80` |
 | `structural/retained-comment-identical.json` | Pinned interfaces | `4d32740583dccf4b005ef055c2ff41c9bbf00a1eb88105b94d87a0d7bb60b56f` |
 | `structural/retained-definition-annotation-identical.json` | Pinned interfaces | `d8b0dcdece019f513ced97b013432548d8c753189e84f356f756884984b10ca3` |
@@ -81,7 +97,7 @@ they are test evidence, not replacements for the pinned publication.
 | `structural/retained-prefixitems-required-order.json` | Pinned interfaces | `402dee8772177c18e42be5a9253790e479a19a2039f67d86efec5a884d6772f8` |
 | `structural/retained-reference-target-difference-incompatible.json` | Pinned interfaces | `08442d880383a4dcf3e6c9e1803c3b8fd0849f7a1a1669eb9ce190f3c8b838dc` |
 | `structural/retained-reference-target-identical.json` | Pinned interfaces | `de0f9699a8d3177d6b18bbde5da8ad1e03dc42394d96cef07c1740ff525ad050` |
-| `structural/retained-required-order-identical.json` | Pinned interfaces | `44f9f8056fee881ccdabce35de16c7561f906b5d39af3dfe9ac03bda2183f9b7` |
+| `structural/retained-required-order-identical.json` | Pinned interfaces | `db5af63e2f10fe285b978e1ae42bd0edf245f270b73271deb9a5f0f8fad17e13` |
 | `structural/retained-scalar-type-identical.json` | Pinned interfaces | `c03222f9e89c74897ffa59a854d6b965cbd99d8a0729ebe57bd7f12877d4423a` |
 | `structural/single-allof-kept-context.json` | Pinned interfaces | `3052770c443a10fd74c13e11d589038c2ca64f3390634650cb5f1dc9cfe3f44a` |
 | `structural/single-retained-allof-identical.json` | Pinned interfaces | `1bb94361304e23382cdc5a7525752bb4a41384307cdfb94231401554ae9ac89a` |
@@ -199,7 +215,7 @@ they are test evidence, not replacements for the pinned publication.
 | `subsumption/retained-definition-annotation-subsume.json` | Pinned interfaces | `1eb653920e7438e145ca02ff6f9e8f56ccd814fb3a1a6683eab7fb59f3d9b6b0` |
 | `subsumption/retained-description-subsume.json` | Pinned interfaces | `2182eba5335afc288f67bd78ea2651f3773b5fe85889b07307268b6a4fb85385` |
 | `subsumption/retained-extension-subsume.json` | Pinned interfaces | `938ab0bcd8c8a991a84bc990a202af2a9540c0d0b8b9dfa0a44a7cb8deeba8ae` |
-| `subsumption/retained-required-order-subsume.json` | Pinned interfaces | `03f16f431cfcf8774579b61e6b0bd20467d52125d6c45a69522c2064400c6fd0` |
+| `subsumption/retained-required-order-subsume.json` | Pinned interfaces | `ebf43060e03a1267cf6865b06f0b18583301a3ddf9245ad53a134efabfbd9c61` |
 | `subsumption/retained-scalar-type-subsume.json` | Pinned interfaces | `b333e0acfa628849a5f9dda75aa70e06cba974471a1d07523df99e99db8b3e55` |
 | `subsumption/root-false.json` | Pinned interfaces | `ef1e947230826116f7f0ce54031341c6c7a94f49aba21a508f66c6ede3900348` |
 | `subsumption/schemas-root-per-side-input-compatible.json` | Pinned interfaces | `ef25b4e5bae7962fb09af52cca497c40547afd7e896a6154bf91b0f3121ab8a0` |

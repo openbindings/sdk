@@ -3,7 +3,9 @@ use crate::ComparisonFailureKind as FailureKind;
 use openbindings::WorkControl;
 
 /// Local memory policy and optional work budget, including failed work.
+/// Start from `Default` and set the fields to change; later versions may add limits.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct ComparisonLimits {
     /// Optional cooperative normalization/comparison work cap; None by default.
     /// A time bound is the caller's choice, through WorkControl cancellation or

@@ -1,0 +1,107 @@
+{
+  "version": "1.0",
+  "description": "A $dynamicRef's dynamic scope is the resources on the path that reaches it, not every resource the schema reaches: both sides reach Wrapper through q, but only the left reaches p's $dynamicRef through Wrapper, whose $dynamicAnchor value replaces Base's.",
+  "mode": "identical",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Wrapper": {
+        "$id": "urn:example:wrapper",
+        "$defs": {
+          "entry": {
+            "$dynamicRef": "urn:example:base#value"
+          },
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "$dynamicAnchor": "value",
+            "type": "string"
+          }
+        }
+      },
+      "Plain": {
+        "$id": "urn:example:plain",
+        "$defs": {
+          "entry": {
+            "$dynamicRef": "urn:example:base#value"
+          }
+        }
+      },
+      "Base": {
+        "$id": "urn:example:base",
+        "$dynamicAnchor": "value",
+        "type": "boolean"
+      }
+    },
+    "operations": {
+      "submit": {
+        "input": {
+          "properties": {
+            "p": {
+              "$ref": "urn:example:wrapper#/$defs/entry"
+            },
+            "q": {
+              "$ref": "urn:example:wrapper#/$defs/label"
+            }
+          }
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Wrapper": {
+        "$id": "urn:example:wrapper",
+        "$defs": {
+          "entry": {
+            "$dynamicRef": "urn:example:base#value"
+          },
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "$dynamicAnchor": "value",
+            "type": "string"
+          }
+        }
+      },
+      "Plain": {
+        "$id": "urn:example:plain",
+        "$defs": {
+          "entry": {
+            "$dynamicRef": "urn:example:base#value"
+          }
+        }
+      },
+      "Base": {
+        "$id": "urn:example:base",
+        "$dynamicAnchor": "value",
+        "type": "boolean"
+      }
+    },
+    "operations": {
+      "submit": {
+        "input": {
+          "properties": {
+            "p": {
+              "$ref": "urn:example:plain#/$defs/entry"
+            },
+            "q": {
+              "$ref": "urn:example:wrapper#/$defs/label"
+            }
+          }
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "incompatible"
+    }
+  }
+}

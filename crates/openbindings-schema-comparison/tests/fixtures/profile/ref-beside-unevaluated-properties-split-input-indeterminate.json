@@ -1,0 +1,50 @@
+{
+  "version": "1.0",
+  "description": "A $ref beside unevaluatedProperties stays beside it rather than becoming its own allOf branch: the keyword sees the annotations the reference's target produces, so {$ref: Base, unevaluatedProperties: false} with Base declaring x accepts {\"x\": 1}, which the split allOf form refuses. The positions differ and carry unevaluatedProperties, so the input comparison is indeterminate.",
+  "mode": "subsume",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Base": {
+        "properties": {
+          "x": true
+        }
+      }
+    },
+    "operations": {
+      "submit": {
+        "input": {
+          "$ref": "#/schemas/Base",
+          "unevaluatedProperties": false
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "operations": {
+      "submit": {
+        "input": {
+          "allOf": [
+            {
+              "properties": {
+                "x": true
+              }
+            },
+            {
+              "unevaluatedProperties": false
+            }
+          ]
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "indeterminate"
+    }
+  }
+}

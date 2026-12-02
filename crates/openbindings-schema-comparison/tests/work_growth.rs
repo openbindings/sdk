@@ -20,15 +20,11 @@ fn names(n: usize) -> String {
 }
 
 fn minimum_work(target: &SchemaInput, candidate: &SchemaInput) -> usize {
-    let completes = |work| match compare(
-        Direction::Input,
-        target,
-        candidate,
-        &ComparisonLimits {
-            max_work: Some(work),
-            ..Default::default()
-        },
-    ) {
+    let completes = |work| match compare(Direction::Input, target, candidate, &{
+        let mut limits = ComparisonLimits::default();
+        limits.max_work = Some(work);
+        limits
+    }) {
         Ok(result) => {
             assert_eq!(result.verdict(), Verdict::Compatible);
             true

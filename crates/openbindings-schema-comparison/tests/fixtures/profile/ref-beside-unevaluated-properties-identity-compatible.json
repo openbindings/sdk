@@ -1,0 +1,49 @@
+{
+  "version": "1.0",
+  "description": "A $ref kept beside unevaluatedProperties, with identical targets on both sides, is compatible by the identity rule.",
+  "mode": "subsume",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Base": {
+        "properties": {
+          "x": true
+        }
+      }
+    },
+    "operations": {
+      "submit": {
+        "input": {
+          "$ref": "#/schemas/Base",
+          "unevaluatedProperties": false
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Base": {
+        "properties": {
+          "x": true
+        }
+      }
+    },
+    "operations": {
+      "submit": {
+        "input": {
+          "$ref": "#/schemas/Base",
+          "unevaluatedProperties": false
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "compatible"
+    }
+  }
+}

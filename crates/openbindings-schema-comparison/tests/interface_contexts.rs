@@ -210,10 +210,8 @@ fn supplied_context_fold_keeps_one_sticky_work_allowance() {
     .unwrap();
     let mut witnessed = false;
     for work in (1000..100_000).step_by(1000) {
-        let limits = ComparisonLimits {
-            max_work: Some(work),
-            ..Default::default()
-        };
+        let mut limits = ComparisonLimits::default();
+        limits.max_work = Some(work);
         let Ok(report) = check_interface(
             &document,
             &document,
@@ -265,10 +263,8 @@ fn retained_failure_locations_remain_charged_after_each_slot() {
         r#"{{"openbindings":"0.2.0","operations":{{{operations}}}}}"#
     ));
     let configured = context(&document).with_resource("https://fetch.test/schema", invalid);
-    let limits = ComparisonLimits {
-        max_allocation_bytes: 256 * 1024,
-        ..Default::default()
-    };
+    let mut limits = ComparisonLimits::default();
+    limits.max_allocation_bytes = 256 * 1024;
     let report = check_interface(
         &document,
         &document,
@@ -403,17 +399,11 @@ fn interface_matching_and_row_ordering_draw_on_the_work_allowance() {
     let document = doc(r#"{"openbindings":"0.2.0","operations":{"op":{}}}"#);
     let context = context(&document);
     let check = |role: Option<OperationRole>, max_work| {
-        check_interface(
-            &document,
-            &document,
-            &context,
-            &context,
-            &|_, _| role,
-            &ComparisonLimits {
-                max_work: Some(max_work),
-                ..Default::default()
-            },
-        )
+        check_interface(&document, &document, &context, &context, &|_, _| role, &{
+            let mut limits = ComparisonLimits::default();
+            limits.max_work = Some(max_work);
+            limits
+        })
         .map(|report| report.operations().len())
         .map_err(|error| {
             assert_eq!(error.kind(), ComparisonFailureKind::LimitExceeded("work"));
@@ -442,9 +432,10 @@ fn both_correspondences_stay_charged_as_retained_report_storage() {
             &context,
             &context,
             &|_, _| Some(role),
-            &ComparisonLimits {
-                max_allocation_bytes,
-                ..Default::default()
+            &{
+                let mut limits = ComparisonLimits::default();
+                limits.max_allocation_bytes = max_allocation_bytes;
+                limits
             },
         )
         .map(|report| report.operations().len())

@@ -1,0 +1,50 @@
+{
+  "version": "1.0",
+  "description": "A $ref kept beside unevaluatedProperties is identical to the same reference whose target normalizes identically: the target's annotations are stripped before comparison.",
+  "mode": "identical",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Base": {
+        "properties": {
+          "x": true
+        }
+      }
+    },
+    "operations": {
+      "submit": {
+        "input": {
+          "$ref": "#/schemas/Base",
+          "unevaluatedProperties": false
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Base": {
+        "description": "accepted names",
+        "properties": {
+          "x": true
+        }
+      }
+    },
+    "operations": {
+      "submit": {
+        "input": {
+          "$ref": "#/schemas/Base",
+          "unevaluatedProperties": false
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "compatible"
+    }
+  }
+}

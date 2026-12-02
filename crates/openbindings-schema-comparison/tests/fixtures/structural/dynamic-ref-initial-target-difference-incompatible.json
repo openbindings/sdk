@@ -1,0 +1,87 @@
+{
+  "version": "1.0",
+  "description": "Where no resource in the dynamic scope declares the $dynamicAnchor name, a $dynamicRef's dynamic target is its initial target: through Plain, Base's differing types decide.",
+  "mode": "identical",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Wrapper": {
+        "$id": "urn:example:wrapper",
+        "$defs": {
+          "entry": {
+            "$dynamicRef": "urn:example:base#value"
+          },
+          "value": {
+            "$dynamicAnchor": "value",
+            "type": "string"
+          }
+        }
+      },
+      "Plain": {
+        "$id": "urn:example:plain",
+        "$defs": {
+          "entry": {
+            "$dynamicRef": "urn:example:base#value"
+          }
+        }
+      },
+      "Base": {
+        "$id": "urn:example:base",
+        "$dynamicAnchor": "value",
+        "type": "boolean"
+      }
+    },
+    "operations": {
+      "submit": {
+        "input": {
+          "$ref": "urn:example:plain#/$defs/entry"
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Wrapper": {
+        "$id": "urn:example:wrapper",
+        "$defs": {
+          "entry": {
+            "$dynamicRef": "urn:example:base#value"
+          },
+          "value": {
+            "$dynamicAnchor": "value",
+            "type": "string"
+          }
+        }
+      },
+      "Plain": {
+        "$id": "urn:example:plain",
+        "$defs": {
+          "entry": {
+            "$dynamicRef": "urn:example:base#value"
+          }
+        }
+      },
+      "Base": {
+        "$id": "urn:example:base",
+        "$dynamicAnchor": "value",
+        "type": "null"
+      }
+    },
+    "operations": {
+      "submit": {
+        "input": {
+          "$ref": "urn:example:plain#/$defs/entry"
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "incompatible"
+    }
+  }
+}

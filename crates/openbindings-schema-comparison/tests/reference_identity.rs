@@ -199,17 +199,20 @@ fn reference_rule_variants_apply_limits_and_cooperative_control() {
         Err(ComparisonFailureKind::Cancelled)
     );
     for limits in [
-        ComparisonLimits {
-            max_work: Some(1),
-            ..Default::default()
+        {
+            let mut limits = ComparisonLimits::default();
+            limits.max_work = Some(1);
+            limits
         },
-        ComparisonLimits {
-            max_allocation_bytes: 1,
-            ..Default::default()
+        {
+            let mut limits = ComparisonLimits::default();
+            limits.max_allocation_bytes = 1;
+            limits
         },
-        ComparisonLimits {
-            max_depth: 0,
-            ..Default::default()
+        {
+            let mut limits = ComparisonLimits::default();
+            limits.max_depth = 0;
+            limits
         },
     ] {
         assert!(matches!(

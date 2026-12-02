@@ -163,14 +163,11 @@ fn cancelled_and_refused_indexing_leave_contexts_usable() {
     let limits = ComparisonLimits::default();
     for allowance in [1, 200, 2000] {
         assert!(matches!(
-            (identical(
-                Some(&selected),
-                Some(&expected),
-                &ComparisonLimits {
-                    max_work: Some(allowance),
-                    ..limits
-                }
-            ))
+            (identical(Some(&selected), Some(&expected), &{
+                let mut capped = limits;
+                capped.max_work = Some(allowance);
+                capped
+            }))
             .map_err(|failure| failure.kind()),
             Err(ComparisonFailureKind::LimitExceeded(_))
         ));

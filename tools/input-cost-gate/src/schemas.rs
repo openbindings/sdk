@@ -653,10 +653,8 @@ pub(crate) fn work_trial(id: &str, n: usize, cap: usize) -> bool {
                     schema_input(&json!({"enum":reversed})),
                 )
             };
-            let limits = comparison::ComparisonLimits {
-                max_work: Some(cap),
-                ..Default::default()
-            };
+            let mut limits = comparison::ComparisonLimits::default();
+            limits.max_work = Some(cap);
             let result = if id == "compare-depth" {
                 comparison::identical(Some(&a), Some(&b), &limits)
             } else {

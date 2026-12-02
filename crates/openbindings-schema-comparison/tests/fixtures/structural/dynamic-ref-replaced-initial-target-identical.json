@@ -1,0 +1,71 @@
+{
+  "version": "1.0",
+  "description": "A $dynamicRef is compared at its dynamic target, not its initial one: both sides enter Wrapper, whose $dynamicAnchor value replaces Base's, so Base's differing types take no part and the schemas are identical.",
+  "mode": "identical",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Wrapper": {
+        "$id": "urn:example:wrapper",
+        "$defs": {
+          "entry": {
+            "$dynamicRef": "urn:example:base#value"
+          },
+          "value": {
+            "$dynamicAnchor": "value",
+            "type": "string"
+          }
+        }
+      },
+      "Base": {
+        "$id": "urn:example:base",
+        "$dynamicAnchor": "value",
+        "type": "boolean"
+      }
+    },
+    "operations": {
+      "submit": {
+        "input": {
+          "$ref": "urn:example:wrapper#/$defs/entry"
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Wrapper": {
+        "$id": "urn:example:wrapper",
+        "$defs": {
+          "entry": {
+            "$dynamicRef": "urn:example:base#value"
+          },
+          "value": {
+            "$dynamicAnchor": "value",
+            "type": "string"
+          }
+        }
+      },
+      "Base": {
+        "$id": "urn:example:base",
+        "$dynamicAnchor": "value",
+        "type": "null"
+      }
+    },
+    "operations": {
+      "submit": {
+        "input": {
+          "$ref": "urn:example:wrapper#/$defs/entry"
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "compatible"
+    }
+  }
+}
