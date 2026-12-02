@@ -10,6 +10,13 @@
   one plain decimal numeral (no exponent, no trailing fraction zeros, every zero as `0`), refused rather than built
   when it would be longer than `max_len`. Nothing passes through a binary float. Callers had imported the unsupported
   internal crate's `Decimal` or kept their own numeral code for this. Rust only for now.
+- `Comparison::decision()` and `InterfaceIssue::decision()` give a non-compatible finding as data beside its reason.
+  A `Decision` holds `path()`, a JSON Pointer from the compared schema through `properties`, `items` and
+  `additionalProperties` steps; `keyword()`, the deciding keyword the reason starts with; `target()` and
+  `candidate()`, each an `Operand` with the keyword it comes from and the exact `JsonValue` the reason names; and
+  `unresolved()`, an `Unresolved` value saying why a failure leaves the answer indeterminate. Reason words are for
+  people and may change, so a caller that split them to recover a path or a value can match the data instead. A
+  returned decision counts toward `ComparisonLimits::max_allocation_bytes` as its reason does.
 
 ### Changed
 

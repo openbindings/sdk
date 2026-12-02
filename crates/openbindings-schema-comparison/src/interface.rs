@@ -1,7 +1,7 @@
 use crate::ComparisonFailureKind as FailureKind;
 use crate::{
-    Comparison, ComparisonContext, ComparisonFailure, ComparisonLimits, Direction, Verdict,
-    budget::Attempt, directional,
+    Comparison, ComparisonContext, ComparisonFailure, ComparisonLimits, Decision, Direction,
+    Verdict, budget::Attempt, directional,
 };
 use openbindings::{ConformantDocument, Operation};
 use std::fmt;
@@ -136,6 +136,15 @@ impl<'a> InterfaceIssue<'a> {
         self.result
             .and_then(|r| r.as_ref().ok())
             .and_then(Comparison::reason)
+    }
+    /// The reason's finding as data, if the directional comparison supplied one.
+    /// Its target is the required operation's schema when the issue's role is
+    /// realized and the provided operation's when it is consumed; the candidate is
+    /// the other.
+    pub fn decision(&self) -> Option<&'a Decision> {
+        self.result
+            .and_then(|r| r.as_ref().ok())
+            .and_then(Comparison::decision)
     }
     /// Comparison failure, if this issue has no verdict.
     pub fn failure(&self) -> Option<ComparisonFailure> {
@@ -387,10 +396,13 @@ pub fn check_interface_with_control(
                         attempt,
                     )
                 };
-                // Only the final reason or failure location escapes this slot.
+                // Only the final reason, its decision or a failure location escapes this slot.
                 // Scratch and intermediate diagnostics have already been dropped.
                 let retained = match &result {
-                    Ok(comparison) => comparison.reason().map_or(0, str::len),
+                    Ok(comparison) => comparison
+                        .reason()
+                        .map_or(0, str::len)
+                        .saturating_add(comparison.decision().map_or(0, Decision::retained_bytes)),
                     Err(failure) => failure.retained_bytes(),
                 };
                 attempt.retain(retained)?;

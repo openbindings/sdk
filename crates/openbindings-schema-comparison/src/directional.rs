@@ -1,6 +1,6 @@
 use crate::ComparisonFailureKind as FailureKind;
 use crate::{
-    ComparisonFailure as Failure, ComparisonLimits, SchemaInput,
+    ComparisonFailure as Failure, ComparisonLimits, Decision, SchemaInput, Unresolved,
     budget::Attempt,
     normalize::{get_value as get, is, outside},
     value::{
@@ -79,6 +79,7 @@ impl Verdict {
 pub struct Comparison {
     verdict: Verdict,
     reason: Option<String>,
+    decision: Option<Box<Decision>>,
     boundary: bool,
 }
 impl fmt::Debug for Comparison {
@@ -106,6 +107,11 @@ impl Comparison {
     pub fn reason(&self) -> Option<&str> {
         self.reason.as_deref()
     }
+    /// The same finding as data: where it was decided, its deciding keyword and the
+    /// values the reason names. Present exactly when [`Self::reason`] is.
+    pub fn decision(&self) -> Option<&Decision> {
+        self.decision.as_deref()
+    }
     /// The profile finding for an indeterminate answer.
     pub fn finding(&self) -> Option<&'static str> {
         (self.verdict == Verdict::Indeterminate).then_some(if self.boundary {
@@ -118,6 +124,7 @@ impl Comparison {
         Self {
             verdict: Verdict::Compatible,
             reason: None,
+            decision: None,
             boundary: false,
         }
     }
@@ -174,30 +181,54 @@ pub(crate) fn inputs(
 fn answer(
     verdict: Verdict,
     reason: String,
+    decision: Decision,
     attempt: &mut Attempt<'_>,
 ) -> Result<Comparison, Failure> {
     // Reason builders reserve their components before allocation. Charge retained
     // report storage too, including any prefix copied while unwinding recursion.
     attempt.work(reason.len().saturating_add(1))?;
     attempt.allocate(reason.len())?;
+    attempt.allocate(size_of::<Decision>())?;
     Ok(Comparison {
         verdict,
         reason: Some(reason),
+        decision: Some(Box::new(decision)),
         boundary: false,
     })
 }
-fn reject(reason: &str, attempt: &mut Attempt<'_>) -> Result<Comparison, Failure> {
+fn reject(
+    reason: &str,
+    decision: Decision,
+    attempt: &mut Attempt<'_>,
+) -> Result<Comparison, Failure> {
     attempt.allocate(reason.len())?;
-    answer(Verdict::Incompatible, reason.to_owned(), attempt)
+    answer(Verdict::Incompatible, reason.to_owned(), decision, attempt)
+}
+/// One step from a compared schema toward the position a finding was made at.
+pub(crate) enum Step<'a> {
+    Property(&'a [u16]),
+    Items,
+    AdditionalProperties,
 }
 fn nested(
-    prefix: &str,
+    step: Step<'_>,
     mut result: Comparison,
     attempt: &mut Attempt<'_>,
 ) -> Result<Comparison, Failure> {
     if let Some(reason) = result.reason.take() {
+        let prefix = match step {
+            Step::Property(name) => {
+                let name = quote(name, attempt)?;
+                report!(attempt, "properties[{name}]")
+            }
+            Step::Items => "items".into(),
+            Step::AdditionalProperties => "additionalProperties".into(),
+        };
         attempt.allocate(prefix.len().saturating_add(reason.len()).saturating_add(2))?;
         result.reason = Some(report!(attempt, "{prefix}: {reason}"));
+        if let Some(decision) = result.decision.as_mut() {
+            decision.enter(&step, attempt)?;
+        }
     }
     Ok(result)
 }
@@ -247,6 +278,7 @@ fn boundary(attempt: &mut Attempt<'_>) -> Result<Comparison, Failure> {
     let mut result = answer(
         Verdict::Indeterminate,
         "outside-profile: differing position has no profile decision rule".into(),
+        Decision::new("outside-profile"),
         attempt,
     )?;
     result.boundary = true;
@@ -254,13 +286,17 @@ fn boundary(attempt: &mut Attempt<'_>) -> Result<Comparison, Failure> {
 }
 fn unresolved(
     mut result: Comparison,
-    why: &str,
+    why: Unresolved,
     attempt: &mut Attempt<'_>,
 ) -> Result<Comparison, Failure> {
     result.verdict = Verdict::Indeterminate;
     result.boundary = false;
     if let Some(reason) = result.reason.take() {
-        result.reason = Some(report!(attempt, "{reason}; unresolved: {why}"));
+        let text = why.words();
+        result.reason = Some(report!(attempt, "{reason}; unresolved: {text}"));
+    }
+    if let Some(decision) = result.decision.as_mut() {
+        decision.unresolved = Some(why);
     }
     Ok(result)
 }
@@ -281,14 +317,10 @@ fn guard(
         return Ok(result);
     }
     if finite(flow) {
-        return unresolved(
-            result,
-            "flowing const or enum may exclude the failure",
-            attempt,
-        );
+        return unresolved(result, Unresolved::FiniteFlow, attempt);
     }
     if get(flow, "anyOf").is_some() {
-        return unresolved(result, "flowing anyOf requires union evidence", attempt);
+        return unresolved(result, Unresolved::UnionFlow, attempt);
     }
     Ok(result)
 }
@@ -393,6 +425,7 @@ fn compare_constraints(
             answer(
                 Verdict::Indeterminate,
                 "top: inclusion in constrained receiver is unresolved".into(),
+                Decision::new("top"),
                 attempt,
             )?,
         );
@@ -427,7 +460,7 @@ fn compare_containers(
         } else {
             let top = Value::Object(Object::new());
             nested(
-                "items",
+                Step::Items,
                 recurse(
                     direction,
                     get(flow, "items").unwrap_or(&top),
@@ -465,11 +498,7 @@ fn compare_numeric_bounds(
                     (cb, tb)
                 };
                 if !includes(flow, "number") && !integer_endpoint(fb, rb, attempt)? {
-                    failure = unresolved(
-                        failure,
-                        "integer endpoint does not establish a failure",
-                        attempt,
-                    )?;
+                    failure = unresolved(failure, Unresolved::IntegerEndpoint, attempt)?;
                 }
                 fold(result, guard(failure, flow, attempt)?);
             }
@@ -522,6 +551,7 @@ fn types(
         let encoded = value::literal(name, attempt)?;
         if !covers(accepts, &encoded, attempt)? {
             let ty = quote(&encoded, attempt)?;
+            let decision = Decision::new("type").flowing(direction, "type", &ty, attempt)?;
             let mut failure = answer(
                 Verdict::Incompatible,
                 if input {
@@ -532,17 +562,14 @@ fn types(
                         "type: candidate may produce {ty} which target does not allow"
                     )
                 },
+                decision,
                 attempt,
             )?;
             if name == "number"
                 && includes(accepts, "integer")
                 && singleton_interval(flow, attempt)?
             {
-                failure = unresolved(
-                    failure,
-                    "flowing interval admits at most one number",
-                    attempt,
-                )?;
+                failure = unresolved(failure, Unresolved::SingletonInterval, attempt)?;
             }
             fold(&mut result, guard(failure, flow, attempt)?);
         }
@@ -566,6 +593,7 @@ fn member(
             } else {
                 "additionalProperties: target forbids but candidate allows"
             },
+            Decision::new("additionalProperties"),
             attempt,
         );
     }
@@ -582,6 +610,8 @@ fn objects(
     for name in array(accepts, "required") {
         if !contains_sorted(array(flow, "required"), name, depth + 1, attempt)? {
             let name = render(name, depth, attempt)?;
+            let decision =
+                Decision::new("required").receiving(direction, "required", &name, attempt)?;
             fold(
                 &mut result,
                 answer(
@@ -597,6 +627,7 @@ fn objects(
                             "required: target requires {name} but candidate does not"
                         )
                     },
+                    decision,
                     attempt,
                 )?,
             );
@@ -647,16 +678,16 @@ fn objects(
                 } else {
                     "target property not allowed by candidate"
                 },
+                Decision::new("properties"),
                 attempt,
             )?
         } else {
             member(direction, f, r, depth + 1, attempt)?
         };
         if comparison.verdict != Verdict::Compatible {
-            let name = quote(name, attempt)?;
             fold(
                 &mut result,
-                nested(&report!(attempt, "properties[{name}]"), comparison, attempt)?,
+                nested(Step::Property(name), comparison, attempt)?,
             );
         }
     }
@@ -666,7 +697,7 @@ fn objects(
         fold(
             &mut result,
             nested(
-                "additionalProperties",
+                Step::AdditionalProperties,
                 member(direction, fa, ra, depth + 1, attempt)?,
                 attempt,
             )?,
@@ -856,6 +887,7 @@ fn values(
                 attempt,
                 "{key}: {side} is unconstrained but {other} has {key}"
             ),
+            Decision::new(key),
             attempt,
         )?;
         let eligible = only(flow, &["type"], attempt)?
@@ -865,11 +897,7 @@ fn values(
         return Ok(Some(if eligible {
             failure
         } else {
-            unresolved(
-                failure,
-                "finite restriction has no eligible flowing value",
-                attempt,
-            )?
+            unresolved(failure, Unresolved::NoEligibleValue, attempt)?
         }));
     }
     let source_enum = if get(flow, "const").is_some() && get(flow, "enum").is_some() {
@@ -916,33 +944,51 @@ fn values(
                     true
                 };
             let rendered = render(v, depth + 1, attempt)?;
-            let reason = if key == "const" && get(flow, "const").is_some() {
+            let sourced = if get(flow, "const").is_some() {
+                "const"
+            } else {
+                "enum"
+            };
+            let (reason, decision) = if key == "const" && get(flow, "const").is_some() {
                 let cv = render(get(c, "const").expect("const"), depth + 1, attempt)?;
                 let tv = render(get(t, "const").expect("const"), depth + 1, attempt)?;
-                report!(
-                    attempt,
-                    "const: candidate const {cv} does not match target const {tv}"
+                let decision = Decision::new("const")
+                    .side(crate::ComparisonSide::Candidate, "const", &cv, attempt)?
+                    .side(crate::ComparisonSide::Target, "const", &tv, attempt)?;
+                (
+                    report!(
+                        attempt,
+                        "const: candidate const {cv} does not match target const {tv}"
+                    ),
+                    decision,
                 )
             } else if key == "const" {
                 let constraint = render(constraint, depth + 1, attempt)?;
-                report!(
-                    attempt,
-                    "const: {side} value {rendered} does not match {other} const {constraint}"
+                let decision = Decision::new("const")
+                    .flowing(direction, sourced, &rendered, attempt)?
+                    .receiving(direction, "const", &constraint, attempt)?;
+                (
+                    report!(
+                        attempt,
+                        "const: {side} value {rendered} does not match {other} const {constraint}"
+                    ),
+                    decision,
                 )
             } else {
-                report!(attempt, "enum: {side} value {rendered} not in {other} enum")
+                let decision =
+                    Decision::new("enum").flowing(direction, sourced, &rendered, attempt)?;
+                (
+                    report!(attempt, "enum: {side} value {rendered} not in {other} enum"),
+                    decision,
+                )
             };
-            let failure = answer(Verdict::Incompatible, reason, attempt)?;
+            let failure = answer(Verdict::Incompatible, reason, decision, attempt)?;
             fold(
                 &mut result,
                 if eligible {
                     failure
                 } else {
-                    unresolved(
-                        failure,
-                        "authored value does not establish a flowing failure",
-                        attempt,
-                    )?
+                    unresolved(failure, Unresolved::AuthoredValue, attempt)?
                 },
             );
             if result.verdict == Verdict::Incompatible {
@@ -997,7 +1043,7 @@ fn bound<'a>(
 }
 fn bounds(
     direction: Direction,
-    key: &str,
+    key: &'static str,
     t: Option<Bound<'_>>,
     c: Option<Bound<'_>>,
     lower: bool,
@@ -1027,6 +1073,20 @@ fn bounds(
     };
     if !bad {
         return Ok(None);
+    }
+    let mut decision = Decision::new(key);
+    for (side, bound) in [
+        (crate::ComparisonSide::Target, t),
+        (crate::ComparisonSide::Candidate, c),
+    ] {
+        if let Some(bound) = bound {
+            let named = match (key, bound.exclusive) {
+                ("minimum", true) => "exclusiveMinimum",
+                ("maximum", true) => "exclusiveMaximum",
+                _ => key,
+            };
+            decision = decision.side(side, named, bound.value.text(), attempt)?;
+        }
     }
     let reason = match (t, c) {
         (Some(t), Some(c)) => {
@@ -1061,7 +1121,7 @@ fn bounds(
         }
         _ => unreachable!(),
     };
-    answer(Verdict::Incompatible, reason, attempt).map(Some)
+    answer(Verdict::Incompatible, reason, decision, attempt).map(Some)
 }
 fn union(map: &Object) -> Option<&[Value]> {
     match get(map, "anyOf") {
@@ -1240,16 +1300,14 @@ fn unions(
             attempt,
             "anyOf: {side} variant {index} has no compatible {other} variant"
         );
+        let variant = report!(attempt, "{index}");
+        let decision = Decision::new("anyOf").flowing(direction, "anyOf", &variant, attempt)?;
         let comparison = if failed {
             // Keep the profile's union prefix and real authored index.
-            answer(Verdict::Incompatible, reason, attempt)?
+            answer(Verdict::Incompatible, reason, decision, attempt)?
         } else {
-            let comparison = answer(Verdict::Indeterminate, reason, attempt)?;
-            unresolved(
-                comparison,
-                "pairwise coverage does not establish inclusion or a common failure",
-                attempt,
-            )?
+            let comparison = answer(Verdict::Indeterminate, reason, decision, attempt)?;
+            unresolved(comparison, Unresolved::PairwiseCoverage, attempt)?
         };
         fold(&mut result, comparison);
     }

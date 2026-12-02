@@ -97,6 +97,168 @@ fn reasons_keep_deciding_keywords_nested_paths_and_exact_values() {
     }
 }
 #[test]
+fn decisions_carry_the_reasons_path_keyword_and_exact_values() {
+    type Side = Option<(&'static str, &'static str)>;
+    let cases: [(Direction, &str, &str, &str, &str, Side, Side); 9] = [
+        (
+            Direction::Input,
+            r#"{"const":2}"#,
+            r#"{"enum":[1]}"#,
+            "",
+            "enum",
+            Some(("const", "2")),
+            None,
+        ),
+        (
+            Direction::Output,
+            r#"{"const":2}"#,
+            r#"{"enum":[1]}"#,
+            "",
+            "const",
+            Some(("const", "2")),
+            Some(("enum", "1")),
+        ),
+        (
+            Direction::Input,
+            r#"{"type":"array","items":{"enum":[2,1]}}"#,
+            r#"{"type":"array","items":{"enum":[3]}}"#,
+            "/items",
+            "enum",
+            Some(("enum", "2")),
+            None,
+        ),
+        (
+            Direction::Input,
+            r#"{"type":"object","properties":{"a/b~":{"const":2}}}"#,
+            r#"{"type":"object","properties":{"a/b~":{"const":3}}}"#,
+            "/properties/a~1b~0",
+            "const",
+            Some(("const", "2")),
+            Some(("const", "3")),
+        ),
+        (
+            Direction::Input,
+            r#"{"type":"object","additionalProperties":{"type":"string"}}"#,
+            r#"{"type":"object","additionalProperties":{"type":"integer"}}"#,
+            "/additionalProperties",
+            "type",
+            Some(("type", r#""string""#)),
+            None,
+        ),
+        (
+            Direction::Input,
+            r#"{"type":"object"}"#,
+            r#"{"type":"object","required":["z","a"]}"#,
+            "",
+            "required",
+            None,
+            Some(("required", r#""a""#)),
+        ),
+        (
+            Direction::Input,
+            r#"{"type":"number","minimum":0,"exclusiveMinimum":-1}"#,
+            r#"{"type":"number","exclusiveMinimum":0}"#,
+            "",
+            "minimum",
+            Some(("minimum", "0")),
+            Some(("exclusiveMinimum", "0")),
+        ),
+        (
+            Direction::Output,
+            r#"{"type":"object","additionalProperties":false}"#,
+            r#"{"type":"object","properties":{"a":true},"additionalProperties":false}"#,
+            "/properties/a",
+            "properties",
+            None,
+            None,
+        ),
+        (
+            Direction::Input,
+            r#"{"const":{"a":[9007199254740993,"\ud800"]}}"#,
+            r#"{"enum":[null]}"#,
+            "",
+            "enum",
+            Some(("const", r#"{"a":[9007199254740993,"\ud800"]}"#)),
+            None,
+        ),
+    ];
+    for (direction, target, candidate, path, keyword, target_value, candidate_value) in cases {
+        let result = compare(
+            direction,
+            &schema(target),
+            &schema(candidate),
+            &ComparisonLimits::default(),
+        )
+        .unwrap();
+        let decision = result.decision().unwrap();
+        let operand = |operand: Option<&Operand>| {
+            operand.map(|operand| (operand.keyword(), operand.value().text().to_owned()))
+        };
+        let expected = |side: Side| side.map(|(keyword, json)| (keyword, json.to_owned()));
+        assert_eq!(
+            (
+                decision.path().as_str(),
+                decision.keyword(),
+                operand(decision.target()),
+                operand(decision.candidate()),
+                decision.unresolved(),
+            ),
+            (
+                Some(path),
+                keyword,
+                expected(target_value),
+                expected(candidate_value),
+                None
+            ),
+            "{target} {candidate}"
+        );
+    }
+    let compatible = schema(r#"{"type":"string"}"#);
+    let answer = compare(
+        Direction::Input,
+        &compatible,
+        &compatible,
+        &ComparisonLimits::default(),
+    )
+    .unwrap();
+    assert!(answer.decision().is_none());
+    let union = compare(
+        Direction::Input,
+        &schema(r#"{"anyOf":[{"type":"string","pattern":"secret"}]}"#),
+        &schema(r#"{"anyOf":[{"type":"string"}]}"#),
+        &ComparisonLimits::default(),
+    )
+    .unwrap();
+    let decision = union.decision().unwrap();
+    assert_eq!(
+        (decision.keyword(), decision.unresolved()),
+        ("anyOf", Some(Unresolved::PairwiseCoverage))
+    );
+    assert_eq!(decision.target().unwrap().value().text(), "0");
+    let required =
+        doc(r#"{"openbindings":"0.2.0","operations":{"a":{"input":{"type":"string"}}}}"#);
+    let provided =
+        doc(r#"{"openbindings":"0.2.0","operations":{"a":{"input":{"type":"integer"}}}}"#);
+    let report = check_interface(
+        &required,
+        &provided,
+        &ComparisonContext::new(required.document().value().clone()),
+        &ComparisonContext::new(provided.document().value().clone()),
+        &|_, _| Some(OperationRole::Consumed),
+        &ComparisonLimits::default(),
+    )
+    .unwrap();
+    let issue = report.issues().next().unwrap();
+    let decision = issue.decision().unwrap();
+    assert_eq!(
+        (
+            decision.keyword(),
+            decision.target().map(|operand| operand.value().text())
+        ),
+        ("type", Some(r#""integer""#))
+    );
+}
+#[test]
 fn union_search_preserves_uncertainty_but_a_definitive_match_decides() {
     let target = schema(r#"{"anyOf":[{"type":"string","pattern":"secret"}]}"#);
     for (candidate, expected) in [
@@ -431,7 +593,7 @@ fn interface_memory_keeps_retained_report_reasons_charged() {
         &|_, _| Some(OperationRole::Realized),
         &{
             let mut limits = ComparisonLimits::default();
-            limits.max_allocation_bytes = 64 * 1024;
+            limits.max_allocation_bytes = 80 * 1024;
             limits
         },
     )
