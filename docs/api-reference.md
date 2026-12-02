@@ -187,8 +187,9 @@ numeric/size bounds and enum choices use exact schema JSON token strings.
 Disallowed members are located by the finding pointer, with keyword
 `additionalProperties` and no detail containing the rejected name or value.
 
-Failed `anyOf` and `oneOf` stop at their applicator with no branch details, following
-the value evaluator's policy. In particular, a schema that is neither object nor
+Failed `anyOf` and `oneOf` stop at their applicator with no branch details; findings
+never carry the `Alternatives` or `Matched` details of value explanations. In
+particular, a schema that is neither object nor
 boolean fails `/$defs/JSONSchema/anyOf`; guessing a branch would lose its constraints.
 The pinned OBI-02 schema has no `oneOf`. `pattern` and `uniqueItems` have no matching
 detail variant either. Guidance never copies document values or evaluates example
@@ -534,7 +535,8 @@ messages.
 
 The default evaluator explains only after establishing failure. It uses the
 remaining evaluation work and storage allowance to retain up to 100 distinct
-assertions (`MAX_EXPLANATION_PROBLEMS` internally). Problems sort lexically by
+assertions (`MAX_EXPLANATION_PROBLEMS` internally), counting problems nested in
+alternatives. Problems sort lexically by
 exact UTF-16 instance pointer, then schema retrieval URI and exact schema pointer.
 Repeated applications of the same assertion to the same occurrence are one
 problem. Each missing required member is a separate problem at the existing
@@ -546,8 +548,9 @@ members (also in active `dependentRequired` and array `dependencies`),
 `Type { expected }` for all expected types, `NumericBound { bound }` for
 `minimum`, `maximum`, `exclusiveMinimum` and `exclusiveMaximum`,
 `SizeBound { bound }` for `minLength`, `maxLength`, `minItems`, `maxItems`,
-`minProperties` and `maxProperties`, and `Enum { choices }` for the complete
-allowed list. Bounds and enum choices retain original JSON token text without
+`minProperties` and `maxProperties`, `Enum { choices }` for the complete
+allowed list, and the `Alternatives` and `Matched` details of a failed `anyOf`
+or `oneOf` described below. Bounds and enum choices retain original JSON token text without
 floating-point conversion. Serialization uses a kebab-case `kind` tag, such as
 `{"kind":"numeric-bound","bound":"1E+400"}`.
 
@@ -563,7 +566,21 @@ their applicable failures. A concrete `if` selects only the failing `then` or
 `else` branch. Failed `anyOf`, `oneOf`, and `not` each report one problem at the
 applicator itself: respectively no alternative satisfies, the match count is
 not exactly one, or the negated schema satisfies. Their branch failures are not
-separate problems. Likewise `contains` reports its failed match-count assertion
+separate problems. A failed `anyOf`, or a `oneOf` that no alternative satisfied,
+carries `Alternatives { problems }` (TypeScript `{ kind: "alternatives", problems }`):
+one list per alternative in the schema's order, each holding that alternative's
+problems under these same rules, with instance pointers from the same evaluated
+value. A nested `anyOf` or `oneOf` carries its own alternatives, so a caller can
+choose the alternative that came closest and descend to its deepest failing
+location. A `oneOf` that more than one alternative satisfied carries
+`Matched { alternatives }`, the ascending zero-based indexes of every alternative
+established to match; one whose result could not be established is not listed.
+Nested problems share the 100-problem cap and the diagnostic allowance. Lists
+fill breadth first, one problem's alternatives whole or not at all, and stop 30
+lists below the outcome's own, so serialized outcomes stay within the 128
+containers Rust's ordinary Serde conversion admits. A problem whose alternatives
+were cut has no details and leaves `problems_complete` false. `Debug` redacts
+nested problems with the other facts. Likewise `contains` reports its failed match-count assertion
 at the array, and `propertyNames` reports at the object because a member name
 is not an addressable instance value. An applied Boolean false schema, including
 `additionalProperties: false` and `unevaluatedProperties: false`, uses

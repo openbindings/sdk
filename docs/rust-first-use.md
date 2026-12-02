@@ -306,14 +306,18 @@ for program logic and messages for explanation. The API reference lists every
 Value problems name the failing instance and original schema coordinate.
 `JsonValue::locate`, `ConformantDocument::locate` and `ExternalSchemas::locate` compute
 zero-based byte offsets and one-based lines and UTF-8 byte columns on demand. The default evaluator's `explain` reports
-established failing assertions at these locations, with at most 100 problems. `problems_complete` is true only when
+established failing assertions at these locations, with at most 100 problems, counting those nested in alternatives. `problems_complete` is true only when
 all reportable failures were collected; a limit, missing witness or interrupted
 diagnostic work leaves it false without changing the failure verdict. This also
 holds when the compiled evaluator establishes failure but Original pattern
 diagnostics reach their search-work ceiling. `allOf`
 collects failures from its failing branches. Failed `anyOf`, `oneOf` and `not`
 report the applicator itself, without treating their branch failures as independent
-problems. `details` includes missing required member names, expected types,
+problems. A failed `anyOf`, or a `oneOf` that no alternative satisfied, carries
+`ValueProblemDetails::Alternatives`: each alternative's problems in schema order,
+nested the same way, so you can follow the closest alternative to its deepest
+failing location. A `oneOf` that several alternatives satisfied carries `Matched`
+with their indexes. `details` includes missing required member names, expected types,
 exact numeric and size bounds, and complete enum choices from the original
 schema. Bounds and choices are original JSON token strings. Missing members
 with tied locations keep the schema's `required` array order. Keywords without

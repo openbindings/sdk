@@ -379,13 +379,16 @@ impl fmt::Debug for UndefinedResult {
 #[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[non_exhaustive]
-/// Optional schema facts, also used by OBI-02 [`Finding`] details from the
+/// Optional facts about a failed keyword, also used by OBI-02 [`Finding`] details from the
 /// published fixed schema. Treat application-schema source operands as sensitive; none contain a
 /// rejected instance value. Numeric bounds and enum choices are exact JSON token
-/// strings. Every variant contains complete facts. The default evaluator includes
+/// strings. Every variant contains complete facts; the problem lists in
+/// [`Self::Alternatives`] follow the explanation's own bounds instead, and
+/// `problems_complete` covers them. The default evaluator includes
 /// these in explanations when representable within its diagnostic allowance.
 /// `Debug` redacts facts. Serializing whole problems sends schema facts; apps
 /// with a private contract should forward only `instance` and `code` publicly.
+/// Findings never carry [`Self::Alternatives`] or [`Self::Matched`].
 pub enum ValueProblemDetails {
     /// Complete expected types from the fixed JSON type vocabulary.
     Type {
@@ -411,6 +414,24 @@ pub enum ValueProblemDetails {
     Enum {
         /// Exact original JSON token text for every choice, including source-controlled data.
         choices: Vec<String>,
+    },
+    /// A failed `anyOf`, or a `oneOf` that no alternative satisfied: what each
+    /// alternative failed on.
+    Alternatives {
+        /// One list per alternative, in the schema's order, holding the
+        /// problems that alternative produced. Each list is ordered like the
+        /// outcome's own problems, and its instance pointers start at the same
+        /// evaluated value. Nested problems count toward the evaluator's
+        /// problem cap and allowance; a nested problem whose own alternatives
+        /// were cut has no details, and `problems_complete` is then false.
+        problems: Vec<Vec<ValueProblem>>,
+    },
+    /// A `oneOf` that more than one alternative satisfied.
+    Matched {
+        /// Zero-based indexes, ascending, of every alternative the value was
+        /// established to satisfy. An alternative whose result could not be
+        /// established is not listed.
+        alternatives: Vec<usize>,
     },
 }
 
@@ -453,8 +474,9 @@ pub struct ValueProblem {
     pub code: String,
     /// Explanatory text; custom evaluators should avoid exposing instance values or source-controlled strings by default.
     pub message: String,
-    /// Schema facts established by the failed keyword: missing member, expected
-    /// types, exact numeric/size bound, or complete enum choices. `None` means no
+    /// Facts established by the failed keyword: missing member, expected
+    /// types, exact numeric/size bound, complete enum choices, or what the
+    /// alternatives of a failed `anyOf` or `oneOf` established. `None` means no
     /// matching variant or unavailable facts. The default evaluator marks
     /// diagnostics incomplete if a fact cannot fit or be represented exactly.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -811,8 +833,10 @@ impl<V: SchemaValidator> PreparedSchema<V> {
     /// locations after establishing failure, ordered by instance then schema.
     /// Tied locations retain required-array order. Messages use fixed SDK text;
     /// `details` contains missing members, expected types, exact numeric/size
-    /// bounds and complete enum choices from the original schema. Other keywords
-    /// have no details; pattern text stays out. Debug output redacts all facts.
+    /// bounds and complete enum choices from the original schema. A failed
+    /// `anyOf` or `oneOf` carries each alternative's problems, or the
+    /// alternatives a `oneOf` value satisfied when more than one did. Other
+    /// keywords have no details; pattern text stays out. Debug output redacts all facts.
     /// Serializing whole problems sends schema facts. An app with a private
     /// contract should forward only `instance` and `code` in public responses.
     /// Exhausting the remaining work or storage allowance keeps the failure but

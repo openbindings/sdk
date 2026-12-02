@@ -375,6 +375,18 @@ fn assert_facts_match_source(problem: &ValueProblem, operand: JsonRef<'_>) {
                     .collect::<Vec<_>>()
             );
         }
+        // One list per alternative of the failed applicator, in its order.
+        Some(ValueProblemDetails::Alternatives { problems }) => {
+            assert!(matches!(problem.code.as_str(), "anyOf" | "oneOf"));
+            assert_eq!(problems.len(), operand.elements().unwrap().len());
+            assert!(problems.iter().all(|list| !list.is_empty()));
+        }
+        Some(ValueProblemDetails::Matched { alternatives }) => {
+            assert_eq!(problem.code, "oneOf");
+            assert!(alternatives.len() > 1);
+            assert!(alternatives.windows(2).all(|pair| pair[0] < pair[1]));
+            assert!(alternatives.iter().all(|&i| operand.element(i).is_some()));
+        }
         None => assert!(matches!(
             problem.code.as_str(),
             "const"
@@ -384,8 +396,6 @@ fn assert_facts_match_source(problem: &ValueProblem, operand: JsonRef<'_>) {
                 | "contains"
                 | "propertyNames"
                 | "falseSchema"
-                | "anyOf"
-                | "oneOf"
                 | "not"
         )),
         _ => panic!("unexpected detail variant"),

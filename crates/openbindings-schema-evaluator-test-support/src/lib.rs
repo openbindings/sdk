@@ -352,7 +352,7 @@ pub fn run<E: SchemaEvaluator + ?Sized>(evaluator: &E) -> Report {
                 .into_iter()
                 .flat_map(|outcome| match outcome {
                     ValueOutcome::Fails { problems, .. } => {
-                        problems.iter().map(|p| &p.schema).collect()
+                        every_problem(problems).map(|p| &p.schema).collect()
                     }
                     ValueOutcome::Undefined { detail } => detail.location.iter().collect(),
                     _ => Vec::new(),
@@ -487,9 +487,21 @@ pub fn judge_interruptions(
     failures.dedup();
     failures
 }
+/// Every problem of an outcome, including those nested in a failed `anyOf` or
+/// `oneOf`'s alternatives, outermost first.
+fn every_problem(problems: &[ValueProblem]) -> impl Iterator<Item = &ValueProblem> {
+    let mut pending: Vec<&ValueProblem> = problems.iter().rev().collect();
+    std::iter::from_fn(move || {
+        let problem = pending.pop()?;
+        if let Some(ValueProblemDetails::Alternatives { problems }) = &problem.details {
+            pending.extend(problems.iter().flatten().rev());
+        }
+        Some(problem)
+    })
+}
 /// Judge one observation independently. Useful for host harnesses and controls.
-/// Each problem's instance pointer must name a node of `value`, from `value`
-/// itself.
+/// Each problem's instance pointer, including a problem nested in alternatives,
+/// must name a node of `value`, from `value` itself.
 pub fn judge(case: &Case, value: &JsonValue, outcome: &ValueOutcome) -> Vec<String> {
     let mut failures = Vec::new();
     let tag = match outcome {
@@ -531,10 +543,7 @@ pub fn judge(case: &Case, value: &JsonValue, outcome: &ValueOutcome) -> Vec<Stri
             );
         }
         let paths: BTreeSet<_> = problems.iter().map(|p| p.instance.to_string()).collect();
-        if problems
-            .iter()
-            .any(|p| value.at_pointer(&p.instance).is_none())
-        {
+        if every_problem(problems).any(|p| value.at_pointer(&p.instance).is_none()) {
             failures.push("problem location does not exist in the instance".into());
         }
         if *problems_complete

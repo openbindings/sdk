@@ -19,7 +19,7 @@ report a calibration difference as a regression.
 
 ## What it checks
 
-[`families.tsv`](families.tsv) lists 110 input families. Each names the public
+[`families.tsv`](families.tsv) lists 112 input families. Each names the public
 entry point it measures and a grid of sizes along one input dimension: JSON
 depth, keys and escapes, prefix and sequence framing, documents, validation and
 edits, schema registration, preparation, evaluation, explanation and

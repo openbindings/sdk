@@ -728,3 +728,332 @@ fn concurrent_calls_keep_exact_occurrences_and_independent_controls() {
         }
     });
 }
+
+type Coordinates<'a> = Vec<(&'a str, &'a str, &'a str)>;
+fn coordinates(problems: &[ValueProblem]) -> Coordinates<'_> {
+    problems
+        .iter()
+        .map(|p| {
+            (
+                p.instance.as_str().unwrap(),
+                p.schema.pointer.as_str().unwrap(),
+                p.code.as_str(),
+            )
+        })
+        .collect()
+}
+fn alternatives(problem: &ValueProblem) -> &[Vec<ValueProblem>] {
+    match &problem.details {
+        Some(ValueProblemDetails::Alternatives { problems }) => problems,
+        other => panic!("expected alternatives, found {other:?}"),
+    }
+}
+
+#[test]
+fn a_failed_any_of_carries_each_alternatives_problems_down_to_the_deepest_location() {
+    let (problems, complete) = explain(
+        r##"{"anyOf":[{"type":"object","required":["satellites"],"properties":{"satellites":{"type":"array","items":{"$ref":"#/$defs/satellite"}}}},{"type":"string"}],"$defs":{"satellite":{"type":"object","properties":{"orbit":{"type":"object","properties":{"planet":{"type":"object"}}}}}}}"##,
+        r#"{"satellites":[{"orbit":{"planet":null}}]}"#,
+    );
+    assert!(complete);
+    assert_eq!(coordinates(&problems), [("", "/anyOf", "anyOf")]);
+    let lists = alternatives(&problems[0]);
+    assert_eq!(lists.len(), 2);
+    assert_eq!(
+        coordinates(&lists[0]),
+        [(
+            "/satellites/0/orbit/planet",
+            "/$defs/satellite/properties/orbit/properties/planet/type",
+            "type"
+        )]
+    );
+    assert_eq!(
+        lists[0][0].details,
+        Some(ValueProblemDetails::Type {
+            expected: vec!["object".into()]
+        })
+    );
+    assert_eq!(coordinates(&lists[1]), [("", "/anyOf/1/type", "type")]);
+    // The cheap check and a repeated explanation agree.
+    assert_eq!(
+        explain(
+            r##"{"anyOf":[{"type":"object","required":["satellites"],"properties":{"satellites":{"type":"array","items":{"$ref":"#/$defs/satellite"}}}},{"type":"string"}],"$defs":{"satellite":{"type":"object","properties":{"orbit":{"type":"object","properties":{"planet":{"type":"object"}}}}}}}"##,
+            r#"{"satellites":[{"orbit":{"planet":null}}]}"#,
+        )
+        .0,
+        problems
+    );
+}
+
+#[test]
+fn nested_applicators_nest_their_alternatives() {
+    let (problems, complete) = explain(
+        r#"{"anyOf":[{"properties":{"b":{"anyOf":[{"type":"integer"},{"type":"null"}]}}},{"type":"null"}]}"#,
+        r#"{"b":"x"}"#,
+    );
+    assert!(complete);
+    assert_eq!(coordinates(&problems), [("", "/anyOf", "anyOf")]);
+    let outer = alternatives(&problems[0]);
+    assert_eq!(
+        coordinates(&outer[0]),
+        [("/b", "/anyOf/0/properties/b/anyOf", "anyOf")]
+    );
+    assert_eq!(coordinates(&outer[1]), [("", "/anyOf/1/type", "type")]);
+    let inner = alternatives(&outer[0][0]);
+    assert_eq!(
+        inner
+            .iter()
+            .map(|list| coordinates(list))
+            .collect::<Vec<_>>(),
+        [
+            vec![("/b", "/anyOf/0/properties/b/anyOf/0/type", "type")],
+            vec![("/b", "/anyOf/0/properties/b/anyOf/1/type", "type")],
+        ]
+    );
+}
+
+#[test]
+fn a_one_of_reports_every_failed_alternative_or_every_match() {
+    let (problems, complete) = explain(
+        r#"{"oneOf":[{"type":"integer"},{"type":"boolean","const":true}]}"#,
+        r#""x""#,
+    );
+    assert!(complete);
+    assert_eq!(coordinates(&problems), [("", "/oneOf", "oneOf")]);
+    assert_eq!(
+        alternatives(&problems[0])
+            .iter()
+            .map(|list| coordinates(list))
+            .collect::<Vec<_>>(),
+        [
+            vec![("", "/oneOf/0/type", "type")],
+            vec![
+                ("", "/oneOf/1/const", "const"),
+                ("", "/oneOf/1/type", "type")
+            ],
+        ]
+    );
+    for (schema, matched) in [
+        (
+            r#"{"oneOf":[{"type":"integer"},{"type":"string"},{"minimum":0}]}"#,
+            vec![0, 2],
+        ),
+        (r#"{"oneOf":[true,true,false]}"#, vec![0, 1]),
+        (r#"{"oneOf":[true,true,true]}"#, vec![0, 1, 2]),
+    ] {
+        let (problems, complete) = explain(schema, "1");
+        assert!(complete, "{schema}");
+        assert_eq!(
+            coordinates(&problems),
+            [("", "/oneOf", "oneOf")],
+            "{schema}"
+        );
+        assert_eq!(
+            problems[0].details,
+            Some(ValueProblemDetails::Matched {
+                alternatives: matched
+            }),
+            "{schema}"
+        );
+    }
+}
+
+#[test]
+fn nested_problems_count_toward_the_problem_cap() {
+    let names = |prefix: &str, count: usize| {
+        (0..count)
+            .map(|n| format!("{prefix}{n}"))
+            .collect::<Vec<_>>()
+    };
+    // One applicator problem leaves 99 for its alternatives.
+    for (first, second, fits) in [
+        (49, 50, true),
+        (49, 51, false),
+        (0, 98, true),
+        (0, 99, false),
+    ] {
+        let schema = serde_json::json!({"anyOf":[
+            {"required": names("a", first), "type": if first == 0 { "string" } else { "object" }},
+            {"required": names("b", second)},
+        ]});
+        let (problems, complete) = explain(&schema.to_string(), "{}");
+        assert_eq!(complete, fits, "{first}+{second}");
+        assert_eq!(problems.len(), 1);
+        if fits {
+            let lists = alternatives(&problems[0]);
+            assert_eq!(lists[0].len(), first.max(1));
+            assert_eq!(lists[1].len(), second);
+        } else {
+            // Never a partial set of lists.
+            assert_eq!(problems[0].details, None);
+        }
+    }
+    // A wide anyOf whose alternatives cannot all fit keeps its own problem.
+    let wide = serde_json::json!({"anyOf": (0..1000).map(|i| serde_json::json!({"const": i})).collect::<Vec<_>>()});
+    let (problems, complete) = explain(&wide.to_string(), r#""x""#);
+    assert!(!complete);
+    assert_eq!(coordinates(&problems), [("", "/anyOf", "anyOf")]);
+    assert_eq!(problems[0].details, None);
+    // A full top-level list leaves nothing for alternatives.
+    let items = serde_json::json!({"items":{"anyOf":[{"type":"string"},{"type":"null"}]}});
+    let (problems, complete) = explain(
+        &items.to_string(),
+        &serde_json::to_string(&vec![1; 100]).unwrap(),
+    );
+    assert!(!complete);
+    assert_eq!(problems.len(), MAX_EXPLANATION_PROBLEMS);
+    assert!(problems.iter().all(|p| p.details.is_none()));
+    let (problems, complete) = explain(
+        &items.to_string(),
+        &serde_json::to_string(&vec![1; 33]).unwrap(),
+    );
+    assert!(complete);
+    assert_eq!(problems.len(), 33);
+    assert!(problems.iter().all(|p| alternatives(p).len() == 2));
+}
+
+#[test]
+fn nested_alternatives_stop_at_the_depth_bound() {
+    let schema = r##"{"anyOf":[{"type":"integer"},{"type":"array","items":{"$ref":"#"}}]}"##;
+    for nesting in [MAX_ALTERNATIVE_DEPTH - 1, MAX_ALTERNATIVE_DEPTH, 60] {
+        let value = format!("{}\"x\"{}", "[".repeat(nesting), "]".repeat(nesting));
+        let (problems, complete) = explain(schema, &value);
+        assert_eq!(complete, nesting < MAX_ALTERNATIVE_DEPTH, "{nesting}");
+        let mut depth = 0;
+        let mut problem = &problems[0];
+        let mut instance = String::new();
+        while let Some(ValueProblemDetails::Alternatives { problems }) = &problem.details {
+            assert_eq!(
+                coordinates(&problems[0]),
+                [(instance.as_str(), "/anyOf/0/type", "type")]
+            );
+            depth += 1;
+            if problems[1][0].code == "type" {
+                break;
+            }
+            instance.push_str("/0");
+            problem = &problems[1][0];
+            assert_eq!(problem.instance.as_str(), Some(instance.as_str()));
+        }
+        assert_eq!(depth, (nesting + 1).min(MAX_ALTERNATIVE_DEPTH), "{nesting}");
+        // A serialized outcome stays within the Serde conversion depth.
+        let outcome = ValueOutcome::Fails {
+            message: String::new(),
+            problems,
+            problems_complete: complete,
+        };
+        JsonValue::from_serializable(&outcome).unwrap();
+    }
+}
+
+#[test]
+fn an_exhausted_allowance_cuts_nested_detail_whole_and_marks_it_incomplete() {
+    let schema = r#"{"anyOf":[{"properties":{"a":{"type":"string"},"b":{"type":"string"}}},{"type":"null","minimum":3}]}"#;
+    let value = JsonValue::parse(r#"{"a":1,"b":2}"#).unwrap();
+    let (mut plan, _) = prepare(JsonValue::parse(schema).unwrap(), None);
+    let control = AtomicBool::new(false);
+    let ValueOutcome::Fails {
+        problems: funded,
+        problems_complete: true,
+        ..
+    } = plan.evaluate(&value, Detail::Explain, &control)
+    else {
+        panic!("a funded explanation is complete")
+    };
+    let full = alternatives(&funded[0]).to_vec();
+    assert_eq!(full.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1]);
+    let (mut cut, mut detailed) = (false, false);
+    for bytes in (0..256 * 1024).step_by(16) {
+        plan.limits.evaluation_sdk_reservation_bytes = bytes;
+        let ValueOutcome::Fails {
+            problems,
+            problems_complete,
+            ..
+        } = plan.evaluate(&value, Detail::Explain, &control)
+        else {
+            continue;
+        };
+        let Some(problem) = problems.first() else {
+            assert!(!problems_complete);
+            continue;
+        };
+        assert_eq!(problems.len(), 1);
+        match &problem.details {
+            Some(ValueProblemDetails::Alternatives { problems }) => {
+                detailed = true;
+                assert_eq!(problems, &full, "{bytes}");
+                assert!(problems_complete, "{bytes}");
+            }
+            None => {
+                cut = true;
+                assert!(!problems_complete, "{bytes}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(cut && detailed);
+}
+
+#[test]
+fn deeply_nested_alternatives_explain_on_a_small_stack() {
+    let schema = r##"{"anyOf":[{"type":"integer"},{"type":"array","items":{"$ref":"#"}}]}"##;
+    let (plan, _) = prepare(JsonValue::parse(schema).unwrap(), None);
+    let nesting = 4000;
+    let value = JsonValue::parse(format!(
+        "{}\"x\"{}",
+        "[".repeat(nesting),
+        "]".repeat(nesting)
+    ))
+    .unwrap();
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let ValueOutcome::Fails {
+                problems,
+                problems_complete,
+                ..
+            } = plan.evaluate(&value, Detail::Explain, &AtomicBool::new(false))
+            else {
+                panic!("the value fails");
+            };
+            assert!(!problems_complete);
+            let mut depth = 0;
+            let mut problem = &problems[0];
+            while let Some(ValueProblemDetails::Alternatives { problems }) = &problem.details {
+                depth += 1;
+                problem = &problems[1][0];
+            }
+            assert_eq!(depth, MAX_ALTERNATIVE_DEPTH);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn a_long_chain_of_failed_alternatives_drops_without_recursion() {
+    // Dropping releases nested evidence from a heap list. Recursive drop glue
+    // would need far more than this thread's stack for this many levels.
+    std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(|| {
+            let mut chain = Alternatives::Failed(vec![None]);
+            for level in 0..200_000 {
+                let seed = WitnessSeed {
+                    schema: level,
+                    keyword: Some("anyOf"),
+                    instance: level,
+                    evidence: Evidence::Alternatives(Arc::new(chain)),
+                };
+                let witnesses = Witnesses {
+                    seeds: vec![seed],
+                    complete: true,
+                };
+                chain = Alternatives::Failed(vec![Some(Arc::new(witnesses)), None]);
+            }
+            drop(chain);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

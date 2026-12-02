@@ -394,6 +394,12 @@ fn debug_redacts_caller_text_at_every_boundary() {
         ValueProblemDetails::Enum {
             choices: vec![format!("\"{SECRET}\"")],
         },
+        ValueProblemDetails::Alternatives {
+            problems: vec![vec![problem.clone()], Vec::new()],
+        },
+        ValueProblemDetails::Matched {
+            alternatives: vec![0, 1],
+        },
     ] {
         rows.push(row("ValueProblemDetails", &detail));
     }
@@ -571,7 +577,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
         ));
     }
 
-    check_rows(rows, 71);
+    check_rows(rows, 73);
 }
 
 fn row_with_fields(label: &'static str, value: &impl Debug, fields: &[(&str, &str)]) -> Row {

@@ -2,15 +2,89 @@
 use super::*;
 
 // Bound retained assertions independently of the caller's work/storage allowance.
+// Problems nested in alternatives count toward the same cap.
 pub(super) const MAX_EXPLANATION_PROBLEMS: usize = 100;
+// The deepest list of alternatives' problems below the outcome's own list. Each
+// level nests four containers, so a serialized outcome nests at most 125,
+// within the 128 that `JsonValue::from_serializable` admits.
+pub(super) const MAX_ALTERNATIVE_DEPTH: usize = 30;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone)]
 pub(super) struct WitnessSeed {
     schema: usize,
     keyword: Option<&'static str>,
     instance: usize,
+    evidence: Evidence,
+}
+impl WitnessSeed {
+    fn member(&self) -> Option<usize> {
+        match self.evidence {
+            Evidence::Member(member) => Some(member),
+            _ => None,
+        }
+    }
+}
+// One assertion at one occurrence is one problem, whatever its alternatives
+// established under another dynamic scope.
+impl PartialEq for WitnessSeed {
+    fn eq(&self, other: &Self) -> bool {
+        (self.schema, self.keyword, self.instance, self.member())
+            == (other.schema, other.keyword, other.instance, other.member())
+    }
+}
+
+// What a seed knows beyond its location.
+#[derive(Clone)]
+enum Evidence {
+    Located,
     // Original required-array member, including dependencies.
-    member: Option<usize>,
+    Member(usize),
+    // What the alternatives of a failed anyOf or oneOf established.
+    Alternatives(Arc<Alternatives>),
+}
+
+pub(super) enum Alternatives {
+    // Every alternative failed: each one's evidence, in the schema's order.
+    Failed(Vec<Option<Arc<Witnesses>>>),
+    // More than one oneOf alternative was satisfied: their indexes.
+    Matched(Vec<usize>),
+}
+// Failed alternatives can nest as deeply as the evaluated value. Release them
+// from a heap list, so dropping never recurses once per level.
+impl Drop for Alternatives {
+    fn drop(&mut self) {
+        let Self::Failed(branches) = self else {
+            return;
+        };
+        let mut pending = std::mem::take(branches);
+        while let Some(branch) = pending.pop() {
+            let Some(witnesses) = branch.and_then(Arc::into_inner) else {
+                continue;
+            };
+            for seed in witnesses.seeds {
+                if let Evidence::Alternatives(nested) = seed.evidence
+                    && let Some(mut nested) = Arc::into_inner(nested)
+                    && let Self::Failed(branches) = &mut nested
+                {
+                    pending.append(branches);
+                }
+            }
+        }
+    }
+}
+
+// What each alternative of one anyOf or oneOf established, collected only
+// while explaining. Its storage is reserved once for every alternative and
+// released when the applicator completes; a failure keeps what it needs.
+#[derive(Default)]
+pub(super) struct Observations {
+    entries: Vec<Observed>,
+    reserved: usize,
+}
+enum Observed {
+    Failed(Option<Arc<Witnesses>>),
+    Satisfied,
+    Unsettled,
 }
 
 #[derive(Clone)]
@@ -75,7 +149,7 @@ impl Run<'_> {
         // Only the root application's evidence is unconditional. A failing
         // child inside anyOf or not cannot establish the root's failure.
         *self.partial_failure = Some(state.witness.as_ref().map_or_else(Vec::new, |witness| {
-            self.materialize_all(witness, &value.to_owned()).0
+            self.materialize_explanation(witness, &value.to_owned()).0
         }));
     }
 
@@ -112,7 +186,7 @@ impl Run<'_> {
             return Ok(());
         }
         for seed in &evidence.seeds {
-            self.retain_failure(state, *seed)?;
+            self.retain_failure(state, seed.clone())?;
         }
         if !evidence.complete {
             witnesses(state, &mut self.graph)?.complete = false;
@@ -153,7 +227,114 @@ impl Run<'_> {
                 schema,
                 keyword,
                 instance: backend::ref_id(value),
-                member: None,
+                evidence: Evidence::Located,
+            },
+        )
+    }
+
+    // Keep what one of `count` anyOf or oneOf alternatives established. Its
+    // evidence was already collected and charged; this holds another handle.
+    pub(super) fn observe_alternative(
+        &mut self,
+        observations: &mut Observations,
+        count: usize,
+        result: &State,
+    ) -> Result<(), NoVerdict> {
+        if !self.record_witnesses {
+            return Ok(());
+        }
+        if observations.reserved == 0 {
+            let bytes = count
+                .checked_mul(size_of::<Observed>())
+                .ok_or_else(|| decision::limit("semantic-analysis-memory-limit"))?;
+            self.graph.work(1)?;
+            self.graph.charge(bytes)?;
+            observations.reserved = bytes;
+            observations
+                .entries
+                .try_reserve_exact(count)
+                .map_err(|_| decision::limit("semantic-analysis-memory-limit"))?;
+        }
+        debug_assert!(observations.entries.len() < count);
+        observations.entries.push(match result.valid {
+            FALSE => Observed::Failed(result.witness.clone()),
+            TRUE => Observed::Satisfied,
+            _ => Observed::Unsettled,
+        });
+        Ok(())
+    }
+
+    // An applicator that did not fail needs none of what its alternatives
+    // established.
+    pub(super) fn release_alternatives(&mut self, observations: Observations) {
+        if observations.reserved != 0 {
+            self.graph.release(observations.reserved);
+        }
+    }
+
+    // A failed anyOf or oneOf names its applicator, with what its alternatives
+    // established: every alternative's failures when none was satisfied, or
+    // the satisfied ones when a oneOf had more than one.
+    pub(super) fn record_alternatives(
+        &mut self,
+        state: &mut State,
+        schema: usize,
+        value: JsonRef<'_>,
+        keyword: &'static str,
+        observations: Observations,
+    ) -> Result<(), NoVerdict> {
+        if !self.record_witnesses {
+            return Ok(());
+        }
+        let Observations { entries, reserved } = observations;
+        let satisfied = entries
+            .iter()
+            .filter(|o| matches!(o, Observed::Satisfied))
+            .count();
+        let settled = !entries.iter().any(|o| matches!(o, Observed::Unsettled));
+        self.graph.work(entries.len().saturating_add(1))?;
+        let alternatives = if satisfied > 1 {
+            let mut indexes = Vec::new();
+            storage::reserve(&mut indexes, satisfied, &mut self.graph)?;
+            indexes.extend(
+                entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, o)| matches!(o, Observed::Satisfied).then_some(i)),
+            );
+            Some(Alternatives::Matched(indexes))
+        } else if satisfied == 0 && settled {
+            let mut branches = Vec::new();
+            storage::reserve(&mut branches, entries.len(), &mut self.graph)?;
+            branches.extend(entries.into_iter().map(|o| match o {
+                Observed::Failed(witnesses) => witnesses,
+                _ => unreachable!("every alternative failed"),
+            }));
+            Some(Alternatives::Failed(branches))
+        } else {
+            // Correlated unknown alternatives can fail a oneOf without either
+            // reason being established for any one alternative. Like an
+            // unavailable alternative beside two satisfied ones, that leaves
+            // no established failure unreported.
+            None
+        };
+        self.graph.release(reserved);
+        let evidence = match alternatives {
+            Some(alternatives) => {
+                // The shared allocation holds two counts beside its contents.
+                self.graph
+                    .charge(size_of::<Alternatives>() + 2 * size_of::<usize>())?;
+                Evidence::Alternatives(Arc::new(alternatives))
+            }
+            None => Evidence::Located,
+        };
+        self.retain_failure(
+            state,
+            WitnessSeed {
+                schema,
+                keyword: Some(keyword),
+                instance: backend::ref_id(value),
+                evidence,
             },
         )
     }
@@ -233,7 +414,7 @@ impl Run<'_> {
                         schema: node,
                         keyword: Some(keyword),
                         instance: backend::ref_id(value),
-                        member: Some(backend::ref_id(member)),
+                        evidence: Evidence::Member(backend::ref_id(member)),
                     },
                 )?;
             }
@@ -241,36 +422,151 @@ impl Run<'_> {
         Ok(())
     }
 
-    pub(super) fn materialize_all(
+    /// The outcome's problems, each failed anyOf or oneOf with its
+    /// alternatives' problems. Lists fill breadth first, so shallower detail
+    /// is retained before deeper detail. Nested problems share the cap, and
+    /// one problem's alternatives are attached whole or not at all.
+    pub(super) fn materialize_explanation(
         &mut self,
         witnesses: &Witnesses,
         root: &JsonValue,
     ) -> (Vec<ValueProblem>, bool) {
-        let mut problems = Vec::new();
+        let (top, mut complete, exhausted) = self.materialize_list(witnesses, root, 0);
+        if exhausted || top.alternatives.is_empty() {
+            return (top.problems, complete);
+        }
+        let mut budget = MAX_EXPLANATION_PROBLEMS.saturating_sub(top.problems.len());
+        let mut lists = Vec::new();
+        if storage::reserve(&mut lists, 1, &mut self.graph).is_err() {
+            return (top.problems, false);
+        }
+        lists.push(top);
+        let mut attachments = Vec::new();
+        let mut next = 0;
+        'lists: while next < lists.len() {
+            for problem in 0..lists[next].alternatives.len() {
+                let Some(alternatives) = lists[next].alternatives[problem].take() else {
+                    continue;
+                };
+                let Alternatives::Failed(branches) = &*alternatives else {
+                    continue;
+                };
+                let depth = lists[next].depth + 1;
+                let needed = branches.iter().flatten().fold(0usize, |needed, branch| {
+                    needed.saturating_add(branch.seeds.len())
+                });
+                if depth > MAX_ALTERNATIVE_DEPTH || needed > budget {
+                    complete = false;
+                    continue;
+                }
+                let first = lists.len();
+                let mut gathered = Vec::new();
+                let funded = storage::reserve(&mut lists, first + branches.len(), &mut self.graph)
+                    .and_then(|()| {
+                        let needed = attachments.len() + 1;
+                        storage::reserve(&mut attachments, needed, &mut self.graph)
+                    })
+                    .and_then(|()| {
+                        storage::reserve(&mut gathered, branches.len(), &mut self.graph)
+                    });
+                if funded.is_err() {
+                    complete = false;
+                    break 'lists;
+                }
+                for branch in branches {
+                    let (list, list_complete, exhausted) = match branch {
+                        Some(branch) => self.materialize_list(branch, root, depth),
+                        // An alternative established to fail without evidence.
+                        None => (List::new(depth), false, false),
+                    };
+                    if exhausted {
+                        lists.truncate(first);
+                        complete = false;
+                        break 'lists;
+                    }
+                    complete &= list_complete;
+                    budget -= list.problems.len();
+                    lists.push(list);
+                }
+                attachments.push(Attachment {
+                    list: next,
+                    problem,
+                    first,
+                    count: branches.len(),
+                    gathered,
+                });
+            }
+            next += 1;
+        }
+        // An attachment's lists were made with it and their own attachments
+        // later, so attaching in reverse completes inner lists first. Each
+        // gathering vector already holds room for its lists.
+        for attachment in attachments.into_iter().rev() {
+            let Attachment {
+                list,
+                problem,
+                first,
+                count,
+                mut gathered,
+            } = attachment;
+            gathered.extend(
+                lists[first..first + count]
+                    .iter_mut()
+                    .map(|list| std::mem::take(&mut list.problems)),
+            );
+            lists[list].problems[problem].details =
+                Some(ValueProblemDetails::Alternatives { problems: gathered });
+        }
+        (std::mem::take(&mut lists[0].problems), complete)
+    }
+
+    // One sorted list, with each problem's failed alternatives beside it.
+    // `exhausted` when the allowance ran out before the list was finished.
+    fn materialize_list(
+        &mut self,
+        witnesses: &Witnesses,
+        root: &JsonValue,
+        depth: usize,
+    ) -> (List, bool, bool) {
+        let mut list = List::new(depth);
+        let nested = witnesses
+            .seeds
+            .iter()
+            .any(|seed| seed.failed_alternatives().is_some());
         let mut sort_width = 0usize;
         let mut complete = witnesses.complete && !witnesses.seeds.is_empty();
+        let mut exhausted = false;
         for seed in &witnesses.seeds {
             let next = self.materialize(seed, root).and_then(|problem| {
-                storage::reserve(&mut problems, witnesses.seeds.len(), &mut self.graph)?;
+                let needed = witnesses.seeds.len();
+                storage::reserve(&mut list.problems, needed, &mut self.graph)?;
+                if nested {
+                    storage::reserve(&mut list.alternatives, needed, &mut self.graph)?;
+                }
                 Ok(problem)
             });
             match next {
                 Ok(Some((problem, width, facts_complete))) => {
                     complete &= facts_complete;
                     sort_width = sort_width.max(width);
-                    problems.push(problem);
+                    list.problems.push(problem);
+                    if nested {
+                        list.alternatives.push(seed.failed_alternatives());
+                    }
                 }
                 Ok(None) => complete = false,
                 Err(_) => {
                     complete = false;
+                    exhausted = true;
                     break;
                 }
             }
         }
         // Charge a conservative comparison bound before sorting. In-place sort
         // needs no scratch allocation and never compares rejected value text.
+        let problems = &mut list.problems;
         if problems.len() < 2 {
-            return (problems, complete);
+            return (list, complete, exhausted);
         }
         if self
             .graph
@@ -282,7 +578,7 @@ impl Run<'_> {
             )
             .is_err()
         {
-            return (Vec::new(), false);
+            return (List::new(depth), false, true);
         }
         let compare = |a: &ValueProblem, b: &ValueProblem| {
             a.instance
@@ -298,14 +594,18 @@ impl Run<'_> {
         };
         // At most 100 problems: stable insertion sort needs no scratch storage.
         // Equal locations retain witness order, including the required array.
+        // Failed alternatives move with their problems.
         for index in 1..problems.len() {
             let mut at = index;
             while at > 0 && compare(&problems[at - 1], &problems[at]).is_gt() {
                 problems.swap(at - 1, at);
+                if nested {
+                    list.alternatives.swap(at - 1, at);
+                }
                 at -= 1;
             }
         }
-        (problems, complete)
+        (list, complete, exhausted)
     }
 
     pub(super) fn materialize(
@@ -371,12 +671,78 @@ impl Run<'_> {
             code,
             message,
         );
-        let member = seed.member.and_then(|id| backend::node(&source.value, id));
-        let (details, facts_complete) = schema_facts(&mut self.graph, code, schema, member)?;
+        let (details, facts_complete) = match &seed.evidence {
+            Evidence::Alternatives(alternatives) => match &**alternatives {
+                Alternatives::Matched(indexes) => matched_facts(&mut self.graph, indexes)?,
+                // Attached once its alternatives' own lists are made.
+                Alternatives::Failed(_) => (None, true),
+            },
+            _ => {
+                let member = seed
+                    .member()
+                    .and_then(|id| backend::node(&source.value, id));
+                schema_facts(&mut self.graph, code, schema, member)?
+            }
+        };
         problem.details = details;
         self.graph.tick()?;
         Ok(Some((problem, bytes, facts_complete)))
     }
+}
+
+impl WitnessSeed {
+    fn failed_alternatives(&self) -> Option<Arc<Alternatives>> {
+        match &self.evidence {
+            Evidence::Alternatives(alternatives)
+                if matches!(**alternatives, Alternatives::Failed(_)) =>
+            {
+                Some(alternatives.clone())
+            }
+            _ => None,
+        }
+    }
+}
+
+// A list awaiting its place in the explanation.
+struct List {
+    problems: Vec<ValueProblem>,
+    // Beside each problem, the failed alternatives it still needs; empty when
+    // no problem in the list needs any.
+    alternatives: Vec<Option<Arc<Alternatives>>>,
+    depth: usize,
+}
+impl List {
+    fn new(depth: usize) -> Self {
+        Self {
+            problems: Vec::new(),
+            alternatives: Vec::new(),
+            depth,
+        }
+    }
+}
+
+// Where `count` lists starting at `first` go: the alternatives of one problem.
+struct Attachment {
+    list: usize,
+    problem: usize,
+    first: usize,
+    count: usize,
+    gathered: Vec<Vec<ValueProblem>>,
+}
+
+// The complete list of satisfied alternatives, or none.
+fn matched_facts(
+    graph: &mut Graph<'_>,
+    indexes: &[usize],
+) -> Result<(Option<ValueProblemDetails>, bool), NoVerdict> {
+    let bytes = indexes.len().checked_mul(size_of::<usize>());
+    if !fact_fits(graph, bytes)? {
+        return Ok((None, false));
+    }
+    let details = ValueProblemDetails::Matched {
+        alternatives: indexes.to_vec(),
+    };
+    Ok((Some(details), true))
 }
 
 // Only original schema references enter this function. Facts are materialized

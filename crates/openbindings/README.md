@@ -138,8 +138,9 @@ OBI-02 also carries `keyword`, `schema` (a `SchemaOrigin` in
 using `ValueProblemDetails`. Required facts name one missing member per finding;
 type facts list expected types. Disallowed members use their source pointer and
 `additionalProperties`, without copying their names or values into details.
-Failed `anyOf` and `oneOf` report at the applicator, without branch facts, matching
-value explanations. The pinned document schema uses `anyOf`, not `oneOf`.
+Failed `anyOf` and `oneOf` report at the applicator, without branch facts; unlike
+value explanations, findings never carry `Alternatives` or `Matched` details.
+The pinned document schema uses `anyOf`, not `oneOf`.
 `pattern` and `uniqueItems` also have no detail variant. Numeric and size bounds
 use exact schema token strings; enum facts contain the complete choices.
 The pinned 0.2 schema's largest serialized keyword/schema/details tuple is 202

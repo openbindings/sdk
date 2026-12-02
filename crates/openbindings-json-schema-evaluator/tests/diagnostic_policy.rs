@@ -488,4 +488,31 @@ fn explanations_serialize_schema_facts_but_never_instance_values_and_redact_debu
     for text in [format!("{outcome:?}"), format!("{outcome:#?}")] {
         assert!(!text.contains("SECRET"));
     }
+    // Problems nested in a failed anyOf's alternatives follow the same rules.
+    let doc = document(serde_json::json!({"anyOf":[
+        {"properties":{"a":{"enum":["SECRET-schema-choice"]}}},
+        {"type":"integer"},
+    ]}));
+    let contract = ready(&doc);
+    let value = JsonValue::parse(r#"{"a":"SECRET-instance"}"#).unwrap();
+    let outcome = contract.explain(&value);
+    let ValueOutcome::Fails { problems, .. } = &outcome else {
+        panic!("expected failure")
+    };
+    let Some(ValueProblemDetails::Alternatives { problems: lists }) = &problems[0].details else {
+        panic!("expected alternatives")
+    };
+    assert_eq!(
+        lists[0][0].details,
+        Some(ValueProblemDetails::Enum {
+            choices: vec![r#""SECRET-schema-choice""#.into()],
+        })
+    );
+    safe(&lists[0][0].message);
+    let serialized = serde_json::to_string(&outcome).unwrap();
+    assert!(serialized.contains("SECRET-schema-choice"));
+    assert!(!serialized.contains("SECRET-instance"));
+    for text in [format!("{outcome:?}"), format!("{outcome:#?}")] {
+        assert!(!text.contains("SECRET"));
+    }
 }

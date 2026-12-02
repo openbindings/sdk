@@ -83,7 +83,7 @@ impl Exact for Finding {
             #[serde(skip_serializing_if = "Option::is_none")]
             schema: Option<Json<'a, SchemaOrigin>>,
             #[serde(skip_serializing_if = "Option::is_none")]
-            details: Option<&'a ValueProblemDetails>,
+            details: Option<Json<'a, ValueProblemDetails>>,
         }
         Fields {
             rule: self.rule,
@@ -93,7 +93,7 @@ impl Exact for Finding {
             message: &self.message,
             keyword: self.keyword,
             schema: self.schema.as_ref().map(json),
-            details: self.details.as_ref(),
+            details: self.details.as_ref().map(json),
         }
         .serialize(serializer)
     }
@@ -172,19 +172,30 @@ impl Exact for ValueProblem {
             code: &'a str,
             message: &'a str,
             #[serde(skip_serializing_if = "Option::is_none")]
-            details: &'a Option<ValueProblemDetails>,
+            details: Option<Json<'a, ValueProblemDetails>>,
         }
         Fields {
             instance: json(&self.instance),
             schema: json(&self.schema),
             code: &self.code,
             message: &self.message,
-            // Facts already contain exact scalar strings, including original
-            // JSON tokens. Serialize them as strings, never as parsed numbers
-            // or enum values; only the pointer fields need UTF-16 encoding.
-            details: &self.details,
+            details: self.details.as_ref().map(json),
         }
         .serialize(serializer)
+    }
+}
+impl Exact for ValueProblemDetails {
+    fn exact<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            // Nested problems carry pointers of their own.
+            Self::Alternatives { problems } => fields!(serializer;
+                "kind": "alternatives", "problems": json(problems),
+            ),
+            // Facts already contain exact scalar strings, including original
+            // JSON tokens. Serialize them as strings, never as parsed numbers
+            // or enum values; only pointer fields need UTF-16 encoding.
+            _ => self.serialize(serializer),
+        }
     }
 }
 impl Exact for ValueOutcome {
@@ -340,6 +351,17 @@ mod tests {
                     "9007199254740993".into(),
                 ],
             },
+            ValueProblemDetails::Alternatives {
+                problems: vec![
+                    vec![problem.clone().with_details(ValueProblemDetails::Matched {
+                        alternatives: vec![0, 2],
+                    })],
+                    Vec::new(),
+                ],
+            },
+            ValueProblemDetails::Matched {
+                alternatives: vec![1, 3],
+            },
         ] {
             problem.details = Some(details);
             agrees(&problem);
@@ -353,6 +375,21 @@ mod tests {
                 problems_complete: true,
             });
         }
+        // A nested problem's pointers keep their unpaired units, as the
+        // outcome's own problems do; ordinary serialization replaces them.
+        let value = JsonValue::parse(r#"{"\ud800":0}"#).unwrap();
+        let member = value.at("").unwrap().members().unwrap().next().unwrap();
+        let unpaired = member.value.location().pointer.unwrap();
+        let mut nested = problem.clone();
+        nested.instance = unpaired.clone();
+        nested.schema.pointer = unpaired;
+        nested.details = None;
+        problem.details = Some(ValueProblemDetails::Alternatives {
+            problems: vec![vec![nested]],
+        });
+        let exact = encoded(json(&problem));
+        assert_eq!(exact.matches(r#""/\ud800""#).count(), 2, "{exact}");
+        assert_ne!(exact, serde_json::to_string(&problem).unwrap());
         agrees(&ValueOutcome::Satisfies);
         agrees(&ValueOutcome::Undefined { detail: undefined });
         agrees(&ValueOutcome::NoVerdict { detail: refusal });

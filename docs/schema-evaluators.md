@@ -31,7 +31,8 @@ the default evaluator; it does not expose custom evaluator callbacks.
 
 `prepared.explain(&value)` uses the same verdict as `evaluate`, then collects
 established failures at original instance and schema locations. The default
-evaluator returns at most 100 problems. Check `problems_complete`: false means
+evaluator returns at most 100 problems, counting those nested in alternatives.
+Check `problems_complete`: false means
 some reportable evidence may be missing because of this cap, a work/storage limit,
 cancellation, or an unavailable original witness. It does not weaken the verdict.
 The cheap `evaluate` call returns no problems and sets this flag to false.
@@ -45,7 +46,17 @@ reservation limits still apply, including to materializing those problems.
 
 For `allOf`, problems come from the branches established to fail. For failed
 `anyOf`, `oneOf` or `not`, the problem names that applicator; it does not list
-branch assertions as independent failures. The default evaluator includes
+branch assertions as independent failures. A failed `anyOf`, or a `oneOf` that
+no alternative satisfied, carries `ValueProblemDetails::Alternatives`: one list
+per alternative, in the schema's order, of the problems that alternative
+produced, ordered like the outcome's own and nested the same way. A caller can
+pick the alternative that came closest and follow it to its deepest instance
+pointer. A `oneOf` that more than one alternative satisfied carries `Matched`,
+the indexes of every alternative established to match. Nested lists fill
+breadth first and stop 30 lists deep, so a serialized outcome stays within the
+128 containers that `JsonValue::from_serializable` admits. One problem's
+alternatives are attached whole or not at all; cut detail leaves
+`problems_complete` false. The default evaluator includes
 schema facts in `details`: missing required names, expected types, exact numeric
 and size bounds, and complete enum choices. Bounds and choices preserve original
 JSON token text. Missing members at tied locations keep required-array order.
