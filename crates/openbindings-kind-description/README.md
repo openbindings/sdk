@@ -67,6 +67,14 @@ different errors can use `failure.map_error(HostError::FirstKind)`; for a checke
 source check, use `error.map_error(|failure| failure.map_error(HostError::FirstKind))`.
 These methods preserve future variants inside the defining crate, so a host does
 not need a wildcard that invents an operational failure.
+
+The roles' associated futures borrow the provider, so neither trait is a trait
+object. A host serving several kinds holds each as a `BoxKindDescriptor<E>` or
+`BoxSourceChecker<E>` (`Send` futures) or their `LocalBox*` twins (local futures).
+`new(provider, error)` takes the function mapping the provider's native error to
+the host's `E`; rejections, challenges and cancellation pass through. The twins
+implement the role traits, so the checked calls work over them; each call
+allocates its future once.
 Providers own admission of their outputs. A transport, decoding or admission
 failure remains `CheckFailure::Operational`; a kind's rejection carries its own
 code, readable message and optional exact data. `ContextRequired` carries the

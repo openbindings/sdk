@@ -892,15 +892,21 @@ The [two-kind host](../examples/kind-adapter/tests/two_kinds.rs) registers the
 memory adapter and a second local notice kind, then describes, checks, pulls,
 preflights and invokes through public checked APIs. It includes:
 
-- [Object-safe twins](../examples/kind-adapter/tests/host/erased.rs) for all four
-  role traits. The SDK traits' lifetime-generic associated futures prevent trait
-  objects. The twins box futures under one local-host policy; a statically linked
-  host can instead dispatch through its own enum.
-- A `KindFault` newtype implementing `Error` with fixed formatting and `source()`
-  pointing to the native error. `Box<dyn Error>` itself does not implement `Error`
-  for these generic wrapper bounds. `map_error` handles the error half only;
-  it does not erase the role or its future type. The test follows the source chain
-  back to the adapter's error.
+- The SDK's boxed role twins, one slot type for every kind:
+  `LocalBoxKindDescriptor`, `LocalBoxSourceChecker`, `LocalBoxSourcePuller` and
+  `LocalBoxBindingInvoker`. The role traits' lifetime-generic associated futures
+  prevent trait objects, so each twin implements its role trait with a boxed
+  future and the checked calls work over it unchanged. This host polls on one
+  thread. For a host that spawns across threads, `BoxKindDescriptor`,
+  `BoxSourceChecker`, `BoxSourcePuller` and `BoxBindingInvoker` take only `Send`
+  futures and are `Send + Sync` themselves. Each call through a twin allocates its
+  future once; a statically linked host can instead dispatch through its own enum.
+- A [`KindFault`](../examples/kind-adapter/tests/host/fault.rs) newtype implementing
+  `Error` with fixed formatting and `source()` pointing to the native error. A twin
+  takes the function that maps each kind's native error to the host's, here
+  `KindFault::new`. `Box<dyn Error>` itself does not implement `Error` for the
+  generic wrapper bounds. The test follows the source chain back to the adapter's
+  error.
 - A [registry and router](../examples/kind-adapter/tests/host/registry.rs) keyed
   by exact kind string. Registration compares listing and description `supports`
   with the registered roles and `can_invoke` before inserting. Invocation forwards

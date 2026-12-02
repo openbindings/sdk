@@ -25,6 +25,12 @@ calling a `handle_*` method explicitly bypasses those checks. Custom handoff
 limits are arguments to `invoke_with_limits` and `preflight_with_limits`.
 Invalid limits return `BoundaryFailureKind::InvalidLimits` before provider work.
 
+The role's associated futures borrow the provider, so `BindingInvoker` is not a
+trait object. A host routing among several kinds holds each invoker as a
+`BoxBindingInvoker` (`Send` futures) or `LocalBoxBindingInvoker` (local futures).
+Both implement `BindingInvoker` and `InvocationSupport`, so checked calls and
+`DefaultOperationInvoker` work over them; each call allocates its future once.
+
 This implementation targets the binding-invoker and operation-invoker **0.1.0**
 interfaces at revision `6e42c0ab322f896a9d3497cf640bffe46861eda5`, independently of
 OpenBindings **0.2** and the package version.

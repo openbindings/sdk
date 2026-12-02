@@ -7,6 +7,7 @@
 mod binding;
 mod boundary;
 mod channel;
+mod erased;
 mod error;
 mod operation;
 mod value;
@@ -17,6 +18,7 @@ pub use channel::{
     Invocation, InvocationControl, InvocationInput, InvocationLimits, InvocationOutput, LimitError,
     OutputEvent, ProviderInput, ProviderIo, ProviderOutput, WriteError,
 };
+pub use erased::{BoxBindingInvoker, LocalBoxBindingInvoker};
 pub use error::InvocationError;
 pub use openbindings_context::{ChallengeShapeError, Context, ContextChallenge, ContextShapeError};
 pub use operation::{

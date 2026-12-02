@@ -4,6 +4,7 @@
 
 mod budget;
 mod carrier;
+mod erased;
 mod error;
 mod model;
 mod pull;
@@ -12,6 +13,7 @@ mod request;
 mod validation;
 pub use budget::PullLimits;
 pub use carrier::{CarrierError, CarrierErrorKind};
+pub use erased::{BoxSourcePuller, LocalBoxSourcePuller};
 pub use error::{PullValidationError, RelationshipError, RelationshipErrorKind, RequestError};
 pub use model::*;
 pub use openbindings_context::{ChallengeShapeError, Context, ContextChallenge, ContextShapeError};

@@ -1,17 +1,26 @@
 //! Host policy: one registered slot per exact kind, validated before insertion.
-use super::erased::{DynChecker, DynDescriptor, DynInvoker, DynPuller, Work};
+use super::fault::KindFault;
 use openbindings_invocation::{
     BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, InvocationError,
-    InvocationSupport, ProviderIo,
+    InvocationSupport, LocalBoxBindingInvoker, ProviderIo,
 };
-use openbindings_kind_description::{DescribeKindRequest, DescriptionLimits};
-use std::{collections::BTreeMap, error::Error, future::ready, rc::Rc};
+use openbindings_kind_description::{
+    DescribeKindRequest, DescriptionLimits, KindDescriptorExt, LocalBoxKindDescriptor,
+    LocalBoxSourceChecker,
+};
+use openbindings_source_pull::LocalBoxSourcePuller;
+use std::{collections::BTreeMap, error::Error, future::Future, future::ready, pin::Pin};
 
+/// This host chooses local futures. A thread-spawning host uses the `Box*` twins
+/// instead, whose futures are `Send`.
+type Work<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
+
+/// One kind's roles, each boxed so kinds of different types share one slot type.
 pub struct Slot {
-    pub descriptor: Rc<dyn DynDescriptor>,
-    pub checker: Option<Rc<dyn DynChecker>>,
-    pub puller: Option<Rc<dyn DynPuller>>,
-    pub invoker: Option<Rc<dyn DynInvoker>>,
+    pub descriptor: LocalBoxKindDescriptor<KindFault>,
+    pub checker: Option<LocalBoxSourceChecker<KindFault>>,
+    pub puller: Option<LocalBoxSourcePuller<KindFault>>,
+    pub invoker: Option<LocalBoxBindingInvoker>,
 }
 
 #[derive(Default)]
@@ -24,7 +33,7 @@ impl Registry {
         let limits = DescriptionLimits::default();
         let listed = slot
             .descriptor
-            .list(CancellationToken::new(), limits)
+            .list_kinds_with_limits(CancellationToken::new(), limits)
             .await?;
         let summary = listed
             .iter()
@@ -32,7 +41,7 @@ impl Registry {
             .ok_or("kind missing from listing")?;
         let description = slot
             .descriptor
-            .describe(
+            .describe_kind_with_limits(
                 DescribeKindRequest::new(kind)?,
                 CancellationToken::new(),
                 limits,
@@ -64,13 +73,13 @@ impl Registry {
         self.0.get(kind)
     }
 
-    fn route(&self, request: &BindingRequest) -> Result<&dyn DynInvoker, InvocationError> {
+    fn route(&self, request: &BindingRequest) -> Result<&LocalBoxBindingInvoker, InvocationError> {
         let binding = request
             .interface
             .binding(&request.binding)
             .ok_or_else(InvocationError::binding_not_found)?;
         self.get(binding.source().kind())
-            .and_then(|slot| slot.invoker.as_deref())
+            .and_then(|slot| slot.invoker.as_ref())
             .ok_or_else(InvocationError::refused)
     }
 }
@@ -91,7 +100,7 @@ impl BindingInvoker for Registry {
         control: CancellationToken,
     ) -> Self::Invoke<'a> {
         match self.route(&request) {
-            Ok(invoker) => invoker.forward_invoke(request, io, control),
+            Ok(invoker) => invoker.handle_invoke(request, io, control),
             Err(error) => Box::pin(ready(Err(error))),
         }
     }
@@ -101,7 +110,7 @@ impl BindingInvoker for Registry {
         control: CancellationToken,
     ) -> Self::Preflight<'a> {
         match self.route(&request) {
-            Ok(invoker) => invoker.forward_preflight(request, control),
+            Ok(invoker) => invoker.handle_preflight(request, control),
             Err(error) => Box::pin(ready(Err(error))),
         }
     }

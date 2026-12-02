@@ -39,6 +39,13 @@ Use `pull_source_with_limits(request, control, limits)` for caller-selected limi
 The blanket implementation cannot be overridden by an adapter; explicit calls to
 `handle_pull_source` bypass its checks. Local checked failures are `PullError`.
 
+`SourcePuller` is not a trait object, because its future borrows the provider. A
+host serving several kinds holds each puller as a `BoxSourcePuller<E>` (`Send`
+futures) or `LocalBoxSourcePuller<E>` (local futures), built with the function
+mapping the puller's native error to the host's `E`. Both implement
+`SourcePuller`, so `pull_source` works over them; each call allocates its future
+once.
+
 ```rust
 use openbindings::ConformantDocument;
 use openbindings_source_pull::{CancellationToken, PullError, SourcePullerExt, PullRequest, SourcePuller};

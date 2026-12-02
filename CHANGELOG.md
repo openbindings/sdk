@@ -17,6 +17,15 @@
   `unresolved()`, an `Unresolved` value saying why a failure leaves the answer indeterminate. Reason words are for
   people and may change, so a caller that split them to recover a path or a value can match the data instead. A
   returned decision counts toward `ComparisonLimits::max_allocation_bytes` as its reason does.
+- Boxed twins of the role traits, for a host that holds several kinds' providers behind one type:
+  `BoxBindingInvoker` and `LocalBoxBindingInvoker` in the invocation companion, `BoxKindDescriptor`,
+  `LocalBoxKindDescriptor`, `BoxSourceChecker` and `LocalBoxSourceChecker` in kind description, and `BoxSourcePuller`
+  and `LocalBoxSourcePuller` in source pull. The role traits' borrowed associated futures keep them from being trait
+  objects, so hosts wrote this erasure themselves. Each twin implements its role trait with a boxed future, so the
+  checked calls and `DefaultOperationInvoker` work over it unchanged. The `Box*` twins take only `Send` futures and
+  are `Send + Sync`; the `LocalBox*` twins take local futures. The description and pull twins take the function that
+  maps the provider's native error to the host's error type. The role traits are unchanged, so a provider used through
+  its own type allocates nothing more. The two-kind host example uses them in place of its own twins.
 
 ### Changed
 

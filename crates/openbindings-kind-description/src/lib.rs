@@ -2,9 +2,13 @@
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
+mod erased;
 mod error;
 mod model;
 mod queries;
+pub use erased::{
+    BoxKindDescriptor, BoxSourceChecker, LocalBoxKindDescriptor, LocalBoxSourceChecker,
+};
 pub use error::{CheckFailure, CheckRejection, KindError};
 pub use model::{
     CarrierError, CarrierErrorKind, CheckDescription, CheckSourceRequest, CheckedSource,
