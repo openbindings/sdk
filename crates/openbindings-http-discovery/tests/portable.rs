@@ -742,7 +742,7 @@ fn publication_refuses_every_unestablished_conformance_state() {
     assert_eq!(report.conclusion, Conformance::Undetermined);
     assert!(!report.findings.is_empty());
     assert!(report.findings.iter().all(|f| f.code == "node-limit"));
-    // Publication applies the core document boundary, including opaque content.
+    // Publication applies the OpenBindings document boundary, including opaque content.
     let error = Publication::from_bytes(
         br#"{"openbindings":"0.2.0","operations":{},"x-value":"\ud800"}"#,
         PublicationOptions::default(),

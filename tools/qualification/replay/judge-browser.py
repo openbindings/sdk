@@ -158,11 +158,11 @@ def controls():
 
 def main():
     if sys.argv[1]=='--controls':print(json.dumps(controls()));return
-    folder=Path(sys.argv[1]);cases=corpus.load();actual=json.loads((folder/'core.json').read_text(encoding='utf-8'));by={x['id']:x for x in actual}
+    folder=Path(sys.argv[1]);cases=corpus.load();actual=json.loads((folder/'openbindings.json').read_text(encoding='utf-8'));by={x['id']:x for x in actual}
     failures=[c['id'] for c in cases if c['id'] not in by or not corpus.judge(c,by[c['id']])];accounting=corpus.reconcile(cases,actual)
     fixture=current_fixture(json.loads((Path(__file__).resolve().parents[3]/'crates/openbindings-schema-evaluator-test-support/fixtures/cases.json').read_text(encoding='utf-8')))
     observed=json.loads((folder/'evaluator.json').read_text(encoding='utf-8'));rows,other=judge_evaluator(fixture,observed);accounting+=other
-    report={'core':len(cases),'core_passed':len(cases)-len(failures),'core_failures':failures,'evaluator_cases':len(rows),'evaluator_passed':sum(r['status']=='pass' for r in rows),'evaluator_failures':[r for r in rows if r['status']!='pass'],'reconciliation':accounting,'controls':controls()}
+    report={'openbindings':len(cases),'openbindings_passed':len(cases)-len(failures),'openbindings_failures':failures,'evaluator_cases':len(rows),'evaluator_passed':sum(r['status']=='pass' for r in rows),'evaluator_failures':[r for r in rows if r['status']!='pass'],'reconciliation':accounting,'controls':controls()}
     (folder/'judged-evaluator.json').write_text(json.dumps(rows,indent=2)+'\n');(folder/'judgment.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));raise SystemExit(bool(failures or accounting or report['evaluator_failures']))
 
 if __name__=='__main__':main()

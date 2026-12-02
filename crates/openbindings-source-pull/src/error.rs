@@ -21,7 +21,7 @@ use std::fmt;
 pub enum RequestError {
     /// Invalid request field or closed-carrier rule. Formatting omits the label; match to read it.
     Shape(&'static str),
-    /// The original document did not obtain core conformance.
+    /// The original document did not conform to OpenBindings.
     Interface(DocumentValidation),
     /// The original document requests an unsupported specification version.
     Version(VersionRefusal),
@@ -147,11 +147,11 @@ pub enum PullValidationError {
     LimitExceeded(&'static str),
     /// The caller cancelled local work.
     Cancelled,
-    /// Core could not build the prospective document under the original JSON limits.
+    /// The SDK could not build the prospective document under the original JSON limits.
     Edit(EditError),
-    /// Adding all declared additions did not obtain core conformance.
+    /// Adding all declared additions did not conform to OpenBindings.
     Prospective(DocumentValidation),
-    /// Core refused the prospective document's specification version.
+    /// The SDK refused the prospective document's specification version.
     Version(VersionRefusal),
 }
 impl PullValidationError {

@@ -42,7 +42,7 @@ assert len(serde) == 1 and 'arbitrary_precision' not in next(iter(serde)), serde
 print('One registry serde_json identity; no SDK-requested arbitrary precision; '
       f'{len(records)} upstream source/archives audited; no forked dependency.')
 
-# Core and the default evaluator use the unmodified library under its own name,
+# The document crate and the default evaluator use the unmodified library under its own name,
 # and no library type crosses the shared crates.
 CORE = ['openbindings', 'openbindings-internal-schema', 'openbindings-internal-json']
 manifests = {name: tomllib.loads((root / 'crates' / name / 'Cargo.toml').read_text(encoding='utf-8'))
@@ -71,7 +71,7 @@ for name in ['openbindings-internal-schema', 'openbindings-internal-json']:
             if code.startswith(('pub fn', 'pub use', 'pub type', 'pub struct', 'pub enum', 'pub trait')):
                 for library in ['jsonschema', 'referencing', 'Validator', 'ValidationOptions', 'Registry', 'Keyword<']:
                     assert library not in code, (path, number, code)
-print('Core and the default evaluator: unmodified jsonschema only, and no library type crosses.')
+print('Document crate and default evaluator: unmodified jsonschema only, and no library type crosses.')
 
 # Cancellation has one delivery identity, with no async dependency entering core.
 cancellation = 'openbindings-internal-cancellation'
@@ -118,7 +118,7 @@ for owner in ['openbindings', 'openbindings-invocation', 'openbindings-json-sche
 assert 'openbindings-context' not in core.get('dependencies', {})
 print('Interface roles: shared context, independent kind description, source pulling, comparison and invocation; no retired companions.')
 
-# Core's complete implementation closure holds no evaluator.
+# The document crate has no evaluator in its dependency closure.
 graph = json.loads(subprocess.check_output(
     ['cargo', 'metadata', '--offline', '--locked', '--format-version', '1'], cwd=root))
 packages = {p['id']: p for p in graph['packages']}

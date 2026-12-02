@@ -671,7 +671,7 @@ carrier!(
     "New operations, schemas and bindings, retained separately from the original document."
 );
 impl PullAdditions {
-    /// Admit open additions carriers. New-key and core conformance relationships
+    /// Admit open additions carriers. New-key and OpenBindings conformance constraints
     /// require the original document and are checked by the caller.
     pub fn from_json(value: JsonValue) -> Result<Self, CarrierError> {
         let object = carrier::object(value)?;
@@ -695,7 +695,8 @@ impl PullAdditions {
         }
         Ok(Self(object))
     }
-    /// Retain new operation carriers; these are not canonical core Operation proofs.
+    /// Retain new operation carriers as JSON. The prospective document check
+    /// establishes conformance when the operations are added.
     pub fn operations(&self) -> Option<JsonObject> {
         self.0
             .value()

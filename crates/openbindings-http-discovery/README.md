@@ -1,7 +1,7 @@
 # OpenBindings HTTP discovery
 
 Discover an OpenBindings interface document at an origin, or publish a conformant
-document's immutable bytes through your HTTP server. Core document semantics remain
+document's immutable bytes through your HTTP server. OpenBindings document semantics remain
 independent of acquisition metadata.
 
 The applied HTTP discovery companion is version 0.1.0 at specification revision

@@ -236,7 +236,7 @@ Only `Satisfies` passes a declared schema gate. An absent schema adds no check.
 
 When context is stored per source, select before loading it. Call
 `prepared.select(&adapter, &BindingChoice::Sole)` (or use your ordered choice),
-read the returned core `Binding`'s `source()`, and load that source's context.
+read the returned `Binding`'s `source()`, and load that source's context.
 Then invoke with `BindingChoice::Binding(binding.key().into())` and the loaded
 context. Prepared selection checks that even an explicit binding belongs to the
 prepared operation. Selection reads no context and performs no schema work or

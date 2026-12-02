@@ -19,7 +19,7 @@ It builds a complete adapter and explains the checked calls and kind-owned rules
 | Source pulling | [openbindings-source-pull](../crates/openbindings-source-pull/src/lib.rs) | `cargo doc --locked --no-deps -p openbindings-source-pull` |
 | Kind description and source checking | [openbindings-kind-description](../crates/openbindings-kind-description/src/lib.rs) | `cargo doc --locked --no-deps -p openbindings-kind-description` |
 | HTTP discovery | [openbindings-http-discovery](../crates/openbindings-http-discovery/src/lib.rs) | `cargo doc --locked --no-deps -p openbindings-http-discovery --features native` |
-| TypeScript core and HTTP discovery | [core entry](../packages/typescript/src/index.ts), [discovery entry](../packages/typescript/src/http-discovery.ts) | Build, then run `node packages/typescript/scripts/check-api-reference.mjs target/api-reference` |
+| TypeScript SDK and HTTP discovery | [document entry](../packages/typescript/src/index.ts), [discovery entry](../packages/typescript/src/http-discovery.ts) | Build, then run `node packages/typescript/scripts/check-api-reference.mjs target/api-reference` |
 | TypeScript test observations | [testing entry](../packages/typescript/src/testing.ts) | Included in the TypeScript reference renderer |
 
 The renderer follows actual exported declarations and inherited SDK members. It
@@ -383,7 +383,7 @@ absent from the set returns a preparation `Resolution` failure with
 identity for relative references and diagnostics; its own `$id` governs the base
 when present. Other resources in the set remain available for references. Local
 `#/$defs/...` references and `{"$ref":"#"}` start from this resource's root. No
-synthetic OBI is needed, and core `Schema` retains its conformance proof.
+synthetic OBI is needed, and `openbindings::Schema` retains its conformance proof.
 
 Evaluator implementers receive `EvaluationRequest { root, external_schemas }`.
 `SchemaRoot::Contained(&Schema)` selects a contained schema;
@@ -418,11 +418,11 @@ results. These results do not establish surrounding document conformance.
 establishes undefinedness. See the [evaluator guide](../crates/openbindings-json-schema-evaluator/README.md)
 for current capabilities and budgets.
 
-Core's evaluator seam uses an associated validator type. It does not impose
+The SDK's evaluator boundary uses an associated validator type. It does not impose
 `Send`, `Sync`, dynamic dispatch or a particular ownership strategy. Prepared
 schemas own their validators and inherit their applicable traits. Cloning is
 available when the validator is cloneable. The default evaluator shares its
-compiled state; each new preparation is independent. Core owns original schema
+compiled state; each new preparation is independent. The document crate owns original schema
 inventory and resolution through `SchemaEnvironment`; vendor projection is private
 to the evaluator. Explicit `ExternalSchemas` supplies immutable resources without I/O.
 Changing resources requires a new preparation.
@@ -578,7 +578,7 @@ Passing values and cheap checks perform no explanation work.
 Cancellation is cooperative. A same-thread `AbortSignal` cannot run while synchronous
 Wasm occupies that thread. HTTP acquisition has separate asynchronous cancellation,
 redirect and deadline policy; see [HTTP discovery](../crates/openbindings-http-discovery/README.md).
-Source/kind data and binding selection remain outside core document interpretation.
+Source/kind data and binding selection remain outside the OpenBindings document model.
 
 See [maintainer verification](maintainers.md) for the complete gate sequence.
 
@@ -663,7 +663,7 @@ All controlled calls share one shared `ComparisonLimits` work and memory policy 
 Public diagnostic formatting omits reasons and document values.
 
 `DefaultOperationInvoker::select(&interface, &address)` and
-`PreparedOperation::select(&provider, &choice)` return a core `Binding` using only
+`PreparedOperation::select(&provider, &choice)` return an `openbindings::Binding` using only
 the document, address or choice, and `InvocationSupport::can_invoke`. Read its
 source, load that source's context, then invoke or preflight the selected binding
 explicitly with that context. Prepared selection also checks operation membership.

@@ -116,7 +116,7 @@ the exact declaration. Reading a schema performs no preparation or evaluation.
 Call `schema.prepare(&evaluator, &external_schemas)` to obtain
 `Result<PreparedSchema<E::Validator>, PreparationFailure>`. Resources are explicit
 and immutable; the SDK never fetches them. A preparation failure judges no value,
-and absence is a separate `None` before preparation. Core conformance requires no
+and absence is a separate `None` before preparation. OpenBindings conformance requires no
 caller-supplied evaluator. `prepare` uses default `PreparationLimits` and no
 cancellation. Use `prepare_with_control(&evaluator, &external_schemas, &limits, control)`
 for explicit preparation limits or cancellation. `max_sdk_work_units` is
@@ -284,7 +284,7 @@ additional numeric and error cases.
 External schemas are explicit immutable inputs. Preparing against a replacement
 set produces independent work; existing prepared schemas keep their original
 meaning. A prepared schema owns whatever its validator needs and outlives the
-caller handles. Core imposes no universal retention or thread-safety strategy.
+caller handles. The SDK imposes no universal retention or thread-safety strategy.
 
 `prepare_with_control`, `evaluate_with_control` and `explain_with_control` accept
 `WorkControl`, including an `AtomicBool` or a companion's cancellation token.

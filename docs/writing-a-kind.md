@@ -161,7 +161,7 @@ fn source_ok(source: &openbindings::Source) -> bool {
 }
 ```
 
-A conformant document proves core fields and relationships. It does not prove
+A conformant document satisfies the field and relationship rules in OpenBindings. It does not prove
 that an adapter understands the kind or its data. Inspect the binding, its
 source and their data, and reject unsupported forms before doing work. The
 binding invoker must not infer adaptation from an operation declaration. If a
@@ -364,7 +364,7 @@ under a URI the caller chooses, build `ExternalSchemas`, then call
 for relative references and diagnostics; its own `$id` governs when present.
 Put referenced resources in the same set. Preparing the resource as its own root
 preserves its `#/$defs/...` and `{"$ref":"#"}` meaning. Handle preparation failures
-separately from data value outcomes. This does not construct a core `Schema` or
+separately from data value outcomes. This does not construct an `openbindings::Schema` or
 require a synthetic OBI.
 
 `SourceChecker` is optional. The compiled
@@ -580,7 +580,7 @@ fn pull(request: &PullRequest) -> Result<PullResult, AdapterError> {
 This example fails the pull with a native error if its generated binding key
 is occupied. A larger adapter needs a naming policy that can represent such
 cases. The fixed operation name comes from the source's inventory, never from
-the destination document. Core `is_valid_name` checks names before you author
+the destination document. `openbindings::is_valid_name` checks names before you author
 them; a protocol method such as `math/add` is not a valid operation key. Define
 a stable mapping from protocol names and retain the protocol address in binding
 data. See the [larger pull example](../examples/source-pull-consumer/README.md)
@@ -591,7 +591,7 @@ for nontrivial schema comparison and reconciliation.
 Source data describes the common source, such as an embedded catalog or an
 address. Binding data describes the realization of one operation within that
 source, such as its target and adaptation rules. Only the kind defines their
-meaning. Core checks their JSON and surrounding document, not kind semantics.
+meaning. The document validator checks their JSON and the surrounding document.
 No automatic source check or data-schema evaluation happens before invocation
 or pull. Validate what you need in each hook, sharing that logic where useful.
 
@@ -1270,7 +1270,7 @@ turn. Follow those references to understand which changes reach the binding.
 `pull_source` then checks request/source existence, handoff and relationship
 limits, new keys, source attribution, added coverage, existing binding coverage,
 primary operation keys, reuse placement and uses labels. It also
-builds a prospective document with every addition and validates core conformance.
+builds a prospective document with every addition and checks conformance to OpenBindings.
 It returns `(result, prospective)`, retaining that proof and the original JSON
 limits. The caller chooses whether to adopt it. The original remains unchanged
 and stale proposals are not applied.
@@ -1340,7 +1340,7 @@ fn role_errors_expose_categories_and_locations() {
 It does not prove source exhaustiveness, faithful projection, schema identity
 behind reuse, change judgments or needs hidden in binding data. It does not
 reject every unused operation or schema addition; an addition can serve a
-proposal without an added binding. Keep the report and additions honest. Core
+proposal without an added binding. Keep the report and additions honest. The SDK
 conformance alone does not establish those kind-owned claims.
 
 `PullResult::validate_for` performs the same validation for a supplied result

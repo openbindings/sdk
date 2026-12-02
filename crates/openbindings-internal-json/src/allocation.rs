@@ -30,7 +30,7 @@ pub fn sorted_tree(len: usize, key: usize, value: usize) -> usize {
     }
     bytes
 }
-/// Core's lazy operation-index allocation, for the version-matched comparison
+/// The document crate's lazy operation-index allocation, for the version-matched comparison
 /// companion. This is an internal integration contract, not a document concept.
 pub trait DocumentAccess {
     /// Newly allocated retained and temporary bytes; zero for an existing cache.

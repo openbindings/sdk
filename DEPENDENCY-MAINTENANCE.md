@@ -1,7 +1,7 @@
 # Internal dependency maintenance contract
 
-Core and the default evaluator both use the unmodified jsonschema 0.58.6
-library from the registry, under its own name. Core keeps the library's default
+The `openbindings` crate and the default evaluator both use the unmodified jsonschema 0.58.6
+library from the registry, under its own name. The document crate keeps the library's default
 pattern engine (jsonschema-regex 0.58.6 and fancy-regex 0.19.2) for its fixed
 checks (OBI-02 and OBI-10). Reference inspection uses the SDK's original resource
 inventory and compact identifier resolver; supplied-resource admission also uses
@@ -19,9 +19,9 @@ precision, that no package is vendored or renamed, the separation below, and the
 cancellation/schema boundaries. Its optional `--upstream-dir` additionally
 checks the downloaded archives.
 
-## Core on the unmodified library
+## The document crate on the unmodified library
 
-Core's fixed checks compile the pinned document schema and the localized
+The document crate's fixed checks compile the pinned document schema and the localized
 2020-12 meta-schemas with `jsonschema::options_for::<FlatJson>()`, exact
 comparisons registered through `with_keyword`, format assertion off, only local
 resources, and the library's default `PatternOptions`. They have no work budget.
@@ -158,7 +158,7 @@ Both paths use SDK-owned original resource identity, dialect and reference facts
   native and Wasm stacks require qualification for each build.
 
 The evaluator also uses jsonschema for fixed SDK-owned format validators, with
-retrieval denied. Core uses it for fixed document/local meta-schema checks.
+retrieval denied. The document crate uses it for fixed document/local meta-schema checks.
 `FlatJson` implements jsonschema-value traits without exporting vendor types.
 Internal JSON work checks are active only in an evaluator scope; core-only
 consumers do not depend on the evaluator companion.
@@ -259,7 +259,7 @@ an admitted standard-2020-12 validity subset with optional format assertion disa
 diagnostics preserve original content. The evaluator's const/enum and numeric
 keywords preserve exact values.
 
-Core resources are explicit. The evaluator denies retrieval; static inspection
+The document crate requires explicit resources. The evaluator denies retrieval; static inspection
 uses a recording retriever with inert resources that never supply a verdict, and
 the fixed checks retrieve only their own local resources. A host enabling
 dependency HTTP/file features on the schema library must still fail to produce
@@ -276,7 +276,7 @@ upgrade until it is reviewed. Before adopting one:
 2. Run Original and compiled differentials, generated default-limit comparisons,
    exact-operand controls and the fixed-pattern tests above. Recheck the customer
    regex empty-search argument and route witnesses after regex-family changes.
-3. Re-run the current pinned core corpus and the 1,546-case evaluator suite,
+3. Re-run the current pinned OpenBindings corpus and the 1,546-case evaluator suite,
    natively and in actual Wasm (`python3 tools/verify.py --browser`). Run no-I/O
    feature-unification traps, dynamic scope, cancellation, deep-value, exact
    arithmetic and the required release stack/expansion controls. Preserve the

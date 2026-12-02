@@ -498,7 +498,8 @@ impl KindDescription {
             .get("sourceData")
             .map(|value| value.to_owned())
     }
-    /// Retain the optional exact binding-data schema. This is not a core Schema proof.
+    /// Retain the optional exact binding-data schema as JSON. The document
+    /// validator establishes conformance for schemas it admits.
     pub fn binding_data(&self) -> Option<JsonValue> {
         self.0
             .value()
@@ -629,7 +630,7 @@ carrier!(
     "A source entry the kind stands behind; not a document-conformance or availability proof."
 );
 impl CheckedSource {
-    /// Admit core source fields and x- extensions. Runtime context is not a source field.
+    /// Admit OpenBindings source fields and x- extensions. Runtime context is not a source field.
     pub fn from_json(value: JsonValue) -> Result<Self, CarrierError> {
         let object = object(value, Some((&["kind", "data", "description"], true)))?;
         kind(&object)?;

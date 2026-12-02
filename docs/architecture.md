@@ -1,9 +1,10 @@
 # SDK architecture
 
 The SDK follows the pinned OpenBindings document model and the independently
-published interfaces. Core defines document semantics. Optional companions define
-schema evaluation, discovery, comparison and interfaces. Core depends on none
-of those companions, and no source kind becomes part of core.
+published interfaces. OpenBindings defines document semantics. Optional
+companions define schema evaluation, discovery, comparison and interfaces. The
+document crate depends on none of those companions. Source kind behavior is
+outside the OpenBindings specification.
 
 ## Documents and original schemas
 

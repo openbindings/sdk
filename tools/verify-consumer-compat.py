@@ -118,7 +118,7 @@ with tempfile.TemporaryDirectory(prefix='openbindings-consumer-') as temporary:
         assert not {'openbindings-internal-referencing', 'openbindings-internal-jsonschema-value'} & nodes.keys(), label
         assert not {'openbindings-internal-jsonschema', 'openbindings-internal-regress'} & nodes.keys(), label
         if features not in ['', 'ap']:
-            # Core and the default evaluator use the unmodified library.
+            # The document crate and the default evaluator use the unmodified library.
             assert {'jsonschema', 'referencing', 'jsonschema-value'} <= nodes.keys(), label
         observed_path = fixture / 'evaluator-observations.json'
         observed_path.unlink(missing_ok=True)

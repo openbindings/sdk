@@ -4,7 +4,7 @@ This isolated executable compares SDK revisions with the same pinned release
 compiler, profile and fixture generator. Ordinary pairs share an instrument
 lockfile; cross-API pairs may change only SDK-owned lock entries. Its optional
 unmodified jsonschema-rs 0.58.6 peer is an engine-cost reference: it does not
-provide the SDK's exact decimal, four-outcome or bounded-work contract. Core
+provide the SDK's exact decimal, four-outcome or bounded-work contract. The SDK document crate
 already runs its fixed document checks on the same registry jsonschema 0.58.6
 with default features off, so the peer is a package the SDK graph holds rather
 than an addition to it. The allocator instrumentation never enters the SDK

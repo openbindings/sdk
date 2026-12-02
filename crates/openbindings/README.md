@@ -1,4 +1,4 @@
-# OpenBindings core
+# The OpenBindings document crate
 
 Parse, validate, inspect and author OpenBindings interface documents in Rust.
 Exact JSON values preserve numeric tokens, source locations and the distinction
@@ -50,16 +50,15 @@ shows value validation and an exact opaque-member edit.
 
 ## Value schemas and limits
 
-Document validation works without a caller-supplied schema evaluator. Its fixed
-normative schema checks are part of core. Operation value validation requires an
-explicit `SchemaEvaluator`, including for `true`, `false` and empty schemas.
+Document validation applies the fixed schema checks required by OpenBindings.
+Operation value validation requires an explicit `SchemaEvaluator`, including for `true`, `false` and empty schemas.
 Select the optional `openbindings-json-schema-evaluator` or implement the trait.
 A conformant operation's `input()` and `output()` return its `Schema`s, or
 `None` when it declares none. Named schemas come from `ConformantDocument::schema`.
 `prepare(&evaluator, &external_schemas)` borrows explicit inputs
 and returns `Result<PreparedSchema<E::Validator>, PreparationFailure>` with default
 preparation limits and no cancellation. Use `prepare_with_control` for explicit
-limits or cancellation. Core does
+limits or cancellation. The crate does
 not depend on the evaluator companion. Original schema inventory and resolution
 are available through `SchemaEnvironment`; evaluator projections remain private.
 `ResourceIdentity` implements `Eq` and `Hash` by environment allocation and
@@ -106,10 +105,11 @@ implements that geometric rule with bounded reads and whitespace separators.
 `parse_with_limits` through the first value end. Calls inspect only that value
 and constant lookahead, preserving invalid UTF-8 in later buffered bytes.
 
-Core performs no resource acquisition, binding selection or invocation. Source
+The crate performs no resource acquisition, binding selection or invocation. Source
 and binding data remain opaque. Kind implementations interpret them outside
-core. Document conformance does not establish that a binding works or that an
-example satisfies its schema.
+the OpenBindings specification. Document conformance establishes the validity of
+the document itself. Separate checks can establish binding behavior and whether
+an example satisfies its schema.
 
 Default JSON admission allows 32 MiB, 10,000 container levels and 1,000,000 nodes:
 `Document::parse`, `Document::parse_owned` and `JsonValue::parse` apply all three.

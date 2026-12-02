@@ -71,7 +71,7 @@ collision groups use bounded verification rather than all-pairs comparison.
 
 ## Resolver implementation
 
-Schema comparison shares the core's `canonical_resolved_uri` normalizer for
+Schema comparison shares the SDK's `canonical_resolved_uri` normalizer for
 resource lookup keys. Resolved base spelling is retained until relative
 resolution completes; OBI-13 conformance and retrieval registration keep their
 spelling-preserving identity rules.
@@ -91,7 +91,7 @@ OBI-13 retains exact identifier comparison; ordinary JSON Schema resolution uses
 the original resource inventory and compact identifier comparisons.
 
 
-Core retains OpenBindings embedding rules and original reference meaning. The
+The document crate preserves OpenBindings embedding rules and original reference meaning. The
 compiled evaluator lowers established references into a private bundle; Original
 uses the retained schema environment directly. See
 [architecture](architecture.md) and the

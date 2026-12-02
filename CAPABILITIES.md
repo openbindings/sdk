@@ -7,7 +7,7 @@ Start with a working example in the [Rust guide](docs/rust-first-use.md) or
 
 ## Documents and exact values
 
-Core checks OpenBindings 0.2 document rules and reports met, violated or
+The SDK checks OpenBindings 0.2 document rules and reports met, violated or
 inconclusive evidence where applicable. A parsed document keeps its exact bytes
 and supports immutable edits that return a new revision; validation that establishes every rule yields a
 conformant document. Unsupported specification versions
@@ -87,11 +87,11 @@ completion, resources and accounting details.
 
 ## Schema evaluation
 
-Core exposes an original, proof-owned `Schema` and a generic `SchemaEvaluator`
+The `openbindings` crate exposes an original, proof-owned `Schema` and a generic `SchemaEvaluator`
 seam. Preparation borrows the schema, explicit immutable external resources,
 limits and caller control. `PreparedSchema<E::Validator>` owns the resulting
 validator. The seam requires neither `Send` nor `Sync` and performs no resource
-acquisition. Core alone supplies no value verdict, even for a Boolean schema.
+acquisition. The document crate supplies no value verdict, even for a Boolean schema.
 See the [evaluator integration guide](docs/schema-evaluators.md).
 
 The optional [default evaluator](crates/openbindings-json-schema-evaluator/README.md)
@@ -129,7 +129,7 @@ from `OB-2020-12` profile 0.1, amended in interfaces revision
 `8be6f6837f90da7091e5496a1686e34bf3b57c15`. It preserves optional
 slots, exact numbers/strings, opaque keyword values and union multiplicity. Explicit
 caller roots, bases and resource records govern references; it performs no fetching
-and does not reuse core `$id` interpretation or value evaluation. Its identity answer
+and does not reuse OpenBindings `$id` interpretation or value evaluation. Its identity answer
 is profile identity, not general schema equivalence or a verified reuse claim.
 
 The comparison fixture harness passes 63 ordinary and 12 exact identity groups,
@@ -159,7 +159,7 @@ at once and depth 128. The caller chooses a time bound through cancellation or
 `Some(work_units)`. Scratch drops after each slot; shared indexes, normalized
 targets and retained reports stay charged. The depth
 ceiling cannot be raised. Plain-name anchors and nested resource bases are supported.
-Comparison remains independent of core conformance.
+Comparison remains independent of OpenBindings conformance.
 
 ## Discovery and kind implementations
 
@@ -185,12 +185,12 @@ inside a provider. Native provider failures remain distinct from kind rejections
 
 Kind implementations supply source interpretation, binding behavior and acquisition
 policy in separate projects. Applications choose providers; kinds remain exact
-opaque strings in core. No fixed registry or universal kind-support claim follows
+opaque strings in OpenBindings. No fixed registry or universal kind-support claim follows
 from installing the SDK. TypeScript does not expose interface APIs.
 
 [Source pulling](crates/openbindings-source-pull/README.md) provides exact carriers,
 original-document requests, borrowed providers and checked lazy callers. The SDK
-checks mechanically knowable report relationships and core conformance of a
+checks mechanically knowable report relationships and OpenBindings conformance of a
 prospective all-additions snapshot. It does not establish kind-owned fidelity,
 offered-schema identity or opaque dependency closure, and it never applies
 proposals. Default handoffs are 32 MiB; relationship indexing admits 100,000

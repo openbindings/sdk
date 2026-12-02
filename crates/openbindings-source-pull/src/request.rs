@@ -39,7 +39,7 @@ impl PullRequest {
     pub fn context(&self) -> Option<&Context> {
         self.context.as_ref()
     }
-    /// Read the closed published request and require core document conformance.
+    /// Read the closed published request and require OpenBindings document conformance.
     /// Parsing and this admission precede the caller's handoff limits; callers
     /// accepting bytes should first use explicit exact-JSON admission limits.
     /// A missing selected source is refused by the checked caller before dispatch.

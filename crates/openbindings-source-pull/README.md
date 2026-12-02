@@ -97,9 +97,10 @@ does edit and version errors. Failure mapping preserves both category and pointe
 labels from formatting; match the variant to read its label.
 
 `PullResult::validate_for` also checks an already supplied result and returns the
-prospective conformant document. That establishes core conformance, not offered
+prospective document and establishes its OpenBindings conformance. Offered
 schema identity behind a reuse claim, faithful execution, live availability,
-change judgments or needs hidden in binding data. To keep part of a pull, a
+change judgments and needs hidden in binding data remain the responsibility of
+the kind or caller. To keep part of a pull, a
 caller inserts the chosen bindings, their operations when added, and what their
 `uses` names. Follow schema references to further additions, including references
 through existing entries. Each reached added binding brings its own operation
@@ -116,9 +117,9 @@ check releases its scratch, and relationship indexes drop before edit metadata
 is built. A time bound is the caller's choice through `WorkControl` cancellation
 or `Some(work_units)`; units are not a portable duration. See the dated
 [measurements](https://github.com/openbindings/sdk/blob/main/docs/performance-boundaries.md#limits-principle-november-2026). They exclude provider work and
-already admitted carriers. Core prospective rebuilding/validation uses the
-original document's JSON limits and core finding limits, not the relationship
-ledger; cancellation is checked before and after those synchronous calls.
+already admitted carriers. Rebuilding and validating the prospective document
+uses the original document's JSON and finding limits. The SDK checks
+cancellation before and after those synchronous calls.
 Requests read through `from_json` are admitted before caller limits, so byte
 consumers should first choose explicit JSON parsing limits. Native operational
 errors are not measured as JSON; exact context challenges are.

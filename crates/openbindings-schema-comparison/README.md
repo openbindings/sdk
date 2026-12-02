@@ -6,7 +6,7 @@ unknown issue as a refusal or propagate it rather than infer compatibility.
 Compare schemas by normalized identity or directional compatibility under profile
 `OB-2020-12` version `0.1`, pinned at interfaces revision
 `8be6f6837f90da7091e5496a1686e34bf3b57c15`. This unpublished companion is independent
-of core document conformance and the value evaluator. It implements the profile's
+of OpenBindings document conformance and the value evaluator. It implements the profile's
 directional rules and interface-level fold, plus the source puller's reference
 rule for reuse and existing-entry identity.
 
@@ -27,7 +27,7 @@ assert!(!identical(None, Some(&existing), &ComparisonLimits::default())?);
 
 `SchemaInput::new` retains a selected exact schema and its document root. The root
 need not be an OBI: a source puller can compare an offered schema before authoring
-it. `SchemaInput::from(&schema)` retains a canonical core schema's original context.
+it. `SchemaInput::from(&schema)` retains the original context of an `openbindings::Schema`.
 Dropping the original document or view does not invalidate the input.
 Membership uses node identity, not JSON equality. Passing an equal but separately
 parsed schema to `SchemaInput::new` or `ComparisonContext::schema` creates a
@@ -124,7 +124,7 @@ coordinates; only resource lookup keys use canonical equivalence.
 Targets under `const`, `enum`, annotations, unknown keywords, or other data
 positions fail with `MissingReference`, in directional, identity, and followed
 reference-rule comparisons. Schema positions follow the same normative selectors
-as core conformance and the value evaluator, including nested `$id` resources.
+as the document validator and the value evaluator, including nested `$id` resources.
 
 Normalization strips the profile's annotations/extensions, canonicalizes type and
 required, resolves references, and merges eligible allOf branches in authored

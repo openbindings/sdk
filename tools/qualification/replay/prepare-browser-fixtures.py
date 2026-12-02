@@ -10,4 +10,4 @@ suite=[]
 for group in fixture['groups']:
  suite.append({'id':group['id'],'action':'validate-operation-values','given':{'documentBase64':base64.b64encode(group['document'].encode()).decode(),'resources':[fixture['resources'][r] for r in group['resources']],'operation':'op','side':'input','valuesJson':[c['value'] for c in group['cases']]}})
 output=corpus.OUT/'corpus';output.mkdir(exist_ok=True)
-(output/'browser-requests.json').write_text(json.dumps({'core':[corpus.request(c) for c in corpus.load()],'suite':suite})+'\n')
+(output/'browser-requests.json').write_text(json.dumps({'openbindings':[corpus.request(c) for c in corpus.load()],'suite':suite})+'\n')

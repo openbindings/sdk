@@ -7,7 +7,7 @@ use openbindings::{ConformantDocument, Edit, WorkControl};
 impl PullResult {
     /// Check request/result relationships and validate a new snapshot containing
     /// all additions. The original is immutable; stale proposals are not applied.
-    /// This proof covers core conformance only, not a kind's fidelity, reuse,
+    /// This proof covers OpenBindings conformance only, not a kind's fidelity, reuse,
     /// change classifications, binding data needs or exhaustiveness claims.
     ///
     /// The returned document retains the original JSON admission limits. The
@@ -36,7 +36,7 @@ pub(crate) fn validate(
 }
 
 // Edit paths and their vector belong only to this construction. The resulting
-// core document is admitted by the original JSON limits, outside this ledger.
+// OpenBindings document is admitted by the original JSON limits, outside this ledger.
 fn prospective(
     result: &PullResult,
     request: &PullRequest,
