@@ -10,6 +10,9 @@ mod json;
 mod raw;
 pub use json::*;
 #[warn(missing_docs)]
+mod number;
+pub use number::JsonNumberRef;
+#[warn(missing_docs)]
 mod object;
 pub use object::{JsonAccessError, JsonObject};
 #[warn(missing_docs)]

@@ -622,6 +622,10 @@ an object member and `at("/items/0")` for a JSON Pointer. `members()` iterates
 `JsonMember { name, value }`; `elements()` iterates array values. Both return
 `None` for the wrong container type. `number_text()` and `text()` borrow exact
 number tokens and JSON spelling without floating-point conversion.
+`as_number()` returns a `JsonNumberRef` that compares values exactly, reads an
+`i64` or `u64` only when the value is that integer, and writes the value's one
+plain decimal numeral with `canonical_text(max_len)`, for a protocol that needs
+one spelling per number.
 `as_str()` returns scalar text only: it is `None` for a non-string or a string
 with unpaired UTF-16. Use `as_string()` to distinguish those cases and
 `JsonStringRef::utf16_units()` when the protocol can preserve unpaired units;

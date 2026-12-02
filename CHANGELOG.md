@@ -2,6 +2,15 @@
 
 ## 2026-12-02 public surface (unreleased)
 
+### Added
+
+- `JsonRef::as_number` returns a `JsonNumberRef`, a borrowed, read-only view of an exact JSON number. Equality and
+  ordering compare mathematical values, so `1`, `1.0` and `10e-1` are equal and `1e400` orders above every `i64`;
+  `is_integer`, `to_i64` and `to_u64` read integers without rounding; and `canonical_text(max_len)` gives the value's
+  one plain decimal numeral (no exponent, no trailing fraction zeros, every zero as `0`), refused rather than built
+  when it would be longer than `max_len`. Nothing passes through a binary float. Callers had imported the unsupported
+  internal crate's `Decimal` or kept their own numeral code for this. Rust only for now.
+
 ### Changed
 
 - Breaking: each public item has one path, the crate root. The `openbindings` modules `json`, `conformance`,
