@@ -244,10 +244,8 @@ fn wide_enum_search_and_later_interface_slots_share_the_finite_allowance() {
         "{{\"enum\":[{}]}}",
         values.into_iter().rev().collect::<Vec<_>>().join(",")
     );
-    let limits = ComparisonLimits {
-        max_work: Some(200_000),
-        ..Default::default()
-    };
+    let mut limits = ComparisonLimits::default();
+    limits.max_work = Some(200_000);
     let (target, candidate) = (schema(&t), schema(&c));
     assert_eq!(
         identical(Some(&target), Some(&candidate), &limits),
@@ -346,17 +344,20 @@ fn controlled_directional_calls_refuse_resources_and_cancel_without_a_verdict() 
         );
     }
     for limits in [
-        ComparisonLimits {
-            max_work: Some(1),
-            ..Default::default()
+        {
+            let mut limits = ComparisonLimits::default();
+            limits.max_work = Some(1);
+            limits
         },
-        ComparisonLimits {
-            max_allocation_bytes: 1,
-            ..Default::default()
+        {
+            let mut limits = ComparisonLimits::default();
+            limits.max_allocation_bytes = 1;
+            limits
         },
-        ComparisonLimits {
-            max_depth: 0,
-            ..Default::default()
+        {
+            let mut limits = ComparisonLimits::default();
+            limits.max_depth = 0;
+            limits
         },
     ] {
         assert!(matches!(
@@ -387,10 +388,8 @@ fn interface_memory_allows_sequential_slots_but_refuses_one_large_slot() {
         .collect();
     let document =
         doc(&serde_json::json!({"openbindings":"0.2.0","operations":operations}).to_string());
-    let limits = ComparisonLimits {
-        max_allocation_bytes: 128 * 1024,
-        ..Default::default()
-    };
+    let mut limits = ComparisonLimits::default();
+    limits.max_allocation_bytes = 128 * 1024;
     let report = check_interface(
         &document,
         &document,
@@ -430,9 +429,10 @@ fn interface_memory_keeps_retained_report_reasons_charged() {
         &ComparisonContext::new(required.document().value().clone()),
         &ComparisonContext::new(provided.document().value().clone()),
         &|_, _| Some(OperationRole::Realized),
-        &ComparisonLimits {
-            max_allocation_bytes: 64 * 1024,
-            ..Default::default()
+        &{
+            let mut limits = ComparisonLimits::default();
+            limits.max_allocation_bytes = 64 * 1024;
+            limits
         },
     )
     .unwrap();

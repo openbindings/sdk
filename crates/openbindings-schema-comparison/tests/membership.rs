@@ -21,10 +21,8 @@ fn enum_and_required_membership_fit_n_log_n_work_and_keep_first_failure() {
         let small = schema(&names);
         let large = schema(&format!("{extras},{names}"));
         let failing = schema(&format!("{names},\"z-first\",\"z-second\""));
-        let limits = ComparisonLimits {
-            max_work: Some(n * (n.ilog2() as usize + 1) * 1024),
-            ..Default::default()
-        };
+        let mut limits = ComparisonLimits::default();
+        limits.max_work = Some(n * (n.ilog2() as usize + 1) * 1024);
         for direction in [Direction::Input, Direction::Output] {
             let swap = (key == "required") == (direction == Direction::Input);
             let (target, candidate) = if swap {

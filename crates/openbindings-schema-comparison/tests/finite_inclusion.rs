@@ -278,15 +278,11 @@ fn literal_proof_work_is_cancellable_and_refusal_leaves_inputs_reusable() {
         );
     }
     assert_eq!(
-        compare(
-            Direction::Input,
-            &flow,
-            &receiver,
-            &ComparisonLimits {
-                max_work: Some(0),
-                ..Default::default()
-            }
-        )
+        compare(Direction::Input, &flow, &receiver, &{
+            let mut limits = ComparisonLimits::default();
+            limits.max_work = Some(0);
+            limits
+        })
         .unwrap_err()
         .kind(),
         ComparisonFailureKind::LimitExceeded("work")

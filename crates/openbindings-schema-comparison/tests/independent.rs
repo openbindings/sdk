@@ -294,10 +294,8 @@ fn wide_empty_conjunctions_fit_a_linear_work_allowance() {
     let schema = json(&format!(r#"{{"allOf":[{}]}}"#, vec!["{}"; width].join(",")));
     let left = SchemaInput::new(schema.clone(), schema);
     let right = SchemaInput::new(json("{}"), json("{}"));
-    let limits = ComparisonLimits {
-        max_work: Some(256 * width),
-        ..ComparisonLimits::default()
-    };
+    let mut limits = ComparisonLimits::default();
+    limits.max_work = Some(256 * width);
     assert_eq!(identical(Some(&left), Some(&right), &limits), Ok(true));
 }
 
@@ -310,10 +308,8 @@ fn a_retained_conjunction_stops_checking_branch_pairs() {
     branches.extend(vec![closed; 1_000]);
     let schema = json(&format!(r#"{{"allOf":[{}]}}"#, branches.join(",")));
     let input = SchemaInput::new(schema.clone(), schema);
-    let limits = ComparisonLimits {
-        max_work: Some(10_000_000),
-        ..ComparisonLimits::default()
-    };
+    let mut limits = ComparisonLimits::default();
+    limits.max_work = Some(10_000_000);
     assert_eq!(identical(Some(&input), Some(&input), &limits), Ok(true));
 }
 

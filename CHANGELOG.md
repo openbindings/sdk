@@ -18,9 +18,9 @@
 ### Changed
 
 - Breaking: `JsonLimits`, `ValidationLimits`, `ReferenceLimits`, `PreparationLimits`, the evaluator's `Limits`,
-  `InvocationLimits`, `PullLimits` and `DescriptionLimits` are `#[non_exhaustive]`, so a later limit is not a breaking
-  change. Outside their crates, start from `Default` and set the fields to change; a struct expression no longer
-  compiles. `ComparisonLimits` is unchanged for now.
+  `InvocationLimits`, `PullLimits`, `DescriptionLimits` and `ComparisonLimits` are `#[non_exhaustive]`, so a later
+  limit is not a breaking change. Outside their crates, start from `Default` and set the fields to change; a struct
+  expression no longer compiles.
 - The interface companions (context, invocation, kind description, schema comparison, source pull) and their
   vendored fixtures are pinned to interfaces revision `6e42c0ab322f896a9d3497cf640bffe46861eda5`, which amends the
   OB-2020-12 schema-comparison profile 0.1 in place, replaces two comparison fixtures' invalid schemas, and carries
