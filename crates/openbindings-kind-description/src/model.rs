@@ -1,140 +1,28 @@
-use openbindings::{JsonKind, JsonLimits, JsonObject, JsonRef, JsonStringRef, JsonValue, Pointer};
-use openbindings_context::{Context, ContextShapeError};
+use crate::build::Assembly;
+use openbindings::{JsonKind, JsonObject, JsonRef, JsonStringRef, JsonValue};
+use openbindings_context::{CarrierError, CarrierErrorKind, Context};
 use std::{collections::BTreeSet, fmt};
 
-/// A carrier field or local carrier relationship is invalid.
-/// Diagnostics never include provider data, descriptions, context or kind names.
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum CarrierErrorKind {
-    /// An object-form carrier was required.
-    ExpectedObject,
-    /// An outer decoded member name occurs more than once, or an object anywhere
-    /// in a request's context repeats a decoded member name.
-    DuplicateMember,
-    /// A closed carrier contains a member it does not define.
-    UnexpectedMember,
-    /// A required published field is absent. A name several carriers share is
-    /// labelled with its carrier, as `check/description`.
-    /// Labels are available for inspection but omitted from Display and Debug.
-    MissingField(&'static str),
-    /// A published field has the wrong JSON type, labelled the same way.
-    FieldType(&'static str),
-    /// A required nonempty string is empty, labelled the same way.
-    EmptyString(&'static str),
-    /// Encoding a typed request exceeds the default exact-JSON admission limits.
-    InputLimit,
-    /// The operation-key support list repeats a key.
-    DuplicateSupport,
-    /// CONTEXT_REQUIRED must carry a validated context challenge, not a rejection.
-    ReservedCode,
-    /// The check disclosure contradicts the explicit support claims.
-    InconsistentCheckSupport,
-    /// The pull disclosure contradicts the explicit support claim.
-    InconsistentPullSupport,
-    /// The invocation disclosure contradicts the explicit support claim.
-    InconsistentInvokeSupport,
+/// A failure located at one top-level field, named by the last part of its label.
+pub(crate) fn at_field(kind: CarrierErrorKind, field: &'static str) -> CarrierError {
+    let field = field.rsplit('/').next().expect("fixed field");
+    CarrierError::new(
+        kind,
+        Some(format!("/{field}").parse().expect("fixed field pointer")),
+    )
 }
-impl fmt::Debug for CarrierErrorKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::ExpectedObject => "ExpectedObject",
-            Self::DuplicateMember => "DuplicateMember",
-            Self::UnexpectedMember => "UnexpectedMember",
-            Self::MissingField(_) => "MissingField { .. }",
-            Self::FieldType(_) => "FieldType { .. }",
-            Self::EmptyString(_) => "EmptyString { .. }",
-            Self::InputLimit => "InputLimit",
-            Self::DuplicateSupport => "DuplicateSupport",
-            Self::ReservedCode => "ReservedCode",
-            Self::InconsistentCheckSupport => "InconsistentCheckSupport",
-            Self::InconsistentPullSupport => "InconsistentPullSupport",
-            Self::InconsistentInvokeSupport => "InconsistentInvokeSupport",
-        })
-    }
+fn at_object(kind: CarrierErrorKind) -> CarrierError {
+    CarrierError::new(kind, Some("".parse().expect("root pointer")))
 }
-impl fmt::Display for CarrierErrorKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ExpectedObject => f.write_str("expected an object carrier"),
-            Self::DuplicateMember => f.write_str("a carrier member is repeated"),
-            Self::UnexpectedMember => f.write_str("the carrier contains an unexpected member"),
-            Self::MissingField(_) => f.write_str("a required carrier field is absent"),
-            Self::FieldType(_) => f.write_str("a carrier field has an invalid value"),
-            Self::EmptyString(_) => f.write_str("a carrier field must not be empty"),
-            Self::InputLimit => f.write_str("the request exceeds exact JSON admission limits"),
-            Self::DuplicateSupport => f.write_str("the support list repeats an operation key"),
-            Self::ReservedCode => f.write_str("the reserved code requires a context challenge"),
-            Self::InconsistentPullSupport => {
-                f.write_str("pull disclosure contradicts support claims")
-            }
-            Self::InconsistentInvokeSupport => {
-                f.write_str("invoke disclosure contradicts support claims")
-            }
-            Self::InconsistentCheckSupport => {
-                f.write_str("check disclosure contradicts support claims")
-            }
-        }
-    }
+/// Prefix a nested carrier's location with the field that holds it.
+fn in_field(error: CarrierError, field: &'static str) -> CarrierError {
+    let pointer = error.pointer().map(|pointer| {
+        format!("/{field}{}", pointer.as_str().expect("fixed pointer"))
+            .parse()
+            .expect("fixed nested pointer")
+    });
+    CarrierError::new(error.kind(), pointer)
 }
-/// Invalid local carrier shape, with a location when the decoder knows it.
-/// Locations contain only fixed carrier fields and numeric support indices.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CarrierError {
-    kind: CarrierErrorKind,
-    pointer: Option<Pointer>,
-}
-impl CarrierError {
-    /// Read the Copy category independently of the optional location.
-    pub fn kind(&self) -> CarrierErrorKind {
-        self.kind
-    }
-    /// Borrow the failing location relative to the admitted carrier.
-    /// Ambiguous member names locate their containing object; context failures
-    /// locate `/context` without repeating any opaque member name.
-    pub fn pointer(&self) -> Option<&Pointer> {
-        self.pointer.as_ref()
-    }
-    fn in_field(mut self, field: &'static str) -> Self {
-        if let Some(pointer) = &self.pointer {
-            self.pointer = Some(
-                format!("/{field}{}", pointer.as_str().expect("fixed pointer"))
-                    .parse()
-                    .expect("fixed nested pointer"),
-            );
-        }
-        self
-    }
-}
-impl From<CarrierErrorKind> for CarrierError {
-    fn from(kind: CarrierErrorKind) -> Self {
-        Self {
-            kind,
-            pointer: None,
-        }
-    }
-}
-impl CarrierErrorKind {
-    pub(crate) fn at_field(self, field: &'static str) -> CarrierError {
-        let field = field.rsplit('/').next().expect("fixed field");
-        CarrierError {
-            kind: self,
-            pointer: Some(format!("/{field}").parse().expect("fixed field pointer")),
-        }
-    }
-    fn at_object(self) -> CarrierError {
-        CarrierError {
-            kind: self,
-            pointer: Some("".parse().expect("root pointer")),
-        }
-    }
-}
-impl fmt::Display for CarrierError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.kind.fmt(f)
-    }
-}
-impl std::error::Error for CarrierError {}
 
 pub(crate) fn object(
     value: JsonValue,
@@ -142,18 +30,18 @@ pub(crate) fn object(
 ) -> Result<JsonObject, CarrierError> {
     let object = value
         .as_object()
-        .map_err(|_| CarrierErrorKind::ExpectedObject.at_object())?;
+        .map_err(|_| at_object(CarrierErrorKind::ExpectedObject))?;
     let mut names = BTreeSet::new();
     for member in value.view().members().expect("object") {
         let name = member.name.as_string().expect("member name");
         if !names.insert(name.utf16_units().collect::<Vec<_>>()) {
-            return Err(CarrierErrorKind::DuplicateMember.at_object());
+            return Err(at_object(CarrierErrorKind::DuplicateMember));
         }
         if let Some((fields, extensions)) = allowed
             && !(name.as_str().is_some_and(|name| fields.contains(&name))
                 || (extensions && name.utf16_units().take(2).eq([b'x' as u16, b'-' as u16])))
         {
-            return Err(CarrierErrorKind::UnexpectedMember.at_object());
+            return Err(at_object(CarrierErrorKind::UnexpectedMember));
         }
     }
     Ok(object)
@@ -165,7 +53,7 @@ pub(crate) fn field<'a>(
     object
         .value()
         .get(name)
-        .ok_or_else(|| CarrierErrorKind::MissingField(name).at_field(name))
+        .ok_or_else(|| at_field(CarrierErrorKind::MissingField(name), name))
 }
 pub(crate) fn string<'a>(
     value: JsonRef<'a>,
@@ -174,9 +62,9 @@ pub(crate) fn string<'a>(
 ) -> Result<JsonStringRef<'a>, CarrierError> {
     let text = value
         .as_string()
-        .ok_or_else(|| CarrierErrorKind::FieldType(name).at_field(name))?;
+        .ok_or_else(|| at_field(CarrierErrorKind::FieldType(name), name))?;
     if nonempty && text.utf16_units().next().is_none() {
-        return Err(CarrierErrorKind::EmptyString(name).at_field(name));
+        return Err(at_field(CarrierErrorKind::EmptyString(name), name));
     }
     Ok(text)
 }
@@ -190,14 +78,14 @@ fn disclosure(
     let object = object(value, None)?;
     let text = object.value().get("description");
     string(
-        text.ok_or_else(|| CarrierErrorKind::MissingField(description).at_field(description))?,
+        text.ok_or_else(|| at_field(CarrierErrorKind::MissingField(description), description))?,
         description,
         true,
     )?;
     let flag = object.value().get("executes");
-    flag.ok_or_else(|| CarrierErrorKind::MissingField(executes).at_field(executes))?
+    flag.ok_or_else(|| at_field(CarrierErrorKind::MissingField(executes), executes))?
         .as_bool()
-        .ok_or_else(|| CarrierErrorKind::FieldType(executes).at_field(executes))?;
+        .ok_or_else(|| at_field(CarrierErrorKind::FieldType(executes), executes))?;
     Ok(object)
 }
 fn optional_string(object: &JsonObject, name: &'static str) -> Result<(), CarrierError> {
@@ -213,22 +101,19 @@ fn supports(object: &JsonObject) -> Result<(), CarrierError> {
     let values = field(object, "supports")?;
     let values = values
         .elements()
-        .ok_or_else(|| CarrierErrorKind::FieldType("supports").at_field("supports"))?;
+        .ok_or_else(|| at_field(CarrierErrorKind::FieldType("supports"), "supports"))?;
     let mut seen = BTreeSet::new();
     for (index, value) in values.enumerate() {
-        let at_index = |mut error: CarrierError| {
-            error.pointer = Some(
-                format!("/supports/{index}")
-                    .parse()
-                    .expect("support pointer"),
-            );
-            error
+        let at_index = |error: CarrierError| {
+            let pointer = format!("/supports/{index}").parse();
+            CarrierError::new(error.kind(), Some(pointer.expect("support pointer")))
         };
         let name = string(value, "supports", true).map_err(at_index)?;
         if !seen.insert(name.utf16_units().collect::<Vec<_>>()) {
-            return Err(at_index(
-                CarrierErrorKind::DuplicateSupport.at_field("supports"),
-            ));
+            return Err(at_index(at_field(
+                CarrierErrorKind::DuplicateSupport,
+                "supports",
+            )));
         }
     }
     Ok(())
@@ -237,7 +122,7 @@ fn schema(object: &JsonObject, name: &'static str) -> Result<(), CarrierError> {
     if let Some(value) = object.value().get(name)
         && !matches!(value.kind(), JsonKind::Object | JsonKind::Boolean)
     {
-        return Err(CarrierErrorKind::FieldType(name).at_field(name));
+        return Err(at_field(CarrierErrorKind::FieldType(name), name));
     }
     Ok(())
 }
@@ -414,7 +299,7 @@ impl KindDescription {
         schema(&object, "bindingData")?;
         if let Some(check) = object.value().get("check") {
             CheckDescription::from_json(check.to_owned())
-                .map_err(|error| error.in_field("check"))?;
+                .map_err(|error| in_field(error, "check"))?;
         }
         let operations = field(&object, "supports")?;
         let declares_check = operations
@@ -423,7 +308,10 @@ impl KindDescription {
             .any(|value| value.as_str() == Some(crate::CHECK_SOURCE));
         let has_check = object.value().get("check").is_some();
         if declares_check != has_check {
-            return Err(CarrierErrorKind::InconsistentCheckSupport.at_field("check"));
+            return Err(at_field(
+                CarrierErrorKind::InconsistentCheckSupport,
+                "check",
+            ));
         }
         for (name, operation, error) in [
             (
@@ -443,17 +331,17 @@ impl KindDescription {
                 .expect("admitted supports")
                 .any(|value| value.as_str() == Some(operation));
             if supported != disclosure.is_some() {
-                return Err(error.at_field(name));
+                return Err(at_field(error, name));
             }
             if let Some(value) = disclosure {
                 match name {
                     "pull" => {
                         PullDescription::from_json(value.to_owned())
-                            .map_err(|error| error.in_field("pull"))?;
+                            .map_err(|error| in_field(error, "pull"))?;
                     }
                     _ => {
                         InvokeDescription::from_json(value.to_owned())
-                            .map_err(|error| error.in_field("invoke"))?;
+                            .map_err(|error| in_field(error, "invoke"))?;
                     }
                 }
             }
@@ -555,11 +443,11 @@ impl CheckSourceRequest {
         let object = object(value, Some((&["kind", "data", "context"], false)))?;
         kind(&object)?;
         if let Some(context) = object.value().get("context") {
-            Context::try_from(context.to_owned()).map_err(|error| match error {
-                ContextShapeError::DuplicateMember => {
-                    CarrierErrorKind::DuplicateMember.at_field("context")
+            Context::try_from(context.to_owned()).map_err(|error| match error.kind() {
+                CarrierErrorKind::DuplicateMember => {
+                    at_field(CarrierErrorKind::DuplicateMember, "context")
                 }
-                _ => CarrierErrorKind::FieldType("context").at_field("context"),
+                _ => at_field(CarrierErrorKind::FieldType("context"), "context"),
             })?;
         }
         Ok(Self(object))
@@ -584,46 +472,17 @@ fn request_value(
     context: Option<Context>,
 ) -> Result<JsonValue, CarrierError> {
     if kind.is_empty() {
-        return Err(CarrierErrorKind::EmptyString("kind").at_field("kind"));
+        return Err(at_field(CarrierErrorKind::EmptyString("kind"), "kind"));
     }
-    let kind = JsonValue::string(&kind).map_err(|_| CarrierErrorKind::InputLimit)?;
-    let fields = [
-        ("kind", Some(kind)),
-        ("data", data),
-        (
-            "context",
-            context.map(|context| context.value().value().clone()),
-        ),
-    ];
-    let limits = JsonLimits::default();
-    // Each field includes a comma; the first uses the opening brace instead.
-    // The initial byte accounts for the closing brace.
-    let mut size = 1usize;
-    for (name, value) in &fields {
-        if let Some(value) = value {
-            size = size
-                .checked_add(name.len() + 4)
-                .and_then(|size| size.checked_add(value.bytes().len()))
-                .filter(|size| *size <= limits.max_bytes)
-                .ok_or(CarrierErrorKind::InputLimit)?;
-        }
+    let mut carrier = Assembly::new();
+    carrier.string("kind", &kind);
+    if let Some(data) = &data {
+        carrier.json("data", data);
     }
-    let mut text = String::with_capacity(size);
-    text.push('{');
-    for (name, value) in &fields {
-        if let Some(value) = value {
-            if text.len() > 1 {
-                text.push(',');
-            }
-            text.push('"');
-            text.push_str(name);
-            text.push_str("\":");
-            text.push_str(value.text());
-        }
+    if let Some(context) = &context {
+        carrier.json("context", context.value().value());
     }
-    text.push('}');
-    JsonValue::parse_owned_with_limits(text.into_bytes(), limits)
-        .map_err(|_| CarrierError::from(CarrierErrorKind::InputLimit))
+    carrier.finish()
 }
 carrier!(
     CheckedSource,

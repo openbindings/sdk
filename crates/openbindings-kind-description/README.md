@@ -2,8 +2,9 @@
 
 `LIST_KINDS`, `DESCRIBE_KIND` and `CHECK_SOURCE` are the full pinned operation
 keys for aliases and support claims. Disclosure checks use the invocation and
-source-pull crates' operation constants. `ContextShapeError` and
-`ChallengeShapeError` are re-exported with `Context` and `ContextChallenge`.
+source-pull crates' operation constants. `CarrierError` and `CarrierErrorKind`,
+the one shape error of every interface carrier, are re-exported with `Context`
+and `ContextChallenge`.
 
 For a complete protocol implementation walkthrough, read
 [writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
@@ -29,6 +30,24 @@ follows the shared
 [SDK admission policy](https://github.com/openbindings/sdk/blob/main/crates/openbindings-context/README.md):
 `CheckSourceRequest::from_json` refuses an object anywhere in it that repeats a
 decoded member name as `CarrierErrorKind::DuplicateMember`.
+
+A kind writes its records with typed builders rather than assembled JSON:
+`KindSummary::builder(kind)`, `KindDescription::builder(kind, description)`, the
+disclosures' `new(description, executes)`, `CheckedSource::new(kind, data)` and
+`CheckRejection::new(code, message, data)`. Each admits the published JSON
+through the carrier's `from_json`, so a built carrier passes exactly the checks a
+decoded one does and a refusal is the same `CarrierError` at the same location.
+
+```rust
+use openbindings_kind_description::{CHECK_SOURCE, CheckDescription, KindDescription};
+
+let description = KindDescription::builder("example.memory@1", "Values kept in memory.")
+    .supports([CHECK_SOURCE])
+    .check(CheckDescription::new("Reads one local entry.", false)?)
+    .build()?;
+assert!(!description.check().unwrap().executes());
+# Ok::<(), openbindings_kind_description::CarrierError>(())
+```
 
 `CarrierError` is a struct with `kind() -> CarrierErrorKind`, a Copy,
 non-exhaustive category, and `pointer() -> Option<&openbindings::Pointer>`.

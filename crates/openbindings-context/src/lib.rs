@@ -4,6 +4,14 @@
 use openbindings::{JsonObject, JsonStringRef, JsonValue};
 use std::fmt;
 
+mod carrier;
+pub use carrier::{CarrierError, CarrierErrorKind};
+
+/// A failure at a fixed carrier location: the root or one named field.
+fn at(kind: CarrierErrorKind, location: &'static str) -> CarrierError {
+    CarrierError::new(kind, Some(location.parse().expect("fixed carrier pointer")))
+}
+
 /// Version of the adopted context document, independent of the SDK version.
 pub const CONTEXT_VERSION: &str = "0.1";
 /// Exact interfaces repository revision whose context document is applied.
@@ -20,12 +28,17 @@ impl Context {
     /// Retain an object without interpreting its members or combining sources.
     ///
     /// # Errors
-    /// Returns [`ContextShapeError::DuplicateMember`] when any object in the
-    /// context, at any depth and including objects inside arrays, repeats a
-    /// decoded member name.
-    pub fn new(value: JsonObject) -> Result<Self, ContextShapeError> {
+    /// Returns [`CarrierErrorKind::DuplicateMember`], located at the context's
+    /// root, when any object in the context, at any depth and including objects
+    /// inside arrays, repeats a decoded member name.
+    ///
+    /// Refusing repeated names is SDK admission policy: the context document is
+    /// silent on duplicates, and parsers that keep the first or the last value
+    /// would read the same bytes differently (the reason OBI-01 refuses them in
+    /// documents).
+    pub fn new(value: JsonObject) -> Result<Self, CarrierError> {
         if value.value().has_duplicate_names() {
-            return Err(ContextShapeError::DuplicateMember);
+            return Err(at(CarrierErrorKind::DuplicateMember, ""));
         }
         Ok(Self(value))
     }
@@ -39,9 +52,11 @@ impl Context {
     }
 }
 impl TryFrom<JsonValue> for Context {
-    type Error = ContextShapeError;
+    type Error = CarrierError;
     fn try_from(value: JsonValue) -> Result<Self, Self::Error> {
-        Self::new(JsonObject::try_from(value).map_err(|_| ContextShapeError::ExpectedObject)?)
+        Self::new(
+            JsonObject::try_from(value).map_err(|_| at(CarrierErrorKind::ExpectedObject, ""))?,
+        )
     }
 }
 impl fmt::Debug for Context {
@@ -49,70 +64,6 @@ impl fmt::Debug for Context {
         f.debug_struct("Context").finish_non_exhaustive()
     }
 }
-
-/// Admission failure for opaque attempt context.
-///
-/// Refusing repeated names is SDK admission policy: the context document is
-/// silent on duplicates, and parsers that keep the first or the last value would
-/// read the same bytes differently (the reason OBI-01 refuses them in documents).
-/// Formatting contains only fixed SDK text, never member names or values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ContextShapeError {
-    /// Context must be an object.
-    ExpectedObject,
-    /// An object anywhere in context repeats a decoded member name.
-    DuplicateMember,
-}
-impl fmt::Display for ContextShapeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::ExpectedObject => "context must be an object",
-            Self::DuplicateMember => "a context member is repeated",
-        })
-    }
-}
-impl std::error::Error for ContextShapeError {}
-
-/// Structural admission failure for a context challenge.
-///
-/// Every variant describes a fixed carrier field. Formatting never exposes
-/// caller-authored names, a producer's message, context, or schema contents.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ChallengeShapeError {
-    /// The challenge is not an object.
-    ExpectedObject,
-    /// The required message is absent.
-    MissingMessage,
-    /// The message is not a JSON string.
-    ExpectedMessageString,
-    /// The message has no decoded characters.
-    EmptyMessage,
-    /// The required schema is absent.
-    MissingSchema,
-    /// The schema is not in object form.
-    ExpectedSchemaObject,
-    /// An outer member occurs more than once under its decoded name.
-    DuplicateMember,
-    /// The outer object contains a member other than message or schema.
-    UnexpectedMember,
-}
-impl fmt::Display for ChallengeShapeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::ExpectedObject => "a context challenge must be an object",
-            Self::MissingMessage => "the challenge requires a message",
-            Self::ExpectedMessageString => "the challenge message must be a string",
-            Self::EmptyMessage => "the challenge message must not be empty",
-            Self::MissingSchema => "the challenge requires a schema",
-            Self::ExpectedSchemaObject => "the challenge schema must be an object",
-            Self::DuplicateMember => "a challenge member is repeated",
-            Self::UnexpectedMember => "the challenge contains an unexpected member",
-        })
-    }
-}
-impl std::error::Error for ChallengeShapeError {}
 
 /// A producer's message and object-form schema of the context it requests.
 ///
@@ -125,9 +76,11 @@ impl ContextChallenge {
     /// Check the closed `{message, schema}` carrier and retain its original JSON.
     ///
     /// # Errors
-    /// Returns a [`ChallengeShapeError`] for missing, repeated, unknown or
-    /// incorrectly shaped outer fields, including an empty message.
-    pub fn from_json(value: JsonObject) -> Result<Self, ChallengeShapeError> {
+    /// Returns a [`CarrierError`] for missing, repeated, unknown or incorrectly
+    /// shaped outer fields, including an empty message: a field failure is
+    /// labelled and located at `message` or `schema`, a repeated or unknown member
+    /// at the challenge's root.
+    pub fn from_json(value: JsonObject) -> Result<Self, CarrierError> {
         let mut message = false;
         let mut schema = false;
         for member in value.value().view().members().expect("object view") {
@@ -136,28 +89,28 @@ impl ContextChallenge {
             } else if member.name.as_str() == Some("schema") {
                 &mut schema
             } else {
-                return Err(ChallengeShapeError::UnexpectedMember);
+                return Err(at(CarrierErrorKind::UnexpectedMember, ""));
             };
             if std::mem::replace(present, true) {
-                return Err(ChallengeShapeError::DuplicateMember);
+                return Err(at(CarrierErrorKind::DuplicateMember, ""));
             }
         }
         let message = value
             .value()
             .get("message")
-            .ok_or(ChallengeShapeError::MissingMessage)?
+            .ok_or_else(|| at(CarrierErrorKind::MissingField("message"), "/message"))?
             .as_string()
-            .ok_or(ChallengeShapeError::ExpectedMessageString)?;
+            .ok_or_else(|| at(CarrierErrorKind::FieldType("message"), "/message"))?;
         if message.utf16_units().next().is_none() {
-            return Err(ChallengeShapeError::EmptyMessage);
+            return Err(at(CarrierErrorKind::EmptyString("message"), "/message"));
         }
         value
             .value()
             .get("schema")
-            .ok_or(ChallengeShapeError::MissingSchema)?
+            .ok_or_else(|| at(CarrierErrorKind::MissingField("schema"), "/schema"))?
             .to_owned()
             .as_object()
-            .map_err(|_| ChallengeShapeError::ExpectedSchemaObject)?;
+            .map_err(|_| at(CarrierErrorKind::FieldType("schema"), "/schema"))?;
         Ok(Self(value))
     }
     /// Borrow the producer's exact message, including any unpaired UTF-16 units.
@@ -185,10 +138,10 @@ impl ContextChallenge {
     }
 }
 impl TryFrom<JsonValue> for ContextChallenge {
-    type Error = ChallengeShapeError;
+    type Error = CarrierError;
     fn try_from(value: JsonValue) -> Result<Self, Self::Error> {
         Self::from_json(
-            JsonObject::try_from(value).map_err(|_| ChallengeShapeError::ExpectedObject)?,
+            JsonObject::try_from(value).map_err(|_| at(CarrierErrorKind::ExpectedObject, ""))?,
         )
     }
 }

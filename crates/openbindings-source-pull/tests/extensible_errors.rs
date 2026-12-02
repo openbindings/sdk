@@ -1,4 +1,6 @@
-use openbindings_source_pull::{PullError, PullFailure, PullValidationError, RequestError};
+use openbindings_source_pull::{
+    CarrierErrorKind, PullError, PullFailure, PullValidationError, RequestError,
+};
 
 // Positive controls for the four compile-fail exhaustive-match rustdoc probes.
 fn request(error: RequestError) -> u8 {
@@ -40,7 +42,10 @@ fn checked(error: PullError<()>) -> u8 {
 
 #[test]
 fn downstream_matches_with_unknown_failure_policies_compile() {
-    assert_eq!(request(RequestError::Shape("source")), 1);
+    assert_eq!(
+        request(RequestError::Shape(CarrierErrorKind::ExpectedObject.into())),
+        1
+    );
     assert_eq!(validation(PullValidationError::MissingSource), 1);
     assert_eq!(provider(PullFailure::Cancelled), 3);
     assert_eq!(checked(PullError::Cancelled), 3);

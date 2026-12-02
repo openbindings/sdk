@@ -26,6 +26,13 @@
   are `Send + Sync`; the `LocalBox*` twins take local futures. The description and pull twins take the function that
   maps the provider's native error to the host's error type. The role traits are unchanged, so a provider used through
   its own type allocates nothing more. The two-kind host example uses them in place of its own twins.
+- Typed builders for the carriers a kind writes: `KindSummary::builder(kind)` and
+  `KindDescription::builder(kind, description)`, `CheckDescription::new`, `PullDescription::new` and
+  `InvokeDescription::new` (each `(description, executes)`), `CheckedSource::new(kind, data)` and
+  `CheckRejection::new(code, message, data)`. Each assembles the published JSON and admits it through the carrier's
+  `from_json`, so a built carrier passes exactly the checks a decoded one does and a refusal is the same
+  `CarrierError` at the same location. Kinds assembled these records as JSON before. `DescribeKindRequest::new` and
+  `CheckSourceRequest::new` use the same assembly.
 
 ### Changed
 
@@ -35,6 +42,12 @@
   every item they held is still exported at the crate root, where the guides already named it. `BindingChoice`,
   `Direction`, `OperationPreparationFailure`, `PreparedOperation`, `ValidationEvidence` and `ValidationFailure` were
   reachable only under `openbindings_invocation::operation` and are now at the invocation crate's root.
+- Breaking: every interface carrier with the wrong shape fails with one `CarrierError`, defined in
+  `openbindings-context` and re-exported by the invocation, kind-description and source-pull crates. It replaces
+  `ContextShapeError`, `ChallengeShapeError` and the two role crates' own `CarrierError` types, and
+  `RequestError::Shape` now holds it. `kind()` gives a Copy, non-exhaustive `CarrierErrorKind` that keeps the
+  role-specific detail (the field label, a support or report relationship), and `pointer()` locates the failure in
+  the carrier: context and challenge failures now say which field failed.
 
 ## 2026-12-02 stock-take fixes (unreleased)
 

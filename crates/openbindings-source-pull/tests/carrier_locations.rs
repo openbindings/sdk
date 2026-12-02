@@ -131,11 +131,12 @@ fn public_category_labels_are_never_formatted() {
 #[test]
 fn public_request_and_validation_labels_remain_matchable_without_being_formatted() {
     use openbindings_source_pull::{PullValidationError, RequestError};
-    let request = RequestError::Shape("PRIVATE_CALLER_LABEL");
+    let request = RequestError::Shape(CarrierErrorKind::FieldType("PRIVATE_CALLER_LABEL").into());
     let validation = PullValidationError::LimitExceeded("PRIVATE_CALLER_LABEL");
     assert!(matches!(
-        request,
-        RequestError::Shape("PRIVATE_CALLER_LABEL")
+        &request,
+        RequestError::Shape(shape)
+            if shape.kind() == CarrierErrorKind::FieldType("PRIVATE_CALLER_LABEL")
     ));
     assert!(matches!(
         validation,

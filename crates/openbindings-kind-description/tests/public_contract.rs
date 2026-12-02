@@ -17,10 +17,9 @@ fn operation_keys_match_every_pinned_interface_operation() {
 
 #[test]
 fn context_shape_errors_are_available_from_the_role_crate() {
-    let context: ContextShapeError =
-        Context::try_from(JsonValue::parse("null").unwrap()).unwrap_err();
-    assert_eq!(context, ContextShapeError::ExpectedObject);
-    let challenge: ChallengeShapeError =
+    let context: CarrierError = Context::try_from(JsonValue::parse("null").unwrap()).unwrap_err();
+    assert_eq!(context.kind(), CarrierErrorKind::ExpectedObject);
+    let challenge: CarrierError =
         ContextChallenge::try_from(JsonValue::parse("{}").unwrap()).unwrap_err();
-    assert_eq!(challenge, ChallengeShapeError::MissingMessage);
+    assert_eq!(challenge.kind(), CarrierErrorKind::MissingField("message"));
 }

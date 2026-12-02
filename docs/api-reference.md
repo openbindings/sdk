@@ -42,20 +42,31 @@ Both `SourcePullerExt::pull_source` and `pull_source_with_limits` return
 futures. The prospective document contains all additions, retains the original
 JSON admission limits and leaves stale proposals unapplied. Adopting a selected
 subset or applying a proposal still requires validation of that edited document.
-`PullReport::from_json` and `PullResult::from_json` return a struct `CarrierError`:
-`kind()` gives a Copy `CarrierErrorKind` and `pointer()` borrows an optional
-failing row, such as `/existing/1` or `/report/existing/1`. Nested failures identify
-the enclosing row; unrelated top-level failures need not have a pointer.
+Every interface carrier with the wrong shape fails with one struct,
+`CarrierError`, defined by `openbindings-context` and re-exported by the
+invocation, kind-description and source-pull crates. `kind()` gives a Copy,
+non-exhaustive `CarrierErrorKind`, and `pointer() -> Option<&Pointer>` locates
+the failure relative to the admitted carrier: a context or challenge field, a
+fixed kind-description field, nested disclosure or support index, or a pull-report
+row such as `/existing/1` or `/report/existing/1`. Nested report failures identify
+the enclosing row; opaque context failures locate `/context`; unrelated top-level
+failures need not have a pointer. Labels stay inspectable through `kind()` and
+are omitted from `Display` and `Debug`. `PullRequest::from_json` wraps the same
+error as `RequestError::Shape(CarrierError)`.
 
-Kind-description owns its own `CarrierError` struct and Copy, non-exhaustive
-`CarrierErrorKind`. Its `pointer() -> Option<&Pointer>` locates fixed fields,
-nested disclosures and support indices relative to the admitted carrier; opaque
-context failures locate `/context`. Both role crates keep labels inspectable
-through `kind()` while omitting them from `Display` and `Debug`.
+The kind-description carriers a kind writes have typed builders:
+`KindSummary::builder(kind)`, `KindDescription::builder(kind, description)`,
+`CheckDescription::new`, `PullDescription::new` and `InvokeDescription::new`
+(each `(description, executes)`), `CheckedSource::new(kind, data)` and
+`CheckRejection::new(code, message, data)`. Each assembles the published JSON
+and admits it through the carrier's `from_json`, so a built carrier passes
+exactly the checks a decoded one does, and a refusal is the same `CarrierError`
+at the same location. Assembly beyond the default exact-JSON limits is
+`CarrierErrorKind::InputLimit`.
 
 `PullValidationError::Relationship` carries a `RelationshipError` struct and
 exposes it through `Error::source()`. Caller-built labels in `KindError::LimitExceeded`,
-`RequestError::Shape`, `PullValidationError::LimitExceeded`, and
+`PullValidationError::LimitExceeded`, and
 `ComparisonFailureKind::LimitExceeded` remain matchable but are omitted from formatting.
 `kind()` returns a Copy, non-exhaustive `RelationshipErrorKind`; `pointer()` borrows
 an optional exact provider-report row such as `/report/existing/2`. Conflicting
@@ -695,15 +706,18 @@ loading and invocation without preparing a direction again.
 ### Context admission
 
 The invocation, kind-description and source-pull crates re-export `Context`,
-`ContextChallenge`, `ContextShapeError` and `ChallengeShapeError` together.
+`ContextChallenge`, `CarrierError` and `CarrierErrorKind` together.
 
 `Context::new(JsonObject)` and `Context::try_from(JsonValue)` are fallible and
-return `ContextShapeError::{ExpectedObject, DuplicateMember}`. Members remain
-opaque. Each request decoder that admits a context member applies the same
-check and reports it through its own error: `BindingRequest::from_json` and
+return `CarrierError` with `CarrierErrorKind::ExpectedObject` or
+`DuplicateMember` at the context root. Members remain opaque.
+`ContextChallenge::try_from` returns the same error, located at `/message`,
+`/schema` or the challenge root. Each request decoder that admits a context
+member applies the same check: `BindingRequest::from_json` and
 `OperationRequest::from_json` return `BoundaryFailureKind::DuplicateMember` at
-`/context`, `PullRequest::from_json` returns `RequestError::Shape("duplicate-member")`
-and `CheckSourceRequest::from_json` returns `CarrierErrorKind::DuplicateMember`. The
+`/context`, `PullRequest::from_json` returns `RequestError::Shape` and
+`CheckSourceRequest::from_json` returns `CarrierError`, both with
+`CarrierErrorKind::DuplicateMember` at `/context`. The
 TypeScript facade carries no context, so it has no context admission path.
 
 Context admission is SDK policy: every object in context, including objects

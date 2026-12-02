@@ -84,5 +84,8 @@ fn local_boxes_hold_pullers_of_different_types_and_pass_challenges_through() {
             },
         )
         .collect();
-    assert_eq!(outcomes, ["offline", r#"{"message":"sign in","schema":{}}"#]);
+    assert_eq!(
+        outcomes,
+        ["offline", r#"{"message":"sign in","schema":{}}"#]
+    );
 }

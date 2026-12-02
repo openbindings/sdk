@@ -14,7 +14,7 @@ impl CheckRejection {
         let object = model::object(value, Some((&["code", "message", "data"], false)))?;
         let code = model::string(model::field(&object, "code")?, "code", true)?;
         if code == "CONTEXT_REQUIRED" {
-            return Err(CarrierErrorKind::ReservedCode.at_field("code"));
+            return Err(model::at_field(CarrierErrorKind::ReservedCode, "code"));
         }
         model::string(model::field(&object, "message")?, "message", true)?;
         Ok(Self(object))

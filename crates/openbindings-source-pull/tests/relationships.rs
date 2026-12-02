@@ -88,7 +88,7 @@ fn wrapper_errors_expose_causes_without_repeating_them() {
     // Display is the fixed layer text; the SDK constant naming the field stays
     // in the variant for explicit inspection.
     assert_eq!(
-        RequestError::Shape("source").to_string(),
+        RequestError::Shape(CarrierErrorKind::MissingField("source").into()).to_string(),
         "source-pull request has an invalid shape"
     );
 }
@@ -205,7 +205,13 @@ fn request_decoding_refuses_repeated_context_names_at_every_depth() {
             r#"{{"interface":{{"openbindings":"0.2.0","operations":{{}},"sources":{{"s":{{"kind":"example@1"}}}}}},"source":"s","context":{context}}}"#
         ));
         let error = PullRequest::from_json(&request).unwrap_err();
-        assert!(matches!(error, RequestError::Shape("duplicate-member")));
+        let RequestError::Shape(shape) = &error else {
+            panic!("shape")
+        };
+        assert_eq!(
+            (shape.kind(), shape.pointer().and_then(|at| at.as_str())),
+            (CarrierErrorKind::DuplicateMember, Some("/context"))
+        );
         assert!(!format!("{error} {error:?}").contains("PRIVATE"));
     }
 }

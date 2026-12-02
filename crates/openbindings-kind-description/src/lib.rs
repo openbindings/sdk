@@ -2,19 +2,21 @@
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
+mod build;
 mod erased;
 mod error;
 mod model;
 mod queries;
+pub use build::{KindDescriptionBuilder, KindSummaryBuilder};
 pub use erased::{
     BoxKindDescriptor, BoxSourceChecker, LocalBoxKindDescriptor, LocalBoxSourceChecker,
 };
 pub use error::{CheckFailure, CheckRejection, KindError};
 pub use model::{
-    CarrierError, CarrierErrorKind, CheckDescription, CheckSourceRequest, CheckedSource,
-    DescribeKindRequest, InvokeDescription, KindDescription, KindSummary, PullDescription,
+    CheckDescription, CheckSourceRequest, CheckedSource, DescribeKindRequest, InvokeDescription,
+    KindDescription, KindSummary, PullDescription,
 };
-pub use openbindings_context::{ChallengeShapeError, Context, ContextChallenge, ContextShapeError};
+pub use openbindings_context::{CarrierError, CarrierErrorKind, Context, ContextChallenge};
 pub use openbindings_internal_cancellation::{Cancellation, CancellationToken};
 pub use queries::{
     DescriptionLimits, KindDescriptor, KindDescriptorExt, SourceChecker, SourceCheckerExt,

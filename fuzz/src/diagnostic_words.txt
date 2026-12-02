@@ -27,7 +27,6 @@ Cancelled
 CarrierError
 CarrierErrorKind
 ChallengeAfterOutput
-ChallengeShapeError
 CheckDescription
 CheckFailure
 CheckRejection
@@ -36,7 +35,6 @@ CheckedSource
 Context
 ContextChallenge
 ContextRequired
-ContextShapeError
 DescribeKindRequest
 DuplicateMember
 DuplicateSupport

@@ -1,7 +1,12 @@
-use crate::{Context, RequestError};
+use crate::{CarrierError, CarrierErrorKind, Context, RequestError};
 use openbindings::{ConformantDocument, Document, JsonValue};
-use openbindings_context::ContextShapeError;
 use std::{fmt, sync::Arc};
+
+/// A request shape failure at its root or one named field.
+fn shape(kind: CarrierErrorKind, location: &'static str) -> RequestError {
+    let pointer = location.parse().expect("fixed request pointer");
+    RequestError::Shape(CarrierError::new(kind, Some(pointer)))
+}
 
 /// One explicit source of an original, immutable conformant document.
 /// Clones retain the document, selected key and opaque context without copying them.
@@ -45,35 +50,39 @@ impl PullRequest {
     /// A missing selected source is refused by the checked caller before dispatch.
     ///
     /// # Errors
-    /// Returns [`RequestError::Shape`] for a malformed closed carrier, including
-    /// `"duplicate-member"` for a repeated outer name or for context in which any
-    /// object, at any depth, repeats a decoded member name. Document admission
-    /// failures are [`RequestError::Version`] and [`RequestError::Interface`].
+    /// Returns [`RequestError::Shape`] for a malformed closed carrier, located at
+    /// the request's root or the failing field: a repeated outer name, or context
+    /// in which any object, at any depth, repeats a decoded member name, is
+    /// [`CarrierErrorKind::DuplicateMember`]. Document admission failures are
+    /// [`RequestError::Version`] and [`RequestError::Interface`].
     pub fn from_json(value: &JsonValue) -> Result<Self, RequestError> {
         let mut seen = [false; 3];
         for member in value
             .view()
             .members()
-            .ok_or(RequestError::Shape("object"))?
+            .ok_or_else(|| shape(CarrierErrorKind::ExpectedObject, ""))?
         {
             let index = match member.name.as_str() {
                 Some("interface") => 0,
                 Some("source") => 1,
                 Some("context") => 2,
-                _ => return Err(RequestError::Shape("unknown-member")),
+                _ => return Err(shape(CarrierErrorKind::UnexpectedMember, "")),
             };
             if std::mem::replace(&mut seen[index], true) {
-                return Err(RequestError::Shape("duplicate-member"));
+                return Err(shape(CarrierErrorKind::DuplicateMember, ""));
             }
         }
         let source = value
             .get("source")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .ok_or(RequestError::Shape("source"))?;
+            .ok_or_else(|| shape(CarrierErrorKind::MissingField("source"), "/source"))?
+            .as_str()
+            .ok_or_else(|| shape(CarrierErrorKind::FieldType("source"), "/source"))?;
+        if source.is_empty() {
+            return Err(shape(CarrierErrorKind::EmptyString("source"), "/source"));
+        }
         let original = value
             .get("interface")
-            .ok_or(RequestError::Shape("interface"))?;
+            .ok_or_else(|| shape(CarrierErrorKind::MissingField("interface"), "/interface"))?;
         let document = Document::from_json(original.to_owned());
         let validation = document.validate().map_err(RequestError::Version)?;
         let interface = validation
@@ -82,9 +91,11 @@ impl PullRequest {
         let context = value
             .get("context")
             .map(|v| {
-                Context::try_from(v.to_owned()).map_err(|error| match error {
-                    ContextShapeError::DuplicateMember => RequestError::Shape("duplicate-member"),
-                    _ => RequestError::Shape("context"),
+                Context::try_from(v.to_owned()).map_err(|error| match error.kind() {
+                    CarrierErrorKind::DuplicateMember => {
+                        shape(CarrierErrorKind::DuplicateMember, "/context")
+                    }
+                    _ => shape(CarrierErrorKind::FieldType("context"), "/context"),
                 })
             })
             .transpose()?;

@@ -6,8 +6,8 @@ use openbindings_invocation::{
     InvocationSupport, ProviderIo,
 };
 use openbindings_kind_description::{
-    CheckFailure, CheckSourceRequest, CheckedSource, DescribeKindRequest, KindDescription,
-    KindDescriptor, KindSummary, SourceChecker,
+    CheckDescription, CheckFailure, CheckSourceRequest, CheckedSource, DescribeKindRequest,
+    InvokeDescription, KindDescription, KindDescriptor, KindSummary, SourceChecker,
 };
 use std::{
     future::{Future, Ready, ready},
@@ -16,20 +16,10 @@ use std::{
 
 pub const KIND: &str = "example.notice@1";
 pub struct Notice;
-fn json(text: &str) -> JsonValue {
-    JsonValue::parse(text).unwrap()
-}
-
-fn object<const N: usize>(fields: [(&str, JsonValue); N]) -> JsonValue {
-    JsonValue::from_serializable(&std::collections::BTreeMap::from(fields)).unwrap()
-}
-fn supports() -> JsonValue {
-    JsonValue::from_serializable(&[
-        openbindings_invocation::INVOKE_BINDING,
-        openbindings_kind_description::CHECK_SOURCE,
-    ])
-    .unwrap()
-}
+const SUPPORTS: [&str; 2] = [
+    openbindings_invocation::INVOKE_BINDING,
+    openbindings_kind_description::CHECK_SOURCE,
+];
 
 impl KindDescriptor for Notice {
     type Error = AdapterError;
@@ -37,11 +27,10 @@ impl KindDescriptor for Notice {
     type Describe<'a> = Ready<Result<KindDescription, Self::Error>>;
     fn handle_list_kinds(&self, _: CancellationToken) -> Self::List<'_> {
         ready(Ok(vec![
-            KindSummary::from_json(object([
-                ("kind", JsonValue::string(KIND).unwrap()),
-                ("supports", supports()),
-            ]))
-            .unwrap(),
+            KindSummary::builder(KIND)
+                .supports(SUPPORTS)
+                .build()
+                .unwrap(),
         ]))
     }
     fn handle_describe_kind(
@@ -52,23 +41,12 @@ impl KindDescriptor for Notice {
         if request.kind().as_str() != Some(KIND) {
             return ready(Err(AdapterError("unsupported kind")));
         }
-        ready(Ok(KindDescription::from_json(object([
-            ("kind", JsonValue::string(KIND).unwrap()),
-            ("supports", supports()),
-            (
-                "description",
-                JsonValue::string("One local notice.").unwrap(),
-            ),
-            (
-                "invoke",
-                json(r#"{"description":"Returns one fixed notice.","executes":false}"#),
-            ),
-            (
-                "check",
-                json(r#"{"description":"Checks a fixed local source.","executes":false}"#),
-            ),
-        ]))
-        .unwrap()))
+        ready(Ok(KindDescription::builder(KIND, "One local notice.")
+            .supports(SUPPORTS)
+            .invoke(InvokeDescription::new("Returns one fixed notice.", false).unwrap())
+            .check(CheckDescription::new("Checks a fixed local source.", false).unwrap())
+            .build()
+            .unwrap()))
     }
 }
 impl SourceChecker for Notice {
@@ -85,10 +63,7 @@ impl SourceChecker for Notice {
             ))));
         }
         // Context never enters the returned entry.
-        ready(Ok(CheckedSource::from_json(json(
-            r#"{"kind":"example.notice@1"}"#,
-        ))
-        .unwrap()))
+        ready(Ok(CheckedSource::new(KIND, None).unwrap()))
     }
 }
 impl InvocationSupport for Notice {

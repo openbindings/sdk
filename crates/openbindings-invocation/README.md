@@ -1,8 +1,8 @@
 # OpenBindings invocation
 
 `INVOKE_BINDING` and `PREFLIGHT_BINDING` are the full pinned binding-invoker
-operation keys for aliases and support claims. `ContextShapeError` and
-`ChallengeShapeError` are re-exported with `Context` and `ContextChallenge`.
+operation keys for aliases and support claims. `CarrierError` and
+`CarrierErrorKind` are re-exported with `Context` and `ContextChallenge`.
 `OperationPreparationFailure` is non-exhaustive; downstream matches
 must refuse or propagate unknown failure categories.
 

@@ -17,8 +17,12 @@ assert!(context.value().member("apiKey")?.is_some());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-`Context::new(JsonObject)` and `TryFrom<JsonValue>` return `ContextShapeError`
-(`ExpectedObject` or `DuplicateMember`) and leave members opaque.
+`Context::new(JsonObject)` and `TryFrom<JsonValue>` return `CarrierError`
+(`ExpectedObject` or `DuplicateMember` at the context root) and leave members
+opaque. `CarrierError` is the one shape error of every interface carrier the
+companions admit: `kind()` gives a Copy, non-exhaustive `CarrierErrorKind` and
+`pointer()` locates the failure relative to the admitted carrier, using only fixed
+field names and indices.
 
 Context admission is SDK policy: every object in context, including objects
 inside arrays, must have unique decoded member names. The pinned context
@@ -31,7 +35,8 @@ that admits a context member applies the same check and reports it through its
 own error type.
 
 `ContextChallenge` checks the closed outer carrier, a nonempty message and an
-object-form schema. It preserves the exact schema, including the `oauth2`
+object-form schema, refusing with `CarrierError` at `/message`, `/schema` or the
+challenge root. It preserves the exact schema, including the `oauth2`
 acquisition annotation, without evaluating it. An object-form schema is not a
 schema-validity proof.
 The message accessor preserves JSON strings that cannot be represented by `&str`.

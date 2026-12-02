@@ -1,8 +1,8 @@
 # OpenBindings source pulling
 
 `PULL_SOURCE` is the full pinned source-puller operation key for aliases and
-support claims. `ContextShapeError` and `ChallengeShapeError` are re-exported
-with `Context` and `ContextChallenge`.
+support claims. `CarrierError` and `CarrierErrorKind`, the one shape error of
+every interface carrier, are re-exported with `Context` and `ContextChallenge`.
 
 For a complete protocol implementation walkthrough, read
 [writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
@@ -24,7 +24,8 @@ authorize copying it into a document. No TypeScript interface API is implied.
 optional shared `Context`. `PullRequest::from_json` applies the shared
 [SDK admission policy](https://github.com/openbindings/sdk/blob/main/crates/openbindings-context/README.md)
 to context and refuses an object anywhere in it that repeats a decoded member
-name as `RequestError::Shape("duplicate-member")`.
+name as `RequestError::Shape` holding a `CarrierError` of kind
+`DuplicateMember` at `/context`.
 `SourcePuller` supplies borrowed finite work and its
 own native operational error through `handle_pull_source`. Import `SourcePullerExt`
 to call the SDK-owned `pull_source` method directly on the implementation. It checks source existence before dispatch,
@@ -101,7 +102,8 @@ addition with no corresponding report row has no pointer. `Display` omits
 locations. `PullValidationError::source()` exposes the relationship cause, as it
 does edit and version errors. Failure mapping preserves both category and pointer.
 `RequestError::Shape` and `PullValidationError::LimitExceeded` also omit caller-built
-labels from formatting; match the variant to read its label.
+labels from formatting; read the label through `CarrierError::kind()` or by
+matching the variant.
 
 `PullResult::validate_for` also checks an already supplied result and returns the
 prospective document and establishes its OpenBindings conformance. Offered

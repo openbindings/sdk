@@ -20,7 +20,7 @@ pub use channel::{
 };
 pub use erased::{BoxBindingInvoker, LocalBoxBindingInvoker};
 pub use error::InvocationError;
-pub use openbindings_context::{ChallengeShapeError, Context, ContextChallenge, ContextShapeError};
+pub use openbindings_context::{CarrierError, CarrierErrorKind, Context, ContextChallenge};
 pub use operation::{
     BindingChoice, DefaultOperationInvoker, Direction, OperationAddress, OperationInvoker,
     OperationPreparationFailure, OperationRequest, PreparedOperation, ValidationEvidence,

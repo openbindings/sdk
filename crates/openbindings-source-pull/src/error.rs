@@ -1,3 +1,4 @@
+use crate::CarrierError;
 use openbindings::{DocumentValidation, EditError, Pointer, VersionRefusal};
 use std::fmt;
 
@@ -19,8 +20,9 @@ use std::fmt;
 /// ```
 #[non_exhaustive]
 pub enum RequestError {
-    /// Invalid request field or closed-carrier rule. Formatting omits the label; match to read it.
-    Shape(&'static str),
+    /// The request carrier has the wrong shape, located when known. Formatting
+    /// omits field labels; read them from [`CarrierError::kind`].
+    Shape(CarrierError),
     /// The original document did not conform to OpenBindings.
     Interface(DocumentValidation),
     /// The original document requests an unsupported specification version.
@@ -47,8 +49,9 @@ impl fmt::Display for RequestError {
 impl std::error::Error for RequestError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Shape(error) => Some(error),
             Self::Version(error) => Some(error),
-            Self::Shape(_) | Self::Interface(_) => None,
+            Self::Interface(_) => None,
         }
     }
 }
