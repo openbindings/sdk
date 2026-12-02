@@ -29,7 +29,9 @@ type Outcome = Result<(), InvocationError>;
 const POLL_CREDITS: usize = 64;
 
 /// Queue capacities, optional value admission policy and error encoding budget.
+/// Start from `Default` and set the fields to change; later versions may add limits.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct InvocationLimits {
     /// Accepted inputs awaiting delivery, plus at most one pending check.
     pub input_capacity: usize,
@@ -196,10 +198,8 @@ impl Shared {
     }
     fn normalize(&self, outcome: Outcome) -> (Outcome, Option<BoundaryFailure>) {
         if let Err(error) = &outcome {
-            let limits = JsonLimits {
-                max_bytes: self.limits.max_error_bytes,
-                ..Default::default()
-            };
+            let mut limits = JsonLimits::default();
+            limits.max_bytes = self.limits.max_error_bytes;
             if error.to_json_with_limits(limits).is_err() {
                 return (
                     Err(InvocationError::execution_failed()),

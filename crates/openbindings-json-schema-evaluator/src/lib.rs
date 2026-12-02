@@ -26,6 +26,8 @@ use std::sync::Arc;
 /// diagnostic passes share what remains. Required custom-meta evaluation debits
 /// its own evaluation allowance and the enclosing preparation attempt, so either
 /// exhaustion can return a preparation limit.
+/// Start from `Default` and set the fields to change; later versions may add limits.
+#[non_exhaustive]
 pub struct Limits {
     /// Cooperative SDK evaluation work units. `None` (default) sets no
     /// caller-selected cap; internal capability bounds still apply. These are

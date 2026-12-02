@@ -34,6 +34,7 @@ test("preparation defaults come from Rust and work remains uncapped", () => {
   const defaults = sdk.preparationLimits();
   assert.deepEqual(defaults, {
     maxSchemaNodes: 100_000,
+    maxSchemaDepth: 256,
     maxIdentityBytes: 8_388_608,
     maxSdkWorkUnits: null,
     maxSdkReservationBytes: 536_870_912,
@@ -88,6 +89,29 @@ for (const { field, value, code } of fixture.cases) {
     }
   });
 }
+
+test("schema nesting past maxSchemaDepth refuses until it is raised", () => {
+  let nested = "{}";
+  for (let level = 0; level < 257; level++) nested = `{"not":${nested}}`;
+  const document = sdk.Document.parse(
+    `{"openbindings":"0.2.0","operations":{"run":{"input":${nested}}}}`,
+  ).value;
+  const proof = document.validate().document;
+  const schema = proof.inputSchema("run");
+  try {
+    const refused = schema.prepare();
+    assert.equal(refused.status, "refused");
+    assert.equal(refused.failure.kind, "limit");
+    assert.equal(refused.failure.details.resource, "schema-depth-limit");
+    const ready = schema.prepare({
+      preparationLimits: { maxSchemaDepth: 257 },
+    });
+    assert.equal(ready.status, "ready");
+    ready.schema.dispose();
+  } finally {
+    for (const owner of [schema, proof, document]) owner.dispose();
+  }
+});
 
 test("every preparation number is validated on all routes and only work accepts null", () => {
   const f = owners();

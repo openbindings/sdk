@@ -806,10 +806,8 @@ impl std::fmt::Debug for DiscoveryResult {
 // and its findings name validating the retained body with
 // `validate_document_with_limits`. A found document keeps these limits.
 pub(crate) fn validate_body(body: &[u8], max_bytes: usize) -> DiscoveryOutcome {
-    let limits = JsonLimits {
-        max_bytes: max_bytes.max(JsonLimits::default().max_bytes),
-        ..JsonLimits::default()
-    };
+    let mut limits = JsonLimits::default();
+    limits.max_bytes = max_bytes.max(JsonLimits::default().max_bytes);
     match validate_document_with_limits(body, limits) {
         Err(refusal) => DiscoveryOutcome::VersionRefused { refusal },
         Ok(validation) => match validation.report().conclusion {

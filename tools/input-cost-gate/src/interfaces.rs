@@ -260,13 +260,11 @@ fn padded_carrier(head: &str, tail: &str, n: usize) -> JsonValue {
     bytes.extend_from_slice(head.as_bytes());
     bytes.resize(n - tail.len(), b'a');
     bytes.extend_from_slice(tail.as_bytes());
-    JsonValue::parse_owned_with_limits(
-        bytes,
-        openbindings::JsonLimits {
-            max_bytes: n,
-            ..Default::default()
-        },
-    )
+    JsonValue::parse_owned_with_limits(bytes, {
+        let mut limits = openbindings::JsonLimits::default();
+        limits.max_bytes = n;
+        limits
+    })
     .unwrap()
 }
 
@@ -548,10 +546,8 @@ pub fn sample(id: &str, n: usize) -> Value {
 
 pub(crate) fn pull_work_trial(n: usize, cap: usize) -> bool {
     let (request, result, _) = pull_material(n);
-    let limits = pull::PullLimits {
-        max_relationship_work: Some(cap),
-        ..Default::default()
-    };
+    let mut limits = pull::PullLimits::default();
+    limits.max_relationship_work = Some(cap);
     match result.validate_for(
         &request,
         &limits,

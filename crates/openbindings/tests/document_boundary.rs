@@ -89,13 +89,11 @@ fn default_depth_limit_is_undetermined_and_an_explicit_limit_admits_deeper_docum
         );
         assert!(checked.conformant().is_none());
     }
-    let checked = validate_document_with_limits(
-        &text,
-        JsonLimits {
-            max_depth: depth + 1,
-            ..Default::default()
-        },
-    )
+    let checked = validate_document_with_limits(&text, {
+        let mut limits = JsonLimits::default();
+        limits.max_depth = depth + 1;
+        limits
+    })
     .unwrap();
     assert_eq!(checked.report().conclusion, Conformance::Conformant);
     assert!(checked.conformant().is_some());
@@ -227,25 +225,28 @@ fn parse_failures_locate_the_read_prefix_in_utf8_bytes() {
         (b"[\n\xff]".as_slice(), JsonLimits::default(), (2, 2, 1)),
         (
             b"[\n[0]]".as_slice(),
-            JsonLimits {
-                max_depth: 1,
-                ..JsonLimits::default()
+            {
+                let mut limits = JsonLimits::default();
+                limits.max_depth = 1;
+                limits
             },
             (2, 2, 1),
         ),
         (
             b"[\n0]".as_slice(),
-            JsonLimits {
-                max_nodes: 1,
-                ..JsonLimits::default()
+            {
+                let mut limits = JsonLimits::default();
+                limits.max_nodes = 1;
+                limits
             },
             (3, 2, 2),
         ),
         (
             b"[\n0]".as_slice(),
-            JsonLimits {
-                max_bytes: 3,
-                ..JsonLimits::default()
+            {
+                let mut limits = JsonLimits::default();
+                limits.max_bytes = 3;
+                limits
             },
             (3, 2, 2),
         ),

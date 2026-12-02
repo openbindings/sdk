@@ -56,9 +56,10 @@ fn wrapper_errors_expose_causes_without_repeating_them() {
 
     let original = Document::parse_with_limits(
         r#"{"openbindings":"0.2.0","operations":{},"sources":{"s":{"kind":"example@1"}}}"#,
-        openbindings::JsonLimits {
-            max_nodes: 20,
-            ..Default::default()
+        {
+            let mut limits = openbindings::JsonLimits::default();
+            limits.max_nodes = 20;
+            limits
         },
     )
     .unwrap()
@@ -221,17 +222,20 @@ fn request_and_response_boundaries_refuse_before_prospective_work() {
     ))
     .unwrap();
     for limits in [
-        PullLimits {
-            max_request_bytes: 0,
-            ..PullLimits::default()
+        {
+            let mut limits = PullLimits::default();
+            limits.max_request_bytes = 0;
+            limits
         },
-        PullLimits {
-            max_response_bytes: 0,
-            ..PullLimits::default()
+        {
+            let mut limits = PullLimits::default();
+            limits.max_response_bytes = 0;
+            limits
         },
-        PullLimits {
-            max_relationship_work: Some(0),
-            ..PullLimits::default()
+        {
+            let mut limits = PullLimits::default();
+            limits.max_relationship_work = Some(0);
+            limits
         },
     ] {
         assert!(matches!(

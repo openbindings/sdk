@@ -20,7 +20,7 @@ import { Managed, adopt, handle } from "./ownership.js";
 import type { Raw } from "./ownership.js";
 import { requireReady } from "./runtime.js";
 
-/** Exact JSON source: UTF-8 bytes or JavaScript scalar text encoded as UTF-8. Text containing literal unpaired UTF-16 units throws; represent those units using JSON \u escapes or exact bytes. Parsing copies admitted input into immutable storage. Bytes past the byte limit, or text with more UTF-16 units than it, cross into Wasm only as the prefix that establishes the refusal; other oversized text crosses whole, at most three times the limit. */
+/** Exact JSON source: UTF-8 bytes or JavaScript scalar text encoded as UTF-8. Bytes may be a Uint8Array from any realm, such as a worker or a vm context. Text containing literal unpaired UTF-16 units throws a TypeError with code unpaired-surrogate; represent those units using JSON \u escapes or exact bytes. Parsing copies admitted input into immutable storage. Bytes past the byte limit, or text with more UTF-16 units than it, cross into Wasm only as the prefix that establishes the refusal; other oversized text crosses whole, at most three times the limit. */
 export type ExactInput = string | Uint8Array;
 
 /** Admission limits for exact JSON and documents, Rust's `JsonLimits`; each a nonnegative integer no greater than 4294967295, passed as `limits` to validateDocument, Document.parse and parseJson in a plain options object, where anything else throws SdkError invalid-json-limits. A document keeps them (its `limits` getter). Validation memory grows with the document, so raise them only where the process has the memory. */
@@ -142,10 +142,28 @@ export function wellFormed(text: string): boolean {
 export function scalar(text: string): string {
   requireUsable();
   if (!wellFormed(text))
-    throw new TypeError(
-      "Unpaired UTF-16 in JSON text; use a JSON \\u escape or exact UTF-8 bytes.",
+    throw ordinaryError(
+      new TypeError(
+        "Unpaired UTF-16 in JSON text; use a JSON \\u escape or exact UTF-8 bytes.",
+      ),
+      "unpaired-surrogate",
     );
   return text;
+}
+
+// The typed-array name getter reads the array's own internal name, so it also
+// recognizes a Uint8Array made in another realm (a worker or a vm context),
+// which `instanceof` refuses because each realm has its own constructor.
+const typedArrayName = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype) as object,
+  Symbol.toStringTag,
+)?.get;
+
+/** Whether a value is a Uint8Array from any realm. @internal */
+export function isUint8Array(value: unknown): value is Uint8Array {
+  return typedArrayName
+    ? typedArrayName.call(value) === "Uint8Array"
+    : value instanceof Uint8Array;
 }
 
 // Exact input as it crosses into the module: text is checked here and the
@@ -156,7 +174,7 @@ export function scalar(text: string): string {
 /** @internal */
 export function exact(input: ExactInput, limits?: Uint32Array): ExactInput {
   if (typeof input === "string") scalar(input);
-  else if (!(input instanceof Uint8Array))
+  else if (!isUint8Array(input))
     throw new TypeError("Expected JSON text or Uint8Array.");
   const maxBytes = limits?.[0] ?? (defaultMaxBytes ??= jsonDefaults()[0]);
   if (typeof input === "string") return boundedText(input, maxBytes);
@@ -458,7 +476,7 @@ export class ExactJson extends Managed {
   }
 }
 
-/** Parse exact JSON under admission limits, by default 32 MiB UTF-8, 1,000,000 nodes and 10,000 container levels; `limits` overrides them, unspecified entries keeping those defaults, as Rust's `JsonValue::parse_with_limits` does. Returns a caller-owned ExactJson or input-error. Check a value larger than the defaults this way and pass the ExactJson to a prepared schema. Malformed limits or options throw SdkError invalid-json-limits; initialization, wrong input types and literal unpaired UTF-16 text throw; JSON escapes preserve such units. */
+/** Parse exact JSON under admission limits, by default 32 MiB UTF-8, 1,000,000 nodes and 10,000 container levels; `limits` overrides them, unspecified entries keeping those defaults, as Rust's `JsonValue::parse_with_limits` does. Returns a caller-owned ExactJson or input-error. Check a value larger than the defaults this way and pass the ExactJson to a prepared schema. Malformed limits or options throw SdkError invalid-json-limits; initialization and wrong input types throw, and text with a literal unpaired UTF-16 unit throws a TypeError with code unpaired-surrogate; JSON escapes preserve such units. */
 export function parseJson(
   input: ExactInput,
   options: {

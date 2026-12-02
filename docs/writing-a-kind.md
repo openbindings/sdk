@@ -1293,12 +1293,11 @@ calling `validate_for` so the application can inspect the identified row.
 ```rust
 #[test]
 fn role_errors_expose_categories_and_locations() {
-    use openbindings::{Document, JsonValue, Pointer};
+    use openbindings::{Document, JsonValue, NeverCancelled, Pointer};
     use openbindings_kind_description::{CarrierErrorKind, KindSummary};
     use openbindings_source_pull::{
         PullLimits, PullRequest, PullResult, PullValidationError, RelationshipErrorKind,
     };
-    use std::sync::atomic::AtomicBool;
 
     let error =
         KindSummary::from_json(JsonValue::parse(r#"{"kind":"example"}"#).unwrap()).unwrap_err();
@@ -1322,7 +1321,7 @@ fn role_errors_expose_categories_and_locations() {
         r#"{"additions":{},"report":{"exhaustive":true,"added":[],"existing":[{"source":"s","status":"current"},{"schema":"absent","status":"current"}]}}"#,
     ).unwrap()).unwrap();
     let error = result
-        .validate_for(&request, &PullLimits::default(), &AtomicBool::new(false))
+        .validate_for(&request, &PullLimits::default(), &NeverCancelled)
         .unwrap_err();
     match error {
         PullValidationError::Relationship(error) => match error.kind() {

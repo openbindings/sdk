@@ -151,17 +151,20 @@ fn emitted_limits_duplicates_and_diagnostics_are_bounded_and_located() {
     let e = JsonValue::from_serializable(&nested).unwrap_err();
     assert_eq!(e.pointer(), Some("/x~0~1y/0"));
     for limits in [
-        JsonLimits {
-            max_bytes: 4,
-            ..Default::default()
+        {
+            let mut limits = JsonLimits::default();
+            limits.max_bytes = 4;
+            limits
         },
-        JsonLimits {
-            max_nodes: 2,
-            ..Default::default()
+        {
+            let mut limits = JsonLimits::default();
+            limits.max_nodes = 2;
+            limits
         },
-        JsonLimits {
-            max_depth: 0,
-            ..Default::default()
+        {
+            let mut limits = JsonLimits::default();
+            limits.max_depth = 0;
+            limits
         },
     ] {
         assert_eq!(
@@ -172,14 +175,13 @@ fn emitted_limits_duplicates_and_diagnostics_are_bounded_and_located() {
         );
     }
     assert!(
-        JsonValue::from_serializable_with_limits(
-            &vec![1, 2],
-            JsonLimits {
-                max_bytes: 5,
-                max_nodes: 3,
-                max_depth: 1
-            }
-        )
+        JsonValue::from_serializable_with_limits(&vec![1, 2], {
+            let mut limits = JsonLimits::default();
+            limits.max_bytes = 5;
+            limits.max_nodes = 3;
+            limits.max_depth = 1;
+            limits
+        })
         .is_ok()
     );
     struct Failed;
@@ -210,13 +212,12 @@ fn emitted_limits_duplicates_and_diagnostics_are_bounded_and_located() {
         }
     }
     let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let _ = JsonValue::from_serializable_with_limits(
-        &[Count(count.clone()), Count(count.clone())],
-        JsonLimits {
-            max_bytes: 2,
-            ..Default::default()
-        },
-    );
+    let _ =
+        JsonValue::from_serializable_with_limits(&[Count(count.clone()), Count(count.clone())], {
+            let mut limits = JsonLimits::default();
+            limits.max_bytes = 2;
+            limits
+        });
     assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
@@ -242,13 +243,11 @@ fn ignored_serializer_and_formatter_errors_cannot_resume_admission() {
     }
     let count = AtomicUsize::new(0);
     assert_eq!(
-        JsonValue::from_serializable_with_limits(
-            &KeepsGoing(&count),
-            JsonLimits {
-                max_bytes: 2,
-                ..Default::default()
-            }
-        )
+        JsonValue::from_serializable_with_limits(&KeepsGoing(&count), {
+            let mut limits = JsonLimits::default();
+            limits.max_bytes = 2;
+            limits
+        })
         .unwrap_err()
         .kind(),
         ValueConversionErrorKind::Limit
@@ -272,13 +271,11 @@ fn ignored_serializer_and_formatter_errors_cannot_resume_admission() {
             s.collect_str(&self.0)
         }
     }
-    let e = JsonValue::from_serializable_with_limits(
-        &Format(Overflow),
-        JsonLimits {
-            max_bytes: 4,
-            ..Default::default()
-        },
-    )
+    let e = JsonValue::from_serializable_with_limits(&Format(Overflow), {
+        let mut limits = JsonLimits::default();
+        limits.max_bytes = 4;
+        limits
+    })
     .unwrap_err();
     assert_eq!(e.kind(), ValueConversionErrorKind::Limit);
     struct Fails;
@@ -322,39 +319,31 @@ fn serde_profile_depth_is_explicit_and_smaller_limits_apply() {
     // Display names the ceiling, which a larger requested depth does not lift.
     let ceiling = "JSON value conversion failed: the value nests containers more than 128 levels deep, the most this conversion admits";
     assert_eq!(e.to_string(), ceiling);
-    let raised = JsonLimits {
-        max_depth: 10_000,
-        ..Default::default()
-    };
+    let mut raised = JsonLimits::default();
+    raised.max_depth = 10_000;
     let e = JsonValue::from_serializable_with_limits(&nested(129), raised).unwrap_err();
     assert_eq!(e.to_string(), ceiling);
-    let e = JsonValue::from_serializable_with_limits(
-        &nested(5),
-        JsonLimits {
-            max_depth: 4,
-            ..Default::default()
-        },
-    )
+    let e = JsonValue::from_serializable_with_limits(&nested(5), {
+        let mut limits = JsonLimits::default();
+        limits.max_depth = 4;
+        limits
+    })
     .unwrap_err();
     assert_eq!(e.kind(), ValueConversionErrorKind::Limit);
     assert_eq!(
         e.to_string(),
         "JSON value conversion failed: the value nests containers more than 4 levels deep, the configured depth limit"
     );
-    let bytes = JsonLimits {
-        max_bytes: 4,
-        ..Default::default()
-    };
+    let mut bytes = JsonLimits::default();
+    bytes.max_bytes = 4;
     assert_eq!(
         JsonValue::from_serializable_with_limits(&vec![1, 2], bytes)
             .unwrap_err()
             .to_string(),
         "JSON value conversion failed: the value's JSON exceeds the byte limit of 4 bytes"
     );
-    let nodes = JsonLimits {
-        max_nodes: 2,
-        ..Default::default()
-    };
+    let mut nodes = JsonLimits::default();
+    nodes.max_nodes = 2;
     assert_eq!(
         JsonValue::from_serializable_with_limits(&vec![1, 2], nodes)
             .unwrap_err()
@@ -456,14 +445,13 @@ fn serde_json_numbers_preserve_tokens_and_protocol_cannot_inject_json() {
         assert_eq!(e.pointer(), Some("/n"));
     }
     assert!(
-        JsonValue::from_serializable_with_limits(
-            &serde_json::json!(7),
-            JsonLimits {
-                max_nodes: 1,
-                max_bytes: 1,
-                max_depth: 0
-            }
-        )
+        JsonValue::from_serializable_with_limits(&serde_json::json!(7), {
+            let mut limits = JsonLimits::default();
+            limits.max_nodes = 1;
+            limits.max_bytes = 1;
+            limits.max_depth = 0;
+            limits
+        })
         .is_ok()
     );
     let e = JsonValue::from_serializable_with_limits(
@@ -471,9 +459,10 @@ fn serde_json_numbers_preserve_tokens_and_protocol_cannot_inject_json() {
             token: "123456",
             mode: 0,
         },
-        JsonLimits {
-            max_bytes: 5,
-            ..Default::default()
+        {
+            let mut limits = JsonLimits::default();
+            limits.max_bytes = 5;
+            limits
         },
     )
     .unwrap_err();
@@ -495,13 +484,9 @@ fn batched_strings_preserve_utf8_escaping_and_every_byte_limit_boundary() {
         let expected = JsonValue::parse(serde_json::to_vec(value).unwrap()).unwrap();
         assert_eq!(admitted.semantic_eq(&expected), Some(true));
         for max_bytes in 0..=admitted.bytes().len() {
-            let result = JsonValue::from_serializable_with_limits(
-                value,
-                JsonLimits {
-                    max_bytes,
-                    ..Default::default()
-                },
-            );
+            let mut limits = JsonLimits::default();
+            limits.max_bytes = max_bytes;
+            let result = JsonValue::from_serializable_with_limits(value, limits);
             if max_bytes == admitted.bytes().len() {
                 assert_eq!(result.unwrap().bytes(), admitted.bytes());
             } else {
@@ -584,13 +569,11 @@ fn static_struct_fields_keep_duplicate_and_fused_admission_checks() {
         }
     }
     let calls = std::cell::Cell::new(0);
-    let error = JsonValue::from_serializable_with_limits(
-        &KeepGoing(&calls),
-        JsonLimits {
-            max_bytes: 2,
-            ..Default::default()
-        },
-    )
+    let error = JsonValue::from_serializable_with_limits(&KeepGoing(&calls), {
+        let mut limits = JsonLimits::default();
+        limits.max_bytes = 2;
+        limits
+    })
     .unwrap_err();
     assert_eq!(error.kind(), ValueConversionErrorKind::Limit);
     assert_eq!(calls.get(), 0);
@@ -764,11 +747,10 @@ fn nested_exact_values_preserve_tokens_units_and_conversion_limits() {
     );
     // Root + two names + tail + the complete embedded subtree.
     let nodes = 4 + openbindings_internal_json::backend::node_count(envelope.payload.view());
-    let limits = JsonLimits {
-        max_bytes: value.text().len(),
-        max_nodes: nodes,
-        max_depth: 3,
-    };
+    let mut limits = JsonLimits::default();
+    limits.max_bytes = value.text().len();
+    limits.max_nodes = nodes;
+    limits.max_depth = 3;
     assert_eq!(
         JsonValue::from_serializable_with_limits(&envelope, limits)
             .unwrap()
@@ -776,17 +758,20 @@ fn nested_exact_values_preserve_tokens_units_and_conversion_limits() {
         value.text()
     );
     for limits in [
-        JsonLimits {
-            max_bytes: limits.max_bytes - 1,
-            ..limits
+        {
+            let mut bounds = limits;
+            bounds.max_bytes = limits.max_bytes - 1;
+            bounds
         },
-        JsonLimits {
-            max_nodes: nodes - 1,
-            ..limits
+        {
+            let mut bounds = limits;
+            bounds.max_nodes = nodes - 1;
+            bounds
         },
-        JsonLimits {
-            max_depth: 2,
-            ..limits
+        {
+            let mut bounds = limits;
+            bounds.max_depth = 2;
+            bounds
         },
     ] {
         assert_eq!(

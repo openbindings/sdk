@@ -31,16 +31,18 @@ fn preparation_attempts_bound_work_and_allocations_without_poisoning_caches() {
     let control = AtomicBool::new(false);
     for (limits, resource) in [
         (
-            PreparationLimits {
-                max_sdk_work_units: Some(0),
-                ..PreparationLimits::default()
+            {
+                let mut limits = PreparationLimits::default();
+                limits.max_sdk_work_units = Some(0);
+                limits
             },
             "preparation-sdk-work-units",
         ),
         (
-            PreparationLimits {
-                max_sdk_reservation_bytes: 0,
-                ..PreparationLimits::default()
+            {
+                let mut limits = PreparationLimits::default();
+                limits.max_sdk_reservation_bytes = 0;
+                limits
             },
             "preparation-sdk-reservation-bytes",
         ),
@@ -58,16 +60,12 @@ fn preparation_attempts_bound_work_and_allocations_without_poisoning_caches() {
     let held = environment(&selected, &external);
     // Completed immutable inventory is shared rather than charged again as a
     // new allocation. The returned environment handle still reserves its cost.
-    let warm = PreparationLimits {
-        max_sdk_work_units: Some(100),
-        max_sdk_reservation_bytes: 256,
-        ..PreparationLimits::default()
-    };
+    let mut warm = PreparationLimits::default();
+    warm.max_sdk_work_units = Some(100);
+    warm.max_sdk_reservation_bytes = 256;
     assert!(selected.environment(&external, &warm, &control).is_ok());
-    let stopped = PreparationLimits {
-        max_sdk_work_units: Some(0),
-        ..warm
-    };
+    let mut stopped = warm;
+    stopped.max_sdk_work_units = Some(0);
     assert_eq!(
         selected
             .environment(&external, &stopped, &control)
@@ -77,10 +75,8 @@ fn preparation_attempts_bound_work_and_allocations_without_poisoning_caches() {
             resource: "preparation-sdk-work-units".into()
         }
     );
-    let small = PreparationLimits {
-        max_schema_nodes: 0,
-        ..warm
-    };
+    let mut small = warm;
+    small.max_schema_nodes = 0;
     assert_eq!(
         selected
             .environment(&external, &small, &control)
@@ -127,16 +123,18 @@ fn supplied_preparations_keep_each_attempts_inventory_limits_and_snapshot() {
         .unwrap();
     for (limits, resource) in [
         (
-            PreparationLimits {
-                max_schema_nodes: 1,
-                ..PreparationLimits::default()
+            {
+                let mut limits = PreparationLimits::default();
+                limits.max_schema_nodes = 1;
+                limits
             },
             "schema-nodes",
         ),
         (
-            PreparationLimits {
-                max_identity_bytes: "urn:root".len(),
-                ..PreparationLimits::default()
+            {
+                let mut limits = PreparationLimits::default();
+                limits.max_identity_bytes = "urn:root".len();
+                limits
             },
             "schema-identity-bytes",
         ),
@@ -207,9 +205,10 @@ fn a_failed_attempt_does_not_materialize_an_unbounded_origin() {
     let failure = schema
         .environment(
             &ExternalSchemas::default(),
-            &PreparationLimits {
-                max_sdk_reservation_bytes: 0,
-                ..PreparationLimits::default()
+            &{
+                let mut limits = PreparationLimits::default();
+                limits.max_sdk_reservation_bytes = 0;
+                limits
             },
             &AtomicBool::new(false),
         )
@@ -550,9 +549,10 @@ fn limits_and_cancellation_leave_retriable_immutable_inputs() {
         selected
             .environment(
                 &external,
-                &PreparationLimits {
-                    max_schema_nodes: 1,
-                    ..PreparationLimits::default()
+                &{
+                    let mut limits = PreparationLimits::default();
+                    limits.max_schema_nodes = 1;
+                    limits
                 },
                 &false_control
             )
@@ -587,9 +587,10 @@ fn limits_and_cancellation_leave_retriable_immutable_inputs() {
         selected
             .environment(
                 &external,
-                &PreparationLimits {
-                    max_schema_nodes: 1,
-                    ..PreparationLimits::default()
+                &{
+                    let mut limits = PreparationLimits::default();
+                    limits.max_schema_nodes = 1;
+                    limits
                 },
                 &false_control
             )
@@ -645,10 +646,8 @@ fn expanded_identifiers_are_bounded_before_environment_and_registration_indexes(
     ));
     let external = ExternalSchemas::default();
     let held = environment(&selected, &external);
-    let tight = PreparationLimits {
-        max_identity_bytes: 100,
-        ..PreparationLimits::default()
-    };
+    let mut tight = PreparationLimits::default();
+    tight.max_identity_bytes = 100;
     assert_eq!(
         selected
             .environment(&external, &tight, &AtomicBool::new(false))
@@ -695,10 +694,8 @@ fn registration_stops_consuming_inputs_at_the_first_budget_overrun() {
             document: JsonValue::boolean(true),
         }
     });
-    let tight = PreparationLimits {
-        max_identity_bytes: 1024,
-        ..PreparationLimits::default()
-    };
+    let mut tight = PreparationLimits::default();
+    tight.max_identity_bytes = 1024;
     assert!(matches!(
         ExternalSchemas::new_with_limits(inputs, &tight, &AtomicBool::new(false))
             .unwrap_err()
@@ -714,10 +711,8 @@ fn registration_stops_consuming_inputs_at_the_first_budget_overrun() {
             document: JsonValue::boolean(true),
         }
     });
-    let tight = PreparationLimits {
-        max_schema_nodes: 1,
-        ..PreparationLimits::default()
-    };
+    let mut tight = PreparationLimits::default();
+    tight.max_schema_nodes = 1;
     assert!(matches!(
         ExternalSchemas::new_with_limits(inputs, &tight, &AtomicBool::new(false))
             .unwrap_err()
@@ -776,18 +771,19 @@ fn cached_schema_inventory_limits_accept_the_boundary_and_refuse_one_less() {
             } else {
                 "schema-nodes"
             };
-            let limit = |maximum| PreparationLimits {
-                max_schema_nodes: if identities {
+            let limit = |maximum| {
+                let mut limits = PreparationLimits::default();
+                limits.max_schema_nodes = if identities {
                     PreparationLimits::default().max_schema_nodes
                 } else {
                     maximum
-                },
-                max_identity_bytes: if identities {
+                };
+                limits.max_identity_bytes = if identities {
                     maximum
                 } else {
                     PreparationLimits::default().max_identity_bytes
-                },
-                ..PreparationLimits::default()
+                };
+                limits
             };
             // Find the accepted boundary on fresh documents, then require the
             // retained environment to honor that same boundary on reuse.
@@ -860,11 +856,9 @@ fn external_registration_accepts_empty_fragments_and_preserves_subtree_bytes() {
     // Root-owned text is already admitted. A generous but finite allowance can
     // register it without funding another input-sized copy.
     let body = format!("{{\"const\":\"{}\"}}", "x".repeat(20_000));
-    let limits = PreparationLimits {
-        max_sdk_work_units: Some(10_000),
-        max_sdk_reservation_bytes: 100_000,
-        ..PreparationLimits::default()
-    };
+    let mut limits = PreparationLimits::default();
+    limits.max_sdk_work_units = Some(10_000);
+    limits.max_sdk_reservation_bytes = 100_000;
     let root = ExternalSchema {
         uri: "https://example.test/schema".into(),
         document: value(&body),
@@ -907,15 +901,14 @@ fn supplied(
     schema: &str,
     max_identity_bytes: usize,
 ) -> Result<ExternalSchemas, ExternalSchemaError> {
+    let mut limits = PreparationLimits::default();
+    limits.max_identity_bytes = max_identity_bytes;
     ExternalSchemas::new_with_limits(
         [ExternalSchema {
             uri: retrieval.into(),
             document: value(schema),
         }],
-        &PreparationLimits {
-            max_identity_bytes,
-            ..PreparationLimits::default()
-        },
+        &limits,
         &AtomicBool::new(false),
     )
 }

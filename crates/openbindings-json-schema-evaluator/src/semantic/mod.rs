@@ -222,7 +222,7 @@ impl Plan {
         entry: usize,
         preparation: PreparationLimits,
     ) -> Result<Self, PreparationFailure> {
-        let checked = preparation::check_from(construction, entry)?;
+        let checked = preparation::check_from(construction, entry, preparation.max_schema_depth)?;
         Ok(Self {
             complete_scans: checked.complete_scans,
             environment: construction.environment().clone(),

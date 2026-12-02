@@ -212,11 +212,10 @@ pub fn edit(data: &[u8]) -> bool {
     let Some(batch) = input.view().element(1).and_then(|v| v.elements()) else {
         return false;
     };
-    let mut limits = JsonLimits {
-        max_bytes: crate::MAX_INPUT * 2,
-        max_nodes: crate::MAX_INPUT,
-        max_depth: 64,
-    };
+    let mut limits = JsonLimits::default();
+    limits.max_bytes = crate::MAX_INPUT * 2;
+    limits.max_nodes = crate::MAX_INPUT;
+    limits.max_depth = 64;
     if let Some(selected) = input.view().element(2) {
         for (i, limit) in [
             &mut limits.max_bytes,

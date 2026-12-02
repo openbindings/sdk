@@ -30,10 +30,8 @@ fn ledger_matches_preparation_requested_heap() {
             let schema = proof.schema("entry").unwrap();
             let evaluator = DefaultEvaluator::new();
             let resources = ExternalSchemas::default();
-            let limits = PreparationLimits {
-                max_sdk_work_units: original.then_some(usize::MAX),
-                ..Default::default()
-            };
+            let mut limits = PreparationLimits::default();
+            limits.max_sdk_work_units = original.then_some(usize::MAX);
             for repeat in 0..2 {
                 audit::LAST_PEAK.set(0);
                 let (result, sample) = measure(|| {
@@ -140,9 +138,10 @@ fn large_const_preparation_reports_held_storage() {
         resources.prepare_with_control(
             "https://memory.test/entry",
             &DefaultEvaluator::new(),
-            &PreparationLimits {
-                max_sdk_reservation_bytes: 8 * 1024 * 1024,
-                ..Default::default()
+            &{
+                let mut limits = PreparationLimits::default();
+                limits.max_sdk_reservation_bytes = 8 * 1024 * 1024;
+                limits
             },
             &std::sync::atomic::AtomicBool::new(false),
         )
@@ -162,9 +161,10 @@ fn large_const_preparation_reports_held_storage() {
             .prepare_with_control(
                 "https://memory.test/entry",
                 &DefaultEvaluator::new(),
-                &PreparationLimits {
-                    max_sdk_reservation_bytes: 0,
-                    ..Default::default()
+                &{
+                    let mut limits = PreparationLimits::default();
+                    limits.max_sdk_reservation_bytes = 0;
+                    limits
                 },
                 &std::sync::atomic::AtomicBool::new(false),
             )

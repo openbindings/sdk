@@ -176,13 +176,11 @@ fn rejected_and_undetermined_documents_cannot_produce_proof() {
             .is_none()
     );
     assert!(validate_document(r#"{"openbindings":"0.3.0","operations":{}}"#).is_err());
-    let result = validate_document_with_limits(
-        r#"{"openbindings":"0.2.0","operations":{}}"#,
-        JsonLimits {
-            max_nodes: 2,
-            ..JsonLimits::default()
-        },
-    )
+    let result = validate_document_with_limits(r#"{"openbindings":"0.2.0","operations":{}}"#, {
+        let mut limits = JsonLimits::default();
+        limits.max_nodes = 2;
+        limits
+    })
     .unwrap();
     assert_eq!(result.report().conclusion, Conformance::Undetermined);
     assert!(result.conformant().is_none());

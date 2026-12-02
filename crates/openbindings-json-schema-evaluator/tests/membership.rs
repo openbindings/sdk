@@ -90,9 +90,10 @@ fn enum_membership_keeps_exact_verdicts_and_original_keyword() {
             .input()
             .unwrap()
             .prepare(
-                &DefaultEvaluator::with_limits(Limits {
-                    evaluation_sdk_work_units: Some(usize::MAX),
-                    ..Default::default()
+                &DefaultEvaluator::with_limits({
+                    let mut limits = Limits::default();
+                    limits.evaluation_sdk_work_units = Some(usize::MAX);
+                    limits
                 }),
                 &ExternalSchemas::default(),
             )
@@ -142,10 +143,11 @@ fn funded(
         .input()
         .unwrap()
         .prepare(
-            &DefaultEvaluator::with_limits(Limits {
-                evaluation_sdk_work_units: Some(work),
-                evaluation_sdk_reservation_bytes: bytes,
-                ..Default::default()
+            &DefaultEvaluator::with_limits({
+                let mut limits = Limits::default();
+                limits.evaluation_sdk_work_units = Some(work);
+                limits.evaluation_sdk_reservation_bytes = bytes;
+                limits
             }),
             &ExternalSchemas::default(),
         )

@@ -26,11 +26,9 @@ fn complete<F: Future>(future: F) -> F::Output {
 
 #[test]
 fn both_checked_methods_return_all_additions_without_applying_stale_proposals() {
-    let limits = JsonLimits {
-        max_bytes: 4096,
-        max_nodes: 128,
-        ..Default::default()
-    };
+    let mut limits = JsonLimits::default();
+    limits.max_bytes = 4096;
+    limits.max_nodes = 128;
     let original = Document::parse_with_limits(r#"{"openbindings":"0.2.0","operations":{"old":{"input":true}},"sources":{"s":{"kind":"example@1"}},"bindings":{"old":{"operation":"old","source":"s","data":1}}}"#, limits)
         .unwrap().validate().unwrap().conformant().unwrap();
     let request = PullRequest::new(original.clone(), "s");

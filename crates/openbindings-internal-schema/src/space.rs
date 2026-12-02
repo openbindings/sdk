@@ -83,12 +83,15 @@ const PROGRAM_NAMESPACE: &str = "https://sdk-program.openbindings.invalid/";
 // 1,000,000 nodes and 10,000 levels.
 /// Fixed text ceiling for generated SDK programs and their bounded planning.
 pub const PROGRAM_TEXT_LIMIT: usize = 64 * 1024 * 1024;
-const PROJECTION_LIMITS: openbindings_internal_json::JsonLimits =
-    openbindings_internal_json::JsonLimits {
-        max_bytes: PROGRAM_TEXT_LIMIT,
-        max_depth: 10_000,
-        max_nodes: 1_000_000,
-    };
+const PROJECTION_DEPTH: usize = 10_000;
+const PROJECTION_NODES: usize = 1_000_000;
+fn projection_limits() -> openbindings_internal_json::JsonLimits {
+    let mut limits = openbindings_internal_json::JsonLimits::default();
+    limits.max_bytes = PROGRAM_TEXT_LIMIT;
+    limits.max_depth = PROJECTION_DEPTH;
+    limits.max_nodes = PROJECTION_NODES;
+    limits
+}
 /// A projection without its location map, with the node each definition of
 /// each projected resource came from, in `$defs` order.
 pub struct UnmappedProgram {
@@ -1405,7 +1408,7 @@ impl SchemaSpace {
             byte_count = byte_count
                 .saturating_add(transformed.len())
                 .saturating_add(std::mem::take(&mut separated));
-            if byte_count > PROJECTION_LIMITS.max_bytes {
+            if byte_count > PROGRAM_TEXT_LIMIT {
                 return Err(self.failure(
                     id,
                     FailureReason::LimitExceeded,
@@ -1448,7 +1451,7 @@ impl SchemaSpace {
                 if id == entry_resource {
                     fields.insert("$ref".into(), quoted(&address(entry)));
                 }
-                JsonValue::parse_with_limits(object(fields), PROJECTION_LIMITS)
+                JsonValue::parse_with_limits(object(fields), projection_limits())
                     .map(|document| ProjectedResource { uri, document })
                     .map_err(|e| {
                         // A fixed bound: no admission setting raises it.
@@ -1718,7 +1721,7 @@ impl SchemaSpace {
             total = total
                 .saturating_add(bound)
                 .saturating_add(std::mem::take(&mut separated));
-            if total > PROJECTION_LIMITS.max_bytes {
+            if total > PROGRAM_TEXT_LIMIT {
                 write(&mut written)?;
             }
             let name = format!("n{}", self.node_number(id));
@@ -1746,7 +1749,7 @@ impl SchemaSpace {
             // name and a string.
             let nodes = nodes.saturating_add(7 + if entry.is_some() { 2 } else { 0 });
             // The nesting bound is the copies' checked above.
-            if bytes > PROJECTION_LIMITS.max_bytes || nodes > PROJECTION_LIMITS.max_nodes {
+            if bytes > PROGRAM_TEXT_LIMIT || nodes > PROJECTION_NODES {
                 write(&mut written)?;
             }
             definitions.sort_unstable_by(|a, b| a.name.cmp(&b.name));
@@ -1765,15 +1768,17 @@ impl SchemaSpace {
             in_place_cycle,
         })
     }
+    // A projection is made only under default preparation limits, so it
+    // keeps their schema depth.
     pub fn check_known_node(&self, id: usize) -> Result<(), Failure> {
         let node = self.node(id);
         let resource = self.resource(node.resource);
-        if node.depth > 256 {
+        if node.depth > crate::preparation::DEFAULT_SCHEMA_DEPTH {
             return Err(self.failure(
                 id,
                 FailureReason::LimitExceeded,
                 "schema-depth-limit",
-                "preparation reached a schema deeper than 256 levels",
+                "preparation reached a schema deeper than its schema-depth limit",
             ));
         }
         self.check_resource(node.resource, id)?;

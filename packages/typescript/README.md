@@ -31,10 +31,12 @@ npm run build
 npm pack --ignore-scripts
 ```
 
-In your project, install the archive and run the packaged Node example:
+`npm pack` writes `openbindings-sdk-0.2.0-alpha.1.tgz` in `packages/typescript`.
+In your project, install the archive by its path in the SDK checkout, here
+`path/to/sdk`, and run the packaged Node example:
 
 ```sh
-npm install ./openbindings-sdk-0.2.0-alpha.1.tgz
+npm install path/to/sdk/packages/typescript/openbindings-sdk-0.2.0-alpha.1.tgz
 node node_modules/@openbindings/sdk/examples/first-use-node.mjs
 ```
 
@@ -151,7 +153,12 @@ platform types that `DOM` declares, such as `Response`, `URL`, `AbortSignal` and
 `validateDocument(bytes)` returns a plain `DocumentReport` union, with no proof
 and nothing to dispose: `{ status: "report", report }` or
 `{ status: "version-refused", refusal }`; narrow on `status` before reading the
-report. `operations()` returns detached, runtime-frozen `Operation`
+report. `validateDocument`, `Document.parse`, `parseJson`, `evaluateJson` and
+`explainJson` take JSON text or UTF-8 bytes as a `Uint8Array`, including one made
+in another realm such as a worker or a vm context. Text holding a literal unpaired
+UTF-16 unit throws a standard `TypeError` with `.code` `unpaired-surrogate`
+instead of returning a result, as does a key, name or URL holding one; write such
+a unit as a JSON `\u` escape or pass exact bytes. `operations()` returns detached, runtime-frozen `Operation`
 records in lexical key order. Fields such as `key`, `aliases` and `tags` are direct reads;
 optional fields preserve absence as `undefined`. `operation(key)` selects an exact
 primary key; `resolveOperation(name)` also accepts aliases. Both return `undefined`
@@ -448,8 +455,11 @@ Wasm memory ceiling. A time bound is the application's choice; a parent can
 terminate a browser Worker or Node worker thread running this synchronous
 facade. A timer in the same Cloudflare isolate cannot interrupt it.
 `preparationLimits()` returns a fresh frozen default snapshot:
-`maxSchemaNodes: 100_000`, `maxIdentityBytes: 8_388_608`,
+`maxSchemaNodes: 100_000`, `maxSchemaDepth: 256`, `maxIdentityBytes: 8_388_608`,
 `maxSdkWorkUnits: null`, `maxSdkReservationBytes: 536_870_912`.
+`maxSchemaDepth` counts schemas, not JSON containers, below the schema position or
+supplied resource root that holds them; a deeper reached schema refuses with the
+limit resource `schema-depth-limit`.
 Pass partial overrides to `Schema.prepare` or `ExternalSchemas.prepare` under
 `preparationLimits`. All numeric values must be nonnegative 32-bit integers; only
 work accepts `null`. Registration takes the same budgets through

@@ -143,7 +143,7 @@ Match `ReferenceReport::Complete { references }` or
 `ReferenceReport::Incomplete { retained, limitation }` before reading observations.
 The TypeScript union uses `complete: true` with `references` and `complete: false`
 with `retained` and `limitation`. An incomplete inventory has no `references` field.
-`ReferenceLimits { max_report_bytes }` selects retained text through
+`ReferenceLimits::max_report_bytes` selects retained text through
 `references_with_limits` or `references_with_resources_and_limits`; TypeScript
 uses `references({ limits: { maxReportBytes } })`. The default stays 8 MiB.
 
@@ -151,7 +151,7 @@ uses `references({ limits: { maxReportBytes } })`. The default stays 8 MiB.
 `Conformance` is conformant, nonconformant or undetermined. Findings explain rule
 evidence; omitted findings do not erase an established violation. Use rule IDs,
 codes and evidence for logic, and treat explanatory messages as display text.
-`ValidationLimits { max_findings, max_pointer_bytes }` passed to
+`ValidationLimits` (`max_findings`, `max_pointer_bytes`) passed to
 `Document::validate_with_limits` controls finding retention only. The defaults
 remain 4,096 findings and 8 MiB of generated source-pointer text. TypeScript uses
 `document.validate({ limits: { maxFindings, maxPointerBytes } })` and exposes
@@ -351,7 +351,7 @@ See the dated [host-specific 250 ms preparation suggestion](performance-boundari
 cancellation and returns
 `Result<PreparedSchema<E::Validator>, PreparationFailure>`. Use
 `prepare_with_control(&evaluator, &external, &limits, control)` for explicit limits
-or cancellation. TypeScript
+or cancellation; `&NeverCancelled` is the control that never cancels. TypeScript
 `schema.prepare({ resources, limits, signal })` returns a `ready` branch owning a
 `PreparedSchema`, or a `refused` branch with a `PreparationFailure`. Preparation
 failure judges no instance. A missing operation or absent schema is found before
@@ -745,6 +745,7 @@ deadline; cancellation is observed around an engine call, never inside it.
 ```ts
 export interface PreparationLimits {
   maxSchemaNodes: number;
+  maxSchemaDepth: number;
   maxIdentityBytes: number;
   maxSdkWorkUnits: number | null;
   maxSdkReservationBytes: number;
@@ -767,8 +768,10 @@ constructor(entries?: Iterable<readonly [uri: string, document: ExactJson]>, opt
 with(uri: string, document: ExactJson, options?: ResourceRegistrationOptions): ExternalSchemas;
 ```
 
-Defaults remain 100,000 schema positions, 8,388,608 identity bytes, `null` work
-and 536,870,912 reservation bytes. Partial overrides keep the remaining defaults;
+Defaults remain 100,000 schema positions, 256 schema levels, 8,388,608 identity
+bytes, `null` work and 536,870,912 reservation bytes. A schema nested deeper than
+`maxSchemaDepth` (Rust `PreparationLimits::max_schema_depth`) refuses preparation
+with the limit resource `schema-depth-limit`. Partial overrides keep the remaining defaults;
 only work accepts `null`, and numbers must be nonnegative 32-bit integers.
 `Schema.prepare` and `ExternalSchemas.prepare` take `preparationLimits`
 separately from evaluator `limits`. Registration options apply only to that

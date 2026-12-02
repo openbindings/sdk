@@ -17,10 +17,11 @@ fn prepare(schema: &str, steps: Option<usize>) -> PreparedSchema<DefaultValidato
     .input()
     .unwrap()
     .prepare(
-        &DefaultEvaluator::with_limits(Limits {
-            evaluation_sdk_reservation_bytes: 64 * 1024,
-            evaluation_sdk_work_units: steps,
-            ..Limits::default()
+        &DefaultEvaluator::with_limits({
+            let mut limits = Limits::default();
+            limits.evaluation_sdk_reservation_bytes = 64 * 1024;
+            limits.evaluation_sdk_work_units = steps;
+            limits
         }),
         &ExternalSchemas::default(),
     )

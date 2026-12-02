@@ -163,10 +163,8 @@ fn validate(id: &str, n: usize) -> Value {
         object(n, |_| json!({"input":{"type":"integer"}}))
     };
     let bytes = serde_json::to_vec(&document(ops)).unwrap();
-    let admission = JsonLimits {
-        max_bytes: 2048,
-        ..Default::default()
-    };
+    let mut admission = JsonLimits::default();
+    admission.max_bytes = 2048;
     match id {
         "validate-limited" => measured(
             bytes.len(),

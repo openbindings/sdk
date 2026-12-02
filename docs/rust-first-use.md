@@ -119,7 +119,8 @@ and immutable; the SDK never fetches them. A preparation failure judges no value
 and absence is a separate `None` before preparation. OpenBindings conformance requires no
 caller-supplied evaluator. `prepare` uses default `PreparationLimits` and no
 cancellation. Use `prepare_with_control(&evaluator, &external_schemas, &limits, control)`
-for explicit preparation limits or cancellation. `max_sdk_work_units` is
+for explicit preparation limits or cancellation; pass `&NeverCancelled` as the
+control when you need limits but no cancellation. `max_sdk_work_units` is
 `None` by default: a time bound is the caller's choice through cancellation or
 `Some(work_units)`. The 512 MiB storage allowance bounds conservative reservations
 for memory held at once; completed scratch is released, retained programs stay
@@ -288,6 +289,7 @@ caller handles. The SDK imposes no universal retention or thread-safety strategy
 
 `prepare_with_control`, `evaluate_with_control` and `explain_with_control` accept
 `WorkControl`, including an `AtomicBool` or a companion's cancellation token.
+`NeverCancelled` is the control for a call that is never cancelled.
 Cancellation is cooperative. A cancelled preparation returns no validator; an
 interrupted evaluation leaves an existing validator available for another call.
 

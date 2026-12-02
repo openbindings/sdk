@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-12-02 stock-take fixes (unreleased)
+
+### Added
+
+- `PreparationLimits::max_schema_depth` (TypeScript `maxSchemaDepth`) is the schema-depth limit preparation already
+  applied: a reached schema nested more than this many schemas below the schema position or supplied resource root that
+  holds it refuses with the `schema-depth-limit` limit. The default stays 256. It was a fixed number before, so a deeper
+  schema validated as conformant but could never be prepared; raising it now admits one, on the Original lane like any
+  other nondefault preparation limit. `PreparationFailure`'s `Display` names the field.
+- `NeverCancelled` is public: the `WorkControl` for a `_with_control` call that sets limits but needs no cancellation.
+  The guides use it where they show those calls.
+- TypeScript admits exact bytes as a `Uint8Array` made in another realm, such as a worker or a vm context, in
+  `validateDocument`, `Document.parse`, `parseJson`, `evaluateJson` and `explainJson`, and as an HTTP discovery body
+  chunk. It used `instanceof`, which refuses another realm's array.
+
+### Changed
+
+- Breaking: `JsonLimits`, `ValidationLimits`, `ReferenceLimits`, `PreparationLimits`, the evaluator's `Limits`,
+  `InvocationLimits`, `PullLimits` and `DescriptionLimits` are `#[non_exhaustive]`, so a later limit is not a breaking
+  change. Outside their crates, start from `Default` and set the fields to change; a struct expression no longer
+  compiles. `ComparisonLimits` is unchanged for now.
+- TypeScript text holding a literal unpaired UTF-16 unit throws a `TypeError` with `.code` `unpaired-surrogate`, from
+  `validateDocument`, `Document.parse`, `parseJson` and the calls that take a key, name or URL. It had no code.
+- `UndefinedResult`'s `Debug` shows the default evaluator's `semantic-dependence` code. It showed only
+  `static-reference-defect`, which no SDK code writes any more, and redacted the code the evaluator does write.
+- The TypeScript README's install step names the archive by its path in the SDK checkout, where `npm pack` writes it.
+
 ## 2026-12-02 alternatives in value problems (unreleased)
 
 ### Added

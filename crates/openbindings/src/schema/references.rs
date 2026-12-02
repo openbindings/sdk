@@ -354,7 +354,9 @@ impl Serialize for ReferenceReport {
 }
 
 /// Memory allowance for retained reference-report text, not total heap usage.
+/// Start from `Default` and set the fields to change; later versions may add limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ReferenceLimits {
     /// Maximum generated and source text bytes in complete entries; default 8 MiB.
     pub max_report_bytes: usize,

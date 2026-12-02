@@ -21,10 +21,8 @@ fn exhausted(error: ExternalSchemaError) {
 fn root_owners_are_charged_once_and_equal_independent_roots_are_distinct() {
     let text = array();
     let root = JsonValue::parse(&text).unwrap();
-    let limits = PreparationLimits {
-        max_sdk_reservation_bytes: backend::retained_reservation(&root) + 256 * 1024,
-        ..Default::default()
-    };
+    let mut limits = PreparationLimits::default();
+    limits.max_sdk_reservation_bytes = backend::retained_reservation(&root) + 256 * 1024;
     let shared = ExternalSchemas::new_with_limits(
         (0..64).map(|i| resource(i, root.clone())),
         &limits,
@@ -61,10 +59,8 @@ fn selected_subtree_is_detached_and_charged_as_its_new_owner() {
     );
     let root = JsonValue::parse(text).unwrap();
     let selected = root.get("schema").unwrap().to_owned();
-    let limits = PreparationLimits {
-        max_sdk_reservation_bytes: 32_768,
-        ..Default::default()
-    };
+    let mut limits = PreparationLimits::default();
+    limits.max_sdk_reservation_bytes = 32_768;
     assert!(
         ExternalSchemas::new_with_limits([resource(0, selected)], &limits, &AtomicBool::new(false))
             .is_ok()

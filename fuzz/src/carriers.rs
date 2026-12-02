@@ -299,13 +299,9 @@ pub fn carriers(data: &[u8]) -> bool {
         return false;
     }
     // Bound stack use in the harness, independently of production defaults.
-    let Ok(input) = JsonValue::parse_with_limits(
-        &data[1..],
-        JsonLimits {
-            max_depth: 64,
-            ..JsonLimits::default()
-        },
-    ) else {
+    let mut limits = JsonLimits::default();
+    limits.max_depth = 64;
+    let Ok(input) = JsonValue::parse_with_limits(&data[1..], limits) else {
         return false;
     };
     macro_rules! opaque {
@@ -346,9 +342,10 @@ pub fn carriers(data: &[u8]) -> bool {
                             .text(),
                         encoded.text()
                     );
-                    if let Err(error) = value.to_json_with_limits(JsonLimits {
-                        max_bytes: 0,
-                        ..JsonLimits::default()
+                    if let Err(error) = value.to_json_with_limits({
+                        let mut limits = JsonLimits::default();
+                        limits.max_bytes = 0;
+                        limits
                     }) {
                         redacted(&error);
                     }

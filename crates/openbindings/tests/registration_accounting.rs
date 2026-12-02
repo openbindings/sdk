@@ -29,9 +29,10 @@ fn register(
             uri: format!("https://records.test/schema/{i}"),
             document: value.clone(),
         }),
-        &PreparationLimits {
-            max_sdk_reservation_bytes: bytes,
-            ..Default::default()
+        &{
+            let mut limits = PreparationLimits::default();
+            limits.max_sdk_reservation_bytes = bytes;
+            limits
         },
         &AtomicBool::new(false),
     )

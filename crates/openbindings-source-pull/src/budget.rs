@@ -6,7 +6,9 @@ use openbindings::WorkControl;
 /// makes core edit and validation passes bounded by the JSON and core limits.
 /// Relationship indexes and edit metadata use the allocation ledger.
 /// Cancellation is checked between core passes.
+/// Start from `Default` and set the fields to change; later versions may add limits.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct PullLimits {
     /// Maximum inline request bytes, including separately supplied context; default 32 MiB.
     pub max_request_bytes: usize,

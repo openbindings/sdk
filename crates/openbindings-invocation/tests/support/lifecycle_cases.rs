@@ -465,10 +465,8 @@ async fn default_delivery_has_no_additional_value_byte_cap() {
 async fn an_explicit_zero_value_allowance_refuses_all_values() {
     let provider = Fixture::new(Mode::Echo);
     let client = &provider;
-    let client_limits = InvocationLimits {
-        max_value_bytes: Some(0),
-        ..Default::default()
-    };
+    let mut client_limits = InvocationLimits::default();
+    client_limits.max_value_bytes = Some(0);
     let (mut input, _output) = client
         .invoke_with_limits(request(), cancel(), client_limits)
         .unwrap()
@@ -481,10 +479,8 @@ async fn an_explicit_zero_value_allowance_refuses_all_values() {
 async fn delivery_limits_are_local_on_input_and_terminal_on_bad_provider_output() {
     let provider = Fixture::new(Mode::Echo);
     let client = &provider;
-    let client_limits = InvocationLimits {
-        max_value_bytes: Some(1),
-        ..Default::default()
-    };
+    let mut client_limits = InvocationLimits::default();
+    client_limits.max_value_bytes = Some(1);
     let (mut input, mut output) = client
         .invoke_with_limits(request(), cancel(), client_limits)
         .unwrap()
@@ -499,10 +495,8 @@ async fn delivery_limits_are_local_on_input_and_terminal_on_bad_provider_output(
     assert_eq!(collect(&mut output).await.unwrap(), ["7"]);
     let provider = Fixture::new(Mode::Null);
     let client = &provider;
-    let client_limits = InvocationLimits {
-        max_value_bytes: Some(1),
-        ..Default::default()
-    };
+    let mut client_limits = InvocationLimits::default();
+    client_limits.max_value_bytes = Some(1);
     let call = client
         .invoke_with_limits(request(), cancel(), client_limits)
         .unwrap();
@@ -515,14 +509,11 @@ async fn delivery_limits_are_local_on_input_and_terminal_on_bad_provider_output(
     );
     assert!(
         provider
-            .invoke_with_limits(
-                request(),
-                cancel(),
-                InvocationLimits {
-                    input_capacity: 0,
-                    ..Default::default()
-                }
-            )
+            .invoke_with_limits(request(), cancel(), {
+                let mut limits = InvocationLimits::default();
+                limits.input_capacity = 0;
+                limits
+            })
             .is_err()
     );
 }
@@ -754,10 +745,8 @@ async fn oversized_terminal_and_preflight_answers_fall_back_without_data_or_retr
             calls: AtomicUsize::new(0),
         };
         let client = &provider;
-        let client_limits = InvocationLimits {
-            max_error_bytes: 256,
-            ..Default::default()
-        };
+        let mut client_limits = InvocationLimits::default();
+        client_limits.max_error_bytes = 256;
         let failure = client
             .preflight_with_limits(request(), cancel(), client_limits)
             .unwrap()

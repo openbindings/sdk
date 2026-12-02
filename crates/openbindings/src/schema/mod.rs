@@ -88,6 +88,7 @@ impl Schema {
     /// Prepare with explicit limits and cooperative cancellation. A validator is
     /// not returned after cancellation, including cancellation observed as the evaluator finishes.
     /// Failed attempts do not poison immutable inputs or later retries.
+    /// Pass [`NeverCancelled`] for explicit limits without cancellation.
     ///
     /// # Errors
     /// Returns preparation failure, separately from every per-value outcome.

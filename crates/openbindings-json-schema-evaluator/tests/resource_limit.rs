@@ -51,10 +51,8 @@ fn prepare(
     cap: Option<usize>,
 ) -> Result<PreparedSchema<openbindings_json_schema_evaluator::DefaultValidator>, PreparationFailure>
 {
-    let limits = Limits {
-        schema_resources: cap,
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
+    limits.schema_resources = cap;
     prepare_limited(text, resources, limits)
 }
 // An input that references each of `count` supplied integer resources.
@@ -154,10 +152,11 @@ fn zero_refuses_every_contract() {
 fn a_resource_cap_precedes_evaluation_of_a_local_pattern_limit() {
     let text = document(&[], r#"{"type":"string","pattern":"^(ab)+$"}"#);
     let none = ExternalSchemas::default();
-    let limits = |cap| Limits {
-        pattern_bytes: 4,
-        schema_resources: cap,
-        ..Limits::default()
+    let limits = |cap| {
+        let mut limits = Limits::default();
+        limits.pattern_bytes = 4;
+        limits.schema_resources = cap;
+        limits
     };
     let within = prepare_limited(&text, &none, limits(Some(1))).unwrap();
     assert!(
@@ -178,9 +177,10 @@ fn a_contract_s_patterns_are_bounded_together() {
         r#"{"properties":{"a":{"pattern":"^aaaaaa$"},"b":{"patternProperties":{"^bbbbbb$":true}},"c":{"pattern":"^cccccc$"}}}"#,
     );
     let none = ExternalSchemas::default();
-    let limits = |total| Limits {
-        total_pattern_bytes: total,
-        ..Limits::default()
+    let limits = |total| {
+        let mut limits = Limits::default();
+        limits.total_pattern_bytes = total;
+        limits
     };
     assert!(prepare_limited(&text, &none, limits(24)).is_ok());
     let refused = prepare_limited(&text, &none, limits(23)).unwrap_err();
@@ -201,9 +201,10 @@ fn a_contract_s_patterns_are_bounded_together() {
 #[test]
 fn the_pattern_total_counts_the_forms_kept() {
     let none = ExternalSchemas::default();
-    let limits = |total| Limits {
-        total_pattern_bytes: total,
-        ..Limits::default()
+    let limits = |total| {
+        let mut limits = Limits::default();
+        limits.total_pattern_bytes = total;
+        limits
     };
     let spelled = document(&[], r#"{"pattern":"\\S"}"#);
     assert_eq!(

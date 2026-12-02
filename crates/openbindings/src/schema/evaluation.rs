@@ -6,10 +6,18 @@ use std::{fmt, sync::Arc};
 /// Structural bounds and cooperative SDK budgets for schema preparation.
 /// These are implementation limits, not OpenBindings conformance rules. They
 /// do not count all dependency operations, allocator requests or callback work.
+/// Start from `Default` and set the fields to change; later versions may add limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PreparationLimits {
     /// Maximum inventoried schema positions, including supplied and packaged schemas.
     pub max_schema_nodes: usize,
+    /// Deepest schema the evaluator prepares, counted in schemas below the
+    /// schema position or supplied resource root that holds it; default 256.
+    /// A `properties` level is one schema but two JSON containers. A deeper
+    /// reached schema refuses with the `schema-depth-limit` limit. JSON
+    /// nesting is bounded separately by [`JsonLimits::max_depth`].
+    pub max_schema_depth: usize,
     /// Cumulative conservative expanded-URI spelling bound. Relative identifiers
     /// are charged before dot removal, without materializing expanded strings.
     /// Several indexes retain spellings, so this is not a resident-memory limit.
@@ -42,6 +50,7 @@ impl Default for PreparationLimits {
     fn default() -> Self {
         Self {
             max_schema_nodes: 100_000,
+            max_schema_depth: openbindings_internal_schema::preparation::DEFAULT_SCHEMA_DEPTH,
             max_identity_bytes: openbindings_internal_schema::DEFAULT_IDENTITY_BYTES,
             max_sdk_work_units: None,
             max_sdk_reservation_bytes:
@@ -150,6 +159,7 @@ impl fmt::Debug for PreparationFailureKind {
 pub(super) fn preparation_limit_text(resource: &str) -> &'static str {
     match resource {
         "schema-nodes" => "limit reached: raise PreparationLimits::max_schema_nodes",
+        "schema-depth-limit" => "limit reached: raise PreparationLimits::max_schema_depth",
         "schema-identity-bytes" => "limit reached: raise PreparationLimits::max_identity_bytes",
         "preparation-sdk-work-units" => {
             "limit reached: raise PreparationLimits::max_sdk_work_units"
@@ -366,8 +376,10 @@ impl UndefinedResult {
 }
 impl fmt::Debug for UndefinedResult {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Only the code the SDK's default evaluator writes shows; any other
+        // evaluator's code remains data.
         let code = match self.code.as_str() {
-            "static-reference-defect" => self.code.as_str(),
+            "semantic-dependence" => self.code.as_str(),
             _ => "<redacted>",
         };
         f.debug_struct("UndefinedResult")

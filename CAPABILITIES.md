@@ -50,9 +50,11 @@ the edited document. Discovery raises only the byte limit, to its configured
 body bound; a body past the default node or nesting limit comes back undetermined
 and can be admitted by validating it again with larger limits through
 `validate_document_with_limits`. Schema preparation
-has separate footprint, cooperative SDK work and explicit SDK storage reservation
-bounds through `PreparationLimits` (`max_sdk_work_units`,
-`max_sdk_reservation_bytes`). Work is optional and off by default (`None`);
+has separate footprint, schema nesting, cooperative SDK work and explicit SDK storage reservation
+bounds through `PreparationLimits` (`max_schema_depth`, `max_sdk_work_units`,
+`max_sdk_reservation_bytes`). Schema nesting counts schemas below a schema position
+or supplied resource root, 256 by default; a deeper reached schema refuses with
+`schema-depth-limit`. Work is optional and off by default (`None`);
 explicit SDK storage keeps a 512 MiB default allowance for storage held at once.
 That exceeds a Worker's 128 MB ceiling. TypeScript accepts smaller allowances
 under `PrepareOptions.preparationLimits`, and `{ limits }` on `ExternalSchemas`

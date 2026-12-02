@@ -192,7 +192,9 @@ impl std::fmt::Debug for Finding {
 
 /// Retention allowances for explanatory findings, independent of rule evidence.
 /// Zero omits findings that need the exhausted allowance; assessment still runs.
+/// Start from `Default` and set the fields to change; later versions may add limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ValidationLimits {
     /// Maximum retained findings; default 4096.
     pub max_findings: usize,

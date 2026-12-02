@@ -43,16 +43,18 @@ fn neither_compiled_nor_semantic_preparation_can_ignore_an_exhausted_attempt() {
             });
             for (limits, resource) in [
                 (
-                    PreparationLimits {
-                        max_sdk_work_units: Some(0),
-                        ..PreparationLimits::default()
+                    {
+                        let mut limits = PreparationLimits::default();
+                        limits.max_sdk_work_units = Some(0);
+                        limits
                     },
                     "preparation-sdk-work-units",
                 ),
                 (
-                    PreparationLimits {
-                        max_sdk_reservation_bytes: 0,
-                        ..PreparationLimits::default()
+                    {
+                        let mut limits = PreparationLimits::default();
+                        limits.max_sdk_reservation_bytes = 0;
+                        limits
                     },
                     "preparation-sdk-reservation-bytes",
                 ),
@@ -105,10 +107,8 @@ fn preparation_memory_releases_local_checks_and_refuses_large_positions() {
         .unwrap()
     };
     let resources = supplied(serde_json::json!({"properties":properties}));
-    let limits = PreparationLimits {
-        max_sdk_reservation_bytes: 8 * 1024 * 1024,
-        ..Default::default()
-    };
+    let mut limits = PreparationLimits::default();
+    limits.max_sdk_reservation_bytes = 8 * 1024 * 1024;
     resources
         .prepare_with_control(
             "https://memory.test/entry",
@@ -128,10 +128,8 @@ fn preparation_memory_releases_local_checks_and_refuses_large_positions() {
         )
         .unwrap();
     assert!(matches!(ready.evaluate(&value), ValueOutcome::Satisfies));
-    let tight = PreparationLimits {
-        max_sdk_reservation_bytes: 1024,
-        ..Default::default()
-    };
+    let mut tight = PreparationLimits::default();
+    tight.max_sdk_reservation_bytes = 1024;
     let failure = wide
         .prepare_with_control(
             "https://memory.test/entry",
@@ -170,10 +168,8 @@ fn a_cached_inventory_does_not_reset_the_remaining_compiler_work() {
             &AtomicBool::new(false),
         )
         .unwrap();
-    let limits = PreparationLimits {
-        max_sdk_work_units: Some(50),
-        ..PreparationLimits::default()
-    };
+    let mut limits = PreparationLimits::default();
+    limits.max_sdk_work_units = Some(50);
     let failure = schema
         .prepare_with_control(
             &DefaultEvaluator::default(),

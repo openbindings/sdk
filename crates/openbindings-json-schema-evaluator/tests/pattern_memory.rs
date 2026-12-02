@@ -33,9 +33,10 @@ fn prepare(
         )
 }
 fn memory(bytes: usize) -> Limits {
-    Limits {
-        total_pattern_memory: bytes,
-        ..Limits::default()
+    {
+        let mut limits = Limits::default();
+        limits.total_pattern_memory = bytes;
+        limits
     }
 }
 fn value(text: &str) -> JsonValue {

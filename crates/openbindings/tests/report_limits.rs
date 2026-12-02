@@ -27,8 +27,10 @@ fn reference_allowance_charges_whole_entries_at_the_exact_boundary() {
     let expected = complete(document.references());
     let bytes = "/schemas/x/$ref".len() + "$ref".len() + "#/schemas/y".len() + "/schemas/y".len();
     for allowance in [0, bytes - 1, bytes] {
-        let report = document.references_with_limits(ReferenceLimits {
-            max_report_bytes: allowance,
+        let report = document.references_with_limits({
+            let mut limits = ReferenceLimits::default();
+            limits.max_report_bytes = allowance;
+            limits
         });
         if allowance == bytes {
             assert_eq!(complete(report), expected);
@@ -53,8 +55,10 @@ fn reference_allowance_charges_whole_entries_at_the_exact_boundary() {
     assert_eq!(all.len(), 2);
     let (_, refusal) = incomplete(document.references_with_resources_and_limits(
         resources.clone(),
-        ReferenceLimits {
-            max_report_bytes: 0,
+        {
+            let mut limits = ReferenceLimits::default();
+            limits.max_report_bytes = 0;
+            limits
         },
         &AtomicBool::new(false),
     ));
@@ -62,8 +66,10 @@ fn reference_allowance_charges_whole_entries_at_the_exact_boundary() {
     assert_eq!(
         complete(document.references_with_resources_and_limits(
             resources.clone(),
-            ReferenceLimits {
-                max_report_bytes: 1024
+            {
+                let mut limits = ReferenceLimits::default();
+                limits.max_report_bytes = 1024;
+                limits
             },
             &AtomicBool::new(false)
         )),
@@ -71,8 +77,10 @@ fn reference_allowance_charges_whole_entries_at_the_exact_boundary() {
     );
     let (_, refusal) = incomplete(document.references_with_resources_and_limits(
         resources,
-        ReferenceLimits {
-            max_report_bytes: usize::MAX,
+        {
+            let mut limits = ReferenceLimits::default();
+            limits.max_report_bytes = usize::MAX;
+            limits
         },
         &AtomicBool::new(true),
     ));
@@ -90,8 +98,10 @@ fn the_forty_rename_sites_require_an_explicit_completion_choice() {
         assert_eq!(retained.len(), 31);
         assert_eq!(limitation.code, "reference-report-bytes");
         // An editor can obtain a full inventory only from the Complete arm.
-        let references = complete(owner.references_with_limits(ReferenceLimits {
-            max_report_bytes: 16 * 1024 * 1024,
+        let references = complete(owner.references_with_limits({
+            let mut limits = ReferenceLimits::default();
+            limits.max_report_bytes = 16 * 1024 * 1024;
+            limits
         }));
         assert_eq!(references.len(), 40);
         assert!(
@@ -125,13 +135,11 @@ fn validation_count_can_be_raised_or_zero_without_changing_any_rule_evidence() {
     assert_eq!(baseline.findings.len(), 4096);
     assert!(baseline.findings_truncated);
     for count in [0, 1, 4095, 4096, 4097, 4200] {
-        let actual = report(
-            &document,
-            ValidationLimits {
-                max_findings: count,
-                ..ValidationLimits::default()
-            },
-        );
+        let actual = report(&document, {
+            let mut limits = ValidationLimits::default();
+            limits.max_findings = count;
+            limits
+        });
         assert_eq!(actual.evidence, baseline.evidence);
         assert_eq!(actual.conclusion, Conformance::NonConformant);
         assert_eq!(actual.findings.len(), count);
@@ -163,13 +171,9 @@ fn validation_pointer_allowance_keeps_exact_locations_and_independent_evidence()
         .unwrap()
         .len();
     for max_pointer_bytes in [0, bytes - 1, bytes, usize::MAX] {
-        let actual = report(
-            &document,
-            ValidationLimits {
-                max_pointer_bytes,
-                ..ValidationLimits::default()
-            },
-        );
+        let mut limits = ValidationLimits::default();
+        limits.max_pointer_bytes = max_pointer_bytes;
+        let actual = report(&document, limits);
         assert_eq!(actual.evidence, baseline.evidence);
         assert_eq!(actual.conclusion, baseline.conclusion);
         assert_eq!(actual.findings_truncated, max_pointer_bytes < bytes);
@@ -185,10 +189,9 @@ fn validation_pointer_allowance_keeps_exact_locations_and_independent_evidence()
 
 #[test]
 fn zero_retention_preserves_json_failures_version_refusal_and_conformance_proof() {
-    let limits = ValidationLimits {
-        max_findings: 0,
-        max_pointer_bytes: 0,
-    };
+    let mut limits = ValidationLimits::default();
+    limits.max_findings = 0;
+    limits.max_pointer_bytes = 0;
     for text in [r#"{"x":1,"x":2}"#, r#"{"x":"\ud800"}"#] {
         let document = Document::parse(text).unwrap();
         let baseline = document.validate().unwrap();
@@ -219,9 +222,10 @@ fn validation_pointer_allowance_can_exceed_the_default() {
     assert!(baseline.report().findings_truncated);
     assert_eq!(baseline.report().findings.len(), 31);
     let raised = document
-        .validate_with_limits(ValidationLimits {
-            max_pointer_bytes: 16 * 1024 * 1024,
-            ..ValidationLimits::default()
+        .validate_with_limits({
+            let mut limits = ValidationLimits::default();
+            limits.max_pointer_bytes = 16 * 1024 * 1024;
+            limits
         })
         .unwrap();
     assert_eq!(raised.report().evidence, baseline.report().evidence);

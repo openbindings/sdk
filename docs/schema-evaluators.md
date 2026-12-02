@@ -141,7 +141,8 @@ syntax, calendar dates, offsets and UTC month boundaries for leap-second syntax.
 They do not consult an external table of historical or announced leap seconds.
 
 `PreparationLimits` keeps inventory footprint (`max_schema_nodes`,
-`max_identity_bytes`) separate from cooperative SDK work and explicit storage
+`max_identity_bytes`) and schema nesting (`max_schema_depth`, which the default
+evaluator refuses past with `schema-depth-limit`) separate from cooperative SDK work and explicit storage
 reservations (`max_sdk_work_units`, `max_sdk_reservation_bytes`). Work is optional
 and off by default (`None`); the caller chooses a time bound through `WorkControl`
 cancellation or `Some(work_units)`. Storage keeps its 512 MiB default allowance

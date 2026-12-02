@@ -495,13 +495,11 @@ async fn a_raised_body_limit_validates_bodies_past_the_default_byte_limit() {
     let DiscoveryOutcome::Found { document } = r.outcome else {
         panic!("expected a conformant document, got {:?}", r.outcome)
     };
-    assert_eq!(
-        document.document().limits(),
-        openbindings::JsonLimits {
-            max_bytes: default.max_bytes + 1,
-            ..default
-        }
-    );
+    assert_eq!(document.document().limits(), {
+        let mut limits = default;
+        limits.max_bytes = default.max_bytes + 1;
+        limits
+    });
     // The default bound refuses the body before validation, and a bound within
     // the default byte limit validates as validate_document does.
     let (r, _) = get(200, &body, DEFAULT_MAX_DOCUMENT_BYTES).await;
@@ -529,13 +527,11 @@ async fn a_raised_body_limit_validates_bodies_past_the_default_byte_limit() {
             && f.message == "the document exceeds the admission limit of 1000000 JSON nodes"
     }));
     let body = r.body.expect("the body is retained");
-    let raised = openbindings::validate_document_with_limits(
-        &body,
-        openbindings::JsonLimits {
-            max_nodes: 2 * default.max_nodes,
-            ..default
-        },
-    )
+    let raised = openbindings::validate_document_with_limits(&body, {
+        let mut limits = default;
+        limits.max_nodes = 2 * default.max_nodes;
+        limits
+    })
     .unwrap();
     assert_eq!(raised.report().conclusion, Conformance::Conformant);
 }

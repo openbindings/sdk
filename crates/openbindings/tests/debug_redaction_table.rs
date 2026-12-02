@@ -561,9 +561,10 @@ fn debug_redacts_caller_text_at_every_boundary() {
         ("[0,]", JsonLimits::default(), "value"),
         (
             "[0]",
-            JsonLimits {
-                max_bytes: 0,
-                ..Default::default()
+            {
+                let mut limits = JsonLimits::default();
+                limits.max_bytes = 0;
+                limits
             },
             "byte-limit",
         ),
@@ -595,18 +596,18 @@ fn row_with_fields(label: &'static str, value: &impl Debug, fields: &[(&str, &st
 #[test]
 fn undefined_result_redacts_text_and_locations_but_shows_the_fixed_code() {
     let custom = UndefinedResult::new(SECRET, SECRET).with_location(location());
-    let fixed = UndefinedResult::new("static-reference-defect", SECRET).with_location(location());
-    let lookalike = UndefinedResult::new(format!("static-reference-defect-{SECRET}"), SECRET);
+    let fixed = UndefinedResult::new("semantic-dependence", SECRET).with_location(location());
+    let lookalike = UndefinedResult::new(format!("semantic-dependence-{SECRET}"), SECRET);
     let fixed_row = row("UndefinedResult fixed code", &fixed);
     for text in &fixed_row.text {
-        assert!(text.contains("static-reference-defect"));
+        assert!(text.contains("semantic-dependence"));
     }
     let outcome = ValueOutcome::Undefined {
         detail: fixed.clone(),
     };
     let outcome_row = row("ValueOutcome::Undefined fixed code", &outcome);
     for text in &outcome_row.text {
-        assert!(text.contains("static-reference-defect"));
+        assert!(text.contains("semantic-dependence"));
     }
     check_rows(
         vec![

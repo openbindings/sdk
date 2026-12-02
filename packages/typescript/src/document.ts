@@ -278,7 +278,7 @@ export function conformantRaw(
   return raw;
 }
 
-/** Assess all normative document rules directly from exact source, including invalid JSON. Unsupported declared versions return version-refused; parse/limit failures become truthful evidence. By default admits 32 MiB UTF-8, 1,000,000 nodes and 10,000 container levels, as Rust's `validate_document` does. Explicit limits override these as `validate_document_with_limits` does; unspecified entries keep the JsonLimits defaults. A document past a limit leaves every rule inconclusive with byte-limit, depth-limit or node-limit findings at the parser offset. To admit more, pass limits.maxBytes, limits.maxDepth or limits.maxNodes respectively; messages contain no API advice. Returns plain data with no handle to dispose. Malformed limits or options throw SdkError invalid-json-limits; initialization, wrong input types and literal unpaired UTF-16 text throw; represent unpaired units with JSON escapes or exact UTF-8 bytes. */
+/** Assess all normative document rules directly from exact source, including invalid JSON. Unsupported declared versions return version-refused; parse/limit failures become truthful evidence. By default admits 32 MiB UTF-8, 1,000,000 nodes and 10,000 container levels, as Rust's `validate_document` does. Explicit limits override these as `validate_document_with_limits` does; unspecified entries keep the JsonLimits defaults. A document past a limit leaves every rule inconclusive with byte-limit, depth-limit or node-limit findings at the parser offset. To admit more, pass limits.maxBytes, limits.maxDepth or limits.maxNodes respectively; messages contain no API advice. Returns plain data with no handle to dispose. Malformed limits or options throw SdkError invalid-json-limits; initialization and wrong input types throw, and text with a literal unpaired UTF-16 unit throws a TypeError with code unpaired-surrogate; represent unpaired units with JSON escapes or exact UTF-8 bytes. */
 export function validateDocument(
   input: ExactInput,
   options: {
@@ -399,7 +399,7 @@ export class Document extends DocumentSnapshot {
   static {
     adoptDocument = (raw) => new Document(raw, documentToken);
   }
-  /** Admit exact JSON, including broken documents, without conformance proof, under admission limits: by default 32 MiB UTF-8, 1,000,000 nodes and 10,000 container levels, and `limits` overrides them, unspecified entries keeping those defaults, as Rust's `Document::parse_with_limits` does. The document keeps its limits (`limits`): its edits apply them to what they write, as Rust's do. Schema preparation keeps its own memory bounds and has no work cap by default. Expected input refusal uses input-error; initialization and API misuse throw. */
+  /** Admit exact JSON, including broken documents, without conformance proof, under admission limits: by default 32 MiB UTF-8, 1,000,000 nodes and 10,000 container levels, and `limits` overrides them, unspecified entries keeping those defaults, as Rust's `Document::parse_with_limits` does. The document keeps its limits (`limits`): its edits apply them to what they write, as Rust's do. Schema preparation keeps its own memory bounds and has no work cap by default. Expected input refusal uses input-error; initialization and API misuse throw, and text with a literal unpaired UTF-16 unit throws a TypeError with code unpaired-surrogate. */
   static parse(
     input: ExactInput,
     options: {

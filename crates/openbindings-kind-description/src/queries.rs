@@ -73,7 +73,9 @@ macro_rules! forward {
 forward!(&P, Box<P>, std::sync::Arc<P>, std::rc::Rc<P>);
 
 /// Finite SDK carrier handoff policy, not limits on a kind's external implementation.
+/// Start from `Default` and set the fields to change; later versions may add limits.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct DescriptionLimits {
     /// Maximum original JSON bytes in a request; default 32 MiB.
     pub max_request_bytes: usize,

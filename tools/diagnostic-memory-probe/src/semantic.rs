@@ -40,9 +40,10 @@ pub(super) fn run() {
                 .input()
                 .unwrap()
                 .prepare(
-                    &DefaultEvaluator::with_limits(Limits {
-                        evaluation_sdk_reservation_bytes,
-                        ..Limits::default()
+                    &DefaultEvaluator::with_limits({
+                        let mut limits = Limits::default();
+                        limits.evaluation_sdk_reservation_bytes = evaluation_sdk_reservation_bytes;
+                        limits
                     }),
                     &ExternalSchemas::default(),
                 )
@@ -112,9 +113,10 @@ pub(super) fn recursive() {
         for budget in [64 * 1024, 8 * 1024 * 1024] {
             let prepared = schema
                 .prepare(
-                    &DefaultEvaluator::with_limits(Limits {
-                        evaluation_sdk_reservation_bytes: budget,
-                        ..Limits::default()
+                    &DefaultEvaluator::with_limits({
+                        let mut limits = Limits::default();
+                        limits.evaluation_sdk_reservation_bytes = budget;
+                        limits
                     }),
                     &ExternalSchemas::default(),
                 )

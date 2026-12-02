@@ -7,6 +7,10 @@ use crate::{Control, Failure, FailureReason};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub const DEFAULT_ALLOCATION_BYTES: usize = 512 * 1024 * 1024;
+/// Default deepest reached schema position, counted in schemas below the
+/// schema position or resource root that holds it. A deeper one refuses with
+/// `schema-depth-limit`.
+pub const DEFAULT_SCHEMA_DEPTH: usize = 256;
 
 /// Version-locked bridge to the core's original environment. The companion
 /// passes its existing attempt through construction rather than creating a

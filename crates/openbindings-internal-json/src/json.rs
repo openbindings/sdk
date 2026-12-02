@@ -6,7 +6,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
 /// Finite input limits. Nesting counts arrays and objects, including the root.
+/// Start from `Default` and set the fields to change; later versions may add limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct JsonLimits {
     /// Maximum admitted source bytes; default 32 MiB (33,554,432 bytes).
     pub max_bytes: usize,

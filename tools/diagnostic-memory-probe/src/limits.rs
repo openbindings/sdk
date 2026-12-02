@@ -415,17 +415,12 @@ pub fn run() {
         let bytes = text.into_bytes();
         assert!(bytes.len() <= MAX_BYTES, "{shape} exceeds the byte limit");
         let before = ALLOCATIONS.load(Relaxed);
+        // Preserve the historical deep workloads after the shared default
+        // acquired its 10,000-level nesting cap.
+        let mut limits = openbindings::JsonLimits::default();
+        limits.max_depth = usize::MAX;
         let (outcome, peak, nanos) = measured(|| {
-            let validation = openbindings::validate_document_with_limits(
-                &bytes,
-                openbindings::JsonLimits {
-                    // Preserve the historical deep workloads after the shared
-                    // default acquired its 10,000-level nesting cap.
-                    max_depth: usize::MAX,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+            let validation = openbindings::validate_document_with_limits(&bytes, limits).unwrap();
             let report = validation.report();
             (
                 serde_json::to_value(report.conclusion).unwrap(),

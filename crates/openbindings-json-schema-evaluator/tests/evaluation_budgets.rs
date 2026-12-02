@@ -38,13 +38,11 @@ fn large() -> JsonValue {
     JsonValue::parse(format!("[{}0]", "1,".repeat(ITEMS - 1))).unwrap()
 }
 fn explicit(steps: usize) -> PreparedSchema<openbindings_json_schema_evaluator::DefaultValidator> {
-    prepared(
-        SCHEMA,
-        Limits {
-            evaluation_sdk_work_units: Some(steps),
-            ..Limits::default()
-        },
-    )
+    prepared(SCHEMA, {
+        let mut limits = Limits::default();
+        limits.evaluation_sdk_work_units = Some(steps);
+        limits
+    })
 }
 
 #[test]
@@ -53,13 +51,11 @@ fn repeated_root_proofs_fit_a_small_reservation_without_copying_empty_storage() 
     let schema = format!(
         r#"{{"$id":"https://budget.example/root","$defs":{{"leaf":{{"type":"integer"}}}},"allOf":[{references}]}}"#
     );
-    let contract = prepared(
-        &schema,
-        Limits {
-            evaluation_sdk_reservation_bytes: 64 * 1024,
-            ..Limits::default()
-        },
-    );
+    let contract = prepared(&schema, {
+        let mut limits = Limits::default();
+        limits.evaluation_sdk_reservation_bytes = 64 * 1024;
+        limits
+    });
     for (text, satisfies) in [("1", true), (r#""wrong""#, false)] {
         let value = JsonValue::parse(text).unwrap();
         for outcome in [contract.evaluate(&value), contract.explain(&value)] {
@@ -162,16 +158,15 @@ fn evaluation_allowance_serialization_uses_only_current_names() {
 
 #[test]
 fn an_evaluator_reports_the_budgets_it_was_given() {
-    let limits = Limits {
-        evaluation_sdk_work_units: Some(7),
-        pattern_search_work_units: Some(13),
-        pattern_bytes: 19,
-        pattern_depth: 23,
-        total_pattern_bytes: 31,
-        total_pattern_memory: 37,
-        evaluation_sdk_reservation_bytes: 41,
-        schema_resources: Some(29),
-    };
+    let mut limits = Limits::default();
+    limits.evaluation_sdk_work_units = Some(7);
+    limits.pattern_search_work_units = Some(13);
+    limits.pattern_bytes = 19;
+    limits.pattern_depth = 23;
+    limits.total_pattern_bytes = 31;
+    limits.total_pattern_memory = 37;
+    limits.evaluation_sdk_reservation_bytes = 41;
+    limits.schema_resources = Some(29);
     let evaluator = DefaultEvaluator::with_limits(limits);
     let reported = evaluator.limits();
     assert_eq!(reported.evaluation_sdk_work_units, Some(7));
@@ -283,10 +278,8 @@ fn long_decimal_divisibility_reserves_more_storage_than_comparison() {
         let schema = format!(r#"{{"{keyword}":{operand}}}"#);
         let value = JsonValue::parse(instance).unwrap();
         let decides = |bytes| {
-            let limits = Limits {
-                evaluation_sdk_reservation_bytes: bytes,
-                ..Limits::default()
-            };
+            let mut limits = Limits::default();
+            limits.evaluation_sdk_reservation_bytes = bytes;
             let outcome = prepared(&schema, limits).evaluate(&value);
             match code(&outcome) {
                 None => {
@@ -333,13 +326,11 @@ fn long_decimal_divisibility_reserves_more_storage_than_comparison() {
 
 #[test]
 fn dependent_required_is_inactive_without_its_trigger() {
-    let contract = prepared(
-        r#"{"dependentRequired":{"trigger":["prerequisite"]}}"#,
-        Limits {
-            evaluation_sdk_work_units: Some(100_000),
-            ..Limits::default()
-        },
-    );
+    let contract = prepared(r#"{"dependentRequired":{"trigger":["prerequisite"]}}"#, {
+        let mut limits = Limits::default();
+        limits.evaluation_sdk_work_units = Some(100_000);
+        limits
+    });
     for value in [
         "{}",
         r#"{"unrelated":true}"#,

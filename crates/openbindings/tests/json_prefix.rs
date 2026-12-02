@@ -327,21 +327,25 @@ fn limits_match_exact_admission_and_apply_to_the_first_prefix() {
     let defaults = JsonLimits::default();
     for text in ["null", "12", "\"é\"", "[1]", "{\"k\":1}", "[[[]]]"] {
         for limits in [
-            JsonLimits {
-                max_bytes: text.len() - 1,
-                ..defaults
+            {
+                let mut limits = defaults;
+                limits.max_bytes = text.len() - 1;
+                limits
             },
-            JsonLimits {
-                max_depth: 0,
-                ..defaults
+            {
+                let mut limits = defaults;
+                limits.max_depth = 0;
+                limits
             },
-            JsonLimits {
-                max_nodes: 0,
-                ..defaults
+            {
+                let mut limits = defaults;
+                limits.max_nodes = 0;
+                limits
             },
-            JsonLimits {
-                max_nodes: 2,
-                ..defaults
+            {
+                let mut limits = defaults;
+                limits.max_nodes = 2;
+                limits
             },
             defaults,
         ] {
@@ -360,18 +364,14 @@ fn limits_match_exact_admission_and_apply_to_the_first_prefix() {
         }
     }
     for text in ["12", "\"é\"", "[1]", "{\"k\":1}"] {
-        let limits = JsonLimits {
-            max_bytes: text.len(),
-            ..defaults
-        };
+        let mut limits = defaults;
+        limits.max_bytes = text.len();
         let input = format!("{text} {}", " ".repeat(1024));
         let (value, end) = JsonValue::parse_prefix_with_limits(input, limits).unwrap();
         assert_eq!((value.text(), end), (text, text.len()));
     }
-    let limits = JsonLimits {
-        max_bytes: 4,
-        ..defaults
-    };
+    let mut limits = defaults;
+    limits.max_bytes = 4;
     for input in ["12345", "\"abcd", "     ", "\"éé"] {
         let error = JsonValue::parse_prefix_with_limits(input, limits).unwrap_err();
         let JsonPrefixError::Invalid(error) = error else {
@@ -382,25 +382,21 @@ fn limits_match_exact_admission_and_apply_to_the_first_prefix() {
             (InputErrorKind::Limit, "byte-limit", 4)
         );
     }
-    let error = JsonValue::parse_prefix_with_limits(
-        "  12 ",
-        JsonLimits {
-            max_bytes: 3,
-            ..defaults
-        },
-    )
+    let error = JsonValue::parse_prefix_with_limits("  12 ", {
+        let mut limits = defaults;
+        limits.max_bytes = 3;
+        limits
+    })
     .unwrap_err();
     assert!(matches!(error, JsonPrefixError::Invalid(error) if error.code() == "byte-limit"));
     let deep = format!("{}0{}", "[".repeat(10_001), "]".repeat(10_001));
     let error = final_prefix(&deep, JsonLimits::default()).unwrap_err();
     assert!(matches!(error, JsonPrefixError::Invalid(error) if error.code() == "depth-limit"));
-    let (value, end) = final_prefix(
-        &deep,
-        JsonLimits {
-            max_depth: 10_001,
-            ..defaults
-        },
-    )
+    let (value, end) = final_prefix(&deep, {
+        let mut limits = defaults;
+        limits.max_depth = 10_001;
+        limits
+    })
     .unwrap();
     assert_eq!(value.text(), deep);
     assert_eq!(end, deep.len());
@@ -468,10 +464,8 @@ fn prefix_admission_and_destruction_keep_the_iterative_stack_bound() {
             assert!(
                 matches!(error, JsonPrefixError::Invalid(error) if error.code() == "depth-limit")
             );
-            let limits = JsonLimits {
-                max_depth: 12_000,
-                ..JsonLimits::default()
-            };
+            let mut limits = JsonLimits::default();
+            limits.max_depth = 12_000;
             let (value, end) = JsonValue::parse_prefix_with_limits(&input, limits).unwrap();
             assert_eq!(end, input.len() - 2);
             drop(value);

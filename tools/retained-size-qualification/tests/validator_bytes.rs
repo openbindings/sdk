@@ -76,9 +76,10 @@ fn prepare(source: &str, sdk: bool, resource: &str) -> PreparedSchema<DefaultVal
         },
     ])
     .unwrap();
-    let evaluator = DefaultEvaluator::with_limits(Limits {
-        evaluation_sdk_work_units: sdk.then_some(1_000_000),
-        ..Limits::default()
+    let evaluator = DefaultEvaluator::with_limits({
+        let mut limits = Limits::default();
+        limits.evaluation_sdk_work_units = sdk.then_some(1_000_000);
+        limits
     });
     proof
         .resolve_operation("op0")
@@ -159,9 +160,10 @@ fn sdk_estimate_includes_supplied_root_storage_after_inputs_drop() {
         external
             .prepare(
                 "https://schema.test/root",
-                &DefaultEvaluator::with_limits(Limits {
-                    evaluation_sdk_work_units: Some(1_000_000),
-                    ..Limits::default()
+                &DefaultEvaluator::with_limits({
+                    let mut limits = Limits::default();
+                    limits.evaluation_sdk_work_units = Some(1_000_000);
+                    limits
                 }),
             )
             .unwrap()

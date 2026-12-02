@@ -50,10 +50,8 @@ fn default_checked_pull_completes_a_ten_thousand_item_catalog() {
     assert_eq!(adopted.value().get("bindings").unwrap().len(), Some(10_000));
     assert!(original.operations().is_empty());
     assert!(original.value().get("bindings").is_none());
-    let insufficient = PullLimits {
-        max_relationship_work: Some(20_000_000),
-        ..PullLimits::default()
-    };
+    let mut insufficient = PullLimits::default();
+    insufficient.max_relationship_work = Some(20_000_000);
     assert!(matches!(
         result.validate_for(&request, &insufficient, &AtomicBool::new(false)),
         Err(PullValidationError::LimitExceeded("relationship-work"))

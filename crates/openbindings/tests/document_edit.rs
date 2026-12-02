@@ -741,13 +741,11 @@ fn owned_edits_retain_paths_and_exact_values_across_reuse() {
 
 #[test]
 fn edit_batches_accept_the_node_limit_and_refuse_larger_requests() {
-    let document = Document::parse_with_limits(
-        "[0,0,0,0]",
-        JsonLimits {
-            max_nodes: 5,
-            ..JsonLimits::default()
-        },
-    )
+    let document = Document::parse_with_limits("[0,0,0,0]", {
+        let mut limits = JsonLimits::default();
+        limits.max_nodes = 5;
+        limits
+    })
     .unwrap();
     let mut edits: Vec<_> = (0..4)
         .map(|i| Edit::remove_at(format!("/{i}").as_str()))
@@ -763,13 +761,11 @@ fn edit_batches_accept_the_node_limit_and_refuse_larger_requests() {
 
 #[test]
 fn edit_pointer_byte_and_utf16_limits_are_inclusive() {
-    let document = Document::parse_with_limits(
-        "{}",
-        JsonLimits {
-            max_bytes: 8,
-            ..JsonLimits::default()
-        },
-    )
+    let document = Document::parse_with_limits("{}", {
+        let mut limits = JsonLimits::default();
+        limits.max_bytes = 8;
+        limits
+    })
     .unwrap();
     for length in [8, 9, 10] {
         let text = format!("/{}", "a".repeat(length - 1));
@@ -805,13 +801,11 @@ fn inserted_names_and_replacements_obey_the_final_byte_limit() {
     ] {
         let expected = format!("{{{}:1e+03}}", serde_json::to_string(name).unwrap());
         for maximum in [expected.len(), expected.len() - 1] {
-            let document = Document::parse_with_limits(
-                "{}",
-                JsonLimits {
-                    max_bytes: maximum,
-                    ..JsonLimits::default()
-                },
-            )
+            let document = Document::parse_with_limits("{}", {
+                let mut limits = JsonLimits::default();
+                limits.max_bytes = maximum;
+                limits
+            })
             .unwrap();
             let result = document.edit(&[Edit::set(&[name], exact("1e+03"))]);
             if maximum == expected.len() {
@@ -822,13 +816,11 @@ fn inserted_names_and_replacements_obey_the_final_byte_limit() {
             assert_eq!(document.as_bytes(), b"{}");
         }
     }
-    let document = Document::parse_with_limits(
-        r#"{"a":0}"#,
-        JsonLimits {
-            max_bytes: 14,
-            ..JsonLimits::default()
-        },
-    )
+    let document = Document::parse_with_limits(r#"{"a":0}"#, {
+        let mut limits = JsonLimits::default();
+        limits.max_bytes = 14;
+        limits
+    })
     .unwrap();
     let edits = [Edit::remove_at("/a"), Edit::set_at("/long", exact("1e+03"))];
     assert_eq!(
@@ -845,13 +837,11 @@ fn inserted_names_and_replacements_obey_the_final_byte_limit() {
 #[test]
 fn edit_input_errors_expose_the_underlying_error_as_their_source() {
     use std::error::Error;
-    let document = Document::parse_with_limits(
-        "{}",
-        JsonLimits {
-            max_bytes: 2,
-            ..JsonLimits::default()
-        },
-    )
+    let document = Document::parse_with_limits("{}", {
+        let mut limits = JsonLimits::default();
+        limits.max_bytes = 2;
+        limits
+    })
     .unwrap();
     let error = document.set("/x", &exact("0")).unwrap_err();
     let EditError::Input(input) = &error else {
@@ -871,13 +861,11 @@ fn edit_input_errors_expose_the_underlying_error_as_their_source() {
 fn duplicate_replacements_keep_their_refusal_under_tight_byte_limits() {
     let replacement = exact(r#"{"a":0,"a":1}"#);
     for maximum in [2, 128] {
-        let document = Document::parse_with_limits(
-            "{}",
-            JsonLimits {
-                max_bytes: maximum,
-                ..JsonLimits::default()
-            },
-        )
+        let document = Document::parse_with_limits("{}", {
+            let mut limits = JsonLimits::default();
+            limits.max_bytes = maximum;
+            limits
+        })
         .unwrap();
         assert_eq!(
             document.set("/x", &replacement).unwrap_err().code(),

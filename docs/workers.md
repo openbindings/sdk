@@ -281,7 +281,8 @@ Boolean resource to exercise both registration APIs. Annotation-only array,
 object and deep JSON documents also select that Boolean schema for preparation
 and evaluation; other contained workloads select their documented schema.
 The original document remains alive. Nested-schema admission can succeed while
-preparation refuses its independent schema-depth limit. The 250,000 array and
+preparation refuses its independent schema-depth limit
+(`preparationLimits.maxSchemaDepth`, 256 schema levels by default). The 250,000 array and
 125,000 object shapes exceed 250,000 total nodes once the document wrapper is
 included. Copied-ID and findings rows also show why admission-only results do
 not promise a completed request.

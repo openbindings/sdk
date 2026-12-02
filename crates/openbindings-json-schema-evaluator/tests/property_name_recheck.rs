@@ -46,9 +46,7 @@ fn cheap_property_name_failures_do_not_request_diagnostics() {
             .resolve_operation("op")
             .expect("declared operation");
         let evaluator = openbindings_json_schema_evaluator::DefaultEvaluator::with_limits(
-            openbindings_json_schema_evaluator::Limits {
-                ..Default::default()
-            },
+            openbindings_json_schema_evaluator::Limits::default(),
         );
         let Ok(contract) = operation
             .input()

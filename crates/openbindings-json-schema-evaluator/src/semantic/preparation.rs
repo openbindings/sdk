@@ -49,9 +49,11 @@ pub(super) fn invalid_schema(construction: &Construction<'_>, node: usize) -> Pr
 /// Syntax admission traverses every declared schema position, including unused
 /// definitions, content schemas and orphan conditionals. Evaluation reachability
 /// below deliberately omits those positions, so it cannot certify this fact.
+/// `max_depth` is the preparation's `PreparationLimits::max_schema_depth`.
 pub(super) fn meta_syntax(
     construction: &Construction<'_>,
     entry: usize,
+    max_depth: usize,
 ) -> Result<Vec<usize>, PreparationFailure> {
     let space = construction.environment().space();
     let scratch = openbindings_internal_schema::preparation::Scratch::new(construction.control());
@@ -62,7 +64,7 @@ pub(super) fn meta_syntax(
     while let Some(node) = queue.pop() {
         control.check()?;
         let original = space.node(node);
-        if original.depth > 256 {
+        if original.depth > max_depth {
             return Err(limit("schema-depth-limit"));
         }
         space.check_resource(original.resource, node)?;
@@ -128,14 +130,17 @@ pub(super) fn check(
     control: &dyn openbindings_internal_schema::Control,
 ) -> Result<(), PreparationFailure> {
     let construction = Construction::new(environment.clone(), limits.clone(), control)?;
-    let result = check_from(&construction, environment.entry()).map(|_| ());
+    let depth = PreparationLimits::default().max_schema_depth;
+    let result = check_from(&construction, environment.entry(), depth).map(|_| ());
     construction.finish()?;
     result
 }
 
+/// `max_depth` is the preparation's `PreparationLimits::max_schema_depth`.
 pub(super) fn check_from(
     construction: &Construction<'_>,
     entry: usize,
+    max_depth: usize,
 ) -> Result<Checked, PreparationFailure> {
     let space = construction.environment().space();
     let control = construction.control();
@@ -156,7 +161,7 @@ pub(super) fn check_from(
         memory::set(&mut visited, &scratch)?;
         visited.insert(node);
         let original = space.node(node);
-        if original.depth > 256 {
+        if original.depth > max_depth {
             return Err(limit("schema-depth-limit"));
         }
         reach.resource(original.resource, construction, &scratch)?;

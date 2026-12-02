@@ -643,7 +643,7 @@ const outcome = (call) => {
     const result = call();
     return typeof result === "string" ? result : (result.value?.dispose(), result.status);
   } catch (error) {
-    if (error instanceof TypeError) return "refused";
+    if (error instanceof TypeError && error.code === "unpaired-surrogate") return "refused";
     throw error;
   }
 };
@@ -674,6 +674,42 @@ console.log(JSON.stringify({
   // Both kinds of text are well represented.
   assert(native.unpaired.filter(Boolean).length > 500);
   assert(native.unpaired.filter((unpaired) => !unpaired).length > 500);
+});
+
+test("exact text with an unpaired UTF-16 unit throws a coded TypeError", () => {
+  for (const call of [
+    () => sdk.validateDocument('{"openbindings":"\ud800"}'),
+    () => sdk.Document.parse('{"openbindings":"\ud800"}'),
+    () => sdk.parseJson('"\udc00"'),
+  ])
+    assert.throws(
+      call,
+      (error) =>
+        error instanceof TypeError && error.code === "unpaired-surrogate",
+    );
+});
+
+test("exact bytes are admitted from a Uint8Array made in another realm", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const text = '{"openbindings":"0.2.0","operations":{}}';
+  const local = new TextEncoder().encode(text);
+  const foreign = runInNewContext("Uint8Array.from(bytes)", {
+    bytes: Array.from(local),
+  });
+  assert.equal(foreign instanceof Uint8Array, false);
+  assert.deepEqual(sdk.validateDocument(foreign), sdk.validateDocument(local));
+  const document = sdk.Document.parse(foreign);
+  assert.equal(document.status, "parsed");
+  document.value.dispose();
+  const value = sdk.parseJson(foreign);
+  assert.equal(value.status, "parsed");
+  assert.equal(value.value.text, text);
+  value.value.dispose();
+  // Another typed array is still not exact bytes.
+  assert.throws(
+    () => sdk.parseJson(runInNewContext("new Int8Array(1)")),
+    TypeError,
+  );
 });
 
 // Test fixture cursor: keep the new immutable snapshot and release its predecessor.
