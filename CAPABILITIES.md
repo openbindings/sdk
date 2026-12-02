@@ -130,7 +130,7 @@ qualification scopes are recorded in [performance boundaries](docs/performance-b
 The optional [comparison companion](crates/openbindings-schema-comparison/README.md)
 implements normalized identity, directional compatibility and interface checking
 from `OB-2020-12` profile 0.1, amended in interfaces revision
-`aea32675cd95526897be66b7a39901f73324ead3`. It preserves optional
+`6e42c0ab322f896a9d3497cf640bffe46861eda5`. It preserves optional
 slots, exact numbers/strings, opaque keyword values and union multiplicity. Explicit
 caller roots, bases and resource records govern references; it performs no fetching
 and does not reuse OpenBindings `$id` interpretation or value evaluation. Its identity answer

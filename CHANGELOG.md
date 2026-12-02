@@ -22,7 +22,7 @@
   change. Outside their crates, start from `Default` and set the fields to change; a struct expression no longer
   compiles. `ComparisonLimits` is unchanged for now.
 - The interface companions (context, invocation, kind description, schema comparison, source pull) and their
-  vendored fixtures are pinned to interfaces revision `aea32675cd95526897be66b7a39901f73324ead3`, which amends the
+  vendored fixtures are pinned to interfaces revision `6e42c0ab322f896a9d3497cf640bffe46861eda5`, which amends the
   OB-2020-12 schema-comparison profile 0.1 in place, replaces two comparison fixtures' invalid schemas, and carries
   the interface prose, naming and example changes made since `8be6f6837f90da7091e5496a1686e34bf3b57c15`. The
   `APPLIED_INTERFACE_REVISION` constants change; the profile identifier and version do not. The comparison corpus

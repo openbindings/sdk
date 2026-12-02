@@ -109,7 +109,7 @@ resources. The attempt token is useful for detached work and synchronous loops
 that stop cooperatively. The SDK does not undo effects already performed.
 
 This unpublished companion applies interface version `0.1.0` at revision
-`aea32675cd95526897be66b7a39901f73324ead3`, alongside the OpenBindings 0.2 document
+`6e42c0ab322f896a9d3497cf640bffe46861eda5`, alongside the OpenBindings 0.2 document
 model. Interface and SDK versions are independent. No TypeScript interface API is
 claimed.
 

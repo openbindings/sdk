@@ -26,7 +26,7 @@ limits are arguments to `invoke_with_limits` and `preflight_with_limits`.
 Invalid limits return `BoundaryFailureKind::InvalidLimits` before provider work.
 
 This implementation targets the binding-invoker and operation-invoker **0.1.0**
-interfaces at revision `aea32675cd95526897be66b7a39901f73324ead3`, independently of
+interfaces at revision `6e42c0ab322f896a9d3497cf640bffe46861eda5`, independently of
 OpenBindings **0.2** and the package version.
 
 ```rust

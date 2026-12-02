@@ -1,7 +1,7 @@
 # Pinned current invocation fixtures
 
 These byte-exact sources target interfaces revision
-`aea32675cd95526897be66b7a39901f73324ead3` and OpenBindings specification revision
+`6e42c0ab322f896a9d3497cf640bffe46861eda5` and OpenBindings specification revision
 `c1419c9fc3ae5a00c2b83da710c11bf67dab7934`.
 
 | Fixture | SHA-256 |
