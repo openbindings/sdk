@@ -761,9 +761,10 @@ mod tests {
                     pointer: "/description".into(),
                     value: Some(&witness),
                 }],
-                JsonLimits {
-                    max_bytes: original.len() + 5,
-                    ..Default::default()
+                {
+                    let mut limits = JsonLimits::default();
+                    limits.max_bytes = original.len() + 5;
+                    limits
                 },
             )
             .unwrap_err();
@@ -776,9 +777,10 @@ mod tests {
                     pointer: "/description".into(),
                     value: Some(&JsonValue::parse(format!("\"{}\"", "a".repeat(100))).unwrap()),
                 }],
-                JsonLimits {
-                    max_bytes: original.len() + 5,
-                    ..Default::default()
+                {
+                    let mut limits = JsonLimits::default();
+                    limits.max_bytes = original.len() + 5;
+                    limits
                 },
             )
             .unwrap_err();
@@ -788,10 +790,8 @@ mod tests {
 
     #[test]
     fn bounded_writer_reserves_remaining_exact_bytes() {
-        let limits = JsonLimits {
-            max_bytes: 7,
-            ..Default::default()
-        };
+        let mut limits = JsonLimits::default();
+        limits.max_bytes = 7;
         let mut writer = BoundedWriter {
             bytes: Vec::new(),
             reserved: 2,

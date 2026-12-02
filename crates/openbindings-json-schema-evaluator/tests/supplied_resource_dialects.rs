@@ -314,10 +314,8 @@ fn assert_identifier_inability(
 
 #[test]
 fn fragment_alias_allocation_is_bounded_and_ignored_siblings_are_not_charged() {
-    let limits = PreparationLimits {
-        max_identity_bytes: 1024,
-        ..PreparationLimits::default()
-    };
+    let mut limits = PreparationLimits::default();
+    limits.max_identity_bytes = 1024;
     for (reference, accepted) in [("", false), (r##""$ref":"#", "##, true)] {
         let resource = format!(
             r##"{{"$schema":"http://json-schema.org/draft-07/schema#","definitions":{{"n":{{{reference}"$id":"#a{}"}}}}}}"##,

@@ -55,9 +55,10 @@ fn draft_07_reference_siblings_remain_addressable_and_unevaluated() {
             let prepared = resources
                 .prepare(
                     ROOT,
-                    &DefaultEvaluator::with_limits(Limits {
-                        evaluation_sdk_work_units: work,
-                        ..Limits::default()
+                    &DefaultEvaluator::with_limits({
+                        let mut limits = Limits::default();
+                        limits.evaluation_sdk_work_units = work;
+                        limits
                     }),
                 )
                 .unwrap();
@@ -86,9 +87,10 @@ fn draft_04_reference_bundles_keep_the_unavailable_meta_schema_refusal() {
             let failure = resources
                 .prepare(
                     ROOT,
-                    &DefaultEvaluator::with_limits(Limits {
-                        evaluation_sdk_work_units: work,
-                        ..Limits::default()
+                    &DefaultEvaluator::with_limits({
+                        let mut limits = Limits::default();
+                        limits.evaluation_sdk_work_units = work;
+                        limits
                     }),
                 )
                 .unwrap_err();
@@ -114,9 +116,10 @@ fn draft_2020_reference_siblings_still_constrain_the_value() {
             let prepared = resources
                 .prepare(
                     ROOT,
-                    &DefaultEvaluator::with_limits(Limits {
-                        evaluation_sdk_work_units: work,
-                        ..Limits::default()
+                    &DefaultEvaluator::with_limits({
+                        let mut limits = Limits::default();
+                        limits.evaluation_sdk_work_units = work;
+                        limits
                     }),
                 )
                 .unwrap();
@@ -218,9 +221,10 @@ fn contained_schema_reading_stays_2020_with_compiled_and_sdk_evaluation() {
             .input()
             .unwrap()
             .prepare(
-                &DefaultEvaluator::with_limits(Limits {
-                    evaluation_sdk_work_units: work,
-                    ..Limits::default()
+                &DefaultEvaluator::with_limits({
+                    let mut limits = Limits::default();
+                    limits.evaluation_sdk_work_units = work;
+                    limits
                 }),
                 &ExternalSchemas::default(),
             )

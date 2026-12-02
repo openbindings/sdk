@@ -41,7 +41,8 @@ use `explain` when you need failure diagnostics.
 `Schema::prepare(&evaluator, &external)` uses default `PreparationLimits` and no
 cancellation and returns `Result<PreparedSchema<DefaultValidator>, PreparationFailure>`.
 Use `prepare_with_control(&evaluator, &external, &limits, control)` for explicit
-preparation limits or cancellation. A preparation failure judges no value. An absent operation or absent input/output
+preparation limits or cancellation, with `&NeverCancelled` as the control when
+nothing cancels. A preparation failure judges no value. An absent operation or absent input/output
 schema is a separate `None`. A prepared schema owns its evaluation state and can
 outlive the document and resource handles. Clone it for repeated evaluation;
 preparing again performs a new preparation. Supplying different external content
@@ -173,11 +174,10 @@ use openbindings_json_schema_evaluator::{DefaultEvaluator, DefaultValidator, Lim
 fn prepare_bounded(schema: &Schema, resources: &ExternalSchemas)
     -> Result<PreparedSchema<DefaultValidator>, PreparationFailure>
 {
-    let evaluator = DefaultEvaluator::with_limits(Limits {
-        evaluation_sdk_work_units: Some(10_000_000),
-        schema_resources: Some(1_000),
-        ..Limits::default()
-    });
+    let mut limits = Limits::default();
+    limits.evaluation_sdk_work_units = Some(10_000_000);
+    limits.schema_resources = Some(1_000);
+    let evaluator = DefaultEvaluator::with_limits(limits);
     schema.prepare(&evaluator, resources)
 }
 ```
@@ -200,9 +200,12 @@ evaluation allowance and the enclosing preparation Attempt, so either exhaustion
 can return a preparation Limit. Reservation bytes are SDK estimates, not exact
 allocator requests, live heap or immutable pattern-program size.
 
-`PreparationLimits` bounds the original schema environment's footprint, cooperative
-SDK work (`max_sdk_work_units`) and explicit SDK storage reservations
-(`max_sdk_reservation_bytes`, 512 MiB by default). `max_sdk_work_units` is
+`PreparationLimits` bounds the original schema environment's footprint, schema
+nesting (`max_schema_depth`), cooperative SDK work (`max_sdk_work_units`) and
+explicit SDK storage reservations (`max_sdk_reservation_bytes`, 512 MiB by
+default). `max_schema_depth` counts schemas below the schema position or supplied
+resource root that holds them, 256 by default; a deeper reached schema refuses
+preparation with `schema-depth-limit`. `max_sdk_work_units` is
 optional and off by default (`None`). A time bound is the caller's choice through
 `WorkControl` cancellation or `Some(work_units)`; the dated
 [host measurement](https://github.com/openbindings/sdk/blob/main/docs/performance-boundaries.md#limits-principle-november-2026)

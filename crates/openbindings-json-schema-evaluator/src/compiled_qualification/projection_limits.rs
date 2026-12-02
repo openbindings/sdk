@@ -11,21 +11,30 @@ fn projection_preserves_explicit_preparation_refusals() {
     let mut checks = 0;
     for boundary in [0, 1, 8, 64, 1024, 65536, 1_000_000] {
         let policies = [
-            PreparationLimits {
-                max_schema_nodes: boundary,
-                ..Default::default()
+            {
+                let mut limits = PreparationLimits::default();
+                limits.max_schema_nodes = boundary;
+                limits
             },
-            PreparationLimits {
-                max_identity_bytes: boundary,
-                ..Default::default()
+            {
+                let mut limits = PreparationLimits::default();
+                limits.max_schema_depth = boundary;
+                limits
             },
-            PreparationLimits {
-                max_sdk_work_units: Some(boundary),
-                ..Default::default()
+            {
+                let mut limits = PreparationLimits::default();
+                limits.max_identity_bytes = boundary;
+                limits
             },
-            PreparationLimits {
-                max_sdk_reservation_bytes: boundary,
-                ..Default::default()
+            {
+                let mut limits = PreparationLimits::default();
+                limits.max_sdk_work_units = Some(boundary);
+                limits
+            },
+            {
+                let mut limits = PreparationLimits::default();
+                limits.max_sdk_reservation_bytes = boundary;
+                limits
             },
         ];
         for policy in policies {
@@ -94,5 +103,5 @@ fn projection_preserves_explicit_preparation_refusals() {
         }
     }
     eprintln!("projection preparation-policy checks={checks}");
-    assert_eq!(checks, 58);
+    assert_eq!(checks, 65);
 }

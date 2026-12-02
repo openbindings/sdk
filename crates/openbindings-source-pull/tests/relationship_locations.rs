@@ -265,10 +265,9 @@ fn locating_an_addition_collision_obeys_work_limits_and_cancellation() {
     ));
     // Admission charges both envelopes before relationship work. Allow that
     // and ample index setup, then require the location search to honor its cap.
-    let limits = PullLimits {
-        max_relationship_work: Some(document.to_string().len() + value.to_string().len() + 1000),
-        ..PullLimits::default()
-    };
+    let mut limits = PullLimits::default();
+    limits.max_relationship_work =
+        Some(document.to_string().len() + value.to_string().len() + 1000);
     assert!(matches!(
         result.validate_for(&request, &limits, &AtomicBool::new(false)),
         Err(PullValidationError::LimitExceeded("relationship-work"))

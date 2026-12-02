@@ -275,23 +275,26 @@ fn supplied_root_lookup_refuses_oversized_work_storage_and_identity() {
     let control = AtomicBool::new(false);
     for (limits, resource) in [
         (
-            PreparationLimits {
-                max_sdk_work_units: Some(1),
-                ..PreparationLimits::default()
+            {
+                let mut limits = PreparationLimits::default();
+                limits.max_sdk_work_units = Some(1);
+                limits
             },
             "preparation-sdk-work-units",
         ),
         (
-            PreparationLimits {
-                max_sdk_reservation_bytes: 1,
-                ..PreparationLimits::default()
+            {
+                let mut limits = PreparationLimits::default();
+                limits.max_sdk_reservation_bytes = 1;
+                limits
             },
             "preparation-sdk-reservation-bytes",
         ),
         (
-            PreparationLimits {
-                max_identity_bytes: 1,
-                ..PreparationLimits::default()
+            {
+                let mut limits = PreparationLimits::default();
+                limits.max_identity_bytes = 1;
+                limits
             },
             "schema-identity-bytes",
         ),

@@ -172,10 +172,8 @@ fn relationship_memory_releases_each_uses_check_and_still_bounds_indexes() {
         "s",
     );
     let result = PullResult::from_json(JsonValue::parse(result.to_string()).unwrap()).unwrap();
-    let limits = PullLimits {
-        max_relationship_allocation_bytes: 512 * 1024,
-        ..Default::default()
-    };
+    let mut limits = PullLimits::default();
+    limits.max_relationship_allocation_bytes = 512 * 1024;
     result
         .validate_for(&request, &limits, &AtomicBool::new(false))
         .unwrap();

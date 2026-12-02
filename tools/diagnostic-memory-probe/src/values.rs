@@ -7,9 +7,10 @@ use serde_json::json;
 pub fn run(only: Option<&str>) {
     // A failing branch over every element: the library builds an error for each.
     let types = json!({"anyOf":[{"type":"string"},{"items":{"type":"string"}}]});
-    let capped = DefaultEvaluator::with_limits(Limits {
-        evaluation_sdk_work_units: Some(1_000),
-        ..Limits::default()
+    let capped = DefaultEvaluator::with_limits({
+        let mut limits = Limits::default();
+        limits.evaluation_sdk_work_units = Some(1_000);
+        limits
     });
     let default = DefaultEvaluator::new();
     for (path, schema, evaluator, expected) in [

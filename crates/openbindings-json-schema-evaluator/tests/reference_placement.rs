@@ -571,9 +571,10 @@ fn verdicts_do_not_depend_on_where_referenced_schemas_live() {
     let mut rng = Rng(0x2f6b_95d1_c0a4_7e33);
     // Diamonds can take exponentially many evaluation paths; a value that needs more work than
     // this reaches no verdict in either placement and is not compared.
-    let evaluator = DefaultEvaluator::with_limits(Limits {
-        evaluation_sdk_work_units: Some(20_000),
-        ..Limits::default()
+    let evaluator = DefaultEvaluator::with_limits({
+        let mut limits = Limits::default();
+        limits.evaluation_sdk_work_units = Some(20_000);
+        limits
     });
     let mut compared = 0;
     for case in 0..CASES {

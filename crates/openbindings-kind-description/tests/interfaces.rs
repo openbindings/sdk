@@ -253,10 +253,8 @@ fn external_cancel_and_future_drop_stop_only_the_local_attempt() {
 #[test]
 fn finite_handoff_limits_are_local_failures_and_do_not_dispatch_oversized_requests() {
     let provider = Kinds::default();
-    let limits = DescriptionLimits {
-        max_request_bytes: 1,
-        ..Default::default()
-    };
+    let mut limits = DescriptionLimits::default();
+    limits.max_request_bytes = 1;
     assert!(matches!(
         complete(provider.describe_kind_with_limits(
             describe("k"),
@@ -275,19 +273,15 @@ fn finite_handoff_limits_are_local_failures_and_do_not_dispatch_oversized_reques
     ));
     assert_eq!(provider.queries.get() + provider.checks.get(), 0);
     let client = &provider;
-    let client_limits = DescriptionLimits {
-        max_listed_kinds: 1,
-        ..Default::default()
-    };
+    let mut client_limits = DescriptionLimits::default();
+    client_limits.max_listed_kinds = 1;
     assert!(matches!(
         complete(client.list_kinds_with_limits(CancellationToken::new(), client_limits)),
         Err(KindError::LimitExceeded("listed-kinds"))
     ));
     let client = &provider;
-    let client_limits = DescriptionLimits {
-        max_response_bytes: 1,
-        ..Default::default()
-    };
+    let mut client_limits = DescriptionLimits::default();
+    client_limits.max_response_bytes = 1;
     assert!(matches!(
         complete(client.describe_kind_with_limits(
             describe("k"),
@@ -330,9 +324,10 @@ fn listed_kind_limit_includes_its_boundary_and_response_limit_bounds_the_json_ar
     let run = |limits| complete(listing.list_kinds_with_limits(CancellationToken::new(), limits));
     let count = listing.0.len();
     assert_eq!(
-        run(DescriptionLimits {
-            max_listed_kinds: count,
-            ..Default::default()
+        run({
+            let mut limits = DescriptionLimits::default();
+            limits.max_listed_kinds = count;
+            limits
         })
         .unwrap()
         .len(),
@@ -348,9 +343,10 @@ fn listed_kind_limit_includes_its_boundary_and_response_limit_bounds_the_json_ar
         .sum::<usize>();
     let minimum_array_bytes = items + (count - 1) + 2;
     assert!(matches!(
-        run(DescriptionLimits {
-            max_response_bytes: minimum_array_bytes - 1,
-            ..Default::default()
+        run({
+            let mut limits = DescriptionLimits::default();
+            limits.max_response_bytes = minimum_array_bytes - 1;
+            limits
         }),
         Err(KindError::LimitExceeded(_))
     ));

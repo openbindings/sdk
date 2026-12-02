@@ -124,9 +124,10 @@ fn json_validation_returns_all_four_outcomes_after_admission() {
         prepare("false").evaluate(&JsonValue::parse("7").unwrap()),
         ValueOutcome::Fails { .. }
     ));
-    let capped = DefaultEvaluator::with_limits(openbindings_json_schema_evaluator::Limits {
-        evaluation_sdk_work_units: Some(0),
-        ..Default::default()
+    let capped = DefaultEvaluator::with_limits({
+        let mut limits = openbindings_json_schema_evaluator::Limits::default();
+        limits.evaluation_sdk_work_units = Some(0);
+        limits
     });
     let proof = document(r#"{"items":{"type":"integer"}}"#);
     let operation = proof.resolve_operation("find").expect("declared alias");

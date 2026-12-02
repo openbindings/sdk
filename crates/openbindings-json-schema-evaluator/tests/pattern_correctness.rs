@@ -199,10 +199,11 @@ fn combined(
     prepare_with_limits(
         json!({ "properties": properties }),
         ExternalSchemas::default(),
-        &PreparationLimits {
-            max_sdk_work_units: Some(256 * 1024 * 1024),
-            max_sdk_reservation_bytes: 1024 * 1024 * 1024,
-            ..PreparationLimits::default()
+        &{
+            let mut limits = PreparationLimits::default();
+            limits.max_sdk_work_units = Some(256 * 1024 * 1024);
+            limits.max_sdk_reservation_bytes = 1024 * 1024 * 1024;
+            limits
         },
     )
     .unwrap_or_else(|detail| panic!("{:?}", detail.kind))

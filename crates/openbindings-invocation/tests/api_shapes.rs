@@ -275,10 +275,8 @@ async fn public_constructor_is_lazy_cancellable_and_keeps_limits_optional() {
     let (_, mut output) = call.split();
     assert!(matches!(output.next().await,Some(OutputEvent::Error(e)) if e.code()=="ERR_CANCELLED"));
     assert_eq!(starts.get(), 0);
-    let invalid = InvocationLimits {
-        input_capacity: 0,
-        ..Default::default()
-    };
+    let mut invalid = InvocationLimits::default();
+    invalid.input_capacity = 0;
     let calls = AtomicUsize::new(0);
     let provider = Echo(&calls);
     assert_eq!(

@@ -77,16 +77,18 @@ fn same_original_effect_and_equal_subjects_reuse_one_variable() {
 fn actual_work_and_storage_exhaustion_precede_the_effect_ceiling() {
     for (limits, code) in [
         (
-            Limits {
-                evaluation_sdk_work_units: Some(0),
-                ..Limits::default()
+            {
+                let mut limits = Limits::default();
+                limits.evaluation_sdk_work_units = Some(0);
+                limits
             },
             "evaluation-work-limit",
         ),
         (
-            Limits {
-                evaluation_sdk_reservation_bytes: 0,
-                ..Limits::default()
+            {
+                let mut limits = Limits::default();
+                limits.evaluation_sdk_reservation_bytes = 0;
+                limits
             },
             "semantic-analysis-memory-limit",
         ),

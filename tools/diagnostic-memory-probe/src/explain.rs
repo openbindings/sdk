@@ -27,9 +27,10 @@ fn hostile_enum_facts_stay_within_the_diagnostic_allowance() {
         .input()
         .unwrap()
         .prepare(
-            &DefaultEvaluator::with_limits(Limits {
-                evaluation_sdk_reservation_bytes: ALLOWANCE,
-                ..Limits::default()
+            &DefaultEvaluator::with_limits({
+                let mut limits = Limits::default();
+                limits.evaluation_sdk_reservation_bytes = ALLOWANCE;
+                limits
             }),
             &ExternalSchemas::default(),
         )

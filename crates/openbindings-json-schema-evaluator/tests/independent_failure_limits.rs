@@ -32,10 +32,11 @@ fn own_assertion_failure_survives_reference_item_reservations() {
     ] {
         for bounded in [false, true] {
             let limits = if bounded {
-                Limits {
-                    evaluation_sdk_work_units: Some(100_000_000),
-                    evaluation_sdk_reservation_bytes: 4 * 1024 * 1024,
-                    ..Limits::default()
+                {
+                    let mut limits = Limits::default();
+                    limits.evaluation_sdk_work_units = Some(100_000_000);
+                    limits.evaluation_sdk_reservation_bytes = 4 * 1024 * 1024;
+                    limits
                 }
             } else {
                 Limits::default()
@@ -83,10 +84,11 @@ fn child_failure_is_conjoined_before_later_resource_work() {
         let schema = selected(input);
         let prepared = schema
             .prepare(
-                &DefaultEvaluator::with_limits(Limits {
-                    evaluation_sdk_reservation_bytes: 32 * 1024,
-                    evaluation_sdk_work_units: Some(100_000),
-                    ..Limits::default()
+                &DefaultEvaluator::with_limits({
+                    let mut limits = Limits::default();
+                    limits.evaluation_sdk_reservation_bytes = 32 * 1024;
+                    limits.evaluation_sdk_work_units = Some(100_000);
+                    limits
                 }),
                 &ExternalSchemas::default(),
             )

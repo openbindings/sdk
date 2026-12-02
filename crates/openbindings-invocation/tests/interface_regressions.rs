@@ -365,17 +365,19 @@ fn invocation_writer_preserves_exact_values_and_byte_limits() {
     );
     assert!(
         error
-            .to_json_with_limits(openbindings::JsonLimits {
-                max_bytes: wire.bytes().len(),
-                ..Default::default()
+            .to_json_with_limits({
+                let mut limits = openbindings::JsonLimits::default();
+                limits.max_bytes = wire.bytes().len();
+                limits
             })
             .is_ok()
     );
     assert!(
         error
-            .to_json_with_limits(openbindings::JsonLimits {
-                max_bytes: wire.bytes().len() - 1,
-                ..Default::default()
+            .to_json_with_limits({
+                let mut limits = openbindings::JsonLimits::default();
+                limits.max_bytes = wire.bytes().len() - 1;
+                limits
             })
             .is_err()
     );
@@ -536,9 +538,10 @@ fn established_validation_or_size_failure_wins_over_later_oversized_output() {
         DefaultEvaluator::default(),
         ExternalSchemas::default(),
     )
-    .with_limits(openbindings_invocation::InvocationLimits {
-        max_value_bytes: Some(1),
-        ..Default::default()
+    .with_limits({
+        let mut limits = openbindings_invocation::InvocationLimits::default();
+        limits.max_value_bytes = Some(1);
+        limits
     })
     .unwrap();
     post_terminal_precedence(
@@ -554,10 +557,8 @@ fn established_validation_or_size_failure_wins_over_later_oversized_output() {
     );
     let published = Arc::new(Mutex::new(None));
     let client = HoldOutput(published.clone());
-    let client_limits = openbindings_invocation::InvocationLimits {
-        max_value_bytes: Some(1),
-        ..Default::default()
-    };
+    let mut client_limits = openbindings_invocation::InvocationLimits::default();
+    client_limits.max_value_bytes = Some(1);
     post_terminal_precedence(
         client
             .invoke_with_limits(request(), cancel(), client_limits)

@@ -599,8 +599,9 @@ test("over-deadline synchronous validation releases handles and retains complete
   }
 });
 
-// SDK-detected chunk contract errors are not fabricated network failures.
-test("invalid body chunks have a typed non-network failure", async () => {
+// SDK-detected chunk contract errors are not fabricated network failures; a
+// chunk is a Uint8Array from any realm.
+test("body chunks are Uint8Arrays from any realm and others have a typed non-network failure", async () => {
   const result = await discovery.discover("https://example.test", {
     fetch: async () =>
       new Response(
@@ -614,6 +615,24 @@ test("invalid body chunks have a typed non-network failure", async () => {
   });
   assert.equal(result.status, "body-error");
   assert.equal(result.error.kind, "other");
+  // A Uint8Array chunk made in another realm is a valid chunk.
+  const { runInNewContext } = await import("node:vm");
+  const chunk = runInNewContext("Uint8Array.from(bytes)", {
+    bytes: Array.from(new TextEncoder().encode(text)),
+  });
+  const found = await discovery.fetchDocument("https://example.test/obi", {
+    fetch: async () =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(chunk);
+            c.close();
+          },
+        }),
+      ),
+  });
+  assert.equal(found.status, "found");
+  found.document.dispose();
 });
 
 // canonical CORS values, permissive default; a percent-encoded unreserved character

@@ -47,21 +47,25 @@ fn limits() -> Vec<JsonLimits> {
     let default = JsonLimits::default();
     vec![
         default,
-        JsonLimits {
-            max_depth: usize::MAX,
-            ..default
+        {
+            let mut limits = default;
+            limits.max_depth = usize::MAX;
+            limits
         },
-        JsonLimits {
-            max_bytes: 48,
-            ..default
+        {
+            let mut limits = default;
+            limits.max_bytes = 48;
+            limits
         },
-        JsonLimits {
-            max_nodes: 20,
-            ..default
+        {
+            let mut limits = default;
+            limits.max_nodes = 20;
+            limits
         },
-        JsonLimits {
-            max_depth: 3,
-            ..default
+        {
+            let mut limits = default;
+            limits.max_depth = 3;
+            limits
         },
     ]
 }

@@ -80,11 +80,11 @@ fn admission(limits: &[u32]) -> Result<JsonLimits, JsValue> {
         return Err(invalid());
     };
     let size = |value: u32| usize::try_from(value).map_err(|_| invalid());
-    Ok(JsonLimits {
-        max_bytes: size(max_bytes)?,
-        max_nodes: size(max_nodes)?,
-        max_depth: size(max_depth)?,
-    })
+    let mut limits = JsonLimits::default();
+    limits.max_bytes = size(max_bytes)?;
+    limits.max_nodes = size(max_nodes)?;
+    limits.max_depth = size(max_depth)?;
+    Ok(limits)
 }
 fn admission_or_default(limits: Option<Vec<u32>>) -> Result<JsonLimits, JsValue> {
     limits.map_or(Ok(JsonLimits::default()), |limits| admission(&limits))
@@ -513,12 +513,10 @@ impl WasmDocument {
         max_pointer_bytes: usize,
     ) -> WasmDocumentValidation {
         let mut handle = DocumentHandle::new(self.handle.document().clone());
-        handle.assessment = Some(Box::new(handle.document().validate_with_limits(
-            ValidationLimits {
-                max_findings,
-                max_pointer_bytes,
-            },
-        )));
+        let mut limits = ValidationLimits::default();
+        limits.max_findings = max_findings;
+        limits.max_pointer_bytes = max_pointer_bytes;
+        handle.assessment = Some(Box::new(handle.document().validate_with_limits(limits)));
         WasmDocumentValidation { handle }
     }
     pub fn references(
@@ -527,10 +525,12 @@ impl WasmDocument {
         cancelled: bool,
         max_report_bytes: usize,
     ) -> String {
+        let mut limits = ReferenceLimits::default();
+        limits.max_report_bytes = max_report_bytes;
         encoded(exact::json(
             &self.handle.document().references_with_resources_and_limits(
                 resources.resources.clone(),
-                ReferenceLimits { max_report_bytes },
+                limits,
                 &control(cancelled),
             ),
         ))
@@ -885,11 +885,10 @@ impl WasmDocument {
     /// edited document, as in Rust.
     fn edit_batch(&mut self, edits: &str, envelope: Envelope) -> Result<(), JsValue> {
         let limits = self.handle.editable()?.limits();
-        let batch = JsonLimits {
-            max_bytes: limits.max_bytes.saturating_add(envelope.bytes),
-            max_nodes: limits.max_nodes.saturating_add(envelope.nodes),
-            max_depth: limits.max_depth.saturating_add(2),
-        };
+        let mut batch = JsonLimits::default();
+        batch.max_bytes = limits.max_bytes.saturating_add(envelope.bytes);
+        batch.max_nodes = limits.max_nodes.saturating_add(envelope.nodes);
+        batch.max_depth = limits.max_depth.saturating_add(2);
         let input = JsonValue::parse_with_limits(edits, batch).map_err(admission_error)?;
         if input.has_duplicate_names() {
             return Err(edit_error(EditError::DuplicateMembers));
@@ -1464,10 +1463,8 @@ impl WasmDiscovery {
     #[wasm_bindgen(constructor)]
     pub fn new(bytes: &[u8], max_document_bytes: u32) -> WasmDiscovery {
         let max_bytes = usize::try_from(max_document_bytes).unwrap_or(usize::MAX);
-        let limits = JsonLimits {
-            max_bytes: max_bytes.max(JsonLimits::default().max_bytes),
-            ..JsonLimits::default()
-        };
+        let mut limits = JsonLimits::default();
+        limits.max_bytes = max_bytes.max(JsonLimits::default().max_bytes);
         Self {
             validation: openbindings::validate_document_with_limits(bytes, limits),
         }

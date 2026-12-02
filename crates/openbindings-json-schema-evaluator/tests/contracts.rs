@@ -417,9 +417,10 @@ fn diagnostics_have_a_separate_bounded_pass_and_healthy_reuse() {
     // Retain the former 30-unit request as a real pre-verdict exhaustion.
     // Work units belong to the current evaluator, not the retired compiler.
     let with_work = |work| {
-        DefaultEvaluator::with_limits(Limits {
-            evaluation_sdk_work_units: Some(work),
-            ..Limits::default()
+        DefaultEvaluator::with_limits({
+            let mut limits = Limits::default();
+            limits.evaluation_sdk_work_units = Some(work);
+            limits
         })
     };
     assert!(
@@ -472,9 +473,10 @@ fn diagnostics_have_a_separate_bounded_pass_and_healthy_reuse() {
     ));
     let limited = prepare_op(
         &conformant(&doc(r#"{"allOf":[true,true,true]}"#)),
-        &DefaultEvaluator::with_limits(Limits {
-            evaluation_sdk_work_units: Some(1),
-            ..Limits::default()
+        &DefaultEvaluator::with_limits({
+            let mut limits = Limits::default();
+            limits.evaluation_sdk_work_units = Some(1);
+            limits
         }),
     );
     assert!(matches!(

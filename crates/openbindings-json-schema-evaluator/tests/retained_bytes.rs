@@ -2,9 +2,10 @@ use openbindings::{Document, ExternalSchema, ExternalSchemas, JsonValue};
 use openbindings_json_schema_evaluator::{DefaultEvaluator, Limits};
 
 fn sdk() -> DefaultEvaluator {
-    DefaultEvaluator::with_limits(Limits {
-        evaluation_sdk_work_units: Some(1_000_000),
-        ..Limits::default()
+    DefaultEvaluator::with_limits({
+        let mut limits = Limits::default();
+        limits.evaluation_sdk_work_units = Some(1_000_000);
+        limits
     })
 }
 

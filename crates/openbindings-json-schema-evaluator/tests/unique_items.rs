@@ -13,9 +13,10 @@ fn unique_items_preserves_exact_equality_through_public_evaluation() {
     .unwrap();
     for evaluator in [
         DefaultEvaluator::new(),
-        DefaultEvaluator::with_limits(Limits {
-            evaluation_sdk_work_units: Some(usize::MAX),
-            ..Default::default()
+        DefaultEvaluator::with_limits({
+            let mut limits = Limits::default();
+            limits.evaluation_sdk_work_units = Some(usize::MAX);
+            limits
         }),
     ] {
         let prepared = doc

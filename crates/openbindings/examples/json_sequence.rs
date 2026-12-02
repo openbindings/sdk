@@ -175,10 +175,8 @@ mod tests {
 
     #[test]
     fn host_bounds_retained_input_per_value_and_discards_sequence_whitespace() {
-        let limits = JsonLimits {
-            max_bytes: 2,
-            ..JsonLimits::default()
-        };
+        let mut limits = JsonLimits::default();
+        limits.max_bytes = 2;
         let mut values = Vec::new();
         read_sequence(&mut b"     12   {}  34".as_slice(), limits, |value| {
             values.push(value)

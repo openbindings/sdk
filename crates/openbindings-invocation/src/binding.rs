@@ -147,10 +147,8 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
                 .unwrap_or_else(|_| InvocationError::execution_failed())
         }
     });
-    let bounds = openbindings::JsonLimits {
-        max_bytes: limits.max_error_bytes,
-        ..Default::default()
-    };
+    let mut bounds = openbindings::JsonLimits::default();
+    bounds.max_bytes = limits.max_error_bytes;
     let bounded = match &result {
         Ok(None) => true,
         Ok(Some(challenge)) => crate::boundary::encode(challenge.value().value(), bounds).is_ok(),

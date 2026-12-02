@@ -28,10 +28,11 @@ fn evaluator_enum_membership_work_grows_no_faster_than_n_log_n() {
                 .input()
                 .unwrap()
                 .prepare(
-                    &DefaultEvaluator::with_limits(Limits {
-                        evaluation_sdk_work_units: Some(work),
-                        evaluation_sdk_reservation_bytes: 1024 * 1024 * 1024,
-                        ..Limits::default()
+                    &DefaultEvaluator::with_limits({
+                        let mut limits = Limits::default();
+                        limits.evaluation_sdk_work_units = Some(work);
+                        limits.evaluation_sdk_reservation_bytes = 1024 * 1024 * 1024;
+                        limits
                     }),
                     &ExternalSchemas::default(),
                 )

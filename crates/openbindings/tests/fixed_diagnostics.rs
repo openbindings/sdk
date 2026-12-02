@@ -579,14 +579,13 @@ fn missing_members_remain_distinct_and_many_fixed_facts_stay_bounded() {
 
 #[test]
 fn node_limit_diagnostics_name_the_exhausted_allowance() {
-    let validation = validate_document_with_limits(
-        r#"{"openbindings":"0.2.0","operations":{}}"#,
-        JsonLimits {
-            max_nodes: 4,
-            ..JsonLimits::default()
-        },
-    )
-    .unwrap();
+    let validation =
+        validate_document_with_limits(r#"{"openbindings":"0.2.0","operations":{}}"#, {
+            let mut limits = JsonLimits::default();
+            limits.max_nodes = 4;
+            limits
+        })
+        .unwrap();
     assert_eq!(validation.report().conclusion, Conformance::Undetermined);
     assert!(!validation.report().findings.is_empty());
     for finding in &validation.report().findings {

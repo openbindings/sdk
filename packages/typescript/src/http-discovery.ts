@@ -8,7 +8,7 @@ import {
   wasmCall,
   requireUsable,
 } from "./diagnostics.js";
-import { scalar } from "./json.js";
+import { isUint8Array, scalar } from "./json.js";
 import {
   ConformantDocument,
   Document,
@@ -501,7 +501,7 @@ async function retrieve(
         if (part.done) break;
         if (check()) return { ...cancellation(), metadata };
         const chunk = part.value;
-        if (!(chunk instanceof Uint8Array))
+        if (!isUint8Array(chunk))
           throw new SdkError(
             "invalid-body-chunk",
             "Fetch body must yield Uint8Array chunks.",

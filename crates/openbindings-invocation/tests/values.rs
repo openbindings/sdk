@@ -208,17 +208,20 @@ fn malformed_error_codes_distinguish_type_errors_from_unpaired_strings() {
 fn explicit_encoding_limits_bound_bytes_depth_and_nodes() {
     let error = InvocationError::new("extension", Some(json(r#"{"nested":[[1]]}"#))).unwrap();
     for limits in [
-        JsonLimits {
-            max_bytes: 10,
-            ..JsonLimits::default()
+        {
+            let mut limits = JsonLimits::default();
+            limits.max_bytes = 10;
+            limits
         },
-        JsonLimits {
-            max_depth: 2,
-            ..JsonLimits::default()
+        {
+            let mut limits = JsonLimits::default();
+            limits.max_depth = 2;
+            limits
         },
-        JsonLimits {
-            max_nodes: 2,
-            ..JsonLimits::default()
+        {
+            let mut limits = JsonLimits::default();
+            limits.max_nodes = 2;
+            limits
         },
     ] {
         assert_eq!(

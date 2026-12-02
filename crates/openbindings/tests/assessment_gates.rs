@@ -16,7 +16,11 @@ fn later_rules_require_scalar_document_strings_but_allow_deep_opaque_data() {
         (format!(r#"{{"openbindings":"0.2.0","x-d":{}0{}}}"#, "[".repeat(10001), "]".repeat(10001)), vec!["OBI-02"]),
         (format!(r#"{{"openbindings":"0.2.0","operations":{{"-bad":{{}}}},"x-d":{}0{}}}"#, "[".repeat(10001), "]".repeat(10001)), vec!["OBI-04"]),
     ] {
-        let validation = validate_document_with_limits(&text, JsonLimits { max_depth: 10_002, ..Default::default() }).unwrap();
+        let validation = validate_document_with_limits(&text, {
+            let mut limits = JsonLimits::default();
+            limits.max_depth = 10_002;
+            limits
+        }).unwrap();
         assert_eq!(validation.report().conclusion, Conformance::NonConformant, "{rules:?}");
         if text.contains(r"\ud") {
             assert_eq!(validation.report().evidence["OBI-01"], Evidence::Violated);
@@ -27,7 +31,11 @@ fn later_rules_require_scalar_document_strings_but_allow_deep_opaque_data() {
         // A permitted pair restores the prerequisite, exposing every original
         // independent violation rather than dropping those regression checks.
         let repaired = text.replace(r"\ud800", r"\ud83d\ude00");
-        let validation = validate_document_with_limits(&repaired, JsonLimits { max_depth: 10_002, ..Default::default() }).unwrap();
+        let validation = validate_document_with_limits(&repaired, {
+            let mut limits = JsonLimits::default();
+            limits.max_depth = 10_002;
+            limits
+        }).unwrap();
         for rule in rules { assert_eq!(validation.report().evidence[rule], Evidence::Violated, "{rule}"); }
     }
 }
@@ -101,23 +109,26 @@ fn assessment_admission_is_caller_selected_and_precedes_version() {
     let text = r#"{"openbindings":"0.3.0","operations":{},"x":[0]}"#;
     for (limits, code) in [
         (
-            JsonLimits {
-                max_bytes: 10,
-                ..JsonLimits::default()
+            {
+                let mut limits = JsonLimits::default();
+                limits.max_bytes = 10;
+                limits
             },
             "byte-limit",
         ),
         (
-            JsonLimits {
-                max_nodes: 2,
-                ..JsonLimits::default()
+            {
+                let mut limits = JsonLimits::default();
+                limits.max_nodes = 2;
+                limits
             },
             "node-limit",
         ),
         (
-            JsonLimits {
-                max_depth: 1,
-                ..JsonLimits::default()
+            {
+                let mut limits = JsonLimits::default();
+                limits.max_depth = 1;
+                limits
             },
             "depth-limit",
         ),
@@ -155,13 +166,11 @@ fn assessment_admission_is_caller_selected_and_precedes_version() {
         checked(&text).report().conclusion,
         Conformance::Undetermined
     );
-    let raised = validate_document_with_limits(
-        &text,
-        JsonLimits {
-            max_nodes: 1_000_100,
-            ..JsonLimits::default()
-        },
-    )
+    let raised = validate_document_with_limits(&text, {
+        let mut limits = JsonLimits::default();
+        limits.max_nodes = 1_000_100;
+        limits
+    })
     .unwrap();
     assert_eq!(raised.report().conclusion, Conformance::Conformant);
 }
@@ -193,13 +202,11 @@ fn the_default_byte_limit_admits_32_mib_and_locates_its_refusal() {
         );
     }
     // Raising the named setting admits the same document.
-    let raised = validate_document_with_limits(
-        &over,
-        JsonLimits {
-            max_bytes: limit + 1,
-            ..JsonLimits::default()
-        },
-    )
+    let raised = validate_document_with_limits(&over, {
+        let mut limits = JsonLimits::default();
+        limits.max_bytes = limit + 1;
+        limits
+    })
     .unwrap();
     assert_eq!(raised.report().conclusion, Conformance::Conformant);
 }
@@ -218,10 +225,8 @@ fn padded(bytes: usize) -> String {
 #[test]
 fn a_raised_byte_limit_admits_documents_to_it_and_they_keep_it_for_edits() {
     let default = JsonLimits::default().max_bytes;
-    let raised = JsonLimits {
-        max_bytes: default + 1024,
-        ..JsonLimits::default()
-    };
+    let mut raised = JsonLimits::default();
+    raised.max_bytes = default + 1024;
     let (at, over) = (padded(raised.max_bytes), padded(raised.max_bytes + 1));
     // Validation admits a document at the raised limit and refuses one past it,
     // retaining the limit code.
@@ -315,13 +320,11 @@ fn edit_limits_apply_to_the_edited_document() {
         format!("document edit refused: the edited document exceeds its {limit} limit")
     };
     // At 4 levels, a 3-level value fits a top-level member; 4 levels do not.
-    let mut shallow = Document::parse_with_limits(
-        empty,
-        JsonLimits {
-            max_depth: 4,
-            ..JsonLimits::default()
-        },
-    )
+    let mut shallow = Document::parse_with_limits(empty, {
+        let mut limits = JsonLimits::default();
+        limits.max_depth = 4;
+        limits
+    })
     .unwrap();
     let three = JsonValue::parse("[[[1]]]").unwrap();
     shallow = shallow.set("/x-a", &three).unwrap();
@@ -333,13 +336,11 @@ fn edit_limits_apply_to_the_edited_document() {
     assert_eq!(error.code(), "depth-limit");
     assert_eq!(error.to_string(), refusal("nesting"));
     // At 7 nodes, one more member and value fit.
-    let mut few = Document::parse_with_limits(
-        empty,
-        JsonLimits {
-            max_nodes: 7,
-            ..JsonLimits::default()
-        },
-    )
+    let mut few = Document::parse_with_limits(empty, {
+        let mut limits = JsonLimits::default();
+        limits.max_nodes = 7;
+        limits
+    })
     .unwrap();
     few = few.set("/x-a", &JsonValue::integer(1)).unwrap();
     let error = few.set("/x-b", &JsonValue::integer(1)).unwrap_err();
@@ -347,13 +348,11 @@ fn edit_limits_apply_to_the_edited_document() {
     assert_eq!(error.to_string(), refusal("node"));
     // At its own size, a same-size replacement fits and a longer one does not.
     let exact = r#"{"openbindings":"0.2.0","operations":{},"x-a":"abc"}"#;
-    let mut sized = Document::parse_with_limits(
-        exact,
-        JsonLimits {
-            max_bytes: exact.len(),
-            ..JsonLimits::default()
-        },
-    )
+    let mut sized = Document::parse_with_limits(exact, {
+        let mut limits = JsonLimits::default();
+        limits.max_bytes = exact.len();
+        limits
+    })
     .unwrap();
     sized = sized
         .set("/x-a", &JsonValue::string("xyz").unwrap())

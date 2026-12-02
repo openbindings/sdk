@@ -172,13 +172,11 @@ fn explanation_preserves_the_selected_verdict_at_each_search_allowance() {
             Some(250_000_000),
             Some(250_000_001),
         ] {
-            let p = prepare(
-                json!({"type":"string", "pattern":pattern}),
-                Limits {
-                    pattern_search_work_units: cap,
-                    ..Limits::default()
-                },
-            );
+            let p = prepare(json!({"type":"string", "pattern":pattern}), {
+                let mut limits = Limits::default();
+                limits.pattern_search_work_units = cap;
+                limits
+            });
             let evaluated = p.evaluate(&value);
             let explained = p.explain(&value);
             assert_eq!(class(&evaluated), class(&explained), "{pattern} {cap:?}");
@@ -206,13 +204,11 @@ fn bounded_prefix_matches_use_the_complete_haystack_for_assertions() {
         // Find the least cap that can prove a prefix match through the public
         // API. A false boundary match must never become Satisfies at any cap.
         for cap in [0, 8, 32, 64, 128, 256, 512] {
-            let p = supplied(
-                schema.clone(),
-                Limits {
-                    pattern_search_work_units: Some(cap),
-                    ..Limits::default()
-                },
-            );
+            let p = supplied(schema.clone(), {
+                let mut limits = Limits::default();
+                limits.pattern_search_work_units = Some(cap);
+                limits
+            });
             let outcome = p.evaluate(&value);
             if matches!(outcome, ValueOutcome::Satisfies) {
                 assert!(matches);
@@ -234,13 +230,11 @@ fn hostile_searches_are_refused_by_default_and_run_with_the_ceiling_removed() {
                 bounded.evaluate(&JsonValue::string(&format!("{}b", "a".repeat(length))).unwrap()),
             );
         }
-        let unbounded = prepare(
-            schema,
-            Limits {
-                pattern_search_work_units: None,
-                ..Limits::default()
-            },
-        );
+        let unbounded = prepare(schema, {
+            let mut limits = Limits::default();
+            limits.pattern_search_work_units = None;
+            limits
+        });
         let value = JsonValue::string(&format!("{}b", "a".repeat(2_000))).unwrap();
         assert!(matches!(
             unbounded.evaluate(&value),
@@ -261,38 +255,32 @@ fn search_ceiling_is_inclusive_per_search_and_can_be_raised() {
         Limits::default().pattern_search_work_units,
     ] {
         assert!(matches!(
-            prepare(
-                schema.clone(),
-                Limits {
-                    pattern_search_work_units: cap,
-                    ..Limits::default()
-                }
-            )
+            prepare(schema.clone(), {
+                let mut limits = Limits::default();
+                limits.pattern_search_work_units = cap;
+                limits
+            })
             .evaluate(&value),
             ValueOutcome::Satisfies
         ));
     }
     refused(
-        prepare(
-            schema,
-            Limits {
-                pattern_search_work_units: Some(23),
-                ..Limits::default()
-            },
-        )
+        prepare(schema, {
+            let mut limits = Limits::default();
+            limits.pattern_search_work_units = Some(23);
+            limits
+        })
         .evaluate(&value),
     );
     for schema in [
         json!({"propertyNames":{"pattern":"^abc$"}}),
         json!({"patternProperties":{"abc":true}}),
     ] {
-        let prepared = prepare(
-            schema,
-            Limits {
-                pattern_search_work_units: Some(0),
-                ..Limits::default()
-            },
-        );
+        let prepared = prepare(schema, {
+            let mut limits = Limits::default();
+            limits.pattern_search_work_units = Some(0);
+            limits
+        });
         let value = JsonValue::parse(r#"{"PRIVATE_PATTERN_VALUE":0}"#).unwrap();
         refused(prepared.evaluate(&value));
         assert!(matches!(

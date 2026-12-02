@@ -209,10 +209,8 @@ fn check_failures_keep_exact_payloads_and_are_subject_to_carrier_handoff_bounds(
             other => panic!("unexpected error: {other:?}"),
         }
         let limited = &provider;
-        let limited_limits = DescriptionLimits {
-            max_response_bytes: 1,
-            ..Default::default()
-        };
+        let mut limited_limits = DescriptionLimits::default();
+        limited_limits.max_response_bytes = 1;
         assert!(matches!(
             complete(limited.check_source_with_limits(request(), caller.clone(), limited_limits)),
             Err(KindError::LimitExceeded("response-bytes"))

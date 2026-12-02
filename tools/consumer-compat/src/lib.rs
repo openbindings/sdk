@@ -344,21 +344,18 @@ mod tests {
             );
             assert_eq!(error.pointer(), Some("/n"));
         }
-        let limits = JsonLimits {
-            max_bytes: 5,
-            ..Default::default()
-        };
+        let mut limits = JsonLimits::default();
+        limits.max_bytes = 5;
         assert_eq!(
             JsonValue::from_serializable_with_limits(&Protocol("123456", 0), limits)
                 .unwrap_err()
                 .kind(),
             ValueConversionErrorKind::Limit
         );
-        let limits = JsonLimits {
-            max_bytes: 1,
-            max_nodes: 1,
-            max_depth: 0,
-        };
+        let mut limits = JsonLimits::default();
+        limits.max_bytes = 1;
+        limits.max_nodes = 1;
+        limits.max_depth = 0;
         assert_eq!(
             JsonValue::from_serializable_with_limits(&Protocol("7", 0), limits)
                 .unwrap()

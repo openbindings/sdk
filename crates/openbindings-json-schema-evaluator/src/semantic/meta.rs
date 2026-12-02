@@ -101,7 +101,11 @@ pub(super) fn validate(
                             continue;
                         }
                         if let Some(entry) = original.root {
-                            let syntax = preparation::meta_syntax(construction, entry)?;
+                            let syntax = preparation::meta_syntax(
+                                construction,
+                                entry,
+                                root.preparation.max_schema_depth,
+                            )?;
                             attempt.charge_allocation(syntax.len().saturating_mul(8))?;
                             plan.custom.extend(syntax);
                         }

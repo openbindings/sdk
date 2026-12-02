@@ -249,10 +249,8 @@ async fn malformed_kind_data_missing_binding_cancellation_and_limits() {
     assert!(
         matches!(output.next().await, Some(OutputEvent::Error(error)) if error.code() == "ERR_CANCELLED")
     );
-    let limits = InvocationLimits {
-        input_capacity: 0,
-        ..Default::default()
-    };
+    let mut limits = InvocationLimits::default();
+    limits.input_capacity = 0;
     assert!(
         Memory
             .invoke_with_limits(
@@ -262,10 +260,8 @@ async fn malformed_kind_data_missing_binding_cancellation_and_limits() {
             )
             .is_err()
     );
-    let limits = PullLimits {
-        max_response_bytes: 1,
-        ..Default::default()
-    };
+    let mut limits = PullLimits::default();
+    limits.max_response_bytes = 1;
     assert!(
         Memory
             .pull_source_with_limits(
@@ -510,12 +506,11 @@ async fn routing_agrees_with_published_invocation_support() {
 // guide:errors:start
 #[test]
 fn role_errors_expose_categories_and_locations() {
-    use openbindings::{Document, JsonValue, Pointer};
+    use openbindings::{Document, JsonValue, NeverCancelled, Pointer};
     use openbindings_kind_description::{CarrierErrorKind, KindSummary};
     use openbindings_source_pull::{
         PullLimits, PullRequest, PullResult, PullValidationError, RelationshipErrorKind,
     };
-    use std::sync::atomic::AtomicBool;
 
     let error =
         KindSummary::from_json(JsonValue::parse(r#"{"kind":"example"}"#).unwrap()).unwrap_err();
@@ -539,7 +534,7 @@ fn role_errors_expose_categories_and_locations() {
         r#"{"additions":{},"report":{"exhaustive":true,"added":[],"existing":[{"source":"s","status":"current"},{"schema":"absent","status":"current"}]}}"#,
     ).unwrap()).unwrap();
     let error = result
-        .validate_for(&request, &PullLimits::default(), &AtomicBool::new(false))
+        .validate_for(&request, &PullLimits::default(), &NeverCancelled)
         .unwrap_err();
     match error {
         PullValidationError::Relationship(error) => match error.kind() {

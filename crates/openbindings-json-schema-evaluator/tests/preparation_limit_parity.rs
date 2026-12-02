@@ -42,41 +42,33 @@ fn refuses(case: usize, limits: PreparationLimits) {
 
 #[test]
 fn schema_node_limit_matches_typescript() {
-    refuses(
-        0,
-        PreparationLimits {
-            max_schema_nodes: 0,
-            ..PreparationLimits::default()
-        },
-    );
+    refuses(0, {
+        let mut limits = PreparationLimits::default();
+        limits.max_schema_nodes = 0;
+        limits
+    });
 }
 #[test]
 fn identity_byte_limit_matches_typescript() {
-    refuses(
-        1,
-        PreparationLimits {
-            max_identity_bytes: 0,
-            ..PreparationLimits::default()
-        },
-    );
+    refuses(1, {
+        let mut limits = PreparationLimits::default();
+        limits.max_identity_bytes = 0;
+        limits
+    });
 }
 #[test]
 fn preparation_work_limit_matches_typescript() {
-    refuses(
-        2,
-        PreparationLimits {
-            max_sdk_work_units: Some(0),
-            ..PreparationLimits::default()
-        },
-    );
+    refuses(2, {
+        let mut limits = PreparationLimits::default();
+        limits.max_sdk_work_units = Some(0);
+        limits
+    });
 }
 #[test]
 fn preparation_reservation_limit_matches_typescript() {
-    refuses(
-        3,
-        PreparationLimits {
-            max_sdk_reservation_bytes: 0,
-            ..PreparationLimits::default()
-        },
-    );
+    refuses(3, {
+        let mut limits = PreparationLimits::default();
+        limits.max_sdk_reservation_bytes = 0;
+        limits
+    });
 }

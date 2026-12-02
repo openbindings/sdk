@@ -291,10 +291,8 @@ fn prepare(id: &str, n: usize) -> Value {
     }
     let root =
         contained(&json!({"type":"object","properties":object(n, |_| json!({"type":"string"}))}));
-    let opts = PreparationLimits {
-        max_sdk_work_units: (id == "prepare-work-limit").then_some(128),
-        ..Default::default()
-    };
+    let mut opts = PreparationLimits::default();
+    opts.max_sdk_work_units = (id == "prepare-work-limit").then_some(128);
     let empty = ExternalSchemas::default();
     measured(
         root.json().bytes().len(),
@@ -424,10 +422,8 @@ fn evaluate(id: &str, n: usize) -> Value {
     let (schema, value) = schema_and_value(id, n);
     let root = contained(&schema);
     let input = exact(&value);
-    let opts = Limits {
-        evaluation_sdk_work_units: (id == "eval-work-limit").then_some(64),
-        ..Default::default()
-    };
+    let mut opts = Limits::default();
+    opts.evaluation_sdk_work_units = (id == "eval-work-limit").then_some(64);
     let evaluator = DefaultEvaluator::with_limits(opts);
     let prepared = root
         .prepare(&evaluator, &ExternalSchemas::default())
@@ -606,10 +602,8 @@ fn qualified_heap(id: &str, n: usize) -> Value {
         }
         _ => json!({"type":"array","items":{"type":"integer"}}),
     };
-    let opts = Limits {
-        evaluation_sdk_work_units: (id == "heap-capped").then_some(1000),
-        ..Default::default()
-    };
+    let mut opts = Limits::default();
+    opts.evaluation_sdk_work_units = (id == "heap-capped").then_some(1000);
     let bytes = serde_json::to_vec(&document(json!({"check":{"input":schema}}))).unwrap();
     let owner = proof(&bytes)
         .resolve_operation("check")
@@ -686,10 +680,8 @@ pub(crate) fn work_trial(id: &str, n: usize, cap: usize) -> bool {
             let root = contained(
                 &json!({"type":"object","properties":object(n, |_| json!({"type":"string"}))}),
             );
-            let limits = PreparationLimits {
-                max_sdk_work_units: Some(cap),
-                ..Default::default()
-            };
+            let mut limits = PreparationLimits::default();
+            limits.max_sdk_work_units = Some(cap);
             match root.prepare_with_control(
                 &DefaultEvaluator::new(),
                 &ExternalSchemas::default(),
@@ -709,10 +701,8 @@ pub(crate) fn work_trial(id: &str, n: usize, cap: usize) -> bool {
                 uri: format!("urn:example:schema:{i:06}"),
                 document: root.clone(),
             });
-            let limits = PreparationLimits {
-                max_sdk_work_units: Some(cap),
-                ..Default::default()
-            };
+            let mut limits = PreparationLimits::default();
+            limits.max_sdk_work_units = Some(cap);
             match ExternalSchemas::new_with_limits(inputs, &limits, &control) {
                 Ok(_) => true,
                 Err(e) if matches!(e.kind, ExternalSchemaErrorKind::Limit { ref resource } if resource == "preparation-sdk-work-units") => {
@@ -723,9 +713,10 @@ pub(crate) fn work_trial(id: &str, n: usize, cap: usize) -> bool {
         }
         "eval-mixed" => {
             let (schema, value) = schema_and_value(id, n);
-            let evaluator = DefaultEvaluator::with_limits(Limits {
-                evaluation_sdk_work_units: Some(cap),
-                ..Default::default()
+            let evaluator = DefaultEvaluator::with_limits({
+                let mut limits = Limits::default();
+                limits.evaluation_sdk_work_units = Some(cap);
+                limits
             });
             let prepared = contained(&schema)
                 .prepare(&evaluator, &ExternalSchemas::default())

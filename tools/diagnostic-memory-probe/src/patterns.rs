@@ -71,9 +71,10 @@ fn form_bytes(pattern: &str) -> usize {
         .prepare_with_control(
             &DefaultEvaluator::default(),
             &openbindings::ExternalSchemas::default(),
-            &openbindings::PreparationLimits {
-                max_sdk_work_units: Some(20_000_000),
-                ..Default::default()
+            &{
+                let mut limits = openbindings::PreparationLimits::default();
+                limits.max_sdk_work_units = Some(20_000_000);
+                limits
             },
             &std::sync::atomic::AtomicBool::new(false),
         )
@@ -81,10 +82,8 @@ fn form_bytes(pattern: &str) -> usize {
     assert_eq!(refusal_resource(limited), "preparation-sdk-work-units");
     while admitted - refused > 1 {
         let total = (refused + admitted) / 2;
-        let limits = Limits {
-            total_pattern_bytes: total,
-            ..Limits::default()
-        };
+        let mut limits = Limits::default();
+        limits.total_pattern_bytes = total;
         if prepare(&proof, limits).is_ok() {
             admitted = total;
         } else {

@@ -253,24 +253,18 @@ fn resource_diamonds_reuse_completed_applications() {
     // The old compiler followed 2^24 paths. The original plan reuses completed
     // applications and now decides this unchanged workload under the old cap.
     decides(
-        &prepare_within(
-            &text,
-            &ExternalSchemas::default(),
-            Limits {
-                evaluation_sdk_work_units: Some(1_000_000),
-                ..Limits::default()
-            },
-        )
+        &prepare_within(&text, &ExternalSchemas::default(), {
+            let mut limits = Limits::default();
+            limits.evaluation_sdk_work_units = Some(1_000_000);
+            limits
+        })
         .unwrap(),
     );
-    let capped = prepare_within(
-        &text,
-        &ExternalSchemas::default(),
-        Limits {
-            evaluation_sdk_work_units: Some(0),
-            ..Limits::default()
-        },
-    )
+    let capped = prepare_within(&text, &ExternalSchemas::default(), {
+        let mut limits = Limits::default();
+        limits.evaluation_sdk_work_units = Some(0);
+        limits
+    })
     .unwrap();
     expects_limit(
         capped.evaluate(&JsonValue::parse("7").unwrap()),
@@ -416,14 +410,11 @@ fn dynamic_scope_is_prepared_once_and_runtime_work_remains_bounded() {
     assert!(prepare(&text).is_ok());
     // Scope choices no longer make exponentially many projected definitions.
     // The value call still honors its own work cap before exploring them all.
-    let capped = prepare_within(
-        &text,
-        &ExternalSchemas::default(),
-        Limits {
-            evaluation_sdk_work_units: Some(1_000_000),
-            ..Limits::default()
-        },
-    )
+    let capped = prepare_within(&text, &ExternalSchemas::default(), {
+        let mut limits = Limits::default();
+        limits.evaluation_sdk_work_units = Some(1_000_000);
+        limits
+    })
     .unwrap();
     for value in ["7", "\"7\""] {
         expects_limit(
@@ -438,27 +429,23 @@ fn dynamic_choice_proofs_respect_evaluation_reservations_and_allow_healthy_retri
     for (levels, evaluation_sdk_reservation_bytes) in
         [(8, 4 << 20), (8, 8 << 20), (9, 8 << 20), (9, 16 << 20)]
     {
+        let mut limits = Limits::default();
+        limits.evaluation_sdk_reservation_bytes = evaluation_sdk_reservation_bytes;
         decides(
             &prepare_within(
                 &dynamic_choices(levels),
                 &ExternalSchemas::default(),
-                Limits {
-                    evaluation_sdk_reservation_bytes,
-                    ..Limits::default()
-                },
+                limits,
             )
             .unwrap(),
         );
     }
     // Even a plan with no dynamic scope needs storage for its value call.
-    let contract = prepare_within(
-        &chain(3),
-        &ExternalSchemas::default(),
-        Limits {
-            evaluation_sdk_reservation_bytes: 0,
-            ..Limits::default()
-        },
-    )
+    let contract = prepare_within(&chain(3), &ExternalSchemas::default(), {
+        let mut limits = Limits::default();
+        limits.evaluation_sdk_reservation_bytes = 0;
+        limits
+    })
     .unwrap();
     expects_limit(
         contract.evaluate(&JsonValue::parse("7").unwrap()),
@@ -471,16 +458,11 @@ fn dynamic_choice_proofs_respect_evaluation_reservations_and_allow_healthy_retri
 fn the_program_storage_boundary_names_the_actual_proof_budget() {
     let text = dynamic_choices(3);
     let within = |evaluation_sdk_reservation_bytes| {
-        prepare_within(
-            &text,
-            &ExternalSchemas::default(),
-            Limits {
-                evaluation_sdk_reservation_bytes,
-                ..Limits::default()
-            },
-        )
-        .unwrap()
-        .evaluate(&JsonValue::parse("7").unwrap())
+        let mut limits = Limits::default();
+        limits.evaluation_sdk_reservation_bytes = evaluation_sdk_reservation_bytes;
+        prepare_within(&text, &ExternalSchemas::default(), limits)
+            .unwrap()
+            .evaluate(&JsonValue::parse("7").unwrap())
     };
     let mut low = 0;
     let mut high = Limits::default().evaluation_sdk_reservation_bytes;
@@ -622,19 +604,19 @@ fn admitted_large_documents_and_resources_keep_required_capabilities() {
     // The root, three members and their values, `op`, `input`, `allOf` and the
     // members: 20,013 nodes, the document's own count.
     let nodes = 20_013;
-    let fewer = JsonLimits {
-        max_nodes: nodes - 1,
-        ..JsonLimits::default()
-    };
+    let mut fewer = JsonLimits::default();
+    fewer.max_nodes = nodes - 1;
     assert!(JsonValue::parse_with_limits(&text, fewer).is_err());
     for limits in [
-        JsonLimits {
-            max_bytes: text.len(),
-            ..JsonLimits::default()
+        {
+            let mut limits = JsonLimits::default();
+            limits.max_bytes = text.len();
+            limits
         },
-        JsonLimits {
-            max_nodes: nodes,
-            ..JsonLimits::default()
+        {
+            let mut limits = JsonLimits::default();
+            limits.max_nodes = nodes;
+            limits
         },
         JsonLimits::default(),
     ] {
@@ -674,21 +656,20 @@ fn admitted_large_documents_and_resources_keep_required_capabilities() {
     let default = JsonLimits::default().max_bytes;
     let literal = format!(r#""{}""#, "a".repeat(default));
     let large = document(&[], &format!(r#"{{"const":{literal}}}"#));
-    let raised = JsonLimits {
-        max_bytes: 2 * default,
-        ..JsonLimits::default()
-    };
+    let mut raised = JsonLimits::default();
+    raised.max_bytes = 2 * default;
     let contract = prepare_admitted(&large, raised).unwrap();
     let value = JsonValue::parse_with_limits(&literal, raised).unwrap();
     assert!(matches!(contract.evaluate(&value), ValueOutcome::Satisfies));
 }
 
-// Preparation refuses a reached schema nested more than 256 schemas below the
+// Preparation refuses a reached schema nested more than
+// `PreparationLimits::max_schema_depth` (256 by default) schemas below the
 // schema position or supplied resource root that holds it, whatever `Limits`
-// sets. The levels are schemas, not JSON containers: a `properties` level
-// nests two containers.
+// sets, and names that limit. The levels are schemas, not JSON containers: a
+// `properties` level nests two containers. Raising the limit admits them.
 #[test]
-fn a_schema_nested_more_than_256_levels_deep_refuses_whatever_the_limits() {
+fn a_schema_nested_past_max_schema_depth_refuses_until_it_is_raised() {
     fn not(levels: usize) -> String {
         (0..levels).fold("{}".to_owned(), |inner, _| format!(r#"{{"not":{inner}}}"#))
     }
@@ -697,10 +678,8 @@ fn a_schema_nested_more_than_256_levels_deep_refuses_whatever_the_limits() {
             format!(r#"{{"properties":{{"a":{inner}}}}}"#)
         })
     }
-    let raised = Limits {
-        evaluation_sdk_reservation_bytes: 256 << 20,
-        ..Limits::default()
-    };
+    let mut raised = Limits::default();
+    raised.evaluation_sdk_reservation_bytes = 256 << 20;
     let refused = |result: Result<
         PreparedSchema<openbindings_json_schema_evaluator::DefaultValidator>,
         PreparationFailure,
@@ -712,6 +691,31 @@ fn a_schema_nested_more_than_256_levels_deep_refuses_whatever_the_limits() {
                 resource: "schema-depth-limit".into()
             }
         );
+        assert!(
+            detail
+                .to_string()
+                .contains("PreparationLimits::max_schema_depth")
+        );
+    };
+    let mut deeper = PreparationLimits::default();
+    deeper.max_schema_depth = 257;
+    let prepare_deeper = |text: &str, resources: &ExternalSchemas| {
+        Document::parse(text)
+            .unwrap()
+            .validate()
+            .unwrap()
+            .conformant()
+            .unwrap()
+            .resolve_operation("op")
+            .unwrap()
+            .input()
+            .unwrap()
+            .prepare_with_control(
+                &DefaultEvaluator::new(),
+                resources,
+                &deeper,
+                &NeverCancelled,
+            )
     };
     for schema in [not, properties] {
         let deepest = prepare(&document(&[], &schema(256))).unwrap();
@@ -726,6 +730,15 @@ fn a_schema_nested_more_than_256_levels_deep_refuses_whatever_the_limits() {
                 limits,
             ));
         }
+        let raised = prepare_deeper(&document(&[], &schema(257)), &ExternalSchemas::default());
+        assert!(matches!(
+            raised.unwrap().evaluate(&JsonValue::parse("{}").unwrap()),
+            ValueOutcome::Satisfies | ValueOutcome::Fails { .. }
+        ));
+        refused(prepare_deeper(
+            &document(&[], &schema(258)),
+            &ExternalSchemas::default(),
+        ));
     }
     // Inspection has its own inventory and representation allowances. Both
     // references remain visible across preparation's independent depth bound.
@@ -756,4 +769,6 @@ fn a_schema_nested_more_than_256_levels_deep_refuses_whatever_the_limits() {
     let supplied = |levels| resources(vec![("https://depth.test/r".into(), not(levels))]);
     assert!(prepare_with(&input, &supplied(256)).is_ok());
     refused(prepare_with(&input, &supplied(257)));
+    assert!(prepare_deeper(&input, &supplied(257)).is_ok());
+    refused(prepare_deeper(&input, &supplied(258)));
 }

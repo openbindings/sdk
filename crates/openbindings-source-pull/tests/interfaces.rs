@@ -101,10 +101,8 @@ fn dispatch_is_lazy_and_preconditions_do_not_construct_provider_work() {
         Err(PullError::Validation(PullValidationError::MissingSource))
     ));
     let client = &provider;
-    let client_limits = PullLimits {
-        max_request_bytes: 0,
-        ..PullLimits::default()
-    };
+    let mut client_limits = PullLimits::default();
+    client_limits.max_request_bytes = 0;
     assert!(matches!(
         complete(client.pull_source_with_limits(
             request(),
@@ -144,10 +142,8 @@ fn original_owner_context_and_native_local_errors_are_preserved_without_retry() 
     let native: Rc<str> = Rc::from("native transport detail");
     let provider = Provider::new(Reply::Operational(native.clone()));
     let client = &provider;
-    let client_limits = PullLimits {
-        max_response_bytes: 0,
-        ..PullLimits::default()
-    };
+    let mut client_limits = PullLimits::default();
+    client_limits.max_response_bytes = 0;
     let error = complete(client.pull_source_with_limits(
         request(),
         CancellationToken::new(),
@@ -180,10 +176,8 @@ fn challenges_are_exact_bounded_and_never_automatically_satisfied() {
     );
     assert_eq!(provider.calls.get(), 1);
     let client = &provider;
-    let client_limits = PullLimits {
-        max_response_bytes: 0,
-        ..PullLimits::default()
-    };
+    let mut client_limits = PullLimits::default();
+    client_limits.max_response_bytes = 0;
     assert!(matches!(
         complete(client.pull_source_with_limits(
             request(),

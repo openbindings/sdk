@@ -154,6 +154,7 @@ impl ExternalSchemas {
     /// Prepare a supplied root with explicit limits and cooperative cancellation.
     /// Cancellation observed as the evaluator finishes prevents returning its
     /// validator. Failed attempts leave this immutable set usable for retries.
+    /// Pass [`NeverCancelled`] for explicit limits without cancellation.
     ///
     /// # Errors
     /// Returns preparation failure, separately from every per-value outcome.

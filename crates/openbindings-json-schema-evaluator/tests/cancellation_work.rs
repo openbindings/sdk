@@ -86,9 +86,10 @@ fn large_value_evaluation_returns_cancelled_with_bounded_extra_polls() {
                 .input()
                 .unwrap()
                 .prepare(
-                    &DefaultEvaluator::with_limits(Limits {
-                        evaluation_sdk_work_units: work,
-                        ..Limits::default()
+                    &DefaultEvaluator::with_limits({
+                        let mut limits = Limits::default();
+                        limits.evaluation_sdk_work_units = work;
+                        limits
                     }),
                     &ExternalSchemas::default(),
                 )

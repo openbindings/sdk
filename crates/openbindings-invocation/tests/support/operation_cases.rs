@@ -1484,9 +1484,10 @@ async fn validated_output_respects_committed_queue_capacity() {
         DefaultEvaluator::new(),
         ExternalSchemas::default(),
     )
-    .with_limits(InvocationLimits {
-        output_capacity: 1,
-        ..Default::default()
+    .with_limits({
+        let mut limits = InvocationLimits::default();
+        limits.output_capacity = 1;
+        limits
     })
     .unwrap();
     let (_input, mut output) = invoker

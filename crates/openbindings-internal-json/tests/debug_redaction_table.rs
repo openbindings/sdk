@@ -104,27 +104,21 @@ fn debug_redacts_caller_text_at_every_boundary() {
     }
     // Limit probes for each JSON limit; byte and depth failures share offset zero.
     for (code, limits) in [
-        (
-            "byte-limit",
-            JsonLimits {
-                max_bytes: 0,
-                ..Default::default()
-            },
-        ),
-        (
-            "depth-limit",
-            JsonLimits {
-                max_depth: 0,
-                ..Default::default()
-            },
-        ),
-        (
-            "node-limit",
-            JsonLimits {
-                max_nodes: 0,
-                ..Default::default()
-            },
-        ),
+        ("byte-limit", {
+            let mut limits = JsonLimits::default();
+            limits.max_bytes = 0;
+            limits
+        }),
+        ("depth-limit", {
+            let mut limits = JsonLimits::default();
+            limits.max_depth = 0;
+            limits
+        }),
+        ("node-limit", {
+            let mut limits = JsonLimits::default();
+            limits.max_nodes = 0;
+            limits
+        }),
     ] {
         record_error(
             &mut rows,

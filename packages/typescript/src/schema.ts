@@ -421,6 +421,8 @@ export interface PrepareOptions extends WorkOptions {
 export interface PreparationLimits {
   /** Maximum inventoried schema positions, including supplied and packaged schemas; default 100,000. */
   maxSchemaNodes: number;
+  /** Deepest schema preparation admits, counted in schemas below the schema position or supplied resource root that holds it; default 256. A `properties` level is one schema but two JSON containers. A deeper reached schema refuses with limit resource schema-depth-limit. JSON nesting is bounded separately by JsonLimits.maxDepth. */
+  maxSchemaDepth: number;
   /** Conservative cumulative expanded-URI spelling bound; default 8,388,608 bytes. */
   maxIdentityBytes: number;
   /** Cooperative SDK work units; null (default) leaves work uncapped. */

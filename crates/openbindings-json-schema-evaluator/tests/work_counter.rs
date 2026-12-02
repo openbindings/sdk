@@ -19,10 +19,11 @@ fn pattern_work_above_u32_is_uncapped_or_refused_by_the_requested_cap() {
     for cap in [None, Some(u32::MAX as usize)] {
         let prepared = schema
             .prepare(
-                &DefaultEvaluator::with_limits(Limits {
-                    evaluation_sdk_work_units: cap,
-                    pattern_search_work_units: None,
-                    ..Limits::default()
+                &DefaultEvaluator::with_limits({
+                    let mut limits = Limits::default();
+                    limits.evaluation_sdk_work_units = cap;
+                    limits.pattern_search_work_units = None;
+                    limits
                 }),
                 &ExternalSchemas::default(),
             )
