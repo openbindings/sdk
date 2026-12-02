@@ -2,7 +2,7 @@ use super::*;
 use openbindings::{
     ExternalSchema, ExternalSchemaErrorKind, ExternalSchemas, PreparationFailure,
     PreparationFailureKind, PreparationLimits, PreparedSchema, ReferenceLimits, ReferenceReport,
-    Schema, ValueOutcome,
+    Schema, ValueOutcome, ValueProblem, ValueProblemDetails,
 };
 use openbindings_json_schema_evaluator::{DefaultEvaluator, DefaultValidator, Limits};
 use openbindings_schema_comparison as comparison;
@@ -368,6 +368,20 @@ fn schema_and_value(id: &str, n: usize) -> (Value, Value) {
             json!({"type":"object","required":(0..n).map(named).collect::<Vec<_>>()}),
             json!({}),
         ),
+        "explain-any-wide" => (
+            json!({"anyOf":(0..n).map(|i| json!({"const":i})).collect::<Vec<_>>()}),
+            json!(n),
+        ),
+        "explain-any-deep" => {
+            let mut value = json!("leaf");
+            for _ in 0..n {
+                value = json!([value]);
+            }
+            (
+                json!({"$id":"https://cost.invalid/node","anyOf":[{"type":"integer"},{"type":"array","items":{"$ref":"#"}}]}),
+                value,
+            )
+        }
         _ => unreachable!("unknown evaluation fixture"),
     }
 }
@@ -382,10 +396,28 @@ fn verdict(v: ValueOutcome) -> Outcome {
         } => Outcome::new("fails")
             .count(problems.len())
             .complete(problems_complete)
-            .bound("explanation-problems", problems.len(), 100),
+            .bound("explanation-problems", problems.len(), 100)
+            .bound(
+                "nested-explanation-problems",
+                nested_problems(&problems),
+                100,
+            ),
         ValueOutcome::NoVerdict { detail } => Outcome::new(detail.code.into_owned()),
         ValueOutcome::Undefined { detail } => Outcome::new(detail.code),
     }
+}
+
+// Every problem, counting those nested in a failed anyOf or oneOf's alternatives.
+fn nested_problems(problems: &[ValueProblem]) -> usize {
+    let mut pending: Vec<&ValueProblem> = problems.iter().collect();
+    let mut count = 0;
+    while let Some(problem) = pending.pop() {
+        count += 1;
+        if let Some(ValueProblemDetails::Alternatives { problems }) = &problem.details {
+            pending.extend(problems.iter().flatten());
+        }
+    }
+    count
 }
 
 fn evaluate(id: &str, n: usize) -> Value {

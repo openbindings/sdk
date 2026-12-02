@@ -27,7 +27,23 @@ fn details(details: &ValueProblemDetails) -> usize {
         ValueProblemDetails::NumericBound { bound } | ValueProblemDetails::SizeBound { bound } => {
             bound.capacity()
         }
+        // Findings never carry these; they are counted like any other detail.
+        ValueProblemDetails::Alternatives { problems } => {
+            vec_bytes(problems)
+                + problems
+                    .iter()
+                    .map(|list| vec_bytes(list) + list.iter().map(problem).sum::<usize>())
+                    .sum::<usize>()
+        }
+        ValueProblemDetails::Matched { alternatives } => vec_bytes(alternatives),
     }
+}
+fn problem(problem: &ValueProblem) -> usize {
+    pointer_retained_bytes(&problem.instance)
+        + origin(&problem.schema)
+        + problem.code.capacity()
+        + problem.message.capacity()
+        + problem.details.as_ref().map_or(0, details)
 }
 fn report(report: &ValidationReport) -> usize {
     size_of::<ValidationReport>()

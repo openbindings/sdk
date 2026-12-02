@@ -99,7 +99,9 @@ retains an Original semantic plan and, for an admitted subset at default limits,
 a compiled jsonschema validator. Outcome checks may use the compiled lane;
 Explain always uses Original. Any non-default evaluator or preparation limit
 selects Original. The [execution policy](crates/openbindings-json-schema-evaluator/README.md#execution-paths)
-explains value selection, cancellation and storage accounting.
+explains value selection, cancellation and storage accounting. Explain reports a
+failed `anyOf` or `oneOf` with each alternative's problems, or with the
+alternatives a `oneOf` value satisfied, within the same problem cap and allowance.
 
 Results are `Satisfies`, `Fails`, `Undefined` and `NoVerdict`. Undefined requires
 semantic dependence on a known undefined result. Missing content, unsupported

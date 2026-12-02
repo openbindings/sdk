@@ -96,7 +96,9 @@ impl Default for Limits {
 /// [`Detail::Outcome`] avoids collecting failure explanations. [`Detail::Explain`]
 /// supplies bounded problems at original source locations, with schema facts in
 /// `ValueProblem::details`: missing members, expected types, exact numeric/size
-/// bounds and complete enum choices. Messages stay fixed and Debug is redacted.
+/// bounds and complete enum choices. A failed `anyOf` or `oneOf` carries each
+/// alternative's problems, or the alternatives a `oneOf` value satisfied, within
+/// the same problem cap and allowance. Messages stay fixed and Debug is redacted.
 /// Whole-problem serialization sends schema facts; an app with a private contract
 /// should forward only `instance` and `code` publicly. Facts that cannot fit or
 /// be represented exactly leave diagnostics incomplete without changing the

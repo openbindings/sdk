@@ -103,6 +103,10 @@ async function caller(
       if (detail?.kind === "type") detail.expected satisfies readonly string[];
       if (detail?.kind === "numeric-bound" || detail?.kind === "size-bound")
         detail.bound satisfies string;
+      if (detail?.kind === "alternatives")
+        detail.problems[0]?.[0]?.instance satisfies string | undefined;
+      if (detail?.kind === "matched")
+        detail.alternatives satisfies readonly number[];
     }
     if (result.status === "no-verdict") result.detail.reason satisfies string;
     const ordinary = value.toValue();

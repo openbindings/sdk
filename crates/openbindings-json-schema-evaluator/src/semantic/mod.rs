@@ -403,7 +403,7 @@ impl Plan {
             } = &mut outcome
             && let Some(witnesses) = witness
         {
-            (*problems, *problems_complete) = run.materialize_all(&witnesses, value);
+            (*problems, *problems_complete) = run.materialize_explanation(&witnesses, value);
         }
         if let Some(problems) = run.partial_failure.take()
             && !matches!(&outcome, ValueOutcome::Fails { problems, .. } if !problems.is_empty())

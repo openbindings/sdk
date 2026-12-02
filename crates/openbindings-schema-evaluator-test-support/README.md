@@ -37,7 +37,8 @@ one to `Report::refusal_count` in a successful report. An established undefined
 result is a semantic answer, distinct from declining to establish it.
 
 Diagnostics may be incomplete, but every reported location must exist in the
-original instance or schema resource. Instance pointers start at the value passed.
+original instance or schema resource, including those of problems nested in a
+failed `anyOf` or `oneOf`'s alternatives. Instance pointers start at the value passed.
 An interrupted explanation cannot undo a failure already established, and cheap
 checks must agree with explanations without manufacturing detailed problems.
 

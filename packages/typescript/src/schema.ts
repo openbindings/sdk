@@ -66,7 +66,7 @@ export interface UndefinedResult {
   location: SchemaOrigin | null;
 }
 
-/** Schema facts included by explain() and OBI-02 findings from the published fixed schema, never copied from rejected instance data. Bounds and enum choices are exact JSON token strings: do not coerce them to Number. Serializing whole problems into a public response sends schema facts; an app with a private contract should forward only instance and code. Render facts as text. Each variant contains complete facts. */
+/** Facts about a failed keyword included by explain() and OBI-02 findings from the published fixed schema, never copied from rejected instance data. Bounds and enum choices are exact JSON token strings: do not coerce them to Number. Serializing whole problems into a public response sends schema facts; an app with a private contract should forward only instance and code. Render facts as text. Each variant contains complete facts; the problem lists of "alternatives" follow the explanation's own bounds instead, and problemsComplete covers them. Findings never carry "alternatives" or "matched". */
 export type ValueProblemDetails =
   | {
       /** Complete expected JSON type names, drawn from the fixed JSON type vocabulary. */
@@ -97,6 +97,18 @@ export type ValueProblemDetails =
       kind: "enum";
       /** Original exact JSON token for every choice, including source-controlled strings/objects and exact numbers. */
       choices: readonly string[];
+    }
+  | {
+      /** A failed anyOf, or a oneOf that no alternative satisfied: what each alternative failed on. */
+      kind: "alternatives";
+      /** One list per alternative, in the schema's order, holding the problems that alternative produced. Each list is ordered like the outcome's own problems, and its instance pointers start at the same evaluated value. Nested problems count toward the evaluator's problem cap and allowance; a nested problem whose own alternatives were cut has no details, and problemsComplete is then false. */
+      problems: readonly (readonly ValueProblem[])[];
+    }
+  | {
+      /** A oneOf that more than one alternative satisfied. */
+      kind: "matched";
+      /** Zero-based indexes, ascending, of every alternative the value was established to satisfy. An alternative whose result could not be established is not listed. */
+      alternatives: readonly number[];
     };
 
 /** Established instance failure, located in the value and in the schema. Failure messages avoid echoing instance values by default; pointers still contain source-controlled strings and must be rendered as text. */
@@ -109,7 +121,7 @@ export interface ValueProblem {
   code: string;
   /** Explanatory text; present pointers separately and safely. */
   message: string;
-  /** Schema facts from the failed keyword. Absent means no matching variant or unavailable facts; facts that cannot fit or be represented exactly leave problemsComplete false. */
+  /** Facts from the failed keyword, including what the alternatives of a failed anyOf or oneOf established. Absent means no matching variant or unavailable facts; facts that cannot fit or be represented exactly leave problemsComplete false. */
   details?: ValueProblemDetails;
 }
 

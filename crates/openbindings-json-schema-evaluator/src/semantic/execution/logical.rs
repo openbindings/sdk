@@ -9,6 +9,7 @@ pub(super) enum Cursor {
         one: Formula,
         zero: Formula,
         waiting: bool,
+        observations: explain::Observations,
     },
     Not {
         waiting: bool,
@@ -32,6 +33,7 @@ impl Cursor {
             one: FALSE,
             zero: TRUE,
             waiting: false,
+            observations: explain::Observations::default(),
         }
     }
 }
@@ -50,9 +52,16 @@ pub(super) fn advance<'v>(
             mut one,
             mut zero,
             waiting,
+            mut observations,
         } => {
+            let keyword = ["allOf", "anyOf", "oneOf"][operator];
+            let branches = schema.get(keyword).filter(|v| v.kind() == JsonKind::Array);
             if waiting {
                 let result = returned.expect("logical branch result");
+                if operator != 0 && run.record_witnesses {
+                    let count = branches.and_then(|v| v.elements()).map_or(0, |e| e.len());
+                    run.observe_alternative(&mut observations, count, &result)?;
+                }
                 combined.valid = if operator == 0 {
                     run.graph.and(combined.valid, result.valid)?
                 } else {
@@ -75,8 +84,7 @@ pub(super) fn advance<'v>(
                 run.annotations(&mut combined, &result, TRUE)?;
                 index += 1;
             }
-            let keyword = ["allOf", "anyOf", "oneOf"][operator];
-            if let Some(branches) = schema.get(keyword).filter(|v| v.kind() == JsonKind::Array) {
+            if let Some(branches) = branches {
                 if let Some(child) = branches.element(index) {
                     frame.phase = Phase::Logical(Cursor::Branches {
                         operator,
@@ -85,6 +93,7 @@ pub(super) fn advance<'v>(
                         one,
                         zero,
                         waiting: true,
+                        observations,
                     });
                     return frame.child(run, child, frame.value);
                 }
@@ -92,12 +101,15 @@ pub(super) fn advance<'v>(
                     combined.valid = one;
                 }
                 if operator != 0 && combined.valid == FALSE {
-                    run.record_failure(
+                    run.record_alternatives(
                         &mut combined,
                         frame.visit.schema,
                         frame.value,
-                        Some(keyword),
+                        keyword,
+                        observations,
                     )?;
+                } else {
+                    run.release_alternatives(observations);
                 }
                 run.conjunction(&mut frame.state, &combined)?;
             }

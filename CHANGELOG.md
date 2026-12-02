@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-02 alternatives in value problems (unreleased)
+
+### Added
+
+- An explanation of a failed `anyOf` or `oneOf` carries what its alternatives established, so a caller can pick the
+  alternative that came closest and follow it to its deepest failing location. `ValueProblemDetails::Alternatives
+  { problems }` (TypeScript `{ kind: "alternatives", problems }`) holds one list per alternative, in the schema's order,
+  of the problems that alternative produced, ordered like the outcome's own and nested the same way. A `oneOf` that more
+  than one alternative satisfied carries `ValueProblemDetails::Matched { alternatives }` with the ascending zero-based
+  indexes of every alternative established to match. Nested problems count toward the 100-problem cap and the
+  diagnostic allowance. Lists fill breadth first, one problem's alternatives whole or not at all, and stop 30 lists
+  deep, so a serialized outcome stays within the 128 containers Rust's ordinary Serde conversion admits. Cut detail
+  leaves `problems_complete` false. Codes, messages and the outcome's own problems and their order are unchanged, no
+  instance value enters a nested problem, and `Debug` stays redacted. The TypeScript facade keeps nested pointers
+  exact. OBI-02 findings never carry either variant.
+- The evaluator test kit checks that every nested problem's instance and schema locations exist.
+- `tools/input-cost-gate` gates two more families, now 112: a wide `anyOf` across the 100-problem cap and an `anyOf`
+  recursing through `items` across the depth bound. Every explanation family also bounds the problems it returns,
+  nested ones included, by 100. Existing budgets are unchanged.
+
+### Changed
+
+- `problems_complete` is false when an alternative of a failed `anyOf` or `oneOf` has incomplete evidence or its
+  detail was cut, since those problems are now reported. TypeScript code that switches exhaustively over
+  `ValueProblemDetails.kind` must handle the two new kinds.
+
 ## 2026-11-20 ob readiness (unreleased)
 
 ### Added

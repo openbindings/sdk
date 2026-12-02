@@ -42,6 +42,8 @@ eval-mixed	evaluation	8,32,128,512,2048	PreparedSchema::evaluate_with_control	ty
 eval-work-limit	evaluation	2,8,32,128,256	PreparedSchema::evaluate_with_control	record array under a 64-unit evaluation allowance
 explain-required	explanation	1,4,16,64,100,101,256,1024	PreparedSchema::explain_with_control	missing required names across the 100-problem cap
 explain-enum	explanation	2,8,32,128,256	PreparedSchema::explain_with_control	one enum failure with complete compound choices
+explain-any-wide	explanation	2,8,32,99,100,128,256	PreparedSchema::explain_with_control	anyOf of integer constants, each alternative failing, across the 100-problem cap
+explain-any-deep	explanation	2,8,29,30,32,128,256	PreparedSchema::explain_with_control	anyOf recursing through items, a string nested in arrays, across the alternatives depth bound
 compare-enum	comparison	8,32,128,512,2048	compare_with_control	oppositely ordered equal finite sets
 compare-identity	comparison	8,32,128,512,2048	identical_with_control	separate equal records with nested scalar schemas
 compare-refs	comparison	2,8,32,128,256	identical_with_references_and_control	separately registered roots with the same local target

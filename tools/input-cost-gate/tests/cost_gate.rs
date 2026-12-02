@@ -52,6 +52,16 @@ fn samples(id: &str, n: u64, expected: &str) -> Vec<Value> {
                 assert_eq!(r["count"], n.min(100));
                 assert_eq!(r["complete"], n <= 100);
             }
+            // One applicator problem; its alternatives fit beside it below
+            // the problem cap and the depth bound.
+            "explain-any-wide" => {
+                assert_eq!(r["count"], 1);
+                assert_eq!(r["complete"], n < 100);
+            }
+            "explain-any-deep" => {
+                assert_eq!(r["count"], 1);
+                assert_eq!(r["complete"], n < 30);
+            }
             "compare-depth" if n == 128 => assert!(counter(r, "polls") <= 93_000),
             "kind-list" if expected == "listed" => assert_eq!(r["count"], n),
             "register-shared" if expected == "registered" => assert_eq!(r["count"], n),
@@ -158,6 +168,8 @@ families! {
     eval_work_limit: (2, 7, 1895, "evaluation-work-limit"), (256, 7, 1895, "evaluation-work-limit"), 337795;
     explain_required: (1, 14, 1256, "fails"), (100, 475, 41062, "fails"), 251189;
     explain_enum: (2, 21, 2202, "fails"), (256, 898, 115802, "fails"), 337795;
+    explain_any_wide: (2, 38, 5931, "fails"), (256, 611, 81092, "fails"), 337795;
+    explain_any_deep: (2, 101, 16071, "fails"), (256, 3017, 1905786, "fails"), 337795;
     compare_enum: (8, 43, 11997, "compatible"), (2048, 4736, 302974, "compatible"), 776047;
     compare_identity: (8, 190, 40673, "identical"), (2048, 43982, 8050396, "identical"), 776047;
     compare_refs: (2, 269, 29978, "identical"), (256, 25813, 1818348, "identical"), 337795;
@@ -280,6 +292,10 @@ fn documented_boundaries() {
         ("validate-findings", 4097, "nonconformant"),
         ("explain-required", 100, "fails"),
         ("explain-required", 101, "fails"),
+        ("explain-any-wide", 99, "fails"),
+        ("explain-any-wide", 100, "fails"),
+        ("explain-any-deep", 29, "fails"),
+        ("explain-any-deep", 30, "fails"),
         ("compare-depth", 128, "identical"),
         ("compare-depth", 129, "depth"),
         ("kind-list", 100_000, "listed"),

@@ -304,6 +304,60 @@ export function diagnosticDetailsCases(sdk) {
   } finally {
     exactEnum.dispose();
   }
+  // A failed anyOf carries each alternative's problems, down to the deepest
+  // failing location, with the same fields as the outcome's own problems.
+  const union = run(
+    '{"anyOf":[{"properties":{"orbit":{"properties":{"planet":{"type":"object"}}}}},{"type":"string"}]}',
+    '{"orbit":{"planet":null}}',
+    "explain",
+  );
+  check(
+    union.status === "fails" &&
+      union.problemsComplete &&
+      union.problems.length === 1 &&
+      union.problems[0].code === "anyOf" &&
+      union.problems[0].details?.kind === "alternatives" &&
+      union.problems[0].details.problems.length === 2,
+    "a failed anyOf carries one list per alternative",
+  );
+  const [closest, other] = union.problems[0].details.problems;
+  check(
+    closest.length === 1 &&
+      closest[0].instance === "/orbit/planet" &&
+      closest[0].code === "type" &&
+      closest[0].schema.retrievalUri === null &&
+      closest[0].schema.pointer ===
+        "/operations/op/input/anyOf/0/properties/orbit/properties/planet/type" &&
+      JSON.stringify(closest[0].details) ===
+        JSON.stringify({ kind: "type", expected: ["object"] }) &&
+      other.length === 1 &&
+      other[0].instance === "" &&
+      other[0].schema.pointer === "/operations/op/input/anyOf/1/type",
+    "each alternative's problems at original locations",
+  );
+  const several = run(
+    '{"oneOf":[{"type":"integer"},{"minimum":0}]}',
+    "1",
+    "explain",
+  );
+  check(
+    several.status === "fails" &&
+      several.problemsComplete &&
+      several.problems[0].code === "oneOf" &&
+      JSON.stringify(several.problems[0].details) ===
+        JSON.stringify({ kind: "matched", alternatives: [0, 1] }),
+    "a oneOf names every alternative that matched",
+  );
+  const privateUnion = run(
+    '{"anyOf":[{"type":"integer"},{"const":"SECRET-schema"}]}',
+    '"SECRET-instance"',
+    "explain",
+  );
+  check(
+    privateUnion.problems[0].details?.kind === "alternatives" &&
+      !JSON.stringify(privateUnion).includes("SECRET-instance"),
+    "nested problems never carry the rejected value",
+  );
   // Warm all process-global schema arenas before comparing application retention.
   let warm = fromResource(resourceText);
   warm.dispose();

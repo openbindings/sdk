@@ -485,13 +485,21 @@ units, while unsupported Unicode-text operations return a typed inability.
 
 `evaluate` requests the outcome. An established failure has no problems and
 `problemsComplete: false`. `explain` collects established failing assertions
-at original locations, with additional allocation and work, up to 100 problems.
+at original locations, with additional allocation and work, up to 100 problems,
+counting those nested in alternatives.
 Once the cap is full, further child traversal stops and diagnostics are incomplete.
 `problemsComplete` is true only when all reportable failures were collected;
 missing witnesses, cancellation or exhausted diagnostic limits leave it false
 without changing the failure verdict. `allOf` collects problems from its failing
 branches. Failed `anyOf`, `oneOf` and `not` report the applicator itself, without
-listing branch assertions as independent problems. `details` contains schema
+listing branch assertions as independent problems. A failed `anyOf`, or a `oneOf`
+that no alternative satisfied, has `details` of kind `"alternatives"`: `problems`
+holds one list per alternative in the schema's order, each with that alternative's
+problems, nested the same way, so you can follow the closest alternative to its
+deepest failing location. A `oneOf` that several alternatives satisfied has kind
+`"matched"` with their zero-based `alternatives` indexes. Nested lists stop 30 deep;
+one problem's alternatives are attached whole or not at all, and cut detail leaves
+`problemsComplete` false. `details` contains schema
 facts: missing required member names, expected types, numeric and size bounds,
 and complete enum choices. Bounds and choices are exact original JSON token
 strings; do not convert them to `Number`. Tied missing-member problems retain
@@ -540,7 +548,7 @@ the failing keyword. Required details name one missing member per finding in
 schema-array order, and type details list all expected types. Disallowed members
 use the finding pointer and `additionalProperties`, with no rejected name or value
 in details. Failed `anyOf` and `oneOf` stay at their applicator without branch
-facts. The pinned OBI-02 schema contains `anyOf` only. `pattern` and `uniqueItems`
+facts; findings never carry `"alternatives"` or `"matched"`. The pinned OBI-02 schema contains `anyOf` only. `pattern` and `uniqueItems`
 also have no detail variant. Numeric/size bounds and complete enum choices use
 exact schema JSON token strings. Document validation does not evaluate example or caller values.
 
