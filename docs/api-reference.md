@@ -70,7 +70,7 @@ through unchanged, and their closures are not called. Checked source checks use
 The pull errors `RequestError`, `PullValidationError`, `PullFailure` and `PullError`
 are non-exhaustive. Handle unknown failures by refusal or propagation.
 
-`InterfaceIssueKind` and `operation::OperationPreparationFailure` are
+`InterfaceIssueKind` and `OperationPreparationFailure` are
 non-exhaustive. Downstream matches need a fallback that refuses or propagates
 unknown categories. `ReferenceResolution` and limit structs remain exhaustive.
 

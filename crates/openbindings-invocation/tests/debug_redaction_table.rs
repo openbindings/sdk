@@ -1,8 +1,8 @@
 //! Debug remains structural across current carriers in four rendering modes.
 use openbindings::{Document, JsonValue, PreparationFailure, PreparationFailureKind};
 use openbindings_invocation::{
-    BindingRequest, Context, ContextChallenge, InvocationError, OperationAddress, OperationRequest,
-    operation::{BindingChoice, OperationPreparationFailure, ValidationEvidence},
+    BindingChoice, BindingRequest, Context, ContextChallenge, InvocationError, OperationAddress,
+    OperationPreparationFailure, OperationRequest, ValidationEvidence,
 };
 use std::fmt::Debug;
 const SECRET: &str = "PROBE-BEARER-TOKEN-7391";

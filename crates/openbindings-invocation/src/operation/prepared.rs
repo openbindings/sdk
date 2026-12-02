@@ -42,7 +42,7 @@ impl fmt::Debug for BindingChoice {
 /// propagation. Exhaustive downstream matches are intentionally rejected:
 ///
 /// ```compile_fail,E0004
-/// use openbindings_invocation::operation::OperationPreparationFailure;
+/// use openbindings_invocation::OperationPreparationFailure;
 /// fn classify(value: OperationPreparationFailure) {
 ///     match value {
 ///         OperationPreparationFailure::Resolution(_) => (),

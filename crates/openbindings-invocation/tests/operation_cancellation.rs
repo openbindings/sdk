@@ -323,8 +323,7 @@ fn already_settled_validation_keeps_its_evidence_when_external_cancel_follows() 
         "ERR_OPERATION_VALIDATION_FAILED"
     );
     let before = control.validation_failure().unwrap();
-    let openbindings_invocation::operation::ValidationEvidence::Evaluation(before_outcome) =
-        before.evidence()
+    let openbindings_invocation::ValidationEvidence::Evaluation(before_outcome) = before.evidence()
     else {
         panic!("evaluation evidence required")
     };
@@ -336,8 +335,7 @@ fn already_settled_validation_keeps_its_evidence_when_external_cancel_follows() 
     );
     let after = control.validation_failure().unwrap();
     assert_eq!(after.direction(), before.direction());
-    let openbindings_invocation::operation::ValidationEvidence::Evaluation(after_outcome) =
-        after.evidence()
+    let openbindings_invocation::ValidationEvidence::Evaluation(after_outcome) = after.evidence()
     else {
         panic!("evaluation evidence required")
     };

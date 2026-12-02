@@ -2,9 +2,8 @@
 use openbindings::{Document, ExternalSchemas, JsonValue, SchemaValidator, ValueOutcome};
 use openbindings_invocation::ContextChallenge;
 use openbindings_invocation::{
-    BindingInvoker, BindingRequest, CancellationToken, DefaultOperationInvoker, InvocationError,
-    InvocationSupport, OutputEvent, ProviderIo,
-    operation::{BindingChoice, PreparedOperation},
+    BindingChoice, BindingInvoker, BindingRequest, CancellationToken, DefaultOperationInvoker,
+    InvocationError, InvocationSupport, OutputEvent, PreparedOperation, ProviderIo,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use std::{

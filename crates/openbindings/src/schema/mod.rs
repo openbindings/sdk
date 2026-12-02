@@ -1,8 +1,8 @@
 //! Contextual schemas retained from conformant document snapshots.
-pub mod evaluation;
-pub mod inventory;
-pub mod references;
-pub mod resources;
+pub(crate) mod evaluation;
+pub(crate) mod inventory;
+pub(crate) mod references;
+pub(crate) mod resources;
 use crate::*;
 pub use evaluation::*;
 pub use inventory::{ResourceBase, ResourceIdentity, SchemaEnvironment, SchemaNode};

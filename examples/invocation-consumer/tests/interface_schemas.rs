@@ -144,7 +144,7 @@ async fn output_mismatch_withholds_provider_value_and_retains_output_evidence() 
     assert_eq!(p.values(), 1);
     assert_eq!(
         state.validation_failure().unwrap().direction(),
-        openbindings_invocation::operation::Direction::Output
+        openbindings_invocation::Direction::Output
     );
 }
 #[tokio::test]
@@ -398,7 +398,7 @@ async fn unresolved_input_is_distinct_from_mismatch_and_decisive_branch_can_proc
             assert_eq!(p.values(), 0);
             assert_eq!(
                 control.validation_failure().unwrap().direction(),
-                openbindings_invocation::operation::Direction::Input
+                openbindings_invocation::Direction::Input
             );
         }
     }

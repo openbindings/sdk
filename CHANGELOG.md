@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-02 public surface (unreleased)
+
+### Changed
+
+- Breaking: each public item has one path, the crate root. The `openbindings` modules `json`, `conformance`,
+  `document`, `schema` (with `schema::evaluation`, `schema::inventory`, `schema::references` and
+  `schema::resources`) and `control`, and the invocation companion's `binding` and `operation` modules, are private;
+  every item they held is still exported at the crate root, where the guides already named it. `BindingChoice`,
+  `Direction`, `OperationPreparationFailure`, `PreparedOperation`, `ValidationEvidence` and `ValidationFailure` were
+  reachable only under `openbindings_invocation::operation` and are now at the invocation crate's root.
+
 ## 2026-12-02 stock-take fixes (unreleased)
 
 ### Added
