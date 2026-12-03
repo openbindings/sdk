@@ -72,7 +72,9 @@ async fn main() {
             let (result, _) = client
                 .pull_source(request.clone(), control.clone())
                 .await
-                .unwrap();
+                .unwrap()
+                .into_pulled()
+                .expect("source pulled");
             checked.push(start.elapsed().as_nanos());
             assert_eq!(result.report().added().len(), size);
             let start = Instant::now();

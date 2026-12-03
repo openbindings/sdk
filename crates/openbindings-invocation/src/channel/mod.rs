@@ -105,6 +105,22 @@ pub enum OutputEvent {
     Error(InvocationError),
 }
 
+/// An ordered invocation frame and the selected binding on the first operation frame.
+pub struct OutputFrame {
+    /// The key selected by an operation invoker, present only on its first frame.
+    pub binding: Option<String>,
+    /// The output, input closure or terminal outcome carried by the frame.
+    pub event: OutputEvent,
+}
+impl fmt::Debug for OutputFrame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OutputFrame")
+            .field("binding_present", &self.binding.is_some())
+            .field("event", &self.event)
+            .finish()
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Direction {
     Input,
@@ -426,6 +442,7 @@ impl<F: Future<Output = Outcome>> Invocation<F> {
                 shared,
                 future: Some(Box::pin(future)),
                 exhausted: false,
+                selected_binding: None,
             },
         }
     }
@@ -455,6 +472,12 @@ impl<F: Future<Output = Outcome>> Invocation<F> {
             |result, _| result,
         );
         Ok(Invocation::from_parts(shared, future))
+    }
+    /// Name the binding a third-party operation invoker selected for this attempt.
+    /// The key is delivered once, on the first output frame.
+    pub fn with_selected_binding(mut self, binding: String) -> Self {
+        self.output.selected_binding = Some(binding);
+        self
     }
     /// Split the bounded input owner from the provider-driving output owner.
     /// Poll both halves concurrently in the caller's chosen runtime.
@@ -595,6 +618,7 @@ pub struct InvocationOutput<F: Future<Output = Outcome>> {
     future: Option<Pin<Box<F>>>,
     waiter: Waiter,
     exhausted: bool,
+    selected_binding: Option<String>,
 }
 impl<F: Future<Output = Outcome>> fmt::Debug for InvocationOutput<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -609,19 +633,26 @@ impl<F: Future<Output = Outcome>> InvocationOutput<F> {
         }
     }
     /// Read one ordered event, driving provider work cooperatively. After a
-    /// Complete/Error event all subsequent reads return None.
+    /// Complete/Error event all subsequent reads return None. Like the
+    /// event Stream, this consumes the frame without returning its binding.
+    /// Use [`Self::next_frame`] to read the selected binding.
     #[allow(clippy::should_implement_trait)]
     pub async fn next(&mut self) -> Option<OutputEvent> {
+        self.next_frame().await.map(|frame| frame.event)
+    }
+    /// Read one ordered frame. The first frame after binding selection carries
+    /// its key, including an error, input closure or completion with no output.
+    pub async fn next_frame(&mut self) -> Option<OutputFrame> {
         // The scoped registration releases this task's waker if the read is dropped.
         self.waiter.clear();
         let mut waiter = Waiter::new(self.shared.signal.clone());
         poll_fn(|cx| {
             waiter.register(cx.waker());
-            self.poll_event(cx)
+            self.poll_frame(cx)
         })
         .await
     }
-    fn poll_event(&mut self, _cx: &mut Context<'_>) -> Poll<Option<OutputEvent>> {
+    fn poll_frame(&mut self, _cx: &mut Context<'_>) -> Poll<Option<OutputFrame>> {
         if self.exhausted {
             return Poll::Ready(None);
         }
@@ -660,7 +691,12 @@ impl<F: Future<Output = Outcome>> InvocationOutput<F> {
         if result.is_ready() {
             self.shared.provider_write.notify();
         }
-        result
+        result.map(|event| {
+            event.map(|event| OutputFrame {
+                binding: self.selected_binding.take(),
+                event,
+            })
+        })
     }
 }
 impl<F: Future<Output = Outcome>> Stream for InvocationOutput<F> {
@@ -668,7 +704,9 @@ impl<F: Future<Output = Outcome>> Stream for InvocationOutput<F> {
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<OutputEvent>> {
         let this = self.get_mut();
         this.waiter.register(cx.waker());
-        let result = this.poll_event(cx);
+        let result = this
+            .poll_frame(cx)
+            .map(|frame| frame.map(|frame| frame.event));
         if result.is_ready() {
             this.waiter.clear();
         }

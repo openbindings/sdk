@@ -342,6 +342,98 @@
       "schemaValid": true
     },
     {
+      "description": "A check that needs context answers with a challenge in place of an entry",
+      "operation": "checkSource",
+      "input": {
+        "kind": "example.openapi@1",
+        "data": {
+          "fetch": "https://admin.example.com/openapi.json"
+        }
+      },
+      "output": {
+        "challenge": {
+          "message": "The Admin API description needs an access token.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "accessToken": {
+                "type": "string",
+                "writeOnly": true,
+                "description": "A bearer token for admin.example.com."
+              }
+            },
+            "required": [
+              "accessToken"
+            ]
+          }
+        }
+      },
+      "schemaValid": true
+    },
+    {
+      "description": "A challenge answer is not also an entry",
+      "operation": "checkSource",
+      "input": {
+        "kind": "example.openapi@1",
+        "data": {
+          "fetch": "https://admin.example.com/openapi.json"
+        }
+      },
+      "output": {
+        "kind": "example.openapi@1",
+        "challenge": {
+          "message": "The Admin API description needs an access token.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "accessToken": {
+                "type": "string",
+                "writeOnly": true,
+                "description": "A bearer token for admin.example.com."
+              }
+            },
+            "required": [
+              "accessToken"
+            ]
+          }
+        }
+      },
+      "schemaValid": false
+    },
+    {
+      "description": "A check that rejects the entry answers with the rejection in place of an entry",
+      "operation": "checkSource",
+      "input": {
+        "kind": "example.openapi@1",
+        "data": {
+          "origin": "https://www.example.com/"
+        }
+      },
+      "output": {
+        "rejection": {
+          "code": "example.not-openapi",
+          "message": "The document at https://www.example.com/ is not an OpenAPI description."
+        }
+      },
+      "schemaValid": true
+    },
+    {
+      "description": "A rejection carries a message a person can read",
+      "operation": "checkSource",
+      "input": {
+        "kind": "example.openapi@1",
+        "data": {
+          "origin": "https://www.example.com/"
+        }
+      },
+      "output": {
+        "rejection": {
+          "code": "example.not-openapi"
+        }
+      },
+      "schemaValid": false
+    },
+    {
       "description": "A check input carries nothing beyond kind, data and context",
       "operation": "checkSource",
       "input": {

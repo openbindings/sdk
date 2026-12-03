@@ -36,7 +36,7 @@ struct Failing;
 impl SourcePuller for Failing {
     type Error = std::io::Error;
     type Pull<'a> =
-        Pin<Box<dyn Future<Output = Result<PullResult, PullFailure<Self::Error>>> + Send + 'a>>;
+        Pin<Box<dyn Future<Output = Result<PullOutcome, PullFailure<Self::Error>>> + Send + 'a>>;
     fn handle_pull_source(&self, _: PullRequest, _: CancellationToken) -> Self::Pull<'_> {
         Box::pin(async { Err(PullFailure::Operational(std::io::Error::other("offline"))) })
     }
@@ -46,12 +46,11 @@ impl SourcePuller for Failing {
 struct Asking(PhantomData<Rc<()>>);
 impl SourcePuller for Asking {
     type Error = ();
-    type Pull<'a> = Ready<Result<PullResult, PullFailure<()>>>;
+    type Pull<'a> = Ready<Result<PullOutcome, PullFailure<()>>>;
     fn handle_pull_source(&self, _: PullRequest, _: CancellationToken) -> Self::Pull<'_> {
-        let challenge = JsonValue::parse(r#"{"message":"sign in","schema":{}}"#).unwrap();
-        ready(Err(PullFailure::ContextRequired(
-            ContextChallenge::try_from(challenge).unwrap(),
-        )))
+        let challenge =
+            JsonValue::parse(r#"{"challenge":{"message":"sign in","schema":{}}}"#).unwrap();
+        ready(Ok(PullOutcome::from_json(challenge).unwrap()))
     }
 }
 
@@ -77,7 +76,7 @@ fn local_boxes_hold_pullers_of_different_types_and_pass_challenges_through() {
         .map(
             |puller| match complete(puller.pull_source(request(), CancellationToken::new())) {
                 Err(PullError::Provider(PullFailure::Operational(error))) => error,
-                Err(PullError::Provider(PullFailure::ContextRequired(challenge))) => {
+                Ok(PullOutcome::ContextRequired(challenge)) => {
                     challenge.value().value().text().to_owned()
                 }
                 other => panic!("{:?}", other.err()),
@@ -86,6 +85,9 @@ fn local_boxes_hold_pullers_of_different_types_and_pass_challenges_through() {
         .collect();
     assert_eq!(
         outcomes,
-        ["offline", r#"{"message":"sign in","schema":{}}"#]
+        [
+            "offline",
+            r#"{"challenge":{"message":"sign in","schema":{}}}"#
+        ]
     );
 }

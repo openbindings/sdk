@@ -13,20 +13,22 @@ pub use erased::{
 };
 pub use error::{CheckFailure, CheckRejection, KindError};
 pub use model::{
-    CheckDescription, CheckSourceRequest, CheckedSource, DescribeKindRequest, InvokeDescription,
-    KindDescription, KindSummary, PullDescription,
+    CheckDescription, CheckResult, CheckSourceRequest, CheckedSource, DescribeKindRequest,
+    InvokeDescription, KindDescription, KindSummary, PullDescription,
 };
-pub use openbindings_context::{CarrierError, CarrierErrorKind, Context, ContextChallenge};
+pub use openbindings_context::{
+    CarrierError, CarrierErrorKind, Context, ContextChallenge, ContextChallengeResult,
+};
 pub use openbindings_internal_cancellation::{Cancellation, CancellationToken};
 pub use queries::{
     DescriptionLimits, KindDescriptor, KindDescriptorExt, SourceChecker, SourceCheckerExt,
 };
 
 /// Version of the adopted kind-descriptor interface, independent of SDK version.
-pub const INTERFACE_VERSION: &str = "0.1.0";
+pub const INTERFACE_VERSION: &str = "0.1";
 /// Exact interface publication used by this companion.
 #[allow(dead_code)] // Read by tools/verify-authority-pins.py.
-const APPLIED_INTERFACE_REVISION: &str = "6e42c0ab322f896a9d3497cf640bffe46861eda5";
+const APPLIED_INTERFACE_REVISION: &str = "008375ee7666ad35176f92994b556c1713838b9f";
 
 /// Operation key for `listKinds` in the pinned kind-descriptor interface.
 pub const LIST_KINDS: &str = "openbindings.kind-descriptor.listKinds";

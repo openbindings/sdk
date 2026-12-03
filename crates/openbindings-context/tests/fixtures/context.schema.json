@@ -1,0 +1,8 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://openbindings.com/interfaces/conformance/context/context.schema.json",
+    "title": "Context object",
+    "type": "object",
+    "description": "Opaque context supplied by value for one attempt, as the context document defines it. Its members are whatever a previous challenge's schema described or the caller knows the producer reads; this interface defines none of them, requires no store, and prescribes no acquisition mechanism. How a value is used stays inside the producer's implementation. A value may be secret: a challenge marks secrets writeOnly, and callers avoid disclosing context through logs, diagnostics or storage keys.",
+    "additionalProperties": true
+}

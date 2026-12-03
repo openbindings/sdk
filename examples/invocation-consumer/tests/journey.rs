@@ -7,8 +7,7 @@ use openbindings_invocation::{
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use openbindings_kind_description::{
-    CheckFailure, CheckSourceRequest, DescribeKindRequest, KindDescriptorExt, KindError,
-    SourceCheckerExt,
+    CheckResult, CheckSourceRequest, DescribeKindRequest, KindDescriptorExt, SourceCheckerExt,
 };
 use openbindings_source_pull::{
     ExistingStatus, Proposal, PullLimits, PullRequest, PullResult, SourcePullerExt,
@@ -34,7 +33,9 @@ async fn pull(document: ConformantDocument, embedded: bool) -> PullResult {
             .pull_source(request, CancellationToken::new())
             .await
             .unwrap()
-    };
+    }
+    .into_pulled()
+    .expect("source pulled");
     result
 }
 async fn invoke(
@@ -381,8 +382,10 @@ async fn described_data_shapes_agree_with_the_kind_carriage_reader() {
             )
             .await;
         match (expected, result) {
-            (true, Ok(checked)) => assert_eq!(checked.data().unwrap().text(), text),
-            (false, Err(KindError::Provider(CheckFailure::Rejected(rejection)))) => {
+            (true, Ok(CheckResult::Checked(checked))) => {
+                assert_eq!(checked.data().unwrap().text(), text)
+            }
+            (false, Ok(CheckResult::Rejected(rejection))) => {
                 assert_eq!(rejection.code().as_str(), Some("example.invalid-source"))
             }
             (_, other) => panic!("description/check disagreement for {text}: {other:?}"),
@@ -406,7 +409,6 @@ async fn described_data_shapes_agree_with_the_kind_carriage_reader() {
     }
     for text in [
         r#"{"kind":"example.fixed@1","data":null}"#,
-        r#"{"kind":"unknown"}"#,
         r#"{"kind":"example.embedded@1","data":{"items":[{"key":"\ud800","operation":{},"data":{}}]}}"#,
         r#"{"kind":"example.embedded@1","data":{"items":[{"key":"\udc00","operation":{},"data":{}}]}}"#,
     ] {
@@ -417,7 +419,7 @@ async fn described_data_shapes_agree_with_the_kind_carriage_reader() {
                     CancellationToken::new(),
                 )
                 .await,
-            Err(KindError::Provider(CheckFailure::Rejected(_)))
+            Ok(CheckResult::Rejected(_))
         ));
     }
 }

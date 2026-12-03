@@ -392,7 +392,7 @@ macro_rules! provider {
         impl SourcePuller for $name {
             type Error = CatalogError;
             type Pull<'a> = Pin<
-                Box<dyn Future<Output = Result<PullResult, PullFailure<Self::Error>>> + Send + 'a>,
+                Box<dyn Future<Output = Result<PullOutcome, PullFailure<Self::Error>>> + Send + 'a>,
             >;
             fn handle_pull_source(
                 &self,
@@ -425,6 +425,7 @@ macro_rules! provider {
                         .unwrap();
                     $project(source)
                         .and_then(|observed| reconcile(&request, observed))
+                        .map(PullOutcome::Pulled)
                         .map_err(PullFailure::Operational)
                 })
             }
@@ -439,11 +440,16 @@ provider!(Embedded, embedded);
 pub async fn pull_catalog(text: String) -> Result<String, wasm_bindgen::JsValue> {
     let value = JsonValue::parse(&text).map_err(|e| report(&e))?;
     let request = PullRequest::from_json(&value).map_err(|e| report(&e))?;
-    let (result, _) = (Embedded)
+    let outcome = (Embedded)
         .pull_source(request, CancellationToken::new())
         .await
         .map_err(|e| report(&e))?;
-    Ok(result.value().value().text().to_owned())
+    let value = match &outcome {
+        PullOutcome::Pulled((result, _)) => result.value(),
+        PullOutcome::ContextRequired(challenge) => challenge.value(),
+        _ => return Err(wasm_bindgen::JsValue::from_str("unsupported pull answer")),
+    };
+    Ok(value.value().text().to_owned())
 }
 
 /// Each error layer prints only itself, so the message for JavaScript joins the chain.

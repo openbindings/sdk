@@ -38,7 +38,7 @@ pub trait BindingInvoker {
     /// `Ok(None)` means no prediction, not a promise invocation will proceed.
     /// With `type Preflight<'a> = std::future::Ready<Result<Option<ContextChallenge>, InvocationError>>`,
     /// a provider with no prediction implements the body as `std::future::ready(Ok(None))`.
-    /// The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/6e42c0ab322f896a9d3497cf640bffe46861eda5/binding-invoker/README.md)
+    /// The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/008375ee7666ad35176f92994b556c1713838b9f/binding-invoker/README.md)
     /// states that `null` is always conformant, even if invocation needs context.
     fn handle_preflight<'a>(
         &'a self,
@@ -91,25 +91,41 @@ pub(crate) fn provider_result(
         })
     })
 }
-pub(crate) fn preflight<'a, P: BindingInvoker + ?Sized>(
+pub(crate) fn preflight<
+    'a,
+    P: BindingInvoker + ?Sized,
+    T: 'a,
+    M: FnOnce(Option<ContextChallenge>) -> T + 'a,
+>(
     provider: &'a P,
     limits: InvocationLimits,
     request: Result<BindingRequest, InvocationError>,
     external: CancellationToken,
-) -> impl Future<Output = Result<Option<ContextChallenge>, InvocationError>> + 'a + use<'a, P> {
+    map: M,
+) -> impl Future<Output = Result<T, InvocationError>> + 'a + use<'a, P, T, M> {
     let local = CancellationToken::new();
     let provider_control = local.clone();
-    preflight_job(
-        move || {
-            let request = request?;
-            require_binding(&request)?;
-            Ok(provider.handle_preflight(request, provider_control))
-        },
-        limits,
-        external,
-        local,
+    map_preflight(
+        preflight_job(
+            move || {
+                let request = request?;
+                require_binding(&request)?;
+                Ok(provider.handle_preflight(request, provider_control))
+            },
+            limits,
+            external,
+            local,
+        ),
+        map,
     )
 }
+async fn map_preflight<T, F: Future<Output = Result<Option<ContextChallenge>, InvocationError>>>(
+    work: F,
+    map: impl FnOnce(Option<ContextChallenge>) -> T,
+) -> Result<T, InvocationError> {
+    work.await.map(map)
+}
+
 async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, InvocationError>>>(
     start: impl FnOnce() -> Result<F, InvocationError>,
     limits: InvocationLimits,
@@ -317,5 +333,11 @@ pub(crate) fn preflight_call<'a, P: BindingInvoker + ?Sized>(
     BoundaryFailure,
 > {
     request.admit()?;
-    Ok(preflight(provider, limits, Ok(request), control))
+    Ok(preflight(
+        provider,
+        limits,
+        Ok(request),
+        control,
+        std::convert::identity,
+    ))
 }

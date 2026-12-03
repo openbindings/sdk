@@ -8,7 +8,7 @@ For a complete protocol implementation walkthrough, read
 [writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
 
 This unpublished companion implements source-puller version
-0.1.0 at interfaces revision `6e42c0ab322f896a9d3497cf640bffe46861eda5`.
+0.1 at interfaces revision `008375ee7666ad35176f92994b556c1713838b9f`.
 It carries additions to one original document and the report of pulling one
 selected source. Kind implementations own source interpretation and projection.
 A report is a producer claim, not proof of live availability or fidelity.
@@ -16,12 +16,15 @@ A report is a producer claim, not proof of live availability or fidelity.
 The carriers preserve exact JSON, allowed output metadata and absence versus null.
 `OmittedEntry` borrows `item`, `existing`, `also_identifies`, `offered`, `through`
 and `identifier` through accessors using the pinned
-[Report contract's label forms](https://github.com/openbindings/interfaces/blob/6e42c0ab322f896a9d3497cf640bffe46861eda5/source-puller/README.md#report); absent
+[Report contract's label forms](https://github.com/openbindings/interfaces/blob/008375ee7666ad35176f92994b556c1713838b9f/source-puller/README.md#report); absent
 members stay `None`. Proposals carry restricted edit authority; retaining unknown metadata does not
 authorize copying it into a document. No TypeScript interface API is implied.
 
 `PullRequest` retains a complete `ConformantDocument`, selected source key and
-optional shared `Context`. `PullRequest::from_json` applies the shared
+optional shared `Context` and optional `keyPrefix`. Use
+`PullRequest::with_key_prefix` to supply a nonempty prefix from Rust. The puller
+reads it with `key_prefix()` and applies it to its projected keys and references.
+`PullRequest::from_json` applies the shared
 [SDK admission policy](https://github.com/openbindings/sdk/blob/main/crates/openbindings-context/README.md)
 to context and refuses an object anywhere in it that repeats a decoded member
 name as `RequestError::Shape` holding a `CarrierError` of kind
@@ -33,8 +36,10 @@ then checks key/alias collisions, selected-source attribution, report coverage,
 canonical operation keys, uses labels and input-document labels in binding
 `references` and omitted `existing`, `alsoIdentifies` and `through` fields.
 Input-document labels use primary keys, with operation slots required to exist. It validates a prospective document
-with all additions before returning `(PullResult, ConformantDocument)`. The second
-element is that prospective snapshot, retaining the original JSON limits. The original remains
+with all additions before returning
+`PullOutcome::Pulled((result, prospective))`. The prospective snapshot retains
+the original JSON limits. `PullOutcome::ContextRequired` carries the source's
+`ContextChallengeResult` as an answer, before any addition or report checks. The original remains
 unchanged and stale proposals are never applied.
 Use `pull_source_with_limits(request, control, limits)` for caller-selected limits.
 The blanket implementation cannot be overridden by an adapter; explicit calls to
@@ -49,15 +54,14 @@ once.
 
 ```rust
 use openbindings::ConformantDocument;
-use openbindings_source_pull::{CancellationToken, PullError, SourcePullerExt, PullRequest, SourcePuller};
+use openbindings_source_pull::{CancellationToken, PullError, PullOutcome, SourcePullerExt, PullRequest, SourcePuller};
 
 async fn inspect<P: SourcePuller>(provider: P, document: ConformantDocument)
-    -> Result<bool, PullError<P::Error>>
+    -> Result<Option<bool>, PullError<P::Error>>
 {
     let request = PullRequest::new(document, "catalog");
-    let (result, _prospective) = provider
-        .pull_source(request, CancellationToken::new()).await?;
-    Ok(result.report().is_complete())
+    let answer = provider.pull_source(request, CancellationToken::new()).await?;
+    Ok(answer.into_pulled().map(|(result, _)| result.report().is_complete()))
 }
 ```
 
@@ -78,8 +82,8 @@ Validation failures are sources too. Apply the application's disclosure policy
 before printing a native cause or a cause chain.
 
 `PullFailure::map_error` and `PullError::map_error` consume the failure and map
-only its native error parameter with an `FnOnce`. Context challenges, local
-validation failures and both cancellation layers pass through unchanged, without
+only its native error parameter with an `FnOnce`. Local validation failures and
+both cancellation layers pass through unchanged, without
 calling the closure. A concrete host combining kinds can use
 `failure.map_error(HostError::FirstKind)` without matching unknown variants.
 `RequestError`, `PullValidationError`, `PullFailure` and `PullError` are
@@ -156,8 +160,8 @@ no `uses` accessor; an additional member with that name is retained as unknown
 metadata. Existing binding `references` name what the data refers to in the
 input document; follow schema references for what those entries reach in turn.
 
-Qualification includes the 41 pinned pull-report cases (30 valid, 11 invalid, three of them reusing operations
-through a recursive schema under the accounted-reference rule), five published examples,
+Qualification includes the 42 pinned pull-report cases (31 valid, 11 invalid, three of them reusing operations
+through a recursive schema under the accounted-reference rule), six published examples,
 74 independently designed controls and two illustrative kind consumers. The old
 inspection/synthesis companions and consumers are removed; full SDK integration
 and final performance qualification remain separate work.

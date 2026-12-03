@@ -67,7 +67,7 @@ impl KindDescriptor for Kinds {
 }
 impl SourceChecker for Kinds {
     type Error = Infallible;
-    type Check<'a> = Ready<Result<CheckedSource, CheckFailure>>;
+    type Check<'a> = Ready<Result<CheckResult, CheckFailure>>;
     fn handle_check_source(
         &self,
         request: CheckSourceRequest,
@@ -80,7 +80,9 @@ impl SourceChecker for Kinds {
             request.kind().as_str().unwrap()
         };
         if kind == "example.embedded@1" && request.context().is_none() {
-            return ready(Err(CheckFailure::ContextRequired(ContextChallenge::try_from(value(r#"{"message":"provide the required context","schema":{"type":"object","required":["key"],"properties":{"key":{"type":"string"}}}}"#)).unwrap())));
+            return ready(Ok(CheckResult::from_json(value(
+                r#"{"challenge":{"message":"provide the required context","schema":{"type":"object","required":["key"],"properties":{"key":{"type":"string"}}}}}"#,
+            )).unwrap()));
         }
         let output = if kind == "example.embedded@1" {
             format!(
@@ -90,7 +92,7 @@ impl SourceChecker for Kinds {
         } else {
             serde_json::json!({"kind":kind,"description":"text source"}).to_string()
         };
-        ready(Ok(CheckedSource::from_json(value(&output)).unwrap()))
+        ready(Ok(CheckResult::from_json(value(&output)).unwrap()))
     }
 }
 
@@ -120,15 +122,12 @@ fn two_kinds_keep_queries_checks_context_and_authored_data_separate() {
         CancellationToken::new(),
     ))
     .unwrap();
-    assert!(text.data().is_none());
+    assert!(text.into_checked().unwrap().data().is_none());
     let outcome = complete(checker.check_source(
         check(r#"{"kind":"example.embedded@1","data":{"n":9007199254740993}}"#),
         CancellationToken::new(),
     ));
-    assert!(matches!(
-        outcome,
-        Err(KindError::Provider(CheckFailure::ContextRequired(_)))
-    ));
+    assert!(matches!(outcome, Ok(CheckResult::ContextRequired(_))));
     assert_eq!(
         kinds.checks.get(),
         2,
@@ -136,7 +135,15 @@ fn two_kinds_keep_queries_checks_context_and_authored_data_separate() {
     );
     let source = complete(checker.check_source(check(r#"{"kind":"example.embedded@1","data":{"n":9007199254740993},"context":{"key":"explicit"}}"#), CancellationToken::new())).unwrap();
     assert_eq!(
-        source.data().unwrap().get("n").unwrap().number_text(),
+        source
+            .clone()
+            .into_checked()
+            .unwrap()
+            .data()
+            .unwrap()
+            .get("n")
+            .unwrap()
+            .number_text(),
         Some("9007199254740993")
     );
     assert!(source.value().value().get("context").is_none());
@@ -189,7 +196,7 @@ struct Waiting {
 }
 struct PendingCheck(Rc<Cell<bool>>, CancellationToken);
 impl Future for PendingCheck {
-    type Output = Result<CheckedSource, CheckFailure>;
+    type Output = Result<CheckResult, CheckFailure>;
     fn poll(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> Poll<Self::Output> {
         Poll::Pending
     }

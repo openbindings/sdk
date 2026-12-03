@@ -33,7 +33,9 @@ async fn fixed() -> ConformantDocument {
     let (_, prospective) = (Fixed)
         .pull_source(request.clone(), CancellationToken::new())
         .await
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
     prospective
 }
 async fn exchange<F: Future<Output = Result<(), InvocationError>>>(
@@ -162,6 +164,7 @@ async fn operation_forwards_exact_challenge_and_context_without_implicit_preflig
         .unwrap()
         .await
         .unwrap()
+        .challenge
     {
         Some(c) => c,
         _ => panic!("challenge"),
@@ -263,7 +266,9 @@ async fn embedded_kind_pull_adopt_and_binding_echo_keeps_exact_payload() {
     let (_, adopted) = (Embedded)
         .pull_source(request.clone(), CancellationToken::new())
         .await
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
     assert!(original.value().get("bindings").is_none());
     assert_eq!(
         adopted

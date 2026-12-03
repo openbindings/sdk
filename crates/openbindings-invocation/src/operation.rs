@@ -23,6 +23,21 @@ use std::{
     task::Poll,
 };
 
+/// The selected binding and its advisory context answer.
+pub struct OperationPreflightResult {
+    /// The key the operation invoker selected for this preflight.
+    pub binding: String,
+    /// The selected binding's challenge, or no challenge for this attempt.
+    pub challenge: Option<ContextChallenge>,
+}
+impl fmt::Debug for OperationPreflightResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OperationPreflightResult")
+            .field("challenge_present", &self.challenge.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// The operation schema governing a caller-facing value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -163,6 +178,10 @@ impl<P: BindingInvoker + InvocationSupport, E: SchemaEvaluator> DefaultOperation
     > {
         request.admit()?;
         let selected = resolve(&self.provider, request);
+        let binding = selected
+            .as_ref()
+            .ok()
+            .map(|(request, _)| request.binding.clone());
         let schemas = selected
             .as_ref()
             .map(|(_, operation)| [operation.input(), operation.output()])
@@ -199,7 +218,11 @@ impl<P: BindingInvoker + InvocationSupport, E: SchemaEvaluator> DefaultOperation
             control,
             shared.clone(),
         );
-        Ok(Invocation::from_parts(shared, future))
+        let invocation = Invocation::from_parts(shared, future);
+        Ok(match binding {
+            Some(binding) => invocation.with_selected_binding(binding),
+            None => invocation,
+        })
     }
     /// Resolve and select exactly as invocation, then run advisory work only.
     /// This future borrows P, never E: local evaluators do not constrain its Send.
@@ -210,16 +233,24 @@ impl<P: BindingInvoker + InvocationSupport, E: SchemaEvaluator> DefaultOperation
         request: OperationRequest,
         control: CancellationToken,
     ) -> Result<
-        impl Future<Output = Result<Option<ContextChallenge>, InvocationError>> + 'a + use<'a, P, E>,
+        impl Future<Output = Result<OperationPreflightResult, InvocationError>> + 'a + use<'a, P, E>,
         BoundaryFailure,
     > {
         request.admit()?;
         let selected = resolve(&self.provider, request).map(|(request, _)| request);
+        let binding = selected
+            .as_ref()
+            .ok()
+            .map(|request| request.binding.clone());
         Ok(binding::preflight(
             &self.provider,
             self.limits,
             selected,
             control,
+            move |challenge| OperationPreflightResult {
+                binding: binding.expect("successful preflight selected a binding"),
+                challenge,
+            },
         ))
     }
 }
@@ -258,7 +289,7 @@ fn select<P: InvocationSupport>(
             let operation = interface
                 .resolve_operation(name)
                 .ok_or_else(|| error("ERR_OPERATION_NOT_FOUND"))?;
-            let (binding, ambiguous) = match selection {
+            let binding = match selection {
                 Some(keys) => {
                     // Admit the entire list before any support query or prefix choice.
                     for key in keys {
@@ -269,11 +300,9 @@ fn select<P: InvocationSupport>(
                             return Err(InvocationError::binding_not_found());
                         }
                     }
-                    let selected = keys
-                        .iter()
+                    keys.iter()
                         .map(|key| interface.binding(key).expect("candidate key established"))
-                        .find(|binding| provider.can_invoke(binding.source().kind()));
-                    (selected, false)
+                        .find(|binding| provider.can_invoke(binding.source().kind()))
                 }
                 None => {
                     let mut supported = operation
@@ -281,12 +310,14 @@ fn select<P: InvocationSupport>(
                         .into_iter()
                         .filter(|binding| provider.can_invoke(binding.source().kind()));
                     let first = supported.next();
-                    (first, supported.next().is_some())
+                    if let Some(second) = supported.next() {
+                        return Err(InvocationError::binding_selection_required(
+                            first.into_iter().chain([second]).chain(supported),
+                        ));
+                    }
+                    first
                 }
             };
-            if ambiguous {
-                return Err(error("ERR_BINDING_SELECTION_REQUIRED"));
-            }
             binding.ok_or_else(InvocationError::binding_not_found)
         }
     }
@@ -446,7 +477,7 @@ pub trait OperationInvoker {
         request: OperationRequest,
         control: CancellationToken,
     ) -> Result<
-        impl Future<Output = Result<Option<ContextChallenge>, InvocationError>>,
+        impl Future<Output = Result<OperationPreflightResult, InvocationError>>,
         BoundaryFailure,
     >;
 }
@@ -466,7 +497,7 @@ impl<P: BindingInvoker + InvocationSupport, E: SchemaEvaluator> OperationInvoker
         request: OperationRequest,
         control: CancellationToken,
     ) -> Result<
-        impl Future<Output = Result<Option<ContextChallenge>, InvocationError>>,
+        impl Future<Output = Result<OperationPreflightResult, InvocationError>>,
         BoundaryFailure,
     > {
         DefaultOperationInvoker::preflight(self, request, control)
@@ -479,7 +510,7 @@ macro_rules! forward_operation { ($($wrapper:ty),+) => { $(
             (**self).invoke(request,control)
         }
         fn preflight(&self, request: OperationRequest, control: CancellationToken)
-            -> Result<impl Future<Output=Result<Option<ContextChallenge>, InvocationError>>, BoundaryFailure> {
+            -> Result<impl Future<Output=Result<OperationPreflightResult, InvocationError>>, BoundaryFailure> {
             (**self).preflight(request,control)
         }
     }

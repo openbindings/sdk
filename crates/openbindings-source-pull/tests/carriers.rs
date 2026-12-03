@@ -8,7 +8,7 @@ fn result(additions: &str, report: &str) -> JsonValue {
 }
 
 #[test]
-fn all_41_pinned_pull_report_cases_keep_shape_and_complete_answers() {
+fn all_42_pinned_pull_report_cases_keep_shape_and_complete_answers() {
     let pack = json(include_str!("fixtures/pull-report.json"));
     let mut positive = 0;
     let mut negative = 0;
@@ -38,11 +38,11 @@ fn all_41_pinned_pull_report_cases_keep_shape_and_complete_answers() {
             negative += 1;
         }
     }
-    assert_eq!((positive, negative), (30, 11));
+    assert_eq!((positive, negative), (31, 11));
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 #[test]
-fn all_five_published_example_results_are_admitted_without_projection_or_edits() {
+fn all_six_published_example_results_are_admitted_without_projection_or_edits() {
     let publication = json(include_str!("fixtures/source-puller.json"));
     let examples = publication
         .get("operations")
@@ -51,8 +51,14 @@ fn all_five_published_example_results_are_admitted_without_projection_or_edits()
         .unwrap()
         .get("examples")
         .unwrap();
-    assert_eq!(examples.members().unwrap().len(), 5);
+    assert_eq!(examples.members().unwrap().len(), 6);
     for example in examples.members().unwrap() {
+        let input = example.value.get("input").unwrap().to_owned();
+        let request = PullRequest::from_json(&input).unwrap();
+        assert_eq!(
+            request.key_prefix(),
+            input.get("keyPrefix").and_then(|value| value.as_str())
+        );
         let value = example.value.get("output").unwrap().to_owned();
         let result = PullResult::from_json(value.clone()).unwrap();
         assert_eq!(result.value().value().text(), value.text());

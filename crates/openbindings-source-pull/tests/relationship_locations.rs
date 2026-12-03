@@ -1,6 +1,6 @@
 use openbindings::{Document, JsonValue, Pointer};
 use openbindings_source_pull::{
-    CancellationToken, PullError, PullFailure, PullLimits, PullRequest, PullResult,
+    CancellationToken, PullError, PullFailure, PullLimits, PullOutcome, PullRequest, PullResult,
     PullValidationError, RelationshipErrorKind as Kind, SourcePuller, SourcePullerExt,
 };
 use serde_json::{Value, json};
@@ -69,9 +69,9 @@ fn complete<F: Future>(future: F) -> F::Output {
 struct Provider(PullResult);
 impl SourcePuller for Provider {
     type Error = ();
-    type Pull<'a> = Ready<Result<PullResult, PullFailure<()>>>;
+    type Pull<'a> = Ready<Result<PullOutcome, PullFailure<()>>>;
     fn handle_pull_source(&self, _: PullRequest, _: CancellationToken) -> Self::Pull<'_> {
-        ready(Ok(self.0.clone()))
+        ready(Ok(PullOutcome::Pulled(self.0.clone())))
     }
 }
 fn assert_location(error: PullValidationError, kind: Kind, pointer: Option<&str>) {

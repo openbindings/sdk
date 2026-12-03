@@ -43,7 +43,10 @@ fn default_checked_pull_completes_a_ten_thousand_item_catalog() {
     ));
     let request = PullRequest::new(original.clone(), "catalog");
     let (result, adopted) =
-        complete((Embedded).pull_source(request.clone(), CancellationToken::new())).unwrap();
+        complete((Embedded).pull_source(request.clone(), CancellationToken::new()))
+            .unwrap()
+            .into_pulled()
+            .expect("source pulled");
     assert_eq!(result.report().added().len(), 10_000);
     assert!(result.report().is_complete());
     assert_eq!(adopted.operations().len(), 10_000);
@@ -89,7 +92,9 @@ fn schema_annotations_remain_the_authors_under_profile_identity() {
             PullRequest::new(original, "catalog"),
             CancellationToken::new(),
         ))
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
         let entry = result.report().existing().unwrap().next().unwrap();
         assert_eq!(entry.status(), expected);
         if expected == ExistingStatus::Stale {
@@ -133,7 +138,9 @@ fn no_data_kind_projects_before_destination_identity_and_does_not_adapt_to_confl
             PullRequest::new(original.clone(), "fixed"),
             CancellationToken::new(),
         ))
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
         assert_eq!(result.report().is_complete(), complete_pull);
         match expected {
             "new" => {
@@ -158,7 +165,9 @@ fn no_data_kind_projects_before_destination_identity_and_does_not_adapt_to_confl
                     client
                         .pull_source(PullRequest::new(adopted, "fixed"), CancellationToken::new()),
                 )
-                .unwrap();
+                .unwrap()
+                .into_pulled()
+                .expect("source pulled");
                 assert_eq!(repeated.report().added().len(), 0);
                 assert_eq!(
                     repeated
@@ -241,8 +250,10 @@ fn offered_aliases_reuse_one_operation_and_report_multiple_matches_as_conflicts(
             r#"{{"openbindings":"0.2.0","operations":{{"localEcho":{{"aliases":["echo"],"input":true}},"second":{{"aliases":["other"],"input":true}}}},"sources":{{"catalog":{{"kind":"example.embedded@1","data":{{"items":[{{"key":"remote","operation":{{"aliases":{aliases},"input":true}},"data":{{"item":"remote"}}}}]}}}}}}}}"#
         ));
         let request = PullRequest::new(original, "catalog");
-        let (result, _) =
-            complete(Embedded.pull_source(request.clone(), CancellationToken::new())).unwrap();
+        let (result, _) = complete(Embedded.pull_source(request.clone(), CancellationToken::new()))
+            .unwrap()
+            .into_pulled()
+            .expect("source pulled");
         if let Some(also) = also {
             assert_eq!(result.report().added().len(), 0);
             let omitted = result.report().omitted().unwrap().next().unwrap();
@@ -289,8 +300,10 @@ fn embedded_kind_reports_stale_current_unmatched_and_partial_without_overwriting
         r#"{"openbindings":"0.2.0","operations":{"a":{"input":{"type":"integer"},"description":"keep"},"b":{"input":true},"c":{}},"sources":{"catalog":{"kind":"example.embedded@1","data":{"partial":true,"items":[{"key":"a","operation":{"input":{"type":"string"}},"data":{"item":"a","revision":"v2"}},{"key":"b","operation":{"input":true},"data":{"item":"b"}}]}}},"bindings":{"a":{"operation":"a","source":"catalog","preference":2,"idempotent":true,"data":{"item":"a","revision":"v1"}},"b":{"operation":"b","source":"catalog","data":{"item":"b"}},"c":{"operation":"c","source":"catalog","data":{"item":"gone"}}}}"#,
     );
     let request = PullRequest::new(original.clone(), "catalog");
-    let (result, _) =
-        complete((Embedded).pull_source(request.clone(), CancellationToken::new())).unwrap();
+    let (result, _) = complete((Embedded).pull_source(request.clone(), CancellationToken::new()))
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
     assert!(!result.report().is_complete());
     let entries = result.report().existing().unwrap().collect::<Vec<_>>();
     assert_eq!(
@@ -429,7 +442,9 @@ fn comparison_gaps_and_removal_proposals_are_reported() {
         PullRequest::new(comparison, "catalog"),
         CancellationToken::new(),
     ))
-    .unwrap();
+    .unwrap()
+    .into_pulled()
+    .expect("source pulled");
     assert_eq!(
         result.report().omitted().unwrap().next().unwrap().status(),
         OmittedStatus::ImplementationUnsupported
@@ -442,7 +457,9 @@ fn comparison_gaps_and_removal_proposals_are_reported() {
         PullRequest::new(removal.clone(), "catalog"),
         CancellationToken::new(),
     ))
-    .unwrap();
+    .unwrap()
+    .into_pulled()
+    .expect("source pulled");
     let entry = result.report().existing().unwrap().next().unwrap();
     assert_eq!(entry.status(), ExistingStatus::Stale);
     let Some(Proposal::Binding(proposal)) = entry.proposal() else {
@@ -465,7 +482,9 @@ fn comparison_gaps_and_removal_proposals_are_reported() {
         PullRequest::new(edited, "catalog"),
         CancellationToken::new(),
     ))
-    .unwrap();
+    .unwrap()
+    .into_pulled()
+    .expect("source pulled");
     assert_eq!(
         next.report().existing().unwrap().next().unwrap().status(),
         ExistingStatus::Current
@@ -481,7 +500,9 @@ fn unchanged_reference_with_unaccounted_target_drift_is_unassessed() {
         PullRequest::new(original, "catalog"),
         CancellationToken::new(),
     ))
-    .unwrap();
+    .unwrap()
+    .into_pulled()
+    .expect("source pulled");
     let entry = result.report().existing().unwrap().next().unwrap();
     assert_eq!(entry.status(), ExistingStatus::Unassessed);
     assert_eq!(
@@ -500,7 +521,9 @@ fn annotation_only_schema_edits_leave_existing_bindings_current() {
         PullRequest::new(original, "catalog"),
         CancellationToken::new(),
     ))
-    .unwrap();
+    .unwrap()
+    .into_pulled()
+    .expect("source pulled");
     let entry = result.report().existing().unwrap().next().unwrap();
     assert_eq!(entry.status(), ExistingStatus::Current);
     assert!(entry.proposal().is_none());
@@ -516,7 +539,9 @@ fn accounted_operation_target_drift_is_reported_at_the_target_binding() {
         PullRequest::new(original, "catalog"),
         CancellationToken::new(),
     ))
-    .unwrap();
+    .unwrap()
+    .into_pulled()
+    .expect("source pulled");
     let entries = result.report().existing().unwrap().collect::<Vec<_>>();
     assert_eq!(entries[0].status(), ExistingStatus::Current);
     assert_eq!(entries[1].status(), ExistingStatus::Stale);

@@ -15,7 +15,9 @@ async fn authored() -> ConformantDocument {
     let (_, prospective) = (Fixed)
         .pull_source(request.clone(), CancellationToken::new())
         .await
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
     assert!(original.value().get("bindings").is_none());
     // This caller deliberately chooses all additions. Pulling never adopts them.
     prospective

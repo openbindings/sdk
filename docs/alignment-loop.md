@@ -6,7 +6,7 @@ Package publication remains a separate step.
 
 The normative target is specification
 `c1419c9fc3ae5a00c2b83da710c11bf67dab7934` and adopted interfaces
-`6e42c0ab322f896a9d3497cf640bffe46861eda5`. A newer remote revision does not silently
+`008375ee7666ad35176f92994b556c1713838b9f`. A newer remote revision does not silently
 change the target. Any deliberate re-pin needs its own delta and qualification.
 
 ## Repeat for each implementation slice

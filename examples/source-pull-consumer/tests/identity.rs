@@ -22,7 +22,9 @@ async fn insertion_before_existing_offerings_adds_only_the_new_identity() {
     let (_, first) = Embedded
         .pull_source(PullRequest::new(original, "s"), CancellationToken::new())
         .await
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
     let changed = first
         .document()
         .edit(&[Edit::set(
@@ -44,7 +46,9 @@ async fn insertion_before_existing_offerings_adds_only_the_new_identity() {
     let (report, second) = Embedded
         .pull_source(PullRequest::new(changed, "s"), CancellationToken::new())
         .await
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
     let additions = report.report().added().collect::<Vec<_>>();
     assert_eq!(additions.len(), 1);
     assert_eq!(additions[0].operation().as_str(), Some("a"));

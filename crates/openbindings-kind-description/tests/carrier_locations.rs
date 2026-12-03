@@ -28,7 +28,7 @@ fn decoder_locations_use_only_fixed_fields_and_support_indices() {
         (KindSummary::from_json(json(r#"{"kind":"k","supports":null}"#)).unwrap_err(), Kind::FieldType("supports"), "/supports"),
         (KindSummary::from_json(json(r#"{"kind":"k","supports":["a","", "c"]}"#)).unwrap_err(), Kind::EmptyString("supports"), "/supports/1"),
         (KindSummary::from_json(json(r#"{"kind":"k","supports":["a","b", "a"]}"#)).unwrap_err(), Kind::DuplicateSupport, "/supports/2"),
-        (CheckRejection::from_json(json(r#"{"code":"CONTEXT_REQUIRED","message":"PRIVATE_DOCUMENT_VALUE"}"#)).unwrap_err(), Kind::ReservedCode, "/code"),
+        (CheckRejection::from_json(json(r#"{"rejection":{"code":"PRIVATE_DOCUMENT_VALUE"}}"#)).unwrap_err(), Kind::MissingField("message"), "/rejection/message"),
         (KindDescription::from_json(json(r#"{"kind":"k","description":"d","supports":["openbindings.kind-descriptor.checkSource"]}"#)).unwrap_err(), Kind::InconsistentCheckSupport, "/check"),
         (KindDescription::from_json(json(r#"{"kind":"k","description":"d","supports":["openbindings.source-puller.pullSource"]}"#)).unwrap_err(), Kind::InconsistentPullSupport, "/pull"),
         (KindDescription::from_json(json(r#"{"kind":"k","description":"d","supports":["openbindings.binding-invoker.invokeBinding"]}"#)).unwrap_err(), Kind::InconsistentInvokeSupport, "/invoke"),

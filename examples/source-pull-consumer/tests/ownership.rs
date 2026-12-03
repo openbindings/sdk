@@ -22,7 +22,7 @@ struct Borrowed<'a>(&'a AtomicUsize);
 impl SourcePuller for Borrowed<'_> {
     type Error = CatalogError;
     type Pull<'a>
-        = Pin<Box<dyn Future<Output = Result<PullResult, PullFailure<Self::Error>>> + Send + 'a>>
+        = Pin<Box<dyn Future<Output = Result<PullOutcome, PullFailure<Self::Error>>> + Send + 'a>>
     where
         Self: 'a;
     fn handle_pull_source(
@@ -48,7 +48,7 @@ fn borrowed_provider_suspends_and_retained_result_outlives_every_originating_own
         send(&future);
         assert!(poll(future.as_mut()).is_pending());
         assert_eq!(calls.load(Ordering::Relaxed), 1);
-        let Poll::Ready(Ok((result, _))) = poll(future.as_mut()) else {
+        let Poll::Ready(Ok(PullOutcome::Pulled((result, _)))) = poll(future.as_mut()) else {
             panic!("finite local observation")
         };
         result
@@ -82,7 +82,7 @@ fn shared_provider_and_local_native_errors_need_no_shared_legacy_interface_types
     struct Local(Rc<JsonValue>);
     impl SourcePuller for Local {
         type Error = Rc<JsonValue>;
-        type Pull<'a> = Ready<Result<PullResult, PullFailure<Self::Error>>>;
+        type Pull<'a> = Ready<Result<PullOutcome, PullFailure<Self::Error>>>;
         fn handle_pull_source(&self, _: PullRequest, _: CancellationToken) -> Self::Pull<'_> {
             ready(Err(PullFailure::Operational(self.0.clone())))
         }

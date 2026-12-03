@@ -54,11 +54,14 @@ impl KindDescriptor for Described {
 }
 impl SourceChecker for Described {
     type Error = Native;
-    type Check<'a> = Work<'a, CheckedSource, CheckFailure<Native>>;
+    type Check<'a> = Work<'a, CheckResult, CheckFailure<Native>>;
     fn handle_check_source(&self, _: CheckSourceRequest, _: CancellationToken) -> Self::Check<'_> {
         Box::pin(async {
-            Err(CheckFailure::Rejected(
-                CheckRejection::from_json(json(r#"{"code":"bad","message":"refused"}"#)).unwrap(),
+            Ok(CheckResult::Rejected(
+                CheckRejection::from_json(json(
+                    r#"{"rejection":{"code":"bad","message":"refused"}}"#,
+                ))
+                .unwrap(),
             ))
         })
     }
@@ -68,7 +71,7 @@ impl SourceChecker for Described {
 struct Local(PhantomData<Rc<()>>);
 impl SourceChecker for Local {
     type Error = &'static str;
-    type Check<'a> = Ready<Result<CheckedSource, CheckFailure<&'static str>>>;
+    type Check<'a> = Ready<Result<CheckResult, CheckFailure<&'static str>>>;
     fn handle_check_source(&self, _: CheckSourceRequest, _: CancellationToken) -> Self::Check<'_> {
         ready(Err(CheckFailure::Operational("unreachable")))
     }
@@ -93,8 +96,7 @@ fn a_send_box_forwards_both_hooks_and_maps_only_the_native_error() {
     let checker = BoxSourceChecker::new(Described, std::convert::identity);
     let check = checker.check_source(check_request(), CancellationToken::new());
     send(&check);
-    let KindError::Provider(CheckFailure::Rejected(rejection)) = complete(check).unwrap_err()
-    else {
+    let CheckResult::Rejected(rejection) = complete(check).unwrap() else {
         panic!("rejection")
     };
     assert_eq!(rejection.code().as_str(), Some("bad"));
@@ -109,9 +111,9 @@ fn local_boxes_hold_checkers_of_different_types_under_one_error() {
     let failures: Vec<_> = checkers
         .iter()
         .map(|checker| complete(checker.check_source(check_request(), CancellationToken::new())))
-        .map(|result| match result.unwrap_err() {
-            KindError::Provider(CheckFailure::Rejected(_)) => "rejected".to_owned(),
-            KindError::Provider(CheckFailure::Operational(error)) => error,
+        .map(|result| match result {
+            Ok(CheckResult::Rejected(_)) => "rejected".to_owned(),
+            Err(KindError::Provider(CheckFailure::Operational(error))) => error,
             other => panic!("{other:?}"),
         })
         .collect();

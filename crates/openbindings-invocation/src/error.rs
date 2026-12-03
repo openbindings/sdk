@@ -1,7 +1,7 @@
 //! Portable failures and value-free local boundary diagnostics.
 
 use crate::boundary::{BoundaryFailure, BoundaryFailureKind, encode, failure, object, string};
-use openbindings::{JsonLimits, JsonRef, JsonValue};
+use openbindings::{Binding, JsonLimits, JsonRef, JsonValue};
 use openbindings_context::ContextChallenge;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 use std::fmt;
@@ -122,6 +122,24 @@ impl InvocationError {
     /// Report that the addressed binding is absent.
     pub fn binding_not_found() -> Self {
         Self::without_data("ERR_BINDING_NOT_FOUND")
+    }
+
+    pub(crate) fn binding_selection_required(candidates: impl Iterator<Item = Binding>) -> Self {
+        #[derive(Serialize)]
+        struct Details<'a> {
+            candidates: Vec<&'a str>,
+        }
+        let candidates: Vec<_> = candidates.collect();
+        let details = Details {
+            candidates: candidates.iter().map(Binding::key).collect(),
+        };
+        match encode(&details, JsonLimits::default()) {
+            Ok(data) => Self {
+                code: "ERR_BINDING_SELECTION_REQUIRED".into(),
+                data: Some(data),
+            },
+            Err(_) => Self::execution_failed(),
+        }
     }
 
     /// Record caller cancellation without claiming remote rollback or no effects.

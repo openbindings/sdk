@@ -1,6 +1,6 @@
 use crate::{
-    CheckFailure, CheckSourceRequest, CheckedSource, DescribeKindRequest, KindDescription,
-    KindError, KindSummary,
+    CheckFailure, CheckResult, CheckSourceRequest, DescribeKindRequest, KindDescription, KindError,
+    KindSummary,
 };
 use openbindings_internal_cancellation::CancellationToken;
 use std::future::Future;
@@ -35,7 +35,7 @@ pub trait SourceChecker {
     /// Native transport, decoding or admission failure, distinct from a kind rejection.
     type Error;
     /// Borrowed check work. The kind owns how it reads source data.
-    type Check<'a>: Future<Output = Result<CheckedSource, CheckFailure<Self::Error>>>
+    type Check<'a>: Future<Output = Result<CheckResult, CheckFailure<Self::Error>>>
     where
         Self: 'a;
     /// Check the proposal without changing a document or performing source operations.
@@ -172,12 +172,12 @@ async fn describe<E, F: Future<Output = Result<KindDescription, E>>>(
     }
     Ok(value)
 }
-async fn check<E, F: Future<Output = Result<CheckedSource, CheckFailure<E>>>>(
+async fn check<E, F: Future<Output = Result<CheckResult, CheckFailure<E>>>>(
     limits: DescriptionLimits,
     request: CheckSourceRequest,
     control: CancellationToken,
     start: impl FnOnce(CheckSourceRequest, CancellationToken) -> F,
-) -> Result<CheckedSource, KindError<CheckFailure<E>>> {
+) -> Result<CheckResult, KindError<CheckFailure<E>>> {
     if control.is_cancelled() {
         return Err(KindError::Cancelled);
     }
@@ -196,24 +196,6 @@ async fn check<E, F: Future<Output = Result<CheckedSource, CheckFailure<E>>>>(
         Err(KindError::Provider(CheckFailure::Cancelled)) => {
             return Err(KindError::Cancelled);
         }
-        Err(KindError::Provider(CheckFailure::Rejected(rejection))) => {
-            bound(
-                rejection.value().value().text().len(),
-                limits.max_response_bytes,
-                "response-bytes",
-            )?;
-            return Err(KindError::Provider(CheckFailure::Rejected(rejection)));
-        }
-        Err(KindError::Provider(CheckFailure::ContextRequired(challenge))) => {
-            bound(
-                challenge.value().value().text().len(),
-                limits.max_response_bytes,
-                "response-bytes",
-            )?;
-            return Err(KindError::Provider(CheckFailure::ContextRequired(
-                challenge,
-            )));
-        }
         other => other?,
     };
     if control.is_cancelled() {
@@ -224,7 +206,9 @@ async fn check<E, F: Future<Output = Result<CheckedSource, CheckFailure<E>>>>(
         limits.max_response_bytes,
         "response-bytes",
     )?;
-    if value.kind() != expected.view().as_string().expect("kind") {
+    if let CheckResult::Checked(source) = &value
+        && source.kind() != expected.view().as_string().expect("kind")
+    {
         return Err(KindError::KindMismatch);
     }
     Ok(value)
@@ -313,21 +297,21 @@ pub trait SourceCheckerExt: SourceChecker {
         &self,
         request: CheckSourceRequest,
         control: CancellationToken,
-    ) -> impl Future<Output = Result<CheckedSource, KindError<CheckFailure<Self::Error>>>>;
+    ) -> impl Future<Output = Result<CheckResult, KindError<CheckFailure<Self::Error>>>>;
     /// Call lazily with caller-selected limits.
     fn check_source_with_limits(
         &self,
         request: CheckSourceRequest,
         control: CancellationToken,
         limits: DescriptionLimits,
-    ) -> impl Future<Output = Result<CheckedSource, KindError<CheckFailure<Self::Error>>>>;
+    ) -> impl Future<Output = Result<CheckResult, KindError<CheckFailure<Self::Error>>>>;
 }
 impl<P: SourceChecker + ?Sized> SourceCheckerExt for P {
     fn check_source<'a>(
         &'a self,
         request: CheckSourceRequest,
         control: CancellationToken,
-    ) -> impl Future<Output = Result<CheckedSource, KindError<CheckFailure<P::Error>>>> {
+    ) -> impl Future<Output = Result<CheckResult, KindError<CheckFailure<P::Error>>>> {
         check(
             DescriptionLimits::default(),
             request,
@@ -340,7 +324,7 @@ impl<P: SourceChecker + ?Sized> SourceCheckerExt for P {
         request: CheckSourceRequest,
         control: CancellationToken,
         limits: DescriptionLimits,
-    ) -> impl Future<Output = Result<CheckedSource, KindError<CheckFailure<P::Error>>>> {
+    ) -> impl Future<Output = Result<CheckResult, KindError<CheckFailure<P::Error>>>> {
         check(limits, request, control, |request, local| -> P::Check<'a> {
             self.handle_check_source(request, local)
         })

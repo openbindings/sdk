@@ -6,8 +6,9 @@ use openbindings_invocation::{
     InvocationSupport, ProviderIo,
 };
 use openbindings_kind_description::{
-    CheckDescription, CheckFailure, CheckSourceRequest, CheckedSource, DescribeKindRequest,
-    InvokeDescription, KindDescription, KindDescriptor, KindSummary, SourceChecker,
+    CheckDescription, CheckFailure, CheckResult, CheckSourceRequest, CheckedSource,
+    DescribeKindRequest, InvokeDescription, KindDescription, KindDescriptor, KindSummary,
+    SourceChecker,
 };
 use std::{
     future::{Future, Ready, ready},
@@ -51,7 +52,7 @@ impl KindDescriptor for Notice {
 }
 impl SourceChecker for Notice {
     type Error = AdapterError;
-    type Check<'a> = Ready<Result<CheckedSource, CheckFailure<Self::Error>>>;
+    type Check<'a> = Ready<Result<CheckResult, CheckFailure<Self::Error>>>;
     fn handle_check_source(
         &self,
         request: CheckSourceRequest,
@@ -63,7 +64,9 @@ impl SourceChecker for Notice {
             ))));
         }
         // Context never enters the returned entry.
-        ready(Ok(CheckedSource::new(KIND, None).unwrap()))
+        ready(Ok(CheckResult::Checked(
+            CheckedSource::new(KIND, None).unwrap(),
+        )))
     }
 }
 impl InvocationSupport for Notice {

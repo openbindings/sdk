@@ -15,7 +15,7 @@ The SDK supplies checked calls and exact JSON. Applications supply kind-specific
 transports, credential storage and routing, and decide retries.
 
 This page targets the current unpublished `0.2.0-alpha.1` SDK and its interface
-revision `6e42c0ab322f896a9d3497cf640bffe46861eda5`. The document model is
+revision `008375ee7666ad35176f92994b556c1713838b9f`. The document model is
 OpenBindings 0.2. The [example crate](../examples/kind-adapter/README.md) contains
 every Rust block below, with tests. Its fictional in-memory protocol needs no
 network. It builds for native Rust and `wasm32-unknown-unknown`.
@@ -379,7 +379,7 @@ require a synthetic OBI.
 [KindCatalog checker](../examples/source-pull-consumer/src/kinds.rs)
 implements it for two local kinds. Its hook accepts a
 `CheckSourceRequest` containing `{kind, data?, context?}` and returns a
-`CheckedSource`, or `CheckFailure`. A successful checked source is the source
+`CheckResult` or `CheckFailure`. A `CheckResult::Checked` carries the source
 entry the kind stands behind, possibly completed or normalized as its rules
 allow. It excludes runtime context. It changes no document and performs none
 of the source's operations. Disclose any execution needed to check it before
@@ -389,7 +389,7 @@ the kind's and application's responsibilities.
 
 For example, checking `{"kind":"example.fixed@1"}` accepts
 `{"kind":"example.fixed@1","description":"Checked local fixture source."}`.
-Invalid embedded catalog data returns `CheckFailure::Rejected` with the fixed
+Invalid embedded catalog data returns `CheckResult::Rejected` with the fixed
 code `example.invalid-source` and fixed message
 "The proposed source does not have this local kind's catalog carriage."
 The checker constructs the entry from `kind`, optional `data` and its own
@@ -419,7 +419,7 @@ for each existing binding of the selected source. A recognized binding with
 added Boolean operation schemas is stale
 and gets a removal proposal. Unrecognized binding data is unmatched.
 
-In the [Report contract](https://github.com/openbindings/interfaces/blob/6e42c0ab322f896a9d3497cf640bffe46861eda5/source-puller/README.md#report),
+In the [Report contract](https://github.com/openbindings/interfaces/blob/008375ee7666ad35176f92994b556c1713838b9f/source-puller/README.md#report),
 omitted `item` labels are `operations/<key>` or `schemas/<key>` using offered
 keys; `existing` uses document primary keys in those forms, or
 `operations/<key>/input` or `operations/<key>/output` for identifier declarations. A conflict
@@ -431,14 +431,18 @@ current and stale schemas, a source entry, and such a conflict through a checked
 
 <!-- guide:pull -->
 ```rust
-use openbindings_source_pull::{PullFailure, PullRequest, PullResult, SourcePuller};
+use openbindings_source_pull::{PullFailure, PullOutcome, PullRequest, PullResult, SourcePuller};
 
 impl SourcePuller for Memory {
     type Error = AdapterError;
-    type Pull<'a> = Ready<Result<PullResult, PullFailure<Self::Error>>>;
+    type Pull<'a> = Ready<Result<PullOutcome, PullFailure<Self::Error>>>;
 
     fn handle_pull_source(&self, request: PullRequest, _: CancellationToken) -> Self::Pull<'_> {
-        ready(pull(&request).map_err(PullFailure::Operational))
+        ready(
+            pull(&request)
+                .map(PullOutcome::Pulled)
+                .map_err(PullFailure::Operational),
+        )
     }
 }
 
@@ -728,14 +732,14 @@ object-form schema for the next attempt's context; mark secret properties
 `writeOnly`. The challenge is a request, not permission to release credentials.
 Use titled `oneOf` branches for alternatives and the optional `oauth2` annotation
 on an access-token property, as the pinned context interface defines in
-[the challenge](https://github.com/openbindings/interfaces/blob/6e42c0ab322f896a9d3497cf640bffe46861eda5/context/README.md#the-challenge)
-and [the annotation](https://github.com/openbindings/interfaces/blob/6e42c0ab322f896a9d3497cf640bffe46861eda5/context/README.md#the-oauth2-annotation).
+[the challenge](https://github.com/openbindings/interfaces/blob/008375ee7666ad35176f92994b556c1713838b9f/context/README.md#the-challenge)
+and [the annotation](https://github.com/openbindings/interfaces/blob/008375ee7666ad35176f92994b556c1713838b9f/context/README.md#the-oauth2-annotation).
 The application acquires values, decides whether to disclose them and starts a
 new attempt. The SDK never acquires context or retries for you.
 
 A provider that makes no prediction can use the one-line body
 `ready(Ok(None))` with `Ready<Result<Option<ContextChallenge>, InvocationError>>`.
-The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/6e42c0ab322f896a9d3497cf640bffe46861eda5/binding-invoker/README.md)
+The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/008375ee7666ad35176f92994b556c1713838b9f/binding-invoker/README.md)
 states that `null` is always conformant, even when invocation will need context.
 `None` means no prediction; it does not promise that invocation will proceed.
 
@@ -752,13 +756,16 @@ keep native evidence within host-controlled diagnostics, excluding secrets.
 only governed codes by name and hide unknown codes and all data. Read `code()`
 explicitly for a provider-defined code. Do not embed user values in codes.
 
-Pull uses `PullFailure::Operational(native_error)`,
-`PullFailure::ContextRequired(challenge)` or `PullFailure::Cancelled`.
-Queries use their associated native error type. Source checking distinguishes
-`CheckFailure::Rejected(CheckRejection)` with code, readable message and optional
-data from `Operational`, `ContextRequired` and `Cancelled`. A rejection is not
-a context challenge. `PullError` and `KindError` distinguish these outcomes from
-local SDK validation failures. SDK wrapper `Display` prints its own layer and
+Pull and check answer with `PullOutcome::ContextRequired` or
+`CheckResult::ContextRequired` when the source requires context. Both carry a
+`ContextChallengeResult` with the shared `{challenge}` shape. A rejected source
+check answers with `CheckResult::Rejected`, carrying `{rejection: {code, message}}`.
+A native failure to complete uses `PullFailure::Operational` or
+`CheckFailure::Operational`. Queries use their associated native error type.
+`PullError` and `KindError` distinguish provider failures from local SDK checks.
+A pull request's optional `keyPrefix` is available as `request.key_prefix()`.
+The puller applies it to projected keys and their references before comparing
+with the document. SDK wrapper `Display` prints its own layer and
 exposes a native error through `source()` when it implements the corresponding
 Rust trait. `Debug` hides payloads. Apply the application's disclosure policy
 before printing native errors or chains; native formatting is provider-owned.
@@ -1397,7 +1404,9 @@ async fn pull_then_invoke() -> Result<(), Box<dyn std::error::Error>> {
     let request = PullRequest::new(original, "s");
     let (result, interface) = adapter
         .pull_source(request.clone(), CancellationToken::new())
-        .await?;
+        .await?
+        .into_pulled()
+        .expect("source pulled");
     assert!(result.report().is_complete());
     // This application chooses every addition. No stale proposal is applied.
     let call = adapter.invoke(
@@ -1481,7 +1490,7 @@ Run both native and Wasm builds and exercise any actual host transport separatel
 - Build for Wasm, then verify the host imports and local-future requirements.
 
 For the full current contracts, read the pinned
-[binding invocation](https://github.com/openbindings/interfaces/blob/6e42c0ab322f896a9d3497cf640bffe46861eda5/binding-invoker/README.md),
-[kind description](https://github.com/openbindings/interfaces/blob/6e42c0ab322f896a9d3497cf640bffe46861eda5/kind-descriptor/README.md) and
-[source pull](https://github.com/openbindings/interfaces/blob/6e42c0ab322f896a9d3497cf640bffe46861eda5/source-puller/README.md)
+[binding invocation](https://github.com/openbindings/interfaces/blob/008375ee7666ad35176f92994b556c1713838b9f/binding-invoker/README.md),
+[kind description](https://github.com/openbindings/interfaces/blob/008375ee7666ad35176f92994b556c1713838b9f/kind-descriptor/README.md) and
+[source pull](https://github.com/openbindings/interfaces/blob/008375ee7666ad35176f92994b556c1713838b9f/source-puller/README.md)
 publications. Interface and SDK versions are independent.

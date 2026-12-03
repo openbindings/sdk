@@ -14,7 +14,7 @@ fn all_pinned_carrier_cases_keep_their_published_answers() {
     let fixture: Value =
         serde_json::from_str(include_str!("fixtures/kind-descriptor.json")).unwrap();
     let cases = fixture["tests"].as_array().unwrap();
-    assert_eq!(cases.len(), 15);
+    assert_eq!(cases.len(), 19);
     let mut mismatches = Vec::new();
     for case in cases {
         let valid = match case["operation"].as_str().unwrap() {
@@ -29,7 +29,7 @@ fn all_pinned_carrier_cases_keep_their_published_answers() {
             }
             "checkSource" => {
                 CheckSourceRequest::from_json(json(&case["input"])).is_ok()
-                    && CheckedSource::from_json(json(&case["output"])).is_ok()
+                    && CheckResult::from_json(json(&case["output"])).is_ok()
             }
             _ => panic!("unrecognized published operation"),
         };
@@ -259,8 +259,8 @@ fn explicit_check_claims_and_disclosure_cannot_contradict_each_other() {
 }
 
 #[test]
-fn check_rejection_preserves_exact_message_data_and_reserved_challenge_boundary() {
-    let text = r#"{"code":"SOURCE_INVALID","message":"bad \ud800","data":{"n":9007199254740993}}"#;
+fn check_rejection_preserves_exact_message_data_and_kind_code() {
+    let text = r#"{"rejection":{"code":"SOURCE_INVALID","message":"bad \ud800","data":{"n":9007199254740993}}}"#;
     let rejection = CheckRejection::from_json(exact(text)).unwrap();
     assert_eq!(rejection.value().value().text(), text);
     assert_eq!(rejection.code().as_str(), Some("SOURCE_INVALID"));
@@ -272,15 +272,20 @@ fn check_rejection_preserves_exact_message_data_and_reserved_challenge_boundary(
     assert!(!format!("{rejection:?}").contains("SOURCE_INVALID"));
     assert_eq!(
         CheckRejection::from_json(exact(
-            r#"{"code":"CONTEXT_REQUIRED","message":"not a challenge"}"#
+            r#"{"rejection":{"code":"CONTEXT_REQUIRED","message":"not a challenge"}}"#
         ))
-        .unwrap_err()
-        .kind(),
-        CarrierErrorKind::ReservedCode
+        .unwrap()
+        .code()
+        .as_str(),
+        Some("CONTEXT_REQUIRED")
     );
-    let omitted = CheckRejection::from_json(exact(r#"{"code":"E","message":"failed"}"#)).unwrap();
-    let null =
-        CheckRejection::from_json(exact(r#"{"code":"E","message":"failed","data":null}"#)).unwrap();
+    let omitted =
+        CheckRejection::from_json(exact(r#"{"rejection":{"code":"E","message":"failed"}}"#))
+            .unwrap();
+    let null = CheckRejection::from_json(exact(
+        r#"{"rejection":{"code":"E","message":"failed","data":null}}"#,
+    ))
+    .unwrap();
     assert!(omitted.data().is_none());
     assert_eq!(null.data().unwrap().kind(), JsonKind::Null);
 }

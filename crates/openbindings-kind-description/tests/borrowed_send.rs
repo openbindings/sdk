@@ -51,17 +51,13 @@ impl KindDescriptor for Borrowed<'_> {
 impl SourceChecker for Borrowed<'_> {
     type Error = ();
     type Check<'a>
-        =
-        Pin<Box<dyn Future<Output = Result<CheckedSource, CheckFailure<Self::Error>>> + Send + 'a>>
+        = Pin<Box<dyn Future<Output = Result<CheckResult, CheckFailure<Self::Error>>> + Send + 'a>>
     where
         Self: 'a;
     fn handle_check_source(&self, _: CheckSourceRequest, _: CancellationToken) -> Self::Check<'_> {
         Box::pin(async move {
             self.0.fetch_add(1, Ordering::Relaxed);
-            Ok(
-                CheckedSource::from_json(JsonValue::parse(r#"{"kind":"example"}"#).unwrap())
-                    .unwrap(),
-            )
+            Ok(CheckResult::from_json(JsonValue::parse(r#"{"kind":"example"}"#).unwrap()).unwrap())
         })
     }
 }

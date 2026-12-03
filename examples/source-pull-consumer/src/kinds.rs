@@ -2,8 +2,9 @@
 use super::{CatalogError, embedded, fixed, json, object};
 use openbindings::JsonValue;
 use openbindings_kind_description::{
-    CancellationToken, CheckFailure, CheckRejection, CheckSourceRequest, CheckedSource,
-    DescribeKindRequest, KindDescription, KindDescriptor, KindSummary, SourceChecker,
+    CancellationToken, CheckFailure, CheckRejection, CheckResult, CheckSourceRequest,
+    CheckedSource, DescribeKindRequest, KindDescription, KindDescriptor, KindSummary,
+    SourceChecker,
 };
 use std::{
     collections::BTreeMap,
@@ -72,7 +73,7 @@ impl KindDescriptor for KindCatalog {
 }
 impl SourceChecker for KindCatalog {
     type Error = CatalogError;
-    type Check<'a> = Ready<Result<CheckedSource, CheckFailure<Self::Error>>>;
+    type Check<'a> = Ready<Result<CheckResult, CheckFailure<Self::Error>>>;
     fn handle_check_source(
         &self,
         request: CheckSourceRequest,
@@ -99,13 +100,20 @@ impl SourceChecker for KindCatalog {
         let accepted = match request.kind().as_str() {
             Some("example.fixed@1") => fixed(source.view()),
             Some("example.embedded@1") => embedded(source.view()),
-            _ => Err(CatalogError::Source),
+            _ => return ready(Err(CheckFailure::Operational(CatalogError::Source))),
         };
         ready(match accepted {
-            Ok(_) => Ok(CheckedSource::from_json(source).unwrap()),
-            Err(_) => Err(CheckFailure::Rejected(CheckRejection::from_json(json(
-                r#"{"code":"example.invalid-source","message":"The proposed source does not have this local kind's catalog carriage."}"#
-            )).unwrap())),
+            Ok(_) => Ok(CheckResult::Checked(
+                CheckedSource::from_json(source).unwrap(),
+            )),
+            Err(_) => Ok(CheckResult::Rejected(
+                CheckRejection::new(
+                    "example.invalid-source",
+                    "The proposed source does not have this local kind's catalog carriage.",
+                    None,
+                )
+                .unwrap(),
+            )),
         })
     }
 }

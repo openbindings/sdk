@@ -92,7 +92,9 @@ async fn two_kinds_describe_check_pull_preflight_and_invoke() -> Result<(), Box<
             CancellationToken::new(),
             PullLimits::default(),
         )
-        .await?;
+        .await?
+        .into_pulled()
+        .expect("source pulled");
     for (binding, expected) in [("echo.memory", "7"), ("notice", "1")] {
         let request = BindingRequest::new(document.clone(), binding);
         assert!(

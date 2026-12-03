@@ -8,8 +8,8 @@ use openbindings_invocation::ContextChallenge;
 use openbindings_invocation::{
     BindingInvoker, BindingInvokerExt, BindingRequest, BoundaryFailure, BoundaryFailureKind,
     CancellationToken, DefaultOperationInvoker, Invocation, InvocationError, InvocationLimits,
-    InvocationSupport, OperationAddress, OperationInvoker, OperationRequest, OutputEvent,
-    ProviderIo,
+    InvocationSupport, OperationAddress, OperationInvoker, OperationPreflightResult,
+    OperationRequest, OutputEvent, ProviderIo,
 };
 use std::{
     cell::Cell,
@@ -187,6 +187,7 @@ async fn aggregate_routes_both_interfaces_and_checks_each_value_once() {
                 .unwrap()
                 .await
                 .unwrap()
+                .challenge
                 .is_none()
         );
     }
@@ -230,7 +231,7 @@ impl OperationInvoker for EmptyInvoker {
         request: OperationRequest,
         _: CancellationToken,
     ) -> Result<
-        impl Future<Output = Result<Option<ContextChallenge>, InvocationError>>,
+        impl Future<Output = Result<OperationPreflightResult, InvocationError>>,
         BoundaryFailure,
     > {
         request.admit()?;

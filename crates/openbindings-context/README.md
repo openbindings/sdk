@@ -2,7 +2,7 @@
 
 Exact context objects and `{message, schema}` challenges shared by the optional
 interface companions. This applies the [context document at the pinned interface
-revision](https://github.com/openbindings/interfaces/blob/6e42c0ab322f896a9d3497cf640bffe46861eda5/context/README.md).
+revision](https://github.com/openbindings/interfaces/blob/008375ee7666ad35176f92994b556c1713838b9f/context/README.md).
 
 ```rust
 use openbindings::JsonValue;
@@ -65,3 +65,7 @@ Applications that keep context for reuse key each value by the exact source entr
 source key, kind and exact data. Absent data differs from JSON null. If any of
 these changes, the changed entry starts with no kept context and the application
 acquires what the producer asks for again. Context never becomes source data.
+
+Source checking and pulling use `ContextChallengeResult` when the source needs
+context. Its exact JSON answer is `{challenge}`. A service's own context challenge
+still travels through invoker error data.

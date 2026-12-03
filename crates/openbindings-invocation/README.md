@@ -33,8 +33,8 @@ trait object. A host routing among several kinds holds each invoker as a
 Both implement `BindingInvoker` and `InvocationSupport`, so checked calls and
 `DefaultOperationInvoker` work over them; each call allocates its future once.
 
-This implementation targets the binding-invoker and operation-invoker **0.1.0**
-interfaces at revision `6e42c0ab322f896a9d3497cf640bffe46861eda5`, independently of
+This implementation targets the binding-invoker and operation-invoker **0.1**
+interfaces at revision `008375ee7666ad35176f92994b556c1713838b9f`, independently of
 OpenBindings **0.2** and the package version.
 
 ```rust
@@ -198,9 +198,14 @@ the SDK's local address checks. `DefaultOperationInvoker` retains inherent metho
 and explicit preparation/validation settings. Generic calls through the
 `OperationInvoker` trait do not promise `Send`; concrete return types can be `Send`.
 
-Preflight has its own associated future and returns `None` for no prediction or
-`Some(ContextChallenge)` carrying the shared `{message, schema}` challenge. It selects as invocation does,
-but never validates values or dispatches the operation. Ordinary errors carry no
+Binding preflight returns `None` for no prediction or `Some(ContextChallenge)`
+with the shared `{message, schema}` challenge. Operation preflight selects as
+invocation does and returns `OperationPreflightResult { binding, challenge }`.
+It performs advisory work without validating values or dispatching the operation.
+Read `InvocationOutput::next_frame` for the binding on the first frame, including
+a completion or error before any output. A third-party operation invoker uses
+`Invocation::with_selected_binding` to attach it. An unresolved choice among
+multiple candidates carries their keys as `{"candidates":[...]}`. Ordinary errors carry no
 prediction; `ERR_REFUSED` predicts refusal of the same input. Its optional reason
 data has the shape defined by the source's kind. Checked invocation and preflight
 preserve exact reason data and distinguish explicit null from absence. A later invocation

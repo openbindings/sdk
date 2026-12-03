@@ -124,17 +124,13 @@ impl<'a> Attempt<'a> {
         }
         self.work(bytes)
     }
-    pub(crate) fn request(&mut self, request: &PullRequest) -> Result<(), Failure> {
-        self.check()?;
-        // Exact compact envelope size, retaining original interface/context text.
-        // The raw source length bounds the scan before counting JSON escapes.
-        let source = request.source();
-        if source.len() > self.limits.max_request_bytes {
+    fn quoted_len(&mut self, text: &str) -> Result<usize, Failure> {
+        if text.len() > self.limits.max_request_bytes {
             return Err(self.refuse("request-bytes"));
         }
-        self.work(source.len())?;
+        self.work(text.len())?;
         let mut quoted = 2usize;
-        for byte in source.bytes() {
+        for byte in text.bytes() {
             quoted = quoted
                 .checked_add(match byte {
                     b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 8 | 12 => 2,
@@ -143,9 +139,25 @@ impl<'a> Attempt<'a> {
                 })
                 .ok_or_else(|| self.refuse("request-bytes"))?;
         }
+        Ok(quoted)
+    }
+    pub(crate) fn request(&mut self, request: &PullRequest) -> Result<(), Failure> {
+        self.check()?;
+        // Exact compact envelope size, retaining original interface/context text.
+        // The raw source length bounds the scan before counting JSON escapes.
+        let source = request.source();
+        let quoted = self.quoted_len(source)?;
+        let prefix = request
+            .key_prefix()
+            .map(|prefix| self.quoted_len(prefix))
+            .transpose()?;
         let bytes = 24usize
             .checked_add(request.interface().as_bytes().len())
             .and_then(|n| n.checked_add(quoted))
+            .and_then(|n| match prefix {
+                Some(quoted) => n.checked_add(13)?.checked_add(quoted),
+                None => Some(n),
+            })
             .and_then(|n| match request.context() {
                 Some(context) => n
                     .checked_add(11)?

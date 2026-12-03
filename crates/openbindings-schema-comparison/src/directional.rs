@@ -174,8 +174,8 @@ pub(crate) fn inputs(
     sides: (crate::ComparisonSide, crate::ComparisonSide),
     attempt: &mut Attempt<'_>,
 ) -> Result<Comparison, Failure> {
-    let target = crate::normalize::normalize(target, sides.0, attempt)?;
-    let candidate = crate::normalize::normalize(candidate, sides.1, attempt)?;
+    let target = crate::normalize::normalize(target, sides.0, true, attempt)?;
+    let candidate = crate::normalize::normalize(candidate, sides.1, true, attempt)?;
     walk(direction, &target, &candidate, 0, attempt)
 }
 fn answer(
@@ -362,6 +362,18 @@ fn walk_position(
         return boundary(attempt);
     }
     let (t, c) = (object(target)?, object(candidate)?);
+    if [t, c].iter().any(|schema| {
+        ["$ref", "$dynamicRef"]
+            .iter()
+            .any(|keyword| matches!(get(schema, keyword), Some(Value::Cycle(_))))
+    }) {
+        return answer(
+            Verdict::Indeterminate,
+            "reference-cycle: a reference closes a cycle".into(),
+            Decision::new("reference-cycle"),
+            attempt,
+        );
+    }
     let input = direction == Direction::Input;
     let (flow, accepts, receiver) = if input {
         (t, c, candidate)
@@ -1361,7 +1373,7 @@ fn render(v: &Value, depth: usize, attempt: &mut Attempt<'_>) -> Result<String, 
         Value::Foreign(value) => return render(value, depth + 1, attempt),
         Value::Null => out.push_str("null"),
         Value::Boolean(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => {
+        Value::Number(n) | Value::Cycle(n) => {
             attempt.allocate(n.text().len())?;
             attempt.work(n.text().len())?;
             out.push_str(n.text());

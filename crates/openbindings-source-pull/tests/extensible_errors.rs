@@ -25,7 +25,6 @@ fn validation(error: PullValidationError) -> u8 {
 }
 fn provider(error: PullFailure<()>) -> u8 {
     match error {
-        PullFailure::ContextRequired(_) => 1,
         PullFailure::Operational(_) => 2,
         PullFailure::Cancelled => 3,
         _ => 0,

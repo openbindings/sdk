@@ -147,14 +147,18 @@ impl KindDescriptor for Memory {
 // guide:describe:end
 
 // guide:pull:start
-use openbindings_source_pull::{PullFailure, PullRequest, PullResult, SourcePuller};
+use openbindings_source_pull::{PullFailure, PullOutcome, PullRequest, PullResult, SourcePuller};
 
 impl SourcePuller for Memory {
     type Error = AdapterError;
-    type Pull<'a> = Ready<Result<PullResult, PullFailure<Self::Error>>>;
+    type Pull<'a> = Ready<Result<PullOutcome, PullFailure<Self::Error>>>;
 
     fn handle_pull_source(&self, request: PullRequest, _: CancellationToken) -> Self::Pull<'_> {
-        ready(pull(&request).map_err(PullFailure::Operational))
+        ready(
+            pull(&request)
+                .map(PullOutcome::Pulled)
+                .map_err(PullFailure::Operational),
+        )
     }
 }
 
