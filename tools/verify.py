@@ -25,6 +25,7 @@ run([sys.executable, 'tools/verify-msrv.py', '--version', '1.88'])
 run(['cargo', 'fmt', '--all', '--check'])
 run(['cargo', 'fmt', '--manifest-path', 'fuzz/Cargo.toml', '--all', '--check'])
 run(['cargo', 'fmt', '--manifest-path', 'fuzz/seeds/Cargo.toml', '--all', '--check'])
+run(['cargo', 'fmt', '--manifest-path', 'examples/rust-worker/Cargo.toml', '--check'])
 run(['cargo', 'run', '--locked', '--manifest-path', 'tools/identifier-ranges/Cargo.toml', '--', '--check'])
 run(['cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--features', 'openbindings-http-discovery/native', '--', '-D', 'warnings'])
 qualification = root / Path(env['CARGO_TARGET_DIR']) / 'qualification'
@@ -45,6 +46,9 @@ run([sys.executable, 'tools/attribution.py', '--check'])
 run([sys.executable, 'tools/verify-consumer-compat.py'])
 for example in ['first_use', 'replacement']:
     run(['cargo', 'run', '--locked', '-p', 'openbindings-json-schema-evaluator', '--example', example])
+# The Rust Workers example natively; its workerd test needs a workerd binary.
+run(['cargo', 'clippy', '--locked', '--manifest-path', 'examples/rust-worker/Cargo.toml', '--all-targets', '--', '-D', 'warnings'])
+run(['cargo', 'test', '--locked', '--manifest-path', 'examples/rust-worker/Cargo.toml'])
 # Preserve the full multi-megabyte receipt without feeding one enormous line to
 # the host's console/CI log transport. The example's success assertion still runs.
 replay_receipt = qualification / 'evaluator-replay.json'

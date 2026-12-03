@@ -1,7 +1,7 @@
 //! The SDK's keywords and the library's copy of each projected resource.
 //! Literal values stay in the exact flat representation: only the shallow
 //! projected schema structure crosses the dependency's recursive serde boundary.
-use crate::compiled::pattern::{Allowance, Given, Memory, Unsupported};
+use crate::compiled::pattern::{Allowance, Charge, Given, Memory, Unsupported};
 use crate::compiled::{Limits, no_verdict};
 use jsonschema::json::{JsonNumber, Node};
 use jsonschema::{Keyword, ValidationError, ValidationOptions};
@@ -31,6 +31,8 @@ pub(crate) struct Operands {
     // Each distinct `pattern` matcher, in the order preparation reads them; a
     // `pattern` keyword holds its index.
     patterns: Vec<Matcher>,
+    // What a search through each of those matchers is charged.
+    charges: Vec<Charge>,
     // Each matcher's index by its form, or by the reason the evaluator does
     // not match its pattern, while preparing. A form is kept once, shared with
     // its matcher.
@@ -234,18 +236,40 @@ impl Patterns {
 }
 // A simple keyword owns its shared matcher directly, so it does not keep the
 // construction table alive. Regex keywords retain the completed table as before.
-enum Pattern {
+enum Search {
     Simple(Arc<crate::compiled::pattern::Simple>),
     Regex(Arc<Patterns>, usize),
 }
+/// The SDK's `pattern` keyword. Each search is charged as Original charges
+/// it: to the pass's work allowance, and within the search ceiling, past
+/// which the search is left to Original, whose bounded search can still find
+/// a match in a prefix.
+struct Pattern {
+    search: Search,
+    charge: Charge,
+    ceiling: u64,
+}
 impl<'i> Keyword<'i, FlatJson> for Pattern {
     fn is_valid(&self, instance: View<'i>) -> bool {
-        match instance.as_string() {
-            Some(text) => match self {
-                Self::Simple(simple) => simple.is_match(&text),
-                Self::Regex(patterns, index) => patterns.is_match(*index, &text),
-            },
-            None => true,
+        let Some(text) = instance.as_string() else {
+            return true;
+        };
+        let units = self.charge.units(text.len());
+        if units > self.ceiling {
+            crate::compiled::pass::decline();
+            return true;
+        }
+        // A spent allowance stops the pass, which then has no verdict.
+        if openbindings_internal_json::work::counting()
+            && !openbindings_internal_json::work::charge(
+                usize::try_from(units).unwrap_or(usize::MAX),
+            )
+        {
+            return true;
+        }
+        match &self.search {
+            Search::Simple(simple) => simple.is_match(&text),
+            Search::Regex(patterns, index) => patterns.is_match(*index, &text),
         }
     }
     fn validate(&self, instance: View<'i>) -> Result<(), ValidationError<'i>> {
@@ -464,6 +488,7 @@ impl Operands {
                 };
                 let index = self.patterns.len();
                 self.patterns.push(matcher);
+                self.charges.push(reading.charge);
                 self.indices.insert(key, index);
                 index
             }
@@ -471,8 +496,9 @@ impl Operands {
         index.to_string()
     }
     /// The SDK's keywords for this value schema, and the `pattern` keyword's
-    /// matchers, which compile within the value schema's `memory`.
-    pub(crate) fn keywords(self, memory: Memory) -> Keywords {
+    /// matchers, which compile within the value schema's `memory`. A search
+    /// charged more than `ceiling` units is left to Original.
+    pub(crate) fn keywords(self, memory: Memory, ceiling: Option<usize>) -> Keywords {
         // Only the matchers outlive preparation; their index by form does not.
         drop(self.indices);
         let matched = !self.patterns.is_empty();
@@ -488,6 +514,8 @@ impl Operands {
         let literals = [held(false), held(true)];
         Keywords {
             patterns,
+            charges: self.charges.into(),
+            ceiling: ceiling.map_or(u64::MAX, |ceiling| ceiling as u64),
             matched,
             numbers: Arc::new(self.numbers),
             numeric: self.numeric,
@@ -500,6 +528,8 @@ impl Operands {
 /// literals, numeric operands and `pattern` matchers.
 pub(crate) struct Keywords {
     patterns: Arc<Patterns>,
+    charges: Arc<[Charge]>,
+    ceiling: u64,
     // Whether the value schema holds a `pattern` matcher.
     matched: bool,
     numbers: Arc<numeric::Operands>,
@@ -524,17 +554,23 @@ impl Keywords {
     ) -> ValidationOptions<'o, R, FlatJson> {
         if self.matched {
             let keyword = self.patterns.clone();
+            let charges = self.charges.clone();
+            let ceiling = self.ceiling;
             options = options.with_keyword("pattern", move |_, value, _| {
                 let index = value
                     .as_str()
                     .and_then(|key| key.parse::<usize>().ok())
                     .filter(|&index| index < keyword.matchers.len())
                     .ok_or_else(|| ValidationError::custom("invalid internal pattern reference"))?;
-                let pattern = match &keyword.matchers[index] {
-                    Matcher::Simple(simple) => Pattern::Simple(simple.clone()),
-                    Matcher::Regex { .. } => Pattern::Regex(keyword.clone(), index),
+                let search = match &keyword.matchers[index] {
+                    Matcher::Simple(simple) => Search::Simple(simple.clone()),
+                    Matcher::Regex { .. } => Search::Regex(keyword.clone(), index),
                 };
-                Ok(Box::new(pattern))
+                Ok(Box::new(Pattern {
+                    search,
+                    charge: charges[index],
+                    ceiling,
+                }))
             });
         }
         for (keyword, _) in numeric::KEYWORDS

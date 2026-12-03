@@ -9,7 +9,7 @@
     "All input strings are Unicode scalar strings. Surrogates are spelled only in patterns.",
     "semantic_matches records JS u-mode match existence; unsupported capability is not a semantic pass.",
     "Kawi is valid in current Node but invalid in fixed edition11 Table58. Other invalid rows are checked against edition11 grammar/tables.",
-    "Apply linear semantic rows to pattern and patternProperties, including unevaluatedProperties annotation witnesses."
+    "Apply linear and backtracking semantic rows to pattern and patternProperties, including unevaluatedProperties annotation witnesses."
   ],
   "strings": [
     "",
@@ -462,7 +462,7 @@
       "id": "independent-pattern-054",
       "pattern": "(?=a)b",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "00000000000000000000"
     },
@@ -470,7 +470,7 @@
       "id": "independent-pattern-055",
       "pattern": "a(?=b)c",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "00000000000000000000"
     },
@@ -478,7 +478,7 @@
       "id": "independent-pattern-056",
       "pattern": "(?=a)(?=b)",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "00000000000000000000"
     },
@@ -486,7 +486,7 @@
       "id": "independent-pattern-057",
       "pattern": "(?!a)",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "11111111111111111111"
     },
@@ -494,7 +494,7 @@
       "id": "independent-pattern-058",
       "pattern": "(?<=a)b",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "00001100000000000000"
     },
@@ -502,7 +502,7 @@
       "id": "independent-pattern-059",
       "pattern": "(?<!a)b",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "00000000000000000000"
     },
@@ -510,7 +510,7 @@
       "id": "independent-pattern-060",
       "pattern": "(?:(?=a))",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "01001111000000000000"
     },
@@ -518,7 +518,7 @@
       "id": "independent-pattern-061",
       "pattern": "((?=a))",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "01001111000000000000"
     },
@@ -526,7 +526,7 @@
       "id": "independent-pattern-062",
       "pattern": "(?=(?=a))",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "01001111000000000000"
     },
@@ -534,7 +534,7 @@
       "id": "independent-pattern-063",
       "pattern": "(?=(?!a))",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "11111111111111111111"
     },
@@ -542,7 +542,7 @@
       "id": "independent-pattern-064",
       "pattern": "(?=a)|(?=b)c",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "01001111000000000000"
     },
@@ -550,7 +550,7 @@
       "id": "independent-pattern-065",
       "pattern": "(?=(a))\\1",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "01001111000000000000"
     },
@@ -558,7 +558,7 @@
       "id": "independent-pattern-066",
       "pattern": "(a)\\1(?=b)",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "00000100000000000000"
     },
@@ -566,7 +566,7 @@
       "id": "independent-pattern-067",
       "pattern": "\\1(?=(a))",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "01001111000000000000"
     },
@@ -574,7 +574,7 @@
       "id": "independent-pattern-068",
       "pattern": "(?<x>a)(?=\\k<x>)",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "00000100000000000000"
     },
@@ -582,7 +582,7 @@
       "id": "independent-pattern-069",
       "pattern": "\\B(?=a)",
       "ecma11_valid": true,
-      "expected_capability": "unsupported",
+      "expected_capability": "backtracking",
       "js_valid": true,
       "semantic_matches": "00000100000000000000"
     },

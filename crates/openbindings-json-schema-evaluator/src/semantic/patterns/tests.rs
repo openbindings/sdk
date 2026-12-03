@@ -132,7 +132,7 @@ fn cancellation_and_concurrent_searches_do_not_poison_shared_programs() {
 #[test]
 fn unused_wide_pattern_keeps_its_own_sibling_reason() {
     let wide = r"\S".repeat(6000);
-    for (first, second) in [("(?!a)", wide.as_str()), (wide.as_str(), "(?!a)")] {
+    for (first, second) in [(r"\p{Cs}", wide.as_str()), (wide.as_str(), r"\p{Cs}")] {
         let p = plan(
             json!({"properties":{"a":{"pattern":first},"b":{"pattern":second},"c":{"pattern":"\\Bx"}}}),
             Limits::default(),
@@ -141,8 +141,8 @@ fn unused_wide_pattern_keeps_its_own_sibling_reason() {
             let ValueOutcome::NoVerdict { detail } = outcome(&p, json!({name:"x"})) else {
                 panic!("{name}")
             };
-            let expected = if source.starts_with("(?") {
-                "pattern-backtracking"
+            let expected = if source.starts_with(r"\p") {
+                "unicode-property-matching"
             } else if source.starts_with(r"\B") {
                 "pattern-non-word-boundary"
             } else {

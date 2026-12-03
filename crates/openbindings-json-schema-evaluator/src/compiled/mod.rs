@@ -17,6 +17,8 @@ pub(super) const MAXIMUM_NODES: usize = 100_000;
 // 10 million lost a valid source-puller verdict. 40 million keeps the corpus
 // maximum coefficient (39) compiled at the default million-node parser limit.
 pub(super) const MAXIMUM_EVALUATION_APPLICATIONS: usize = 40_000_000;
+// The fixed part of a pass's evaluation storage estimate.
+const PASS_RESERVATION: usize = 512;
 #[cfg(test)]
 pub(super) mod entries {
     use std::cell::Cell;
@@ -61,13 +63,19 @@ struct Limits {
     compile_json_depth: usize,
     total_pattern_bytes: usize,
     total_pattern_memory: usize,
+    pattern_search_work_units: Option<usize>,
 }
-impl Default for Limits {
-    fn default() -> Self {
+/// The supported maximum of `Limits::total_pattern_memory`.
+const SUPPORTED_PATTERN_MEMORY: usize = 64 * 1024 * 1024;
+impl Limits {
+    // The caller's pattern totals, which bound this lane's matchers as they
+    // bound Original's programs.
+    fn of(limits: &crate::Limits) -> Self {
         Self {
             compile_json_depth: 512,
-            total_pattern_bytes: 4 * 1024 * 1024,
-            total_pattern_memory: 64 * 1024 * 1024,
+            total_pattern_bytes: limits.total_pattern_bytes,
+            total_pattern_memory: limits.total_pattern_memory.min(SUPPORTED_PATTERN_MEMORY),
+            pattern_search_work_units: limits.pattern_search_work_units,
         }
     }
 }
@@ -159,6 +167,9 @@ pub(super) struct Prepared {
     inner: Arc<Compiled>,
     features: admission::Features,
     reservation: usize,
+    // The caller's evaluation work cap and pattern search ceiling.
+    work: Option<usize>,
+    ceiling: Option<usize>,
 }
 impl Lane {
     #[cfg(test)]
@@ -168,27 +179,61 @@ impl Lane {
             Self::Compiled(prepared) => prepared.inner.deepest,
         }
     }
+    /// The compiled lane, built within what the preparation attempt has left;
+    /// Original when it cannot be. This lane is optional: running out of the
+    /// attempt's work or reservations here, or past this lane's own pattern
+    /// limits, leaves the attempt to the plan already prepared rather than
+    /// failing it. Cancellation and evaluator failures still fail it.
     pub(super) fn prepare(
         plan: &crate::semantic::Plan,
         limits: &crate::Limits,
-        preparation: &PreparationLimits,
         control: &dyn WorkControl,
         attempt: &dyn openbindings_internal_schema::Control,
-        reading: &dyn Fn(&str) -> Result<Option<crate::pattern::Shared>, PreparationFailure>,
+        reading: &pattern::Read<'_>,
+    ) -> Result<Self, PreparationFailure> {
+        use openbindings_internal_json::work;
+        use openbindings_internal_schema::preparation::Trial;
+        let trial = Trial::new(attempt);
+        let tried = work::trial(None, || {
+            Self::construct(plan, limits, control, &trial, reading)
+        });
+        // The attempt's own check would charge it, and an abandoned trial may
+        // have used all its work: the caller's control observes cancellation.
+        control.check()?;
+        match tried {
+            Ok((Ok(Self::Compiled(prepared)), _)) if !trial.refused() => {
+                Ok(Self::Compiled(prepared))
+            }
+            Ok((Ok(original), _)) if !trial.refused() => {
+                trial.abandon();
+                Ok(original)
+            }
+            Ok((Err(failure), _))
+                if !trial.refused()
+                    && !matches!(failure.kind, PreparationFailureKind::Limit { .. }) =>
+            {
+                Err(failure)
+            }
+            _ => {
+                trial.abandon();
+                Ok(Self::Original("preparation-allowance"))
+            }
+        }
+    }
+    fn construct(
+        plan: &crate::semantic::Plan,
+        limits: &crate::Limits,
+        control: &dyn WorkControl,
+        attempt: &dyn openbindings_internal_schema::Control,
+        reading: &pattern::Read<'_>,
     ) -> Result<Self, PreparationFailure> {
         use openbindings_internal_schema::OriginalEnvironment;
         let admission_scratch = openbindings_internal_schema::preparation::Scratch::new(attempt);
-        let (mut features, reach) = match admission::select(
-            plan,
-            limits,
-            preparation,
-            &admission_scratch,
-            attempt,
-            reading,
-        )? {
-            Err(reason) => return Ok(Self::Original(reason)),
-            Ok(admission::Admitted { features, reach }) => (features, reach),
-        };
+        let (mut features, reach) =
+            match admission::select(plan, limits, &admission_scratch, attempt, reading)? {
+                Err(reason) => return Ok(Self::Original(reason)),
+                Ok(admission::Admitted { features, reach }) => (features, reach),
+            };
         drop(admission_scratch);
         attempt.check().map_err(PreparationFailure::from)?;
         control.check()?;
@@ -200,7 +245,7 @@ impl Lane {
             space.program_definitions_reached(environment.entry(), &reach, attempt)?;
         drop(reach); // Lowering owns its output; construction no longer needs the map.
         let compiler = Compiler {
-            limits: Limits::default(),
+            limits: Limits::of(limits),
             readings: std::mem::take(&mut features.readings),
         };
         let bridge = ConstructionControl {
@@ -221,20 +266,38 @@ impl Lane {
             inner,
             features,
             reservation: limits.evaluation_sdk_reservation_bytes,
+            work: limits.evaluation_sdk_work_units,
+            ceiling: limits.pattern_search_work_units,
         })))
     }
 
-    /// None means value-level selection chose Plan before calling is_valid.
+    /// The compiled lane's outcome, and the evaluation work units it charged,
+    /// which Original's passes no longer have. No outcome means value-level
+    /// selection chose Plan, before calling is_valid or after it declined.
     // Keep the outcome-only path inlined now that explanation also calls it.
     #[inline(always)]
     pub(super) fn outcome(
         &self,
         value: &JsonValue,
         control: &dyn WorkControl,
-    ) -> Option<ValueOutcome> {
+    ) -> (Option<ValueOutcome>, usize) {
         let Self::Compiled(prepared) = self else {
-            return None;
+            return (None, 0);
         };
+        let mut used = 0;
+        let outcome = prepared.outcome(value, control, &mut used);
+        (outcome, used)
+    }
+}
+impl Prepared {
+    #[inline(always)]
+    fn outcome(
+        &self,
+        value: &JsonValue,
+        control: &dyn WorkControl,
+        used: &mut usize,
+    ) -> Option<ValueOutcome> {
+        let prepared = self;
         if let Err(detail) = control.check() {
             return Some(ValueOutcome::NoVerdict {
                 detail: detail.into(),
@@ -258,6 +321,9 @@ impl Lane {
             .saturating_mul(backend::node_count(value.view()))
             > MAXIMUM_EVALUATION_APPLICATIONS
         {
+            return None;
+        }
+        if !prepared.within_allowance(value) {
             return None;
         }
         if features.recursive && features.integer {
@@ -334,7 +400,7 @@ impl Lane {
                 .saturating_mul(16)
                 .saturating_add(nodes.saturating_mul(256))
                 .saturating_mul(features.multiplier)
-                .saturating_add(512);
+                .saturating_add(PASS_RESERVATION);
             if reservation > prepared.reservation {
                 // Integer typing and i64 bounds need no exact decimal scratch
                 // when every number token fits i64, including within composite
@@ -358,11 +424,30 @@ impl Lane {
         }
         #[cfg(test)]
         entries::record(2);
-        let result = prepared
-            .inner
-            .pass(|| prepared.inner.validator.is_valid(backend::view(value)));
+        let pass = || {
+            prepared
+                .inner
+                .pass(|| prepared.inner.validator.is_valid(backend::view(value)))
+        };
+        let result = match prepared.work {
+            None => pass(),
+            Some(cap) => match openbindings_internal_json::work::capped(cap, pass) {
+                Ok((result, charged)) => {
+                    *used = charged;
+                    result
+                }
+                Err(_) => {
+                    *used = cap;
+                    return Some(ValueOutcome::NoVerdict {
+                        detail: inherited_stop()
+                            .unwrap_or_else(crate::semantic::evaluation_work_limit),
+                    });
+                }
+            },
+        };
         let valid = match result {
-            Ok(valid) => valid,
+            Ok(Some(valid)) => valid,
+            Ok(None) => return None,
             Err(detail) => return Some(ValueOutcome::NoVerdict { detail }),
         };
         if let Err(detail) = control.check() {
@@ -380,8 +465,50 @@ impl Lane {
             }
         })
     }
-}
-impl Prepared {
+    /// Whether this value's searches and applications fit the caller's
+    /// limits, so that charging what the pass reads and searches is enough.
+    /// The library matches `patternProperties` names and applies keywords
+    /// without SDK charges: a value whose names could take one search past
+    /// the search ceiling, or whose applications could take more than the
+    /// work cap, is left to Original, which charges each step.
+    #[inline]
+    fn within_allowance(&self, value: &JsonValue) -> bool {
+        // Every pass takes storage, as Original's proof storage does: a
+        // reservation smaller than the estimate's fixed part leaves the value
+        // to Original, which refuses it there.
+        if self.reservation < PASS_RESERVATION {
+            return false;
+        }
+        let features = &self.features;
+        if features.name_search != 0
+            && let Some(ceiling) = self.ceiling
+        {
+            let search = |len: usize| {
+                pattern::Charge {
+                    work: features.name_search,
+                    bytes: usize::MAX,
+                }
+                .units(len)
+            };
+            if search(value.bytes().len()) > ceiling as u64
+                && search(backend::longest_string(value)) > ceiling as u64
+            {
+                return false;
+            }
+        }
+        let Some(cap) = self.work else {
+            return true;
+        };
+        // Each application reads its value node once and at most its
+        // string's bytes; each name of an object it applies to is matched
+        // against that schema's name patterns.
+        let reach = backend::node_count(value.view()).saturating_add(value.bytes().len());
+        features
+            .applications
+            .saturating_mul(reach)
+            .saturating_mul(features.name_work.saturating_add(1))
+            <= cap
+    }
     fn decimal_peak_fits(
         &self,
         value: &JsonValue,
@@ -518,7 +645,7 @@ impl Compiler {
         control.check()?;
         let document = bundle.document(control)?;
         let first = memory.first();
-        let keywords = operands.keywords(memory);
+        let keywords = operands.keywords(memory, self.limits.pattern_search_work_units);
         keywords.patterns().complete(control)?;
         let options = keywords
             .register(jsonschema::options_for::<FlatJson>())
@@ -789,7 +916,9 @@ impl Compiled {
             }
         }
     }
-    fn pass<T>(&self, evaluate: impl FnOnce() -> T) -> Result<T, NoVerdict> {
+    /// The pass's result; `None` when it declined a search, which leaves the
+    /// value to Original.
+    fn pass<T>(&self, evaluate: impl FnOnce() -> T) -> Result<Option<T>, NoVerdict> {
         let result = backend::string_scope(|| pass::scope(evaluate));
         // An exact predicate may return provisional false after a shared JSON
         // work charge stops. Preserve that observed cause before a Boolean or
@@ -805,7 +934,8 @@ impl Compiled {
             )
         })?;
         match stop {
-            None => Ok(result),
+            None => Ok(Some(result)),
+            Some(pass::Stop::Declined) => Ok(None),
             Some(pass::Stop::Arithmetic) => Err(no_verdict(
                 NoVerdictReason::LimitExceeded,
                 "numeric-arithmetic-limit",

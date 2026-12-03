@@ -49,7 +49,7 @@ unsafe impl GlobalAlloc for Counter {
 static ALLOCATOR: Counter = Counter;
 
 use openbindings::{ExternalSchema, ExternalSchemas, JsonValue, PreparedSchema};
-use openbindings_json_schema_evaluator::{DefaultEvaluator, DefaultValidator, Limits};
+use openbindings_json_schema_evaluator::{DefaultEvaluator, DefaultValidator};
 
 fn source(count: usize) -> String {
     let operations = (0..count).map(|i| format!(
@@ -57,7 +57,12 @@ fn source(count: usize) -> String {
     )).collect::<Vec<_>>().join(",");
     format!(r#"{{"openbindings":"0.2.0","operations":{{{operations}}}}}"#)
 }
-fn prepare(source: &str, sdk: bool, resource: &str) -> PreparedSchema<DefaultValidator> {
+// The compiled lane does not admit unevaluated keywords, so a resource carrying
+// one stays on the SDK's own lane, which estimates its retained bytes.
+fn sdk_lane(resource: &str) -> String {
+    resource.replacen('{', r#"{"unevaluatedProperties":true,"#, 1)
+}
+fn prepare(source: &str, resource: &str) -> PreparedSchema<DefaultValidator> {
     let proof = Document::parse(source)
         .unwrap()
         .validate()
@@ -76,17 +81,12 @@ fn prepare(source: &str, sdk: bool, resource: &str) -> PreparedSchema<DefaultVal
         },
     ])
     .unwrap();
-    let evaluator = DefaultEvaluator::with_limits({
-        let mut limits = Limits::default();
-        limits.evaluation_sdk_work_units = sdk.then_some(1_000_000);
-        limits
-    });
     proof
         .resolve_operation("op0")
         .unwrap()
         .input()
         .unwrap()
-        .prepare(&evaluator, &external)
+        .prepare(&DefaultEvaluator::new(), &external)
         .unwrap()
 }
 
@@ -97,10 +97,15 @@ fn validator_estimates_track_live_bytes_and_report_opaque_library_storage() {
     for count in [10, 100, 500] {
         let text = source(count);
         for sdk in [false, true] {
-            drop(prepare(&text, sdk, resource));
+            let resource = if sdk {
+                sdk_lane(resource)
+            } else {
+                resource.to_owned()
+            };
+            drop(prepare(&text, &resource));
             LIVE.with(|live| live.set(0));
             ACTIVE.with(|active| active.set(true));
-            let owner = prepare(&text, sdk, resource);
+            let owner = prepare(&text, &resource);
             let estimate = owner.retained_bytes();
             let measured = LIVE.with(Cell::get) as usize;
             assert_eq!(estimate, owner.clone().retained_bytes());
@@ -134,10 +139,11 @@ fn sdk_estimates_cover_shared_patterns_and_wide_numeric_operands() {
         r#"{"$ref":"https://schema.test/missing"}"#,
     ] {
         let text = source(10);
-        drop(prepare(&text, true, resource));
+        let resource = sdk_lane(resource);
+        drop(prepare(&text, &resource));
         LIVE.with(|live| live.set(0));
         ACTIVE.with(|active| active.set(true));
-        let owner = prepare(&text, true, resource);
+        let owner = prepare(&text, &resource);
         let estimate = owner.retained_bytes().unwrap();
         let measured = LIVE.with(Cell::get) as usize;
         drop(owner);
@@ -158,20 +164,13 @@ fn sdk_estimate_includes_supplied_root_storage_after_inputs_drop() {
         }])
         .unwrap();
         external
-            .prepare(
-                "https://schema.test/root",
-                &DefaultEvaluator::with_limits({
-                    let mut limits = Limits::default();
-                    limits.evaluation_sdk_work_units = Some(1_000_000);
-                    limits
-                }),
-            )
+            .prepare("https://schema.test/root", &DefaultEvaluator::new())
             .unwrap()
     }
-    let text = format!(
+    let text = sdk_lane(&format!(
         r#"{{"type":"string","description":"{}"}}"#,
         "x".repeat(32_768)
-    );
+    ));
     drop(owner(&text));
     LIVE.with(|live| live.set(0));
     ACTIVE.with(|active| active.set(true));

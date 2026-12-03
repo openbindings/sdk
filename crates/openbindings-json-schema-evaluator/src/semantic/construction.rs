@@ -24,12 +24,15 @@ impl Drop for Construction<'_> {
 }
 
 impl<'a> Construction<'a> {
+    /// Original's completed reading of `source` for the compiled lane, made
+    /// under `control`, which the compiled lane's construction attempt owns.
     pub(super) fn compiled_reading(
         &self,
         source: &str,
-    ) -> Result<Option<crate::pattern::Shared>, PreparationFailure> {
+        control: &dyn Control,
+    ) -> Result<Option<crate::pattern::Completed>, PreparationFailure> {
         self.programs
-            .compiled_reading(source, &self.limits, self.control)
+            .compiled_reading(source, &self.limits, control)
     }
     pub(super) fn new(
         environment: SchemaEnvironment,

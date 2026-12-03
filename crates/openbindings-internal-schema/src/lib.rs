@@ -188,6 +188,12 @@ pub trait Control: Send + Sync {
     fn allocation_is_exhausted(&self) -> bool {
         false
     }
+    /// Reservation bytes this control and every enclosing attempt can still
+    /// grant, without charging or refusing anything. Ordinary cancellation
+    /// controls own no allowance.
+    fn allocation_available(&self) -> usize {
+        usize::MAX
+    }
 }
 impl<F: Fn() -> bool + Send + Sync> Control for F {
     fn is_cancelled(&self) -> bool {

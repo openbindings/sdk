@@ -160,8 +160,7 @@ fn hostile_corpus_refuses_before_an_anchored_search_exceeds_its_work_ceiling() {
 #[test]
 fn explanation_preserves_the_selected_verdict_at_each_search_allowance() {
     // Finite Original inspection now admits the review's default-limit witness.
-    // The unbounded class also exercises an incomplete Original explanation
-    // after the compiled lane has established failure.
+    // Every search, in either lane, is charged within the same ceiling.
     for pattern in ["^.{0,1000}$", r"^[\p{L}\p{N} ]+$"] {
         let value = JsonValue::string(&format!("{}!", "a".repeat(2_941_176))).unwrap();
         for cap in [
@@ -180,13 +179,42 @@ fn explanation_preserves_the_selected_verdict_at_each_search_allowance() {
             let evaluated = p.evaluate(&value);
             let explained = p.explain(&value);
             assert_eq!(class(&evaluated), class(&explained), "{pattern} {cap:?}");
-            if cap == Limits::default().pattern_search_work_units && pattern.contains("p{L}") {
-                assert!(
-                    matches!(explained, ValueOutcome::Fails { problems, problems_complete: false, .. } if problems.is_empty())
-                );
+        }
+    }
+    // At the least work that decides the value, an explanation runs out of
+    // work, and the established failure stands with incomplete problems.
+    let schema = json!({"type":"string", "pattern":r"^[\p{L}\p{N} ]+$"});
+    let value = JsonValue::string(&format!("{}!", "a".repeat(1_000))).unwrap();
+    let capped = |work| {
+        prepare(schema.clone(), {
+            let mut limits = Limits::default();
+            limits.evaluation_sdk_work_units = Some(work);
+            limits
+        })
+    };
+    let (mut low, mut high) = (0usize, 1usize << 32);
+    assert!(matches!(
+        capped(high).evaluate(&value),
+        ValueOutcome::Fails { .. }
+    ));
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        match capped(middle).evaluate(&value) {
+            ValueOutcome::Fails { .. } => high = middle,
+            outcome => {
+                assert_eq!(class(&outcome), (3, "evaluation-work-limit"));
+                low = middle;
             }
         }
     }
+    assert!(matches!(
+        capped(high).explain(&value),
+        ValueOutcome::Fails { problems, problems_complete: false, .. } if problems.is_empty()
+    ));
+    assert!(matches!(
+        capped(1 << 32).explain(&value),
+        ValueOutcome::Fails { problems, problems_complete: true, .. } if !problems.is_empty()
+    ));
 }
 
 #[test]
@@ -243,6 +271,63 @@ fn hostile_searches_are_refused_by_default_and_run_with_the_ceiling_removed() {
     }
 }
 
+// The backtracking matcher stops a search that would pass the per-search
+// ceiling, the evaluation work cap or the evaluation storage allowance, and
+// gives no verdict; with the ceiling removed the same search decides.
+#[test]
+fn backtracking_searches_stop_without_a_verdict_at_each_limit() {
+    // Each split of the run of `a` into ones and twos is tried before the
+    // lookahead fails: exponentially many for a long run. A lookahead that
+    // ends the pattern would be matched as its body, linearly.
+    let schema = json!({"pattern":"^(?=(?:a|aa)*c)a"});
+    let run = |length: usize, last: char| {
+        JsonValue::string(&format!("{}{last}", "a".repeat(length))).unwrap()
+    };
+    let with = |set: fn(&mut Limits)| {
+        let mut limits = Limits::default();
+        set(&mut limits);
+        prepare(schema.clone(), limits)
+    };
+    let bounded = prepare(schema.clone(), Limits::default());
+    for value in [run(20, 'c'), run(20_000, 'c')] {
+        assert!(matches!(bounded.evaluate(&value), ValueOutcome::Satisfies));
+    }
+    assert!(matches!(
+        bounded.evaluate(&run(20, 'b')),
+        ValueOutcome::Fails { .. }
+    ));
+    for outcome in [
+        bounded.evaluate(&run(60, 'b')),
+        bounded.explain(&run(60, 'b')),
+    ] {
+        assert_eq!(class(&outcome), (3, "pattern-search-work-limit"));
+    }
+    let capped = with(|limits| limits.evaluation_sdk_work_units = Some(1_000_000));
+    assert_eq!(
+        class(&capped.evaluate(&run(60, 'b'))),
+        (3, "evaluation-work-limit")
+    );
+    assert!(matches!(
+        capped.evaluate(&run(20, 'c')),
+        ValueOutcome::Satisfies
+    ));
+    let unbounded = with(|limits| limits.pattern_search_work_units = None);
+    assert!(matches!(
+        unbounded.evaluate(&run(24, 'b')),
+        ValueOutcome::Fails { .. }
+    ));
+    // The matcher keeps a record for each iteration it may take back.
+    let small = with(|limits| limits.evaluation_sdk_reservation_bytes = 64 * 1024);
+    assert_eq!(
+        class(&small.evaluate(&run(20_000, 'c'))),
+        (3, "semantic-analysis-memory-limit")
+    );
+    assert!(matches!(
+        small.evaluate(&run(20, 'c')),
+        ValueOutcome::Satisfies
+    ));
+}
+
 #[test]
 fn search_ceiling_is_inclusive_per_search_and_can_be_raised() {
     // The normalized literal has six units per input byte plus the end position.
@@ -288,6 +373,23 @@ fn search_ceiling_is_inclusive_per_search_and_can_be_raised() {
             ValueOutcome::Satisfies
         ));
     }
+}
+
+#[test]
+fn the_evaluation_work_cap_counts_every_search() {
+    // Each search of `^abc$` through "abc" is charged 24 units, as above.
+    let schema = json!({"items":{"pattern":"^abc$"}});
+    let value = JsonValue::parse(r#"["abc","abc"]"#).unwrap();
+    let capped = |work| {
+        prepare(schema.clone(), {
+            let mut limits = Limits::default();
+            limits.evaluation_sdk_work_units = Some(work);
+            limits
+        })
+        .evaluate(&value)
+    };
+    assert_eq!(class(&capped(47)), (3, "evaluation-work-limit"));
+    assert!(matches!(capped(1 << 20), ValueOutcome::Satisfies));
 }
 
 #[test]

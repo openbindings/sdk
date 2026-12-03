@@ -4,7 +4,7 @@ mod cache;
 pub(super) mod compiler;
 mod preparation;
 use super::*;
-use crate::pattern::{Simple, Unsupported};
+use crate::pattern::{Simple, Unsupported, backtrack};
 pub(super) use preparation::Programs;
 use regex_automata::nfa::thompson::{
     self,
@@ -25,8 +25,17 @@ pub(super) enum Program<M = Arc<Simple>> {
         work: usize,
         bytes: usize,
     },
+    /// Lookaround or backreferences, matched by stepping a backtracking
+    /// matcher within the search's work and storage allowances.
+    Backtrack(Arc<backtrack::Program>),
     Limited(&'static str),
 }
+/// SDK work units charged for one backtracking step: one instruction, with
+/// its set lookup or a 16-byte piece of a backreference, or one choice taken
+/// back. The costliest steps measured took about 6.1 ns natively, so a search
+/// at the default per-search ceiling takes about as long as the linear
+/// engine's costliest measured search there (see `PATTERN-WORK.md`).
+const BACKTRACK_STEP_UNITS: u64 = 16;
 impl Program {
     /// Defined retained representation footprint, not allocator-wide bytes.
     /// NFA memory_usage counts representation lengths, not Vec capacities.
@@ -37,6 +46,8 @@ impl Program {
                 .get_nfa()
                 .memory_usage()
                 .checked_add(2 * size_of::<usize>())?,
+            Self::Backtrack(matcher) => (2 * size_of::<usize>() + size_of::<backtrack::Program>())
+                .checked_add(matcher.heap_bytes())?,
             _ => 0,
         };
         Self::owner_bytes().checked_add(backing)
@@ -46,6 +57,7 @@ impl Program {
         let backing = match self {
             Self::Simple { matcher, .. } => 16 + size_of::<Simple>() + matcher.heap_bytes(),
             Self::Vm { engine, .. } => 16 + engine.get_nfa().memory_usage(),
+            Self::Backtrack(matcher) => 16 + size_of::<backtrack::Program>() + matcher.heap_bytes(),
             _ => 0,
         };
         owner.checked_add(backing)
@@ -136,9 +148,57 @@ impl Search {
                 }
                 matched
             }
+            Program::Backtrack(matcher) => {
+                let Some(text) = text else {
+                    return Ok(ResultKind::Unpaired);
+                };
+                search_backtracking(matcher, text, maximum_work, graph)?
+            }
         };
         graph.tick()?;
         Ok(ResultKind::Matched(matched))
+    }
+}
+
+/// Run a backtracking search within the per-search ceiling, the caller's
+/// remaining work cap and the remaining storage reservation. It charges the
+/// steps it took; an allowance that runs out first gives no verdict.
+fn search_backtracking(
+    matcher: &backtrack::Program,
+    text: &str,
+    maximum_work: Option<usize>,
+    graph: &mut Graph<'_>,
+) -> Result<bool, NoVerdict> {
+    let remaining = graph.remaining();
+    let ceiling = maximum_work.map_or(u64::MAX, |maximum| maximum as u64);
+    let cap = remaining.work.map_or(u64::MAX, |work| work as u64);
+    let searched = matcher.search(
+        text,
+        ceiling.min(cap) / BACKTRACK_STEP_UNITS,
+        remaining.bytes,
+    );
+    // The stack is released when the search ends; its peak still had to fit.
+    graph.charge(searched.bytes)?;
+    graph.release(searched.bytes);
+    let spent = searched.steps.saturating_mul(BACKTRACK_STEP_UNITS);
+    match searched.found {
+        Ok(matched) => {
+            graph.work_units(spent)?;
+            Ok(matched)
+        }
+        Err(backtrack::Stop::Work) if cap <= ceiling => {
+            // The caller's cap ran out first: charge past it to report so.
+            graph.work_units(cap.saturating_add(1))?;
+            Err(decision::limit("evaluation-work-limit"))
+        }
+        Err(backtrack::Stop::Work) => {
+            graph.work_units(spent)?;
+            Err(decision::limit("pattern-search-work-limit"))
+        }
+        Err(backtrack::Stop::Storage) => {
+            graph.work_units(spent)?;
+            Err(decision::limit("semantic-analysis-memory-limit"))
+        }
     }
 }
 

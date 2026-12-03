@@ -180,6 +180,11 @@ impl Control for Attempt<'_> {
     fn allocation_is_exhausted(&self) -> bool {
         self.allocation_spent.load(Ordering::Relaxed) || self.control.allocation_is_exhausted()
     }
+    fn allocation_available(&self) -> usize {
+        self.maximum_allocation
+            .saturating_sub(self.allocated.load(Ordering::Relaxed))
+            .min(self.control.allocation_available())
+    }
 }
 
 /// Borrowed scratch lifetime. Returned artifacts must not retain its storage.
@@ -231,6 +236,85 @@ impl Control for Scratch<'_> {
     }
     fn allocation_is_exhausted(&self) -> bool {
         self.control.allocation_is_exhausted()
+    }
+    fn allocation_available(&self) -> usize {
+        self.control.allocation_available()
+    }
+}
+
+/// Optional construction inside an attempt that is abandoned, rather than
+/// failing the attempt, when it would exceed what the attempt has left. Its
+/// reservations are the attempt's while it runs. A refused reservation marks
+/// only this trial; [`Self::abandon`] releases what it holds. Work exhaustion
+/// is the separate concern of `openbindings_internal_json::work::trial`.
+pub struct Trial<'a> {
+    control: &'a dyn Control,
+    allocated: AtomicUsize,
+    refused: AtomicBool,
+}
+impl std::fmt::Debug for Trial<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Trial").finish_non_exhaustive()
+    }
+}
+impl<'a> Trial<'a> {
+    pub fn new(control: &'a dyn Control) -> Self {
+        Self {
+            control,
+            allocated: AtomicUsize::new(0),
+            refused: AtomicBool::new(false),
+        }
+    }
+    /// Whether a reservation was refused for lack of allowance.
+    pub fn refused(&self) -> bool {
+        self.refused.load(Ordering::Relaxed)
+    }
+    /// Release everything this trial still holds; its construction is dropped.
+    pub fn abandon(self) {
+        self.control
+            .release_allocation(self.allocated.load(Ordering::Relaxed));
+    }
+}
+impl Control for Trial<'_> {
+    fn is_cancelled(&self) -> bool {
+        self.control.is_cancelled()
+    }
+    fn check(&self) -> Result<(), Failure> {
+        self.charge_work(1)
+    }
+    fn charge_work(&self, units: usize) -> Result<(), Failure> {
+        if self.refused() {
+            self.control.check()?;
+            return Err(exceeded("preparation-sdk-reservation-bytes"));
+        }
+        self.control.charge_work(units)
+    }
+    fn charge_allocation(&self, bytes: usize) -> Result<(), Failure> {
+        self.check()?;
+        if bytes > self.control.allocation_available() {
+            self.refused.store(true, Ordering::Relaxed);
+            return Err(exceeded("preparation-sdk-reservation-bytes"));
+        }
+        self.control.charge_allocation(bytes)?;
+        self.allocated.fetch_add(bytes, Ordering::Relaxed);
+        Ok(())
+    }
+    fn release_allocation(&self, bytes: usize) {
+        self.allocated.fetch_sub(bytes, Ordering::Relaxed);
+        self.control.release_allocation(bytes);
+    }
+    fn allocation_limit_reached(&self) {
+        self.refused.store(true, Ordering::Relaxed);
+    }
+    fn allocation_is_exhausted(&self) -> bool {
+        self.refused() || self.control.allocation_is_exhausted()
+    }
+    fn allocation_available(&self) -> usize {
+        if self.refused() {
+            0
+        } else {
+            self.control.allocation_available()
+        }
     }
 }
 

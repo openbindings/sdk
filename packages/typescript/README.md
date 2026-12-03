@@ -11,8 +11,8 @@ this TypeScript facade; the facade exposes document operations, value evaluation
 **Untrusted input.** Every SDK call is synchronous WebAssembly: no timer fires and no `AbortSignal` is aborted while
 one runs, so nothing stops a call in progress. The SDK sets no default work limit, because no default can know your
 inputs. Wherever documents or values come from outside, set `evaluationSdkWorkUnits` when you prepare a schema, and
-JSON admission limits when you parse, as the first-use examples below do. A work limit selects the SDK's own
-evaluation lane. The [Workers guide](https://github.com/openbindings/sdk/blob/main/docs/workers.md) gives measured
+JSON admission limits when you parse, as the first-use examples below do. Every evaluation lane enforces a work
+limit, so setting one costs no lane change. The [Workers guide](https://github.com/openbindings/sdk/blob/main/docs/workers.md) gives measured
 settings.
 
 ## First useful result

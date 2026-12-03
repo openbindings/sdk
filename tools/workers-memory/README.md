@@ -36,10 +36,12 @@ For contained records at 10/100/300/1,000/3,000 and chains at
 1,000/4,000/16,000/49,000 links, binary search keeps a refused lower endpoint and
 a completing upper endpoint until their gap is at most 1% of the lower endpoint.
 Both endpoints and growth at the completing allowance are recorded. The search
-uses nondefault reservations below 512 MiB, selecting Original with all other
-limits default. Ratios divide the completing allowance by growth; zero growth
-has no finite ratio. The 8/16/32/64 MiB capacity table tests every listed size
-directly and reports the largest **tested** completion, not an absolute maximum.
+uses reservations below 512 MiB with all other limits default. Limits select no
+lane, but the compiled lane is optional and kept only where it also fits, so
+each endpoint is what Original needs. Ratios divide the completing allowance by
+growth; zero growth has no finite ratio. The 8/16/32/64 MiB capacity table
+tests every listed size directly and reports the largest **tested** completion,
+not an absolute maximum.
 
 The runner asserts conformance for the ordinary document tables, satisfaction
 for default preparation rows and completing search endpoints, typed preparation

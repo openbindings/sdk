@@ -28,11 +28,12 @@ describes the pinned engine and the public ordinary and hostile corpora.
 Cancellation is observed before and after the matcher call, never during it. The default `pattern_search_work_units`
 (`patternSearchWorkUnits` in TypeScript) is 250,000,000. A larger charge returns
 `no-verdict`, reason `limit-exceeded`, code `pattern-search-work-limit`, before
-searching. The separate code identifies this safety ceiling even when the caller
-has set no cumulative work cap, and its fixed diagnostic contains no document
-values. Callers can raise the ceiling or remove it with Rust `None` / TypeScript
-`null`; the latter uses the same numeric validation and defaults read from Wasm
-as the other evaluator limits.
+a linear search, and when a backtracking search for lookaround or a
+backreference reaches the ceiling. The separate code identifies this safety
+ceiling even when the caller has set no cumulative work cap, and its fixed
+diagnostic contains no document values. Callers can raise the ceiling or remove
+it with Rust `None` / TypeScript `null`; the latter uses the same numeric
+validation and defaults read from Wasm as the other evaluator limits.
 
 This follows the compiled lane's uncancellable-work policy below: a work bound
 chosen using reference-host measurements, not an elapsed-time ceiling. The limits
@@ -41,11 +42,12 @@ gets a default like storage because the caller's other control is unavailable.
 It bounds one search, not the sum of searches or the whole request. A cumulative
 work cap remains optional, and hard interruption requires host isolation.
 
-Changing this field from its default selects Original, just like the other
-explicit evaluator allowances. The compiled selector compares values with
-`Limits::default()`, so omission and an explicitly supplied default preserve
-existing routing. Its own admission rules are unchanged. Both hostile counted
-repetitions in the review already select Original.
+Every lane enforces this ceiling, at its default or any other value, and
+changing it selects no lane. The compiled `pattern` keyword charges each search
+as Original does and leaves a search past the ceiling to Original, whose bounded
+search may still decide it; a value whose `patternProperties` names could take
+one search past the ceiling is left to Original before the pass. Both hostile
+counted repetitions in the review reach Original that way.
 
 The held work-counter repair accompanies this ceiling: `Graph` accounts in
 `u64` only when a cumulative cap exists, and pattern factors are widened before
@@ -102,7 +104,8 @@ Ordinary evaluation used the unchanged `tools/evaluator-bench` release instrumen
 before and after, with 200,000 evaluations per fresh process and 11 alternating
 pairs in each of two batches. The simple pattern was `^[A-Za-z]+$`, the VM
 pattern `^(ab|cd)+$`, and the value `abcdabcd`. A reservation of 50,331,647 bytes
-selected Original; default settings retained compiled selection. All timed
+selected Original under that revision's policy; default settings retained
+compiled selection. All timed
 outcomes were `satisfies`. Medians in ns/value:
 
 | Workload | Before | After | Repeat before | Repeat after |
@@ -198,9 +201,10 @@ schema completed in 242.1 to 249.6 ms (three fresh processes, median 245.9 ms).
 This is an observation of this host, Darwin 25.6.0 arm64 with Rust 1.99.0,
 release thin LTO and one codegen unit. It is a suggestion to measure against an
 application's own documents and hardware. Units do not bound every dependency
-operation and do not establish a portable duration or hard deadline. An explicit
-preparation work cap selects Original; eligible uncapped default calls retain
-compiled admission. Use cancellation for an application elapsed-time policy.
+operation and do not establish a portable duration or hard deadline. A
+preparation work cap selects no lane: compiled construction runs within what the
+Original plan leaves of it, and a compiled lane that does not fit leaves the
+schema on Original. Use cancellation for an application elapsed-time policy.
 
 The sequential public API probe used the workspace's pinned dependencies. The
 interface workload is the maintainer's 40 named eight-property record schemas,
@@ -408,7 +412,8 @@ linearly. A parsed root's node count is constant time and includes member-name
 tokens. Saturating multiplication declines overflow. Above the ceiling the
 value selects Original before `is_valid`; cancellation and inherited-stop
 checks retain precedence. This estimate is separate from the scratch estimate
-and caller work cap so a future selection policy can reuse it.
+and from the caller work cap's admission, which multiplies the same
+applications by value nodes plus bytes and by the property-name pattern work.
 
 The backend shares compiled targets but does not memoize their answers.
 References and same-instance applicators sum every occurrence. Within one
@@ -542,11 +547,14 @@ recursive tree; median of ten fresh processes, one-minute load 2.1 to 3.4).
 ### Current execution and stack policy
 
 No cumulative evaluation work cap applies by default. The separate per-search
-ceiling above bounds uncancellable Original pattern work. Setting
-`Limits::evaluation_sdk_work_units` selects Original and bounds SDK-defined
-work debits. These units are not a wall-clock deadline. The default evaluation
-storage reservation is 48 MiB. Original exhaustion returns a limit no-verdict;
-compiled scratch admission can select Original before backend execution.
+ceiling above bounds uncancellable pattern work on both lanes. Setting
+`Limits::evaluation_sdk_work_units` bounds SDK-defined work debits on whichever
+lane decides the value; it selects no lane. The compiled lane admits a value
+only when its applications, value size and name-pattern work fit the cap, then
+charges reads and searches during the pass. These units are not a wall-clock
+deadline. The default evaluation storage reservation is 48 MiB. Exhaustion on
+either lane returns a limit no-verdict; compiled scratch admission can select
+Original before backend execution.
 
 Compiled evaluation recurses in the backend library. Preparation computes a
 static bound on simultaneously held schema evaluations from the bundled
@@ -1301,9 +1309,11 @@ fails a 64 KiB string of `a` in 115 µs (420 µs on the former backtracking
 matcher), and a 1 MiB string, which exhausted that matcher's default
 2,000,000-step allowance (`regex-work-limit`), now fails in about 2 ms.
 `^(a+)+$` decides strings of a million characters at the same linear cost. A
-pattern that needs a backtracking engine gives no verdict instead
-(`pattern-backtracking`). Anchor a pattern only when anchoring expresses the
-intended value contract.
+pattern with lookaround or a backreference that this engine cannot match runs
+on a bounded backtracking matcher instead; its
+[step charge](../crates/openbindings-json-schema-evaluator/PATTERN-WORK.md#backtracking-matcher)
+stops an exponential search at the per-search ceiling without a verdict. Anchor
+a pattern only when anchoring expresses the intended value contract.
 
 ## Wasm size
 

@@ -98,7 +98,7 @@ fn sample(lane: &compiled::Lane, value: &JsonValue) -> Counts {
     compiled::entries::take();
     COUNTS.set(Counts::default());
     ACTIVE.set(true);
-    let result = lane.outcome(value, &HEALTHY);
+    let (result, _) = lane.outcome(value, &HEALTHY);
     let valid = matches!(result, Some(ValueOutcome::Satisfies));
     drop(result);
     ACTIVE.set(false);
@@ -241,7 +241,7 @@ fn token_length_costs() {
             // separately assert that production declines before backend entry.
             let lane = if peak_bound > Limits::default().evaluation_sdk_reservation_bytes {
                 compiled::entries::take();
-                assert!(owner.compiled.outcome(&value, &HEALTHY).is_none());
+                assert!(owner.compiled.outcome(&value, &HEALTHY).0.is_none());
                 assert_eq!(compiled::entries::take()[2], 0);
                 owner.compiled.without_scratch_estimate()
             } else {
@@ -251,7 +251,7 @@ fn token_length_costs() {
             let timings: Vec<_> = (0..9)
                 .map(|_| {
                     let started = std::time::Instant::now();
-                    let outcome = std::hint::black_box(lane.outcome(&value, &HEALTHY));
+                    let (outcome, _) = std::hint::black_box(lane.outcome(&value, &HEALTHY));
                     let elapsed = started.elapsed().as_nanos();
                     assert!(matches!(outcome, Some(ValueOutcome::Satisfies)));
                     elapsed

@@ -97,10 +97,10 @@ acquisition. The document crate supplies no value verdict, even for a Boolean sc
 See the [evaluator integration guide](docs/schema-evaluators.md).
 
 The optional [default evaluator](crates/openbindings-json-schema-evaluator/README.md)
-retains an Original semantic plan and, for an admitted subset at default limits,
-a compiled jsonschema validator. Outcome checks may use the compiled lane;
-Explain always uses Original. Any non-default evaluator or preparation limit
-selects Original. The [execution policy](crates/openbindings-json-schema-evaluator/README.md#execution-paths)
+retains an Original semantic plan and, for an admitted subset, a compiled
+jsonschema validator. Outcome checks may use the compiled lane; Explain always
+uses Original. Every evaluator and preparation limit is enforced on whichever
+lane decides a value, so setting one selects no lane. The [execution policy](crates/openbindings-json-schema-evaluator/README.md#execution-paths)
 explains value selection, cancellation and storage accounting. Explain reports a
 failed `anyOf` or `oneOf` with each alternative's problems, or with the
 alternatives a `oneOf` value satisfied, within the same problem cap and allowance.

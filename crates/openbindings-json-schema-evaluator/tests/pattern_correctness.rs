@@ -37,19 +37,14 @@ fn prepare_with_limits(
 }
 
 // Patterns with lone surrogate escapes, matched as Node's `RegExp` with the `u`
-// flag matches them, through both pattern keywords. A lookbehind needs a
-// backtracking engine: a string that reaches one gives no verdict, and so
-// does an object whose verdict depends on a `patternProperties` name holding
-// one.
+// flag matches them, through both pattern keywords, lookbehinds included.
 #[test]
 fn node_surrogate_differential_for_both_pattern_keywords() {
-    let mut refused = 0;
     for row in include_str!("fixtures/lone-surrogate.tsv").lines().skip(1) {
         let fields: Vec<_> = row.split('\t').collect();
         let [id, pattern, input, expected] = fields.as_slice() else {
             panic!("{row}")
         };
-        let backtracking = pattern.starts_with("(?<=");
         for (keyword, schema, value) in [
             ("pattern", json!({"pattern":pattern}), json!(input)),
             (
@@ -66,17 +61,10 @@ fn node_surrogate_differential_for_both_pattern_keywords() {
             match contract.evaluate(&value) {
                 ValueOutcome::Satisfies => assert_eq!(*expected, "true", "{id}/{keyword}"),
                 ValueOutcome::Fails { .. } => assert_eq!(*expected, "false", "{id}/{keyword}"),
-                ValueOutcome::NoVerdict { detail } if backtracking => {
-                    assert_eq!(detail.code, "pattern-backtracking", "{id}/{keyword}");
-                    refused += 1;
-                }
                 other => panic!("{id}/{keyword}: {other:?}"),
             }
         }
     }
-    // Four lookbehind patterns, five strings each, unmatched through each
-    // keyword.
-    assert_eq!(refused, 40);
 }
 
 #[test]
@@ -151,7 +139,10 @@ struct EcmaRow {
     matches: Option<String>,
 }
 fn ecma_rows() -> Vec<EcmaRow> {
-    let fixture: Ecma = serde_json::from_str(include_str!("fixtures/pattern-ecma.json")).unwrap();
+    rows_of(include_str!("fixtures/pattern-ecma.json"))
+}
+fn rows_of(fixture: &str) -> Vec<EcmaRow> {
+    let fixture: Ecma = serde_json::from_str(fixture).unwrap();
     let text = |units: &[u16]| String::from_utf16(units).expect("scalar fixture text");
     fixture
         .rows
@@ -163,23 +154,15 @@ fn ecma_rows() -> Vec<EcmaRow> {
         })
         .collect()
 }
-// Whether a pattern holds a construct the evaluator does not match:
-// lookaround, a backreference, a property absent from the pinned tables or a
-// non-word boundary. Some of these patterns have a supported linear form.
+// Whether a pattern holds a construct the evaluator may not match: a property
+// absent from the pinned tables, or a non-word boundary outside a pattern with
+// lookaround or a backreference. Some of these patterns are matched.
 fn may_be_unmatched(pattern: &str) -> bool {
-    ["(?=", "(?!", "(?<=", "(?<!", "\\k", "\\p", "\\P", "\\B"]
+    ["\\p", "\\P", "\\B"]
         .iter()
         .any(|construct| pattern.contains(construct))
-        || pattern
-            .as_bytes()
-            .windows(2)
-            .any(|pair| pair[0] == b'\\' && (b'1'..=b'9').contains(&pair[1]))
 }
-const UNMATCHED: [&str; 3] = [
-    "pattern-backtracking",
-    "unicode-property-matching",
-    "pattern-non-word-boundary",
-];
+const UNMATCHED: [&str; 2] = ["unicode-property-matching", "pattern-non-word-boundary"];
 // The property each row's pattern applies to in a combined contract.
 fn member(index: usize) -> String {
     format!("p{index}")
@@ -213,9 +196,9 @@ fn combined(
 // through both pattern keywords and the names an `unevaluatedProperties`
 // keyword reads as evaluated. The evaluator reads ECMA-262 11th edition, so a
 // pattern V8 accepts may be read as invalid only for a property escape whose
-// name or value that edition lacks; it declines to match only the constructs
-// that need a backtracking engine, missing property tables and `\B`, and a string
-// whose verdict depends on an invalid pattern gives no verdict.
+// name or value that edition lacks; it declines to match only missing property
+// tables and `\B` outside a pattern with lookaround or a backreference, and a
+// string whose verdict depends on an invalid pattern gives no verdict.
 #[test]
 fn generated_patterns_match_as_ecmascript_does_through_both_keywords() {
     let rows = ecma_rows();
@@ -243,18 +226,23 @@ fn generated_patterns_match_as_ecmascript_does_through_both_keywords() {
             *counts.entry("invalid stands in").or_default() += 1;
         }
     }
-    // V8 is not an oracle only for `\B`, which the evaluator never matches,
-    // so no verdict is ever compared with such a result.
+    // V8 departs from ECMA-262 only for `\B`, which the evaluator matches only
+    // in a pattern with lookaround or a backreference; such a verdict is not
+    // compared here, and `pattern-backtracking.json` checks those patterns
+    // against ECMA-262's own search.
     for row in rows
         .iter()
         .filter(|row| row.matches.as_ref().is_some_and(|m| m.contains('-')))
     {
         assert!(row.pattern.contains("\\B"), "{:?}", row.pattern);
     }
-    let expected = |row: &EcmaRow, at: usize| match row.matches.as_ref().unwrap().as_bytes()[at] {
-        b'1' => true,
-        b'0' => false,
-        _ => unreachable!("{:?} has no oracle at {at}", row.pattern),
+    let oracle = |row: &EcmaRow, at: usize| match row.matches.as_ref().unwrap().as_bytes()[at] {
+        b'1' => Some(true),
+        b'0' => Some(false),
+        _ => None,
+    };
+    let expected = |row: &EcmaRow, at: usize| {
+        oracle(row, at).unwrap_or_else(|| unreachable!("{:?} has no oracle at {at}", row.pattern))
     };
     // `pattern`: a pattern the evaluator does not match gives no verdict for a
     // string that reaches it.
@@ -264,6 +252,12 @@ fn generated_patterns_match_as_ecmascript_does_through_both_keywords() {
         for (at, string) in row.strings.iter().enumerate() {
             let value = JsonValue::parse(json!({ member(index): string }).to_string()).unwrap();
             match contract.evaluate(&value) {
+                ValueOutcome::Satisfies | ValueOutcome::Fails { .. }
+                    if oracle(row, at).is_none() =>
+                {
+                    *counts.entry("V8 departs").or_default() += 1;
+                    continue;
+                }
                 ValueOutcome::Satisfies if expected(row, at) => {}
                 ValueOutcome::Fails { .. } if !expected(row, at) => {}
                 ValueOutcome::NoVerdict { detail }
@@ -310,6 +304,9 @@ fn generated_patterns_match_as_ecmascript_does_through_both_keywords() {
                 ValueOutcome::NoVerdict { detail } if UNMATCHED.contains(&detail.code.as_ref()) => {
                     unmatched += 1;
                 }
+                _ if oracle(row, at).is_none() => {
+                    *counts.entry("V8 departs").or_default() += 1;
+                }
                 outcome => {
                     let fails = matches!(outcome, ValueOutcome::Fails { .. });
                     assert_eq!(fails, expected(row, at), "{:?} on {string:?}", row.pattern);
@@ -337,10 +334,11 @@ fn generated_patterns_match_as_ecmascript_does_through_both_keywords() {
                     outcome,
                     ValueOutcome::Satisfies | ValueOutcome::Fails { .. }
                 ));
-                assert_eq!(
-                    matches!(outcome, ValueOutcome::Satisfies),
-                    expected(row, at)
-                );
+                let Some(expected) = oracle(row, at) else {
+                    *counts.entry("V8 departs").or_default() += 1;
+                    continue;
+                };
+                assert_eq!(matches!(outcome, ValueOutcome::Satisfies), expected);
                 *counts.entry("unevaluated marking agrees").or_default() += 1;
             }
         }
@@ -376,22 +374,60 @@ fn generated_patterns_match_as_ecmascript_does_through_both_keywords() {
         }
     }
     // 1,247 generated patterns with eight strings each: 305 V8 refuses,
-    // through both keywords; 88 hold constructs the evaluator does not match.
-    // Then 130 fixed patterns with sets that meet across the surrogate gap,
-    // with 13 strings each, and 128 with word-boundary assertions, with 15
-    // strings each; the 64 holding `\B` are not matched.
+    // through both keywords; 9 hold constructs the evaluator does not match,
+    // and for 3 strings V8 departs from ECMA-262 at a `\B` the evaluator
+    // matches, through each of the three checks. Then 130 fixed patterns with
+    // sets that meet across the surrogate gap, with 13 strings each, and 128
+    // with word-boundary assertions, with 15 strings each; the 64 holding `\B`
+    // are not matched.
     assert_eq!(
         counts,
         [
+            ("V8 departs", 9),
             ("invalid stands in", 610),
-            ("pattern agrees", 9_482),
-            ("pattern unmatched", 1_664),
-            ("patternProperties agrees", 9_482),
-            ("patternProperties unmatched", 152),
-            ("unevaluated marking agrees", 9_482),
+            ("pattern agrees", 10_111),
+            ("pattern unmatched", 1_032),
+            ("patternProperties agrees", 10_111),
+            ("patternProperties unmatched", 73),
+            ("unevaluated marking agrees", 10_111),
         ]
         .into()
     );
+}
+
+// Patterns with lookaround and backreferences, matched as V8's `RegExp` with
+// the `u` flag matches them, through both pattern keywords: generated ones,
+// the specification's own examples, and the cases where ECMA-262's
+// backtracking semantics depart from a Perl-style engine's.
+#[test]
+fn lookaround_and_backreferences_match_as_ecmascript_does() {
+    let rows = rows_of(include_str!("fixtures/pattern-backtracking.json"));
+    let rows: Vec<_> = rows.iter().enumerate().collect();
+    let expected = |row: &EcmaRow, at: usize| row.matches.as_ref().unwrap().as_bytes()[at] == b'1';
+    let mut cases = 0;
+    let contract = combined(&rows, |p| json!({"pattern": p}));
+    for &(index, row) in &rows {
+        for (at, string) in row.strings.iter().enumerate() {
+            let value = JsonValue::parse(json!({ member(index): string }).to_string()).unwrap();
+            match contract.evaluate(&value) {
+                ValueOutcome::Satisfies if expected(row, at) => {}
+                ValueOutcome::Fails { .. } if !expected(row, at) => {}
+                other => panic!("pattern {:?} on {string:?}: {other:?}", row.pattern),
+            }
+            cases += 1;
+        }
+    }
+    let contract = combined(&rows, |p| json!({"patternProperties": {p: false}}));
+    for &(index, row) in &rows {
+        for (at, string) in row.strings.iter().enumerate() {
+            let value =
+                JsonValue::parse(json!({ member(index): { string: 0 } }).to_string()).unwrap();
+            let fails = matches!(contract.evaluate(&value), ValueOutcome::Fails { .. });
+            assert_eq!(fails, expected(row, at), "{:?} on {string:?}", row.pattern);
+        }
+    }
+    // 600 generated patterns with 53 strings each, and 35 fixed patterns.
+    assert_eq!((rows.len(), cases), (635, 31_921));
 }
 
 // The regex crate's `is_match` answers no for `\x{E9}|(?-u:\B)` on "aéa",
@@ -466,7 +502,7 @@ fn a_non_word_boundary_is_not_matched_and_a_word_boundary_is() {
 #[test]
 fn unmatched_patterns_keep_their_own_reasons() {
     let wide = "\\S".repeat(6000);
-    for (first, second) in [("(?!a)", wide.as_str()), (wide.as_str(), "(?!a)")] {
+    for (first, second) in [("\\p{Cs}", wide.as_str()), (wide.as_str(), "\\p{Cs}")] {
         let contract = prepare(
             json!({"properties": {"a": {"pattern": first}, "b": {"pattern": second}, "c": {"pattern": "\\Bx"}}}),
             ExternalSchemas::default(),
@@ -477,8 +513,8 @@ fn unmatched_patterns_keep_their_own_reasons() {
             let ValueOutcome::NoVerdict { detail } = contract.evaluate(&value) else {
                 panic!("{member}")
             };
-            let expected = if pattern.starts_with("(?") {
-                "pattern-backtracking"
+            let expected = if pattern.starts_with("\\p") {
+                "unicode-property-matching"
             } else if pattern.starts_with("\\B") {
                 "pattern-non-word-boundary"
             } else {
@@ -504,7 +540,7 @@ fn property_escapes_and_assertions_match_ecmascript_or_refuse_explicitly() {
         ] {
             let is_name = schema.get("patternProperties").is_some();
             // Unsupported patterns cannot supply the evaluated-name annotation.
-            if is_name && capability != "linear" {
+            if is_name && !matches!(capability, "linear" | "backtracking") {
                 continue;
             }
             let prepared = prepare(schema, ExternalSchemas::default()).unwrap();
@@ -516,7 +552,7 @@ fn property_escapes_and_assertions_match_ecmascript_or_refuse_explicitly() {
                 };
                 let outcome = prepared.evaluate(&JsonValue::parse(value.to_string()).unwrap());
                 match capability {
-                    "linear" => {
+                    "linear" | "backtracking" => {
                         let expected =
                             row["semantic_matches"].as_str().unwrap().as_bytes()[at] == b'1';
                         assert!(

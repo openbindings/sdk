@@ -62,13 +62,25 @@
 - `PreparationLimits::max_schema_depth` (TypeScript `maxSchemaDepth`) is the schema-depth limit preparation already
   applied: a reached schema nested more than this many schemas below the schema position or supplied resource root that
   holds it refuses with the `schema-depth-limit` limit. The default stays 256. It was a fixed number before, so a deeper
-  schema validated as conformant but could never be prepared; raising it now admits one, on the Original lane like any
-  other nondefault preparation limit. `PreparationFailure`'s `Display` names the field.
+  schema validated as conformant but could never be prepared; raising it now admits one, on the Original lane, since
+  the compiled library recurses through each schema level. `PreparationFailure`'s `Display` names the field.
 - `NeverCancelled` is public: the `WorkControl` for a `_with_control` call that sets limits but needs no cancellation.
   The guides use it where they show those calls.
 - TypeScript admits exact bytes as a `Uint8Array` made in another realm, such as a worker or a vm context, in
   `validateDocument`, `Document.parse`, `parseJson`, `evaluateJson` and `explainJson`, and as an HTTP discovery body
   chunk. It used `instanceof`, which refuses another realm's array.
+- The default evaluator decides patterns with lookaround or backreferences, which gave no verdict
+  (`pattern-backtracking`). A backtracking matcher on the Original lane follows ECMA-262 11th edition's matching
+  semantics as the `u` flag reads them, including `\B` in such a pattern. One search cannot be cancelled, so it is
+  bounded: it charges 16 SDK work units a step and stops with no verdict at `pattern_search_work_units`
+  (`pattern-search-work-limit`, default 250,000,000), at the caller's `evaluation_sdk_work_units`
+  (`evaluation-work-limit`), or when its stack outgrows the remaining `evaluation_sdk_reservation_bytes`
+  (`semantic-analysis-memory-limit`). Patterns the linear engine matches keep it, and a schema holding a backtracking
+  pattern is evaluated on Original. A V8 differential of 635 patterns and 31,921 strings checks it, and the
+  TypeScript suite rederives those results from the running V8.
+- `examples/rust-worker`: a Cloudflare Workers service written in Rust that checks request bodies against an
+  operation's input schema under the Workers guide's limits, with a native test and a local workerd test that also
+  times a check under those limits and under the defaults. It deploys nothing.
 
 ### Changed
 
@@ -87,6 +99,18 @@
 - `UndefinedResult`'s `Debug` shows the default evaluator's `semantic-dependence` code. It showed only
   `static-reference-defect`, which no SDK code writes any more, and redacted the code the evaluator does write.
 - The TypeScript README's install step names the archive by its path in the SDK checkout, where `npm pack` writes it.
+- Limits select no evaluation lane. Every evaluator and preparation limit is enforced on the compiled lane, so setting
+  one, a work cap included, keeps an eligible schema on that faster lane instead of moving it to Original. Under
+  `evaluation_sdk_work_units` the compiled pass admits a value when its weighted applications, nodes and bytes fit the
+  cap, charges each value read and pattern search as Original does, and returns `evaluation-work-limit` when the cap
+  runs out. Its debits for a value can be smaller than Original's, so a cap can now decide a value that stopped Original
+  before: an array of 128 integers satisfies `{"type":"array","items":{"type":"integer"}}` within 1,000 units. A
+  compiled construction that would exhaust the preparation allowance or work cap leaves the schema on Original instead
+  of refusing preparation; one whose construction charge already exceeds what remains is abandoned before its schema
+  walk. `retained_bytes()` is `None` whenever a compiled validator is retained, at any limits.
+- The compiled lane enforces `pattern_search_work_units`, at its default too: a search whose charge exceeds it, or a
+  value whose `patternProperties` names could take one past it, is left to Original's bounded search, which decides
+  it or returns `pattern-search-work-limit`. The compiled lane searched without that ceiling before.
 
 ### Fixed
 
