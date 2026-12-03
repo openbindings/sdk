@@ -76,7 +76,7 @@ fn sample(lane: &compiled::Lane, value: &JsonValue) -> Counts {
     compiled::entries::take();
     COUNTS.set(Counts::default());
     ACTIVE.set(true);
-    let result = lane.outcome(value, &HEALTHY);
+    let (result, _) = lane.outcome(value, &HEALTHY);
     ACTIVE.set(false);
     let counts = COUNTS.get();
     assert!(matches!(

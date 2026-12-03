@@ -64,6 +64,7 @@ impl Lane {
         features.scratch = false;
         Self::Compiled(Arc::new(Prepared {
             inner: prepared.inner.clone(), features, reservation: prepared.reservation,
+            work: prepared.work, ceiling: prepared.ceiling,
         }))
     }
 }
