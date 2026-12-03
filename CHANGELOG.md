@@ -37,6 +37,9 @@
 - Directional schema comparison reports a cycle-closing reference as
   indeterminate at its position. An independent eligible failure still decides
   incompatible. Identical mode retains its `ReferenceCycle` error.
+  The comparison fuzz target now admits that indeterminate answer for a
+  cyclic schema compared with itself; every other schema must still be
+  compatible with itself.
 
 ## 2026-12-02 public surface (unreleased)
 
