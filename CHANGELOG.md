@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-03 specification update (unreleased)
+
+### Changed
+
+- Apply OpenBindings `release/0.2` at `e045514233b6c7ae33ef48f4fa8203b583168f23`.
+  The corpus records the SDK's existing version refusal as `not-assessed` for a document declaring
+  `0.3.0`. A repeated `openbindings` member declares no version and still violates OBI-01.
+
+- Document the HTTP Discovery 0.1.0 rules at the new revision. A 304 response is an HTTP status.
+  Discovery retains the final retrieval URI after redirects, including for a 0.1 document whose
+  relative references use that URI.
+- Breaking: `openbindings::DOCUMENT_RULES` is private. To list the rules of an assessed
+  document, iterate `ValidationReport::evidence`. It includes every rule even when findings are capped.
+
 ## 2026-12-03 interfaces re-pin (unreleased)
 
 ### Changed

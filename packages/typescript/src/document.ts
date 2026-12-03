@@ -145,7 +145,7 @@ export interface ValidationReport {
   findingsTruncated: boolean;
 }
 
-/** Normative assessment or a distinct unsupported-version refusal, as plain data: the result of validateDocument(). An assessed report can be conformant, non-conformant or undetermined. It owns no handles; Document.validate() returns a DocumentValidation, which adds the retained proof. */
+/** Normative assessment or a distinct unsupported-version refusal, as plain data: the result of validateDocument(). The corpus records a version refusal as `not-assessed`. An assessed report can be conformant, non-conformant or undetermined. It owns no handles; Document.validate() returns a DocumentValidation, which adds the retained proof. */
 export type DocumentReport =
   | {
       /** Result discriminant; narrow this before reading branch-specific fields. */

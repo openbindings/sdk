@@ -3,9 +3,9 @@
 Run `python3 tools/verify-diagnostics.py` with the offline toolchain environment.
 The standalone crate isolates allocator instrumentation from the safe SDK
 workspace. The generator produces 67 exact 1 MiB documents,
-adds two finding-count/pointer-retention controls, and selects 305 corpus document
-inputs. Of those corpus inputs, 300 parse; the five parser refusals remain recorded.
-Every accepted input has three samples. No vendored source is modified.
+adds two finding-count/pointer-retention controls, and selects 377 corpus document
+inputs. The probe records parser refusals and checks the SDK's version refusal
+for a corpus input marked `not-assessed`. Every assessed, parsed input has three samples. No vendored source is modified.
 
 The probe separately measures:
 

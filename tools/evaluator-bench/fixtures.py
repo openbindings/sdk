@@ -121,7 +121,7 @@ def fixtures():
     for name, row in rows.items():
         if name.startswith(('document-', 'read-')):
             row['expected']['report'] = dict(
-                release='0.2.0', revision='c1419c9fc3ae5a00c2b83da710c11bf67dab7934',
+                release='0.2.0', revision='e045514233b6c7ae33ef48f4fa8203b583168f23',
                 conclusion='conformant', evidence={f'OBI-{n:02d}': 'met' for n in range(1, 15)},
                 findings=[], findings_truncated=False)
     rows['document-invalid'] = dict(document=compact(dict(openbindings='0.2.0', operations={
@@ -135,7 +135,7 @@ def fixtures():
                     location=dict(pointer=pointer, byte_offset=offset, line=1, byte_column=offset + 1))
     fixed = 'value violates the fixed normative schema'
     rows['document-invalid']['expected']['report'] = dict(
-        release='0.2.0', revision='c1419c9fc3ae5a00c2b83da710c11bf67dab7934',
+        release='0.2.0', revision='e045514233b6c7ae33ef48f4fa8203b583168f23',
         conclusion='non-conformant',
         evidence={f'OBI-{rule:02d}': 'violated' if rule in (2, 4, 5, 10) else 'met' for rule in range(1, 15)},
         findings=[

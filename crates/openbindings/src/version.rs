@@ -8,7 +8,7 @@ pub const AUTHORING_VERSION: &str = "0.2.0";
 /// Specification release whose document rules this build applies.
 pub const APPLIED_SPEC_RELEASE: &str = "0.2.0";
 /// Exact applied specification Git revision; identifies the rules behind validation.
-pub const APPLIED_SPEC_REVISION: &str = "c1419c9fc3ae5a00c2b83da710c11bf67dab7934";
+pub const APPLIED_SPEC_REVISION: &str = "e045514233b6c7ae33ef48f4fa8203b583168f23";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]

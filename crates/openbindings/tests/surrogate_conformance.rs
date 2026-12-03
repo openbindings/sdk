@@ -19,8 +19,13 @@ fn assert_unpaired(text: &str, token: &str, pointer: &str) {
         let report = validation.report();
         assert_eq!(report.conclusion, Conformance::NonConformant);
         assert_eq!(report.evidence["OBI-01"], Evidence::Violated);
-        for rule in &DOCUMENT_RULES[1..] {
-            assert_eq!(report.evidence[rule], Evidence::NotApplicable, "{rule}");
+        for number in 2..=14 {
+            let rule = format!("OBI-{number:02}");
+            assert_eq!(
+                report.evidence[rule.as_str()],
+                Evidence::NotApplicable,
+                "{rule}"
+            );
         }
         assert!(validation.conformant().is_none());
         assert_eq!(validation.document().unwrap().as_bytes(), text.as_bytes());
@@ -137,7 +142,8 @@ fn surrogate_findings_obey_the_document_finding_cap() {
             .unwrap(),
         "/x-data/4095"
     );
-    for rule in &DOCUMENT_RULES[1..] {
-        assert_eq!(report.evidence[rule], Evidence::NotApplicable);
+    for number in 2..=14 {
+        let rule = format!("OBI-{number:02}");
+        assert_eq!(report.evidence[rule.as_str()], Evidence::NotApplicable);
     }
 }

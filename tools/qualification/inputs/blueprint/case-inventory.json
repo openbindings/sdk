@@ -1,7 +1,7 @@
 {
   "format": "openbindings.rust-migration-cases@1",
-  "spec_commit": "c1419c9fc3ae5a00c2b83da710c11bf67dab7934",
-  "count": 505,
+  "spec_commit": "e045514233b6c7ae33ef48f4fa8203b583168f23",
+  "count": 508,
   "ids": [
     "CONFORMANCE-01",
     "CONFORMANCE-02",
@@ -9,6 +9,8 @@
     "CONFORMANCE-04",
     "CONFORMANCE-05",
     "CONFORMANCE-06",
+    "CONFORMANCE-07",
+    "CONFORMANCE-08",
     "EXAMPLES-01",
     "EXAMPLES-02",
     "EXAMPLES-03",
@@ -451,6 +453,7 @@
     "document/OBI-12.json#/tests/60",
     "document/OBI-12.json#/tests/61",
     "document/OBI-12.json#/tests/62",
+    "document/OBI-12.json#/tests/63",
     "document/OBI-12.json#/tests/7",
     "document/OBI-12.json#/tests/8",
     "document/OBI-12.json#/tests/9",

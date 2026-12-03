@@ -7,11 +7,13 @@ Start with a working example in the [Rust guide](docs/rust-first-use.md) or
 
 ## Documents and exact values
 
-The SDK checks OpenBindings 0.2 document rules and reports met, violated or
+The SDK applies OpenBindings `release/0.2` at `e045514233b6c7ae33ef48f4fa8203b583168f23`.
+It checks the document rules and reports met, violated or
 inconclusive evidence where applicable. A parsed document keeps its exact bytes
 and supports immutable edits that return a new revision; validation that establishes every rule yields a
-conformant document. Unsupported specification versions
-are refused separately. A document's conformance does not establish its author
+conformant document. A single well-formed declaration outside the supported line
+yields a version refusal (the corpus outcome `not-assessed`). A repeated
+`openbindings` member declares no version and violates OBI-01. A document's conformance does not establish its author
 claims about examples, bindings, availability or dependencies.
 
 Exact JSON retains numeric tokens, escaped UTF-16, duplicate-member evidence,
@@ -173,7 +175,10 @@ Comparison remains independent of OpenBindings conformance.
 
 HTTP discovery acquires an interface document from an origin's well-known route,
 or from an explicit document URL, with bounded decoded bytes and an
-optional attempt deadline that the caller sets. Publication serves a conformant document's immutable bytes. Applications own
+optional attempt deadline that the caller sets. It retains the final retrieval URI
+after redirects. A client can use it with the returned bytes for 0.1 relative
+references. OpenBindings 0.2 uses no retrieval base. A 304 is an HTTP status
+the caller can use with its cache. Publication serves a conformant document's immutable bytes. Applications own
 authentication, additional network policy and credentialed CORS. Browser Fetch
 limits what redirect and network facts the SDK can observe. See
 [HTTP policy](docs/http-discovery.md).

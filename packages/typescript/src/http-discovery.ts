@@ -72,11 +72,11 @@ export interface DiscoveryOptions {
   fetch?: DiscoveryFetch;
 }
 
-/** Observed response facts retained even when body reading or document assessment fails. The final URL is metadata only, not an implicit schema base. */
+/** Observed response facts retained even when body reading or document assessment fails. OpenBindings 0.2 uses no retrieval base. */
 export interface DiscoveryMetadata {
   /** Normalized initial URL requested from the transport. */
   requestedUrl: string;
-  /** URL of the observed response, not a schema base: the URL the SDK last dispatched when it follows hops itself, the host's final URL when the host follows them, otherwise null. */
+  /** Final retrieval URI after redirects, used by OpenBindings 0.1 for relative references. The SDK records the last URL it dispatched or the final URL the following host reports. Null when unobservable. */
   finalUrl: string | null;
   /** Observed HTTP status. */
   status: number;

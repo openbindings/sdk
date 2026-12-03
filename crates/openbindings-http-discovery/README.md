@@ -1,11 +1,12 @@
 # OpenBindings HTTP discovery
 
 Discover an OpenBindings interface document at an origin, or publish a conformant
-document's immutable bytes through your HTTP server. OpenBindings document semantics remain
-independent of acquisition metadata.
+document's immutable bytes through your HTTP server. Discovery retains the final
+retrieval URI after redirects. OpenBindings 0.2 resolves references independently
+of that URI. A caller reading a 0.1 document can use it to resolve relative references.
 
 The applied HTTP discovery companion is version 0.1.0 at specification revision
-[`c1419c9`](https://github.com/openbindings/spec/blob/c1419c9fc3ae5a00c2b83da710c11bf67dab7934/http-discovery.md).
+[`e045514`](https://github.com/openbindings/spec/blob/e045514233b6c7ae33ef48f4fa8203b583168f23/http-discovery.md).
 Its version and conformance classes remain separate from OpenBindings document
 conformance and the SDK package version.
 
@@ -82,7 +83,7 @@ or `depth-limit`; validate the retained body with
 attempt has no deadline unless `ClientOptions::timeout` sets one; without one it
 runs until it completes or the caller cancels it. A deadline only bounds time, so
 it is the application's choice: a host that needs a bound sets it. Only 404 means
-absence; 401 and 403 mean gated discovery. HTTP status, transport failure,
+absence. A 304 returns `HttpStatus` with the status in metadata. A 401 or 403 means gated discovery. HTTP status, transport failure,
 cancellation, timeout and document validation remain distinct. Complete bounded
 response bytes and observed metadata survive validation refusal.
 

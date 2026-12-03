@@ -9,10 +9,10 @@
     "files": 22,
     "fixtureFiles": 17,
     "scenarioFiles": 5,
-    "tests": 372,
-    "scenarios": 133,
+    "tests": 373,
+    "scenarios": 135,
     "positives": 149,
-    "negatives": 223,
+    "negatives": 224,
     "rulesCoveredDocument": 14,
     "rulesPartialDocument": 0,
     "sectionsCited": [
@@ -29,9 +29,9 @@
     "check-dependency-kind": 19,
     "check-examples": 7,
     "resolve-operation": 21,
-    "validate-document": 11,
+    "validate-document": 13,
     "validate-operation-values": 75,
-    "validity fixture": 372
+    "validity fixture": 373
   },
   "files": [
     {
@@ -126,9 +126,9 @@
       "path": "document/OBI-12.json",
       "rule": "OBI-12",
       "section": "10",
-      "tests": 63,
+      "tests": 64,
       "positives": 28,
-      "negatives": 35
+      "negatives": 36
     },
     {
       "path": "document/OBI-13.json",
@@ -172,16 +172,16 @@
     {
       "path": "scenarios/10-conformance.json",
       "section": "10",
-      "format": "openbindings.core-scenarios@4",
-      "scenarios": 6,
+      "format": "openbindings.document-scenarios@4",
+      "scenarios": 8,
       "actions": {
-        "validate-document": 6
+        "validate-document": 8
       }
     },
     {
       "path": "scenarios/5.1-examples.json",
       "section": "5.1",
-      "format": "openbindings.core-scenarios@4",
+      "format": "openbindings.document-scenarios@4",
       "scenarios": 7,
       "actions": {
         "check-examples": 7
@@ -190,7 +190,7 @@
     {
       "path": "scenarios/5.1-names.json",
       "section": "5.1",
-      "format": "openbindings.core-scenarios@4",
+      "format": "openbindings.document-scenarios@4",
       "scenarios": 21,
       "actions": {
         "resolve-operation": 21
@@ -199,7 +199,7 @@
     {
       "path": "scenarios/5.5-values.json",
       "section": "5.5",
-      "format": "openbindings.core-scenarios@4",
+      "format": "openbindings.document-scenarios@4",
       "scenarios": 80,
       "actions": {
         "validate-document": 5,
@@ -209,7 +209,7 @@
     {
       "path": "scenarios/6-kinds.json",
       "section": "6",
-      "format": "openbindings.core-scenarios@4",
+      "format": "openbindings.document-scenarios@4",
       "scenarios": 19,
       "actions": {
         "check-dependency-kind": 19

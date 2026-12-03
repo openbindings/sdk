@@ -1,5 +1,5 @@
 {
-  "format": "openbindings.core-scenarios@4",
+  "format": "openbindings.document-scenarios@4",
   "section": "5.5",
   "description": "Whether a value satisfies or fails an operation's input or output schema, read as JSON Schema 2020-12 with format as an annotation, pattern values and patternProperties names as ECMA-262 regular expressions with Unicode semantics, references resolved as section 7 defines, and a schema document whose root declares no $schema read as 2020-12; or whether the result is undefined, rests on a resource the document does not contain, or has no schema to meet because none is stated (section 5.5, Schema evaluation).",
   "scenarios": [
@@ -108,7 +108,7 @@
     },
     {
       "id": "VALUES-04",
-      "description": "A recursive schema that consumes the instance as it recurses has a defined result: a finite matching value satisfies it (sections 5.2 and 7.4).",
+      "description": "A recursive schema that consumes the instance as it recurses has a defined result: a finite matching value satisfies it (sections 5.5 and 7.4).",
       "action": "validate-operation-values",
       "given": {
         "document": {
@@ -150,7 +150,7 @@
     },
     {
       "id": "VALUES-05",
-      "description": "A recursive object schema that consumes the instance as it recurses has a defined result: a finite value that does not match fails it (sections 5.2 and 7.4).",
+      "description": "A recursive object schema that consumes the instance as it recurses has a defined result: a finite value that does not match fails it (sections 5.5 and 7.4).",
       "action": "validate-operation-values",
       "given": {
         "document": {
@@ -476,7 +476,7 @@
     },
     {
       "id": "VALUES-13",
-      "description": "A reference to a URI that an $id in the document declares resolves within the document (section 7), so the contract needs no outside resource.",
+      "description": "A reference to a URI that an $id in the document declares resolves within the document (section 7), so the schema needs no outside resource.",
       "action": "validate-operation-values",
       "given": {
         "document": {

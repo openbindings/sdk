@@ -123,6 +123,6 @@ for i,case in enumerate(corpus.load()):
     try:json.loads(raw)
     except (ValueError,UnicodeDecodeError):continue
     path=OUT/'inputs'/f'corpus-{i:03}.json';path.write_bytes(raw)
-    rows.append(dict(id=case['id'],path=str(path),lane='both',elements=None,element_unit=None,group='corpus',sha256=hashlib.sha256(raw).hexdigest()))
+    rows.append(dict(id=case['id'],path=str(path),lane='both',elements=None,element_unit=None,group='corpus',outcome=case['expected']['outcome'],sha256=hashlib.sha256(raw).hexdigest()))
 (OUT/'inputs.json').write_text(json.dumps(rows,indent=2)+'\n', encoding='utf-8', newline='\n')
 print(len(rows),'cases;',sum(r.get('group')=='corpus' for r in rows),'corpus')

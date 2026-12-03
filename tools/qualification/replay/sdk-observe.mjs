@@ -26,7 +26,7 @@ export function observe(sdk, request) {
       if (assessment.status === "version-refused")
         return {
           ...output,
-          outcome: "version-refused",
+          outcome: "not-assessed",
           refusal: assessment.refusal,
         };
       return {

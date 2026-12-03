@@ -36,8 +36,8 @@ import corpus
 const documentCases = python(
   `answer([corpus.request(c) for c in corpus.load()])`,
 );
-test("all 505 corpus documents use the same admission and proof evidence", () => {
-  assert.equal(documentCases.length, 505);
+test("all 508 corpus documents use the same admission and proof evidence", () => {
+  assert.equal(documentCases.length, 508);
   for (const request of documentCases) {
     const bytes = Buffer.from(request.given.documentBase64, "base64");
     const opened = sdk.Document.parse(bytes);
