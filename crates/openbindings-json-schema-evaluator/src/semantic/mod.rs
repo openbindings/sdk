@@ -50,6 +50,12 @@ fn verdict_only_failure() -> ValueOutcome {
     }
 }
 
+/// The no-verdict detail for a spent evaluation work allowance, the same on
+/// every lane.
+pub(super) fn evaluation_work_limit() -> NoVerdict {
+    decision::limit("evaluation-work-limit")
+}
+
 // A logical bound on ordered Boolean reasoning, not a schema/instance depth
 // or portable physical-stack byte guarantee. Meta and Explain use the same path.
 const MAXIMUM_EFFECTS: usize = 64;
@@ -166,21 +172,20 @@ impl Plan {
     ) -> Result<(Self, crate::compiled::Lane), PreparationFailure> {
         let entry = environment.entry();
         let construction = Construction::new(environment, limits.clone(), control)?;
-        let result = (|| {
+        let result = (|| -> Result<Self, PreparationFailure> {
             let plan = Self::at(&construction, entry, preparation)?;
             meta::validate(&plan, &construction)?;
-            let lane = crate::compiled::Lane::prepare(
-                &plan,
-                &limits,
-                &preparation,
-                caller,
-                control,
-                &|source| construction.compiled_reading(source),
-            )?;
-            Ok((plan, lane))
+            Ok(plan)
         })();
         construction.finish()?;
-        result
+        let plan = result?;
+        // The compiled lane is optional and comes last: what it is refused
+        // leaves the plan's own preparation as it is.
+        let lane =
+            crate::compiled::Lane::prepare(&plan, &limits, caller, control, &|source, control| {
+                construction.compiled_reading(source, control)
+            })?;
+        Ok((plan, lane))
     }
     pub(super) fn compiled_environment(&self) -> &SchemaEnvironment {
         &self.environment
@@ -261,7 +266,28 @@ impl Plan {
         control: &dyn WorkControl,
         attempt: Option<&dyn openbindings_internal_schema::Control>,
     ) -> ValueOutcome {
-        let first = self.evaluate_pass(value, control, attempt, &mut None, self.allowance(), false);
+        self.evaluate_within(value, detail, control, attempt, self.allowance())
+    }
+    /// Evaluate after the compiled lane charged `used` evaluation work units
+    /// to this invocation's allowance.
+    pub(super) fn evaluate_after(
+        &self,
+        value: &JsonValue,
+        detail: Detail,
+        control: &dyn WorkControl,
+        used: usize,
+    ) -> ValueOutcome {
+        self.evaluate_within(value, detail, control, None, self.allowance_after(used))
+    }
+    fn evaluate_within(
+        &self,
+        value: &JsonValue,
+        detail: Detail,
+        control: &dyn WorkControl,
+        attempt: Option<&dyn openbindings_internal_schema::Control>,
+        allowance: decision::Allowance,
+    ) -> ValueOutcome {
+        let first = self.evaluate_pass(value, control, attempt, &mut None, allowance, false);
         if detail != Detail::Explain || !matches!(first.outcome, ValueOutcome::Fails { .. }) {
             return first.outcome;
         }
@@ -273,20 +299,36 @@ impl Plan {
         }
     }
     fn allowance(&self) -> decision::Allowance {
+        self.allowance_after(0)
+    }
+    fn allowance_after(&self, used: usize) -> decision::Allowance {
         decision::Allowance {
             bytes: self.limits.evaluation_sdk_reservation_bytes,
-            work: self.limits.evaluation_sdk_work_units,
+            work: self
+                .limits
+                .evaluation_sdk_work_units
+                .map(|work| work.saturating_sub(used)),
         }
     }
-    /// The compiled lane has already established failure. Diagnostic limits or
-    /// cancellation can make the explanation incomplete, never undo that fact.
+    /// The compiled lane has already established failure, charging `used`
+    /// evaluation work units; the diagnostic pass shares what remains.
+    /// Diagnostic limits or cancellation can make the explanation incomplete,
+    /// never undo that fact.
     pub(super) fn explain_failure(
         &self,
         value: &JsonValue,
         control: &dyn WorkControl,
         failure: ValueOutcome,
+        used: usize,
     ) -> ValueOutcome {
-        let explained = self.evaluate_pass(value, control, None, &mut None, self.allowance(), true);
+        let explained = self.evaluate_pass(
+            value,
+            control,
+            None,
+            &mut None,
+            self.allowance_after(used),
+            true,
+        );
         if matches!(explained.outcome, ValueOutcome::Fails { .. }) {
             explained.outcome
         } else {
@@ -1985,7 +2027,7 @@ mod summary_tests {
                 });
             }
         });
-        for (pattern, undefined) in [("[", true), (r"(a)\1", false)] {
+        for (pattern, undefined) in [("[", true), (r"\p{Cs}", false)] {
             let schema = serde_json::json!({"pattern":pattern}).to_string();
             let plan = original_plan(&schema, &[], Limits::default());
             let control = std::sync::atomic::AtomicBool::new(false);

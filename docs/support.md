@@ -12,9 +12,9 @@ replacing an existing dependency.
 | Browser | Desktop Chromium and WebKit with explicit initialization; use a Worker for potentially expensive work. Firefox, mobile devices, and particular framework/bundler versions require their own qualification. |
 | Worker service | Local workerd with a compiled Wasm module and initialization in an allowed request context: `initialize()` checks host entropy before seeding the engine's shared tables. The package's service example also validates and prepares inside the handler. Local workerd enforces neither isolate memory nor CPU limits; this is not evidence of deployed Cloudflare latency, quotas, or service availability. Set admission, preparation and evaluation limits using the [Workers guide](workers.md). |
 
-The current evaluator has Original and compiled execution paths. Non-default
-limits and all Explain calls use Original; eligible default Outcome checks may
-use the compiled backend. Their stack and cancellation policies differ. See the
+The current evaluator has Original and compiled execution paths. All Explain
+calls use Original; eligible Outcome checks may use the compiled backend, under
+the same limits. Their stack and cancellation policies differ. See the
 [execution policy](../crates/openbindings-json-schema-evaluator/README.md#execution-paths)
 and the dated [stack measurements](performance-boundaries.md#stack). No public
 stack-byte option or fixed host-stack guarantee is provided.
@@ -60,13 +60,14 @@ TypeScript an allocation failure throws an `SdkError` with code `wasm-trap`,
 and every later call on that instance fails with the same code. Call
 `initialize()` again to replace it. See [Workers recovery](workers.md#memory-exhaustion).
 Value evaluation uses static compiled admission or Original heap frames and
-sampled stack checks. A caller-selected cumulative work cap selects Original.
-Original pattern search has a default 250,000,000-unit ceiling per uncancellable
-search; oversized anchored searches return `pattern-search-work-limit` before
+sampled stack checks. Both lanes enforce a caller-selected cumulative work cap,
+which selects no lane.
+Pattern search has a default 250,000,000-unit ceiling per uncancellable
+search on both lanes; oversized anchored searches return `pattern-search-work-limit` before
 running. Unanchored searches can establish a match within a bounded prefix; an
 inconclusive prefix returns the same limit code.
-Changing `pattern_search_work_units` / `patternSearchWorkUnits` from its default
-selects Original; `None` / `null` removes this ceiling. SDK limits
+Changing `pattern_search_work_units` / `patternSearchWorkUnits` selects no lane;
+`None` / `null` removes this ceiling. SDK limits
 are not a hard CPU deadline or a whole-process memory ceiling. Comparison,
 preparation and pull relationship work budgets are optional and off by default.
 A time bound is the caller's choice through cancellation or the corresponding

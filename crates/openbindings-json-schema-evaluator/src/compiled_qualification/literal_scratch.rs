@@ -20,7 +20,8 @@ fn integral_composite_scan_honours_cancellation() {
     compiled::entries::take();
     let result = selected
         .compiled
-        .outcome(&value, &CancelAt(AtomicUsize::new(0)));
+        .outcome(&value, &CancelAt(AtomicUsize::new(0)))
+        .0;
     assert!(
         matches!(result, Some(ValueOutcome::NoVerdict { detail }) if detail.reason == NoVerdictReason::Cancelled)
     );

@@ -542,23 +542,52 @@ fn recursive_scalar_literals_keep_their_reservation_charge() {
 }
 
 #[test]
-fn pattern_search_default_preserves_compiled_selection() {
-    let text = document(r#"{"pattern":"^[a-z]+$"}"#);
-    let default = Limits::default().pattern_search_work_units;
-    for ceiling in [default, None, Some(0), default.map(|n| n + 1)] {
+fn explicit_limits_keep_compiled_selection() {
+    // Every limit is enforced on the compiled lane, so setting one, to any
+    // value this schema fits, keeps it there.
+    let text = document(r#"{"type":"object","properties":{"s":{"pattern":"^[a-z]+$"}}}"#);
+    let default = Limits::default();
+    let ceiling = default.pattern_search_work_units;
+    let mut evaluation = vec![
+        Limits {
+            evaluation_sdk_work_units: Some(100_000_000),
+            evaluation_sdk_reservation_bytes: 4 * 1024 * 1024,
+            ..Limits::default()
+        },
+        Limits {
+            pattern_bytes: 4096,
+            pattern_depth: 8,
+            total_pattern_bytes: 4096,
+            total_pattern_memory: 16 * 1024 * 1024,
+            schema_resources: Some(16),
+            ..Limits::default()
+        },
+    ];
+    for ceiling in [None, Some(0), ceiling.map(|n| n + 1)] {
+        evaluation.push(Limits {
+            pattern_search_work_units: ceiling,
+            ..Limits::default()
+        });
+    }
+    let mut preparation = PreparationLimits::default();
+    preparation.max_sdk_work_units = Some(100_000_000);
+    preparation.max_sdk_reservation_bytes = 16 * 1024 * 1024;
+    preparation.max_schema_nodes = 10_000;
+    for (limits, preparation) in evaluation
+        .into_iter()
+        .map(|limits| (limits, PreparationLimits::default()))
+        .chain([(Limits::default(), preparation)])
+    {
         let validator = prepare_document(
             &text,
             &ExternalSchemas::default(),
-            &DefaultEvaluator::with_limits(Limits {
-                pattern_search_work_units: ceiling,
-                ..Limits::default()
-            }),
-            &PreparationLimits::default(),
+            &DefaultEvaluator::with_limits(limits.clone()),
+            &preparation,
         )
         .unwrap();
-        assert_eq!(
+        assert!(
             matches!(validator.compiled, compiled::Lane::Compiled(_)),
-            ceiling == default,
+            "{limits:?} {preparation:?}"
         );
     }
 }

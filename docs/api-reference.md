@@ -731,7 +731,7 @@ ambiguity without interpreting members, using the exact JSON's existing index.
 
 Rust evaluator `Limits::pattern_search_work_units: Option<usize>` and TypeScript
 `EvaluatorLimits.patternSearchWorkUnits: number | null` bound the SDK work charged
-to one uncancellable Original pattern search. The default is 250,000,000;
+to one uncancellable pattern search. The default is 250,000,000;
 TypeScript reads it from Wasm through `evaluatorLimits()`. Numeric TypeScript
 values use the same nonnegative integer range as other evaluator limits,
 0 through 4,294,967,295. `None` / `null` removes the ceiling.
@@ -747,10 +747,11 @@ input. The charge contains no document values.
 optional cumulative work cap. Internal fixed-width accounting cannot invent an
 uncapped work-limit refusal by overflowing on Wasm.
 
-Changing the search ceiling from its default selects Original, as other changed
-evaluator limits do. Explicitly supplying the default preserves lane selection.
-The compiled lane retains its separate admission bounds. Explanation preserves
-that lane's established verdict if Original diagnostics exhaust their allowance,
+Every lane enforces the ceiling and the cumulative cap, so changing either
+selects no lane. The compiled lane charges its searches and value reads the same
+way and leaves a search past the ceiling to Original, which reaches the same
+result. Explanation preserves that lane's established verdict if Original
+diagnostics exhaust what remains of the allowance,
 returning an incomplete problem list for failure. Neither policy is a
 deadline; cancellation is observed around an engine call, never inside it.
 

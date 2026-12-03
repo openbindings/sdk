@@ -9,8 +9,11 @@ fn evaluator_enum_membership_work_grows_no_faster_than_n_log_n() {
             .map(|i| format!("{i}.0"))
             .collect::<Vec<_>>()
             .join(",");
+        // `unevaluatedItems` keeps this schema on Original, whose indexed
+        // membership this guards; the compiled lane scans the choices, and
+        // takes a small value only when its scan fits the cap.
         let doc = Document::parse(format!(
-            r#"{{"openbindings":"0.2.0","operations":{{"op":{{"input":{{"items":{{"enum":[{choices}]}}}}}}}}}}"#
+            r#"{{"openbindings":"0.2.0","operations":{{"op":{{"input":{{"items":{{"enum":[{choices}]}},"unevaluatedItems":true}}}}}}}}"#
         )).unwrap().validate().unwrap().conformant().unwrap();
         let value = JsonValue::parse(format!(
             "[{}]",

@@ -391,7 +391,7 @@ export interface WorkOptions {
 export interface EvaluatorLimits {
   /** Cooperative SDK evaluation work units; null (default) sets no caller-selected cap. Internal capability bounds still apply. These are SDK-defined debits, not CPU operations or a count of schema steps. */
   evaluationSdkWorkUnits: number | null;
-  /** Maximum SDK work charged to one uncancellable Original pattern search; default 250,000,000. A larger charge returns pattern-search-work-limit before searching. null removes the ceiling. Changing the default selects Original. This is not a deadline. */
+  /** Maximum SDK work charged to one uncancellable pattern search; default 250,000,000. A larger charge returns pattern-search-work-limit: before a linear search, and when a backtracking search for lookaround or a backreference reaches it. null removes the ceiling. Every lane enforces it, and changing it selects no lane. This is not a deadline. */
   patternSearchWorkUnits: number | null;
   /** Maximum UTF-8 bytes in one schema pattern and its expanded form; default 1,048,576. */
   patternBytes: number;

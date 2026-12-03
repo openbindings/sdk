@@ -1,12 +1,10 @@
 use openbindings::{Document, ExternalSchema, ExternalSchemas, JsonValue};
-use openbindings_json_schema_evaluator::{DefaultEvaluator, Limits};
+use openbindings_json_schema_evaluator::DefaultEvaluator;
 
+// Supplied roots, and schemas with unevaluated keywords, stay on the SDK's own
+// lane, which estimates its retained bytes.
 fn sdk() -> DefaultEvaluator {
-    DefaultEvaluator::with_limits({
-        let mut limits = Limits::default();
-        limits.evaluation_sdk_work_units = Some(1_000_000);
-        limits
-    })
+    DefaultEvaluator::new()
 }
 
 #[test]
@@ -14,7 +12,7 @@ fn sdk_estimate_grows_with_retained_source_and_is_stable_across_shared_clones() 
     let mut previous = 0;
     for length in [10, 1_000, 100_000] {
         let text = format!(
-            r#"{{"openbindings":"0.2.0","operations":{{"run":{{"input":true}}}},"x-padding":"{}"}}"#,
+            r#"{{"openbindings":"0.2.0","operations":{{"run":{{"input":{{"unevaluatedProperties":true}}}}}},"x-padding":"{}"}}"#,
             "x".repeat(length)
         );
         let proof = Document::parse(&text)

@@ -410,7 +410,7 @@ fn unevaluated_annotation_dependence_is_evaluated_per_value() {
     for (source, required) in [
         (json!({"$ref":"#/operations/op/input"}), "unsupported"),
         (json!({"patternProperties":{"(":true}}), "undefined"),
-        (json!({"patternProperties":{"(?=a)a":true}}), "unsupported"),
+        (json!({"patternProperties":{"\\Ba":true}}), "unsupported"),
         (json!({"$ref":MISSING}), "external"),
         (json!({"properties":{"a":{"pattern":"("}}}), "satisfies"),
     ] {
@@ -470,7 +470,7 @@ fn additional_properties_beside_an_unmatched_name() {
 fn nested_keywords_written_from_both_bounds_cost_a_multiple_of_the_verdict_pass() {
     let leaves = [
         (json!({"$ref": MISSING}), "resource-unavailable"),
-        (json!({"pattern": "(?=a)a"}), "pattern-backtracking"),
+        (json!({"pattern": "\\Ba"}), "pattern-non-word-boundary"),
         (
             json!({"$ref": "#/operations/op/input"}),
             "semantic-analysis-inconclusive",
@@ -517,7 +517,7 @@ fn an_independent_one_of_witness_does_not_depend_on_the_third_branch() {
         json!({"pattern": "["}),
         json!({"$ref": "#/operations/op/input"}),
         json!({"$ref": MISSING}),
-        json!({"pattern": "(?=a)a"}),
+        json!({"pattern": "\\Ba"}),
     ] {
         let schema = json!({"oneOf": [{"type": "string"}, {"type": "string"}, third]});
         let contract = prepare(&schema, &[]).unwrap();

@@ -7,8 +7,8 @@
 // accepts.
 //
 // Patterns combine literals, escapes, classes, groups, quantifiers, anchors and
-// alternation, with some syntax errors, word boundaries, and some constructs
-// the evaluator does not match (lookaround, backreferences, property escapes).
+// alternation, with some syntax errors, word boundaries, lookaround,
+// backreferences and property escapes.
 // Fixed rows then place negated and plain sets whose matches meet across the
 // surrogate gap in several positions, with strings at the gap's edges, and
 // word-boundary assertions beside word, non-word, multi-byte and astral

@@ -87,6 +87,60 @@ fn neither_compiled_nor_semantic_preparation_can_ignore_an_exhausted_attempt() {
 }
 
 #[test]
+fn an_allowance_too_small_for_the_compiled_lane_still_prepares_on_the_sdk_lane() {
+    // The compiled lane is optional: an allowance that funds the SDK's own
+    // lane but not the compiled one prepares, and decides, on the SDK lane,
+    // which estimates its retained bytes.
+    let schema = selected(r#"{"type":"integer","minimum":0}"#);
+    let external = ExternalSchemas::default();
+    let prepare = |limits: &PreparationLimits| {
+        schema.prepare_with_control(
+            &DefaultEvaluator::default(),
+            &external,
+            limits,
+            &AtomicBool::new(false),
+        )
+    };
+    assert_eq!(
+        prepare(&PreparationLimits::default())
+            .unwrap()
+            .retained_bytes(),
+        None
+    );
+    let work = |units| {
+        let mut limits = PreparationLimits::default();
+        limits.max_sdk_work_units = Some(units);
+        limits
+    };
+    let bytes = |bytes| {
+        let mut limits = PreparationLimits::default();
+        limits.max_sdk_reservation_bytes = bytes;
+        limits
+    };
+    for limits in [&work as &dyn Fn(usize) -> PreparationLimits, &bytes] {
+        let (mut low, mut high) = (0, 1usize << 32);
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            if prepare(&limits(middle)).is_ok() {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        let least = prepare(&limits(high)).unwrap();
+        assert!(least.retained_bytes().is_some());
+        assert!(matches!(
+            least.evaluate(&JsonValue::parse("1").unwrap()),
+            ValueOutcome::Satisfies
+        ));
+        assert!(matches!(
+            least.evaluate(&JsonValue::parse("-1").unwrap()),
+            ValueOutcome::Fails { .. }
+        ));
+    }
+}
+
+#[test]
 fn preparation_memory_releases_local_checks_and_refuses_large_positions() {
     let evaluator = DefaultEvaluator::default();
     let resources = ExternalSchemas::default();

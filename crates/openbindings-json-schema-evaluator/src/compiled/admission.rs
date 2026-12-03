@@ -23,6 +23,10 @@ pub(super) struct Features {
     pub recursive: bool,
     pub recursive_allocation_free: bool,
     pub readings: BTreeMap<Arc<str>, pattern::Reading>,
+    // The most work, per byte, of one schema's `patternProperties` names
+    // together, and of any one of them.
+    pub name_work: usize,
+    pub name_search: usize,
 }
 
 #[derive(Default)]
@@ -165,13 +169,12 @@ pub(super) type Selection = Result<Admitted, &'static str>;
 pub(super) fn select(
     plan: &crate::semantic::Plan,
     limits: &crate::Limits,
-    preparation: &PreparationLimits,
     attempt: &dyn Control,
     retained: &dyn Control,
-    reading: &dyn Fn(&str) -> Result<Option<crate::pattern::Shared>, PreparationFailure>,
+    reading: &pattern::Read<'_>,
 ) -> Result<Selection, PreparationFailure> {
     attempt.check().map_err(PreparationFailure::from)?;
-    if let Some(reason) = plan_refusal(plan, limits, preparation) {
+    if let Some(reason) = plan_refusal(plan) {
         return Ok(Err(reason));
     }
     let environment = plan.compiled_environment();
@@ -195,6 +198,15 @@ pub(super) fn select(
     };
     let mut nodes: Vec<_> = reach.nodes.iter().copied().collect();
     nodes.sort_unstable();
+    // The construction charge at the end is at least this much, and what the
+    // attempt has left only shrinks until then: refuse now, before the walk,
+    // when the lane cannot fit.
+    let least = construction_bytes(nodes.len(), 0);
+    if least > retained.allocation_available() {
+        retained
+            .charge_allocation(least)
+            .map_err(PreparationFailure::from)?;
+    }
     let mut own = HashMap::new();
     let mut scratch_own = HashMap::new();
     let mut scalar_literals = ScalarLiterals::default();
@@ -266,14 +278,15 @@ pub(super) fn select(
         ) {
             return Ok(Err(reason));
         }
-        if let Some(reason) = patterns.record(
-            profile,
-            value,
-            limits,
-            attempt,
-            &mut features.readings,
-            reading,
-        )? {
+        if original.depth > openbindings_internal_schema::preparation::DEFAULT_SCHEMA_DEPTH {
+            // The library recurses through in-place applications; a schema
+            // deeper than the default depth stays on Original.
+            return Ok(Err("schema-depth-profile"));
+        }
+        let read = |source: &str| reading(source, retained);
+        if let Some(reason) =
+            patterns.record(profile, value, limits, attempt, &mut features, &read)?
+        {
             return Ok(Err(reason));
         }
     }
@@ -321,38 +334,22 @@ pub(super) fn select(
     // This canonical profile is qualified against incremental requested heap;
     // admission's temporary maps have their own releasing scratch scope.
     retained
-        .charge_allocation(
-            nodes
-                .len()
-                .saturating_mul(1920)
-                .saturating_add(source_bytes.saturating_mul(8))
-                .saturating_add(8192),
-        )
+        .charge_allocation(construction_bytes(nodes.len(), source_bytes))
         .map_err(PreparationFailure::from)?;
     attempt.check().map_err(PreparationFailure::from)?;
     Ok(Ok(Admitted { features, reach }))
 }
 
-fn plan_refusal(
-    plan: &crate::semantic::Plan,
-    limits: &crate::Limits,
-    preparation: &PreparationLimits,
-) -> Option<&'static str> {
-    let default = crate::Limits::default();
-    if limits.evaluation_sdk_work_units != default.evaluation_sdk_work_units
-        || limits.pattern_search_work_units != default.pattern_search_work_units
-        || limits.evaluation_sdk_reservation_bytes != default.evaluation_sdk_reservation_bytes
-        || limits.pattern_bytes != default.pattern_bytes
-        || limits.pattern_depth != default.pattern_depth
-        || limits.total_pattern_bytes != default.total_pattern_bytes
-        || limits.total_pattern_memory != default.total_pattern_memory
-        || limits.schema_resources != default.schema_resources
-    {
-        return Some("explicit-evaluator-allowance");
-    }
-    if *preparation != PreparationLimits::default() {
-        return Some("explicit-preparation-allowance");
-    }
+/// The canonical construction profile for `nodes` reached schemas and their
+/// `source_bytes` of authored text.
+fn construction_bytes(nodes: usize, source_bytes: usize) -> usize {
+    nodes
+        .saturating_mul(1920)
+        .saturating_add(source_bytes.saturating_mul(8))
+        .saturating_add(8192)
+}
+
+fn plan_refusal(plan: &crate::semantic::Plan) -> Option<&'static str> {
     if !plan.compiled_static_queries() {
         return Some("unsettled-or-dynamic-reference");
     }
@@ -477,9 +474,10 @@ impl<'a> PatternBudget<'a> {
         value: JsonRef<'a>,
         limits: &crate::Limits,
         attempt: &dyn Control,
-        readings: &mut BTreeMap<Arc<str>, pattern::Reading>,
-        reading: &dyn Fn(&str) -> Result<Option<crate::pattern::Shared>, PreparationFailure>,
+        features: &mut Features,
+        reading: &dyn Fn(&str) -> Result<Option<pattern::Reading>, PreparationFailure>,
     ) -> Result<Option<&'static str>, PreparationFailure> {
+        let readings = &mut features.readings;
         if let Some(pattern) = profile.get(value, "pattern").and_then(|v| v.as_str()) {
             if !read_pattern(pattern, attempt, readings, reading, false)? {
                 return Ok(Some("pattern-reader-capability"));
@@ -510,6 +508,9 @@ impl<'a> PatternBudget<'a> {
             .and_then(|v| v.members())
         {
             let mut names = BTreeSet::new();
+            // The library matches each name of an object against each of
+            // these patterns, outside the SDK's work charges.
+            let mut work = 0usize;
             for pattern in patterns {
                 let Some(pattern) = pattern.name.as_str() else {
                     return Ok(Some("exact-pattern-name"));
@@ -534,12 +535,16 @@ impl<'a> PatternBudget<'a> {
                 if !names.insert(linear.form.clone()) {
                     return Ok(Some("normalized-property-name-alias"));
                 }
+                work = work.saturating_add(linear.charge.work);
+                features.name_search = features.name_search.max(linear.charge.work);
                 self.pattern_bytes = self.pattern_bytes.saturating_add(linear.form.len());
                 self.compiled_patterns += 1;
             }
+            features.name_work = features.name_work.max(work);
         }
+        let memory = limits.total_pattern_memory.min(SUPPORTED_PATTERN_MEMORY);
         if self.pattern_bytes > limits.total_pattern_bytes
-            || pattern::Memory::most_patterns(limits.total_pattern_memory, self.matched_bytes)
+            || pattern::Memory::most_patterns(memory, self.matched_bytes)
                 .is_none_or(|most| self.compiled_patterns > most)
         {
             return Ok(Some("restored-private-pattern-profile"));
@@ -552,7 +557,7 @@ fn read_pattern(
     source: &str,
     attempt: &dyn Control,
     readings: &mut BTreeMap<Arc<str>, pattern::Reading>,
-    reading: &dyn Fn(&str) -> Result<Option<crate::pattern::Shared>, PreparationFailure>,
+    reading: &dyn Fn(&str) -> Result<Option<pattern::Reading>, PreparationFailure>,
     property_name: bool,
 ) -> Result<bool, PreparationFailure> {
     attempt

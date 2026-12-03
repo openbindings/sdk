@@ -48,15 +48,6 @@ fn satisfies(
 ) -> bool {
     matches!(contract.evaluate(&value(text)), ValueOutcome::Satisfies)
 }
-fn no_verdict(
-    contract: &PreparedSchema<openbindings_json_schema_evaluator::DefaultValidator>,
-    text: &str,
-) -> NoVerdict {
-    match contract.evaluate(&value(text)) {
-        ValueOutcome::NoVerdict { detail } => detail,
-        _ => panic!("{text} is decided"),
-    }
-}
 // `count` `patternProperties` names of the form `^.{1,10000}N$`, each of which
 // compiles to about 13.2 MiB, with `schema` as each name's schema.
 fn counted_names(count: usize, schema: Value) -> Value {
@@ -257,11 +248,13 @@ fn aggregate_pattern_memory_refuses_before_publishing_any_plan() {
     ] {
         assert_memory_refusal(&prepare(&schema, memory(0)).unwrap_err());
     }
-    let unmatched = prepare(&json!({"pattern":"^(?=a)a"}), memory(1024)).unwrap();
-    assert_eq!(
-        no_verdict(&unmatched, r#""a""#).code,
-        "pattern-backtracking"
-    );
+    // The backtracking matcher's program fits in a little pattern memory.
+    let backtracking = prepare(&json!({"pattern":"^(?=a)a"}), memory(1024)).unwrap();
+    assert!(satisfies(&backtracking, r#""a""#));
+    assert!(matches!(
+        backtracking.evaluate(&value(r#""b""#)),
+        ValueOutcome::Fails { .. }
+    ));
     prepare(&json!({"type":"string"}), memory(0)).unwrap();
 }
 

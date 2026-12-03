@@ -116,12 +116,13 @@ validation differential against the previous release, then refresh the records.
 ## The default evaluator and dependency boundaries
 
 The default evaluator retains an Original semantic plan and, for an admitted
-subset at default limits, a compiled jsonschema validator. The public
+subset, a compiled jsonschema validator. The public
 [execution policy](crates/openbindings-json-schema-evaluator/README.md#execution-paths)
 is the caller-facing account of selection, cancellation and limits.
 `DefaultValidator::evaluate` tries compiled only for `Detail::Outcome`;
-Explain always uses Original. `compiled/admission.rs` rejects non-default
-preparation or evaluator limits and unsupported schema shapes before projection.
+Explain always uses Original. `compiled/admission.rs` rejects unsupported schema
+shapes before projection; limits select no lane, and a compiled construction
+that runs out of the preparation allowance leaves the attempt to Original.
 `compiled::Lane::outcome` admits each value before synchronous `is_valid`.
 Both paths use SDK-owned original resource identity, dialect and reference facts.
 

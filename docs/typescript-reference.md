@@ -254,13 +254,14 @@ for supported semantics and remaining limitations.
 | `patternDepth` | 32 | Pattern group nesting |
 | `totalPatternBytes` | 4 MiB | Unique normalized pattern forms across both pattern keywords |
 | `totalPatternMemory` | 64 MiB | Immutable pattern-program representation |
-| `evaluationSdkReservationBytes` | 48 MiB | Original cumulative SDK storage reservations; compiled peak scratch admission at defaults |
+| `evaluationSdkReservationBytes` | 48 MiB | Original cumulative SDK storage reservations; compiled peak scratch admission |
 
-At default limits, evaluation and explanation may establish a verdict through
-the compiled jsonschema lane. Explanation uses Original diagnostics after
+Evaluation and explanation may establish a verdict through the compiled
+jsonschema lane, at any limits. Explanation uses Original diagnostics after
 failure and preserves that verdict if diagnostics exhaust their allowance.
-Changing any evaluator limit selects Original. Compiled checks observe
-cancellation before and after the synchronous backend call.
+Every evaluator limit is enforced on whichever lane decides a value, so changing
+one selects no lane. Compiled checks observe cancellation before and after the
+synchronous backend call.
 See the [execution policy](../crates/openbindings-json-schema-evaluator/README.md#execution-paths).
 
 Each Original value invocation starts a fresh evaluation allowance. Verdict and diagnostic
@@ -301,13 +302,13 @@ checks, and fast results do not reset shared preparation budgets.
 Its fixed-width accounting agrees with native evaluation for caps both targets
 can express. With `evaluationSdkWorkUnits: null`, counter overflow cannot report
 a work limit. Numeric limit options retain their existing 32-bit range.
-`patternSearchWorkUnits` defaults to 250,000,000 SDK work units per Original
+`patternSearchWorkUnits` defaults to 250,000,000 SDK work units per uncancellable
 pattern search. A larger charge returns `no-verdict` with
 `pattern-search-work-limit`. Finite anchored searches charge only the positions
 they can inspect. Unanchored searches may establish a match in a bounded prefix;
 an inconclusive prefix returns the same limit code. Assertions still see the
-complete input. Raise the ceiling or set it to `null` to remove it. Changing it from the Wasm-provided
-default selects Original; explicitly supplying the default preserves routing.
+complete input. Raise the ceiling or set it to `null` to remove it. Every lane
+enforces it, and changing it selects no lane.
 The cumulative `evaluationSdkWorkUnits` cap remains `null` by default.
 Budgets are not deadlines or process-memory measurements. Original uses
 original schema locations and explicit evaluation frames, with a fixed supported

@@ -35,10 +35,10 @@ pub struct Limits {
     /// Internal accounting uses fixed-width arithmetic on native and Wasm;
     /// uncapped evaluation never reports exhaustion from counter overflow.
     pub evaluation_sdk_work_units: Option<usize>,
-    /// Maximum SDK work charged to one uncancellable Original pattern search;
-    /// default 250,000,000. An inconclusive bounded search returns `pattern-search-work-limit`
+    /// Maximum SDK work charged to one uncancellable pattern search; default
+    /// 250,000,000. An inconclusive bounded search returns `pattern-search-work-limit`
     /// without exceeding it. `None` removes this ceiling. This is not a deadline.
-    /// Changing this from its default selects Original evaluation.
+    /// Every lane enforces it, and changing it selects no lane.
     pub pattern_search_work_units: Option<usize>,
     /// Maximum UTF-8 bytes in one pattern and its expanded form; default 1 MiB.
     pub pattern_bytes: usize,
@@ -162,8 +162,9 @@ impl SchemaValidator for DefaultValidator {
     /// dropping one handle frees. Accounting runs only when asked.
     ///
     /// Returns `None` when the compiled `jsonschema` lane is retained: that
-    /// library does not expose its allocation capacities. Setting
-    /// [`Limits::evaluation_sdk_work_units`] to `Some` selects the SDK lane.
+    /// library does not expose its allocation capacities. Limits select no
+    /// lane; a compiled lane that does not fit the preparation allowance is
+    /// not retained.
     fn retained_bytes(&self) -> Option<usize> {
         match &self.compiled {
             compiled::Lane::Original(_) => Some(self.plan.retained_bytes()),
@@ -177,26 +178,29 @@ impl SchemaValidator for DefaultValidator {
         detail: Detail,
         control: &dyn WorkControl,
     ) -> ValueOutcome {
-        if detail == Detail::Outcome
-            && let Some(outcome) = self.compiled.outcome(value, control)
-        {
-            return outcome;
-        }
         if detail == Detail::Explain {
             return self.explain(value, control);
         }
-        self.plan.evaluate(value, detail, control)
+        if detail != Detail::Outcome {
+            return self.plan.evaluate(value, detail, control);
+        }
+        match self.compiled.outcome(value, control) {
+            (Some(outcome), _) => outcome,
+            (None, used) => self.plan.evaluate_after(value, detail, control, used),
+        }
     }
 }
 impl DefaultValidator {
     #[inline(never)]
     fn explain(&self, value: &JsonValue, control: &dyn WorkControl) -> ValueOutcome {
         match self.compiled.outcome(value, control) {
-            Some(failure @ ValueOutcome::Fails { .. }) => {
-                self.plan.explain_failure(value, control, failure)
+            (Some(failure @ ValueOutcome::Fails { .. }), used) => {
+                self.plan.explain_failure(value, control, failure, used)
             }
-            Some(outcome) => outcome,
-            None => self.plan.evaluate(value, Detail::Explain, control),
+            (Some(outcome), _) => outcome,
+            (None, used) => self
+                .plan
+                .evaluate_after(value, Detail::Explain, control, used),
         }
     }
 }
@@ -249,11 +253,6 @@ impl DefaultEvaluator {
 // Why a pattern `keyword` holds is not matched.
 fn unsupported_pattern(unsupported: pattern::Unsupported, _keyword: &str) -> NoVerdict {
     match unsupported {
-        pattern::Unsupported::Backtracking => no_verdict(
-            NoVerdictReason::UnsupportedCapability,
-            "pattern-backtracking",
-            "the schema pattern needs a backtracking engine, which this evaluator does not run",
-        ),
         pattern::Unsupported::PropertyEscape => no_verdict(
             NoVerdictReason::UnsupportedCapability,
             "unicode-property-matching",

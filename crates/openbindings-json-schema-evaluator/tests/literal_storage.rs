@@ -85,7 +85,10 @@ impl WorkControl for CancelAt {
 #[test]
 fn long_literal_comparisons_honor_work_cancellation_and_healthy_retries() {
     let literal = format!(r#""{}""#, "a".repeat(65_536));
-    let schema = format!(r#"{{"const":{literal}}}"#);
+    // `unevaluatedItems` keeps this schema on Original, which observes
+    // cancellation within a comparison; the compiled lane makes one bounded
+    // comparison between its checks.
+    let schema = format!(r#"{{"const":{literal},"unevaluatedItems":true}}"#);
     let value = JsonValue::parse(literal).unwrap();
     let contract = prepare(&schema, None);
     let healthy = CancelAt::new(usize::MAX);

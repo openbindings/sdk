@@ -51,7 +51,7 @@ impl Programs {
         source: &str,
         limits: &Limits,
         control: &dyn Control,
-    ) -> Result<Option<pattern::Shared>, PreparationFailure> {
+    ) -> Result<Option<pattern::Completed>, PreparationFailure> {
         self.check(control)?;
         control.charge_work(source.len().saturating_add(1))?;
         if pattern::anchored_literal(source).is_some() {
@@ -83,12 +83,21 @@ impl Programs {
             let Some(form) = found else {
                 return Ok(None);
             };
-            let Program::Simple { matcher, .. } = form.program.as_ref() else {
+            let Program::Simple {
+                matcher,
+                work,
+                bytes,
+            } = form.program.as_ref()
+            else {
                 return Ok(None);
             };
-            return Ok(Some(pattern::Shared {
+            return Ok(Some(pattern::Completed {
                 form: form.text.clone(),
                 simple: Some(matcher.clone()),
+                charge: pattern::Charge {
+                    work: *work,
+                    bytes: *bytes,
+                },
             }));
         }
         let mut hasher = DefaultHasher::new();
@@ -126,9 +135,13 @@ impl Programs {
         let Some(extent) = extent else {
             return Ok(None);
         };
-        let simple = match program.as_ref() {
-            Program::Simple { matcher, .. } => Some(matcher),
-            Program::Vm { .. } => None,
+        let (simple, charge) = match program.as_ref() {
+            Program::Simple {
+                matcher,
+                work,
+                bytes,
+            } => (Some(matcher), (*work, *bytes)),
+            Program::Vm { work, bytes, .. } => (None, (*work, *bytes)),
             _ => return Ok(None),
         };
         control.charge_work(extent.saturating_add(1))?;
@@ -148,7 +161,14 @@ impl Programs {
             .clone();
         let simple = simple.cloned();
         self.check(control)?;
-        Ok(Some(pattern::Shared { form, simple }))
+        Ok(Some(pattern::Completed {
+            form,
+            simple,
+            charge: pattern::Charge {
+                work: charge.0,
+                bytes: charge.1,
+            },
+        }))
     }
     pub(in super::super) fn check(&self, control: &dyn Control) -> Result<(), PreparationFailure> {
         if let Some(resource) = self.failure.get() {
@@ -341,7 +361,7 @@ impl Programs {
         reader_scratch.charge_allocation(allocation)?;
         let reading = pattern::read(source, limits.pattern_depth, limits.pattern_bytes);
         control.check()?;
-        let linear = match reading {
+        let (linear, backtracking) = match reading {
             Err(pattern::Refusal::Depth) => {
                 return self
                     .retain(Program::Limited("pattern-depth-limit"), limits, control)
@@ -362,7 +382,15 @@ impl Programs {
                     .retain(Program::Unsupported(why), limits, control)
                     .map(|p| (p, None));
             }
-            Ok(Reading::Linear(linear)) => pattern::Shared::from(linear),
+            Ok(Reading::Linear(linear)) => (pattern::Shared::from(linear), false),
+            // Its matcher is compiled below, once its form is known to be new.
+            Ok(Reading::Backtrack(backtrack)) => (
+                pattern::Shared {
+                    form: backtrack.form.into(),
+                    simple: None,
+                },
+                true,
+            ),
         };
         // The fixed policy belongs to Construction. Every hit has still passed
         // source extent, authored depth and Reader admission in this attempt.
@@ -394,7 +422,26 @@ impl Programs {
             .checked_add(linear.form.len())
             .filter(|n| *n <= limits.total_pattern_bytes)
             .ok_or_else(|| self.refuse("pattern-total-byte-limit"))?;
-        let program = if let Some(matcher) = linear.simple {
+        let program = if backtracking {
+            // The first reading has finished and freed its scratch storage.
+            // A second reading of the source builds the matcher: charge its
+            // work as the first's, and its storage as the first's and the
+            // tree and program it builds. The program is retained and charged
+            // below.
+            drop(reader_scratch);
+            control.charge_work(work)?;
+            let compile_scratch = openbindings_internal_schema::preparation::Scratch::new(control);
+            compile_scratch.charge_allocation(
+                pattern::backtrack::construction_bytes(source.len(), allocation)
+                    .ok_or_else(|| self.refuse("preparation-sdk-reservation-bytes"))?,
+            )?;
+            let compiled = pattern::backtrack::compile(source, limits.pattern_depth);
+            control.check()?;
+            match compiled {
+                Some(matcher) => Program::Backtrack(Arc::new(matcher)),
+                None => Program::Limited("pattern-representation-limit"),
+            }
+        } else if let Some(matcher) = linear.simple {
             control.charge_work(linear.form.len().saturating_add(1))?;
             Program::Simple {
                 bytes: matcher.search_bytes(),

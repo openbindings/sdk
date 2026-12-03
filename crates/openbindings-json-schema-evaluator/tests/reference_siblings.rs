@@ -214,22 +214,24 @@ fn contained_schema_reading_stays_2020_with_compiled_and_sdk_evaluation() {
         .unwrap()
         .conformant()
         .unwrap();
-    for work in [None, Some(usize::MAX)] {
+    // An `unevaluatedProperties` that admits everything keeps the schema on
+    // the SDK's own lane, which estimates its retained bytes.
+    let original = schema.replacen('{', r#"{"unevaluatedProperties":true,"#, 1);
+    let original = Document::parse(wrap(&original))
+        .unwrap()
+        .validate()
+        .unwrap()
+        .conformant()
+        .unwrap();
+    for (document, compiled) in [(&document, true), (&original, false)] {
         let prepared = document
             .operation("op")
             .unwrap()
             .input()
             .unwrap()
-            .prepare(
-                &DefaultEvaluator::with_limits({
-                    let mut limits = Limits::default();
-                    limits.evaluation_sdk_work_units = work;
-                    limits
-                }),
-                &ExternalSchemas::default(),
-            )
+            .prepare(&DefaultEvaluator::new(), &ExternalSchemas::default())
             .unwrap();
-        assert_eq!(prepared.retained_bytes().is_none(), work.is_none());
+        assert_eq!(prepared.retained_bytes().is_none(), compiled);
         for value in VALUES {
             assert!(matches!(
                 prepared.evaluate(&JsonValue::parse(value).unwrap()),

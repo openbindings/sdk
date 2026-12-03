@@ -52,12 +52,22 @@ const NONE: Allowance = Allowance {
     remaining: 0,
     spent: false,
 };
+// What a charge has to do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    // Nothing: no allowance and no guard is active.
+    Off,
+    // Debit the allowance, with no guard to check.
+    Allowance,
+    // Check the guard, and debit any allowance.
+    Guarded,
+}
 // One thread's work state, reached through one thread-local access per
 // charge.
 struct State {
-    // Whether an allowance or a guard is active; a charge outside both reads
+    // What a charge does; a charge outside an allowance and a guard reads
     // only this.
-    engaged: Cell<bool>,
+    mode: Cell<Mode>,
     allowance: Cell<Allowance>,
     // A guarded pass's starting stack address and the bytes it may use.
     stack: Cell<Option<(usize, usize)>>,
@@ -66,14 +76,19 @@ struct State {
 }
 impl State {
     fn engage(&self) {
-        self.engaged
-            .set(self.allowance.get().active || self.stack.get().is_some());
+        self.mode.set(if self.stack.get().is_some() {
+            Mode::Guarded
+        } else if self.allowance.get().active {
+            Mode::Allowance
+        } else {
+            Mode::Off
+        });
     }
 }
 thread_local! {
     static STATE: State = const {
         State {
-            engaged: Cell::new(false),
+            mode: Cell::new(Mode::Off),
             allowance: Cell::new(NONE),
             stack: Cell::new(None),
             deep: Cell::new(false),
@@ -158,6 +173,100 @@ pub fn scope<T>(units: usize, evaluate: impl FnOnce() -> T) -> Result<T, Spent> 
     }
 }
 
+/// Run optional work that the caller abandons when it runs out: `evaluate` may
+/// charge at most `units` (`None`: no allowance of its own) and no more than an
+/// enclosing allowance has left, also returning the units it charged. Its
+/// charges are debited from the enclosing allowance. Running out returns
+/// [`Spent`] and debits what it was granted, but does not stop the enclosing
+/// allowance, so the caller can continue without that work. Outside an
+/// allowance, `None` counts nothing.
+pub fn trial<T>(units: Option<usize>, evaluate: impl FnOnce() -> T) -> Result<(T, usize), Spent> {
+    within(units, false, evaluate)
+}
+
+/// Run `evaluate` with an allowance of its own of `units`, no more than an
+/// enclosing allowance has left, also returning the units it charged, which
+/// are debited from the enclosing allowance. Running out of its own allowance
+/// returns [`Spent`] without stopping the enclosing one; running out of what
+/// the enclosing allowance had left, a smaller grant, stops that one as well,
+/// as a nested [`scope`] does.
+pub fn capped<T>(units: usize, evaluate: impl FnOnce() -> T) -> Result<(T, usize), Spent> {
+    within(Some(units), true, evaluate)
+}
+
+fn within<T>(
+    units: Option<usize>,
+    stops_enclosing: bool,
+    evaluate: impl FnOnce() -> T,
+) -> Result<(T, usize), Spent> {
+    struct Restore {
+        outer: Allowance,
+        granted: usize,
+        // Whether running out stops the enclosing allowance: the grant was
+        // all it had left, and smaller than this allowance's own.
+        stops_enclosing: bool,
+    }
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            STATE.with(|state| {
+                let inner = state.allowance.get();
+                let mut outer = self.outer;
+                if outer.active {
+                    outer.remaining = outer
+                        .remaining
+                        .saturating_sub(self.granted.saturating_sub(inner.remaining));
+                    outer.spent |= self.stops_enclosing && inner.spent;
+                }
+                state.allowance.set(outer);
+                state.engage();
+            });
+        }
+    }
+    let restore = STATE.with(|state| {
+        let outer = state.allowance.get();
+        let inner = match (outer.active, units) {
+            (true, units) => {
+                Some(units.map_or(outer.remaining, |units| units.min(outer.remaining)))
+            }
+            (false, units) => units,
+        };
+        let granted = inner.unwrap_or(0);
+        if let Some(granted) = inner {
+            state.allowance.set(Allowance {
+                active: true,
+                remaining: granted,
+                spent: outer.active && outer.spent,
+            });
+            state.engage();
+        }
+        Restore {
+            outer,
+            granted,
+            stops_enclosing: stops_enclosing
+                && outer.active
+                && units.is_some_and(|units| outer.remaining < units),
+        }
+    });
+    let result = evaluate();
+    let (spent, used) = STATE.with(|state| {
+        let inner = state.allowance.get();
+        (
+            inner.active && inner.spent,
+            if inner.active {
+                restore.granted.saturating_sub(inner.remaining)
+            } else {
+                0
+            },
+        )
+    });
+    drop(restore);
+    if spent {
+        Err(Spent)
+    } else {
+        Ok((result, used))
+    }
+}
+
 /// Run `evaluate` within whatever allowance an enclosing [`scope`] leaves, or
 /// without a limit outside one, also returning the units it charged;
 /// [`Spent`] if a charge exceeded that allowance.
@@ -175,7 +284,7 @@ pub fn measure<T>(evaluate: impl FnOnce() -> T) -> Result<(T, usize), Spent> {
 /// nothing; this holds until the enclosing [`scope`] or [`guard`] ends.
 #[inline]
 pub fn counting() -> bool {
-    STATE.with(|state| state.engaged.get())
+    STATE.with(|state| state.mode.get() != Mode::Off)
 }
 
 /// Charge `units` to the current allowance; `false` once it is spent, so the
@@ -184,12 +293,21 @@ pub fn counting() -> bool {
 /// may.
 #[inline]
 pub fn charge(units: usize) -> bool {
-    STATE.with(|state| !state.engaged.get() || engaged(state, units))
+    STATE.with(|state| state.mode.get() == Mode::Off || engaged(state, units))
 }
 // A charge inside an allowance or a guard, kept out of line so that every read
-// inlines only the flag test.
+// inlines only the mode test.
 #[inline(never)]
 fn engaged(state: &State, units: usize) -> bool {
+    // An allowance without a guard only debits.
+    if state.mode.get() == Mode::Allowance {
+        let mut allowance = state.allowance.get();
+        if !allowance.spent && units <= allowance.remaining {
+            allowance.remaining -= units;
+            state.allowance.set(allowance);
+            return true;
+        }
+    }
     if let Some((start, bytes)) = state.stack.get() {
         if state.deep.get() {
             return false;
@@ -260,6 +378,46 @@ mod tests {
         assert_eq!(
             scope(10, || measure(|| charge(4)).map(|(_, used)| used)),
             Ok(Ok(4))
+        );
+        assert!(charge(usize::MAX));
+    }
+    #[test]
+    fn an_abandoned_trial_debits_its_grant_without_stopping_the_enclosing_allowance() {
+        assert_eq!(trial(None, || charge(usize::MAX)), Ok((true, 0)));
+        assert_eq!(
+            trial(Some(3), || (charge(2), charge(1))),
+            Ok(((true, true), 3))
+        );
+        assert_eq!(trial(Some(3), || charge(4)), Err(Spent));
+        let outcome = scope(10, || {
+            let tried = trial(None, || charge(11));
+            (tried, stopped(), charge(0))
+        });
+        assert_eq!(outcome, Ok((Err(Spent), None, true)));
+        let outcome = scope(10, || {
+            let tried = trial(Some(4), || charge(3));
+            (tried, charge(7), charge(1))
+        });
+        assert_eq!(outcome, Err(Spent));
+        assert_eq!(
+            scope(10, || (trial(Some(4), || charge(5)), charge(6))),
+            Ok((Err(Spent), true))
+        );
+        assert!(charge(usize::MAX));
+    }
+    #[test]
+    fn a_capped_allowance_stops_the_enclosing_one_only_when_that_ran_out() {
+        assert_eq!(capped(3, || (charge(2), charge(1))), Ok(((true, true), 3)));
+        assert_eq!(capped(3, || charge(4)), Err(Spent));
+        // Its own cap runs out: the enclosing allowance keeps what is left.
+        assert_eq!(
+            scope(10, || (capped(4, || charge(5)), stopped(), charge(6))),
+            Ok((Err(Spent), None, true))
+        );
+        // The enclosing allowance runs out first: it is spent too.
+        assert_eq!(
+            scope(10, || (capped(20, || charge(11)), stopped())),
+            Err(Spent)
         );
         assert!(charge(usize::MAX));
     }

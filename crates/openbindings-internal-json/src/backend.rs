@@ -1501,6 +1501,18 @@ pub fn node_count(value: crate::JsonRef<'_>) -> usize {
     nodes.partition_point(|node| node.span.start < end)
 }
 
+/// The byte length of the longest string token in the subtree, member names
+/// included, quotes and escapes counted; at least the decoded length of each.
+pub fn longest_string(value: &crate::JsonValue) -> usize {
+    let count = node_count(value.view());
+    value.owner.nodes[value.id..value.id + count]
+        .iter()
+        .filter(|node| matches!(node.kind, Kind::String { .. }))
+        .map(|node| node.span.end - node.span.start)
+        .max()
+        .unwrap_or(0)
+}
+
 /// Visit every subtree node, borrowing its number token when it is numeric.
 /// Callers can observe control even across long nonnumeric spans.
 pub fn number_nodes(value: &crate::JsonValue) -> impl Iterator<Item = Option<&str>> {

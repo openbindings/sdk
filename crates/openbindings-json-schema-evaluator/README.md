@@ -55,12 +55,23 @@ Duplicate instance member names produce `NoVerdict` after parsing.
 
 ## Execution paths
 
-Every prepared validator retains an Original semantic plan. At default evaluator
-and `PreparationLimits` settings, an eligible subset also gets a projected schema
-compiled by jsonschema. `evaluate` and `explain` first try that compiled lane;
+Every prepared validator retains an Original semantic plan. An eligible subset
+also gets a projected schema compiled by jsonschema, at any evaluator and
+`PreparationLimits` settings. `evaluate` and `explain` first try that compiled lane;
 diagnostics use Original after failure. Exhausted diagnostic work leaves the established failure
-intact with incomplete problems. Changing any limit from its default
-selects Original, even when the new limit is larger. Route selection is private.
+intact with incomplete problems. Every limit is enforced on whichever lane decides
+a value, so setting one does not select a lane. Route selection is private.
+
+On the compiled lane, a caller's `evaluation_sdk_work_units` cap admits a value
+only when its weighted schema applications, times its nodes and bytes, times the
+work of the property-name patterns it can meet, fit the cap. The pass then
+charges each value read and each `pattern` search as Original charges them, and
+returns `evaluation-work-limit` when the cap runs out; Original diagnostics and
+any Original fallback get what remains. A `pattern` search whose charge exceeds
+`pattern_search_work_units` is left to Original, whose bounded search can still
+decide it, and so is a value whose `patternProperties` names could take one
+search past it. Pattern totals bound compiled matchers as they bound Original
+programs. Without a cap, the pass charges nothing.
 
 Compiled admission requires established static references, standard 2020-12
 interpretation and supported patterns. Dynamic references, unevaluated keywords,
@@ -69,8 +80,11 @@ is capped at 100,000 applications; supported productive recursion has a separate
 finite-expansion proof. Value admission checks exact-text compatibility, static
 stack depth, arithmetic/scratch bounds and a weighted schema-application count
 times value nodes of at most 40,000,000. A value outside that profile uses Original;
-selection alone is not a refusal. Failure during compiled construction can still
-refuse preparation.
+selection alone is not a refusal. Compiled construction runs within what the
+preparation attempt has left after the Original plan. When it would exhaust that
+attempt's work or reservations, or a pattern total, the schema prepares on
+Original alone instead of failing; a reservation below 512 bytes leaves each value
+to Original. Cancellation and other construction failures still refuse preparation.
 
 Original keeps enum query counts inside each evaluation, keyed by schema
 position. Enums of eight choices or fewer always scan to the first match and
@@ -185,13 +199,13 @@ fn prepare_bounded(schema: &Schema, resources: &ExternalSchemas)
 | Limit | Default | What it bounds |
 | --- | --- | --- |
 | `evaluation_sdk_work_units` | no cap | Cooperative SDK evaluation work units |
-| `pattern_search_work_units` | 250,000,000 | SDK work charged to one uncancellable Original pattern search; `None` removes the ceiling |
+| `pattern_search_work_units` | 250,000,000 | SDK work charged to one uncancellable pattern search; `None` removes the ceiling |
 | `schema_resources` | no cap | Reached original resource construction |
 | `pattern_bytes` | 1 MiB | One pattern source and its expanded form |
 | `pattern_depth` | 32 | Pattern group nesting |
 | `total_pattern_bytes` | 4 MiB | Unique normalized pattern forms across values and property names |
 | `total_pattern_memory` | 64 MiB | Immutable pattern-program representation |
-| `evaluation_sdk_reservation_bytes` | 48 MiB | Original SDK storage reservations, with completed comparison scratch released; compiled peak scratch admission at defaults |
+| `evaluation_sdk_reservation_bytes` | 48 MiB | Original SDK storage reservations, with completed comparison scratch released; compiled peak scratch admission |
 
 Each Original value invocation starts a fresh evaluation allowance. Verdict and diagnostic
 passes share what remains; diagnostic exhaustion preserves an established failure
@@ -226,9 +240,9 @@ prefix returns the same limit code. See the [engine bound](PATTERN-WORK.md).
 The result is `NoVerdict` with reason `LimitExceeded` and code
 `pattern-search-work-limit`, distinct from the caller's cumulative
 `evaluation-work-limit`. Diagnostics contain no pattern or instance text.
-Raise the field or use `None` to remove the ceiling; either selects Original.
-Explicitly supplying the default keeps existing lane selection. Compiled work
-retains its own admission policy. Explanation preserves its established verdict
+Raise the field or use `None` to remove the ceiling. The compiled lane charges
+its searches the same way and leaves a search past the ceiling to Original, so
+every lane reaches the same result. Explanation preserves its established verdict
 when Original diagnostic work is exhausted. This default treats uncancellable
 work like storage: the caller cannot stop it during the call. It is a work bound, not an
 elapsed-time ceiling; see the [measurements](https://github.com/openbindings/sdk/blob/main/docs/performance-boundaries.md#uncancellable-pattern-searches-november-2026).
@@ -279,11 +293,19 @@ synchronous dependency execution.
 
 Patterns follow ECMA-262 11th edition with Unicode semantics. The linear matcher
 supports the translated subset, including the qualified Unicode property tables
-and ASCII word boundary. Unsupported lookaround/backreferences, missing property
-tables and non-word-boundary assertions retain explicit capability refusals when
-validity depends on them. An invalid expression instead supplies a known undefined
-match. `patternProperties`, `additionalProperties` and unevaluated keywords use
-that same match choice coherently.
+and ASCII word boundary. A pattern with lookaround or a backreference that the
+linear matcher cannot match runs on a backtracking matcher on Original, with
+ECMA-262's own backtracking semantics, non-word-boundary assertions included.
+One search cannot be cancelled, so each is bounded: it charges SDK work for each
+step and stops at `pattern_search_work_units` (`pattern-search-work-limit`) or at
+the caller's cumulative cap (`evaluation-work-limit`), and its stack takes from
+`evaluation_sdk_reservation_bytes` (`semantic-analysis-memory-limit`). Each stop
+gives no verdict; see the [engine bound](PATTERN-WORK.md#backtracking-matcher).
+Missing property tables, and non-word-boundary assertions outside such a
+pattern, retain explicit capability refusals when validity depends on them. An
+invalid expression instead supplies a known undefined match.
+`patternProperties`, `additionalProperties` and unevaluated keywords use that
+same match choice coherently.
 
 Numbers are compared exactly, including large integers and exponents. Expensive
 numeric arithmetic can hit its explicit limit. JSON strings retain unpaired
@@ -338,8 +360,9 @@ See [custom evaluators](https://github.com/openbindings/sdk/blob/main/docs/schem
 environment, complete source snapshots, supplied resources, caches, plan maps,
 exact operands and pattern representations. It returns `None` when it retains
 a compiled `jsonschema` validator: the library does not expose its allocation
-capacities, and the SDK does not model its internals. Configuring
-`Limits::evaluation_sdk_work_units: Some(...)` selects the SDK lane.
+capacities, and the SDK does not model its internals. Limits do not select a
+lane; a schema whose compiled lane does not fit the preparation allowance keeps
+only the SDK lane and reports `Some`.
 The query uses existing capacities and estimated collection occupancy; regex
 NFAs expose representation size. Process-wide packaged schemas and fixed format
 validators, allocator overhead and Wasm memory growth are excluded. Shared

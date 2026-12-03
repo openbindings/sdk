@@ -1,8 +1,15 @@
 //! Current normalized pattern facts with the unchanged private Regex size and
 //! memory admission. This module does not read sources or define another syntax.
-pub(crate) use crate::pattern::{Simple, exact};
+pub(crate) use crate::pattern::{Charge, Simple, exact};
 
-pub(crate) type Reading = crate::pattern::Shared;
+pub(crate) type Reading = crate::pattern::Completed;
+/// Original's completed reading of a pattern source, made under the given
+/// control; `None` when Original has no program the compiled lane can share.
+pub(crate) type Read<'a> = dyn Fn(
+        &str,
+        &dyn openbindings_internal_schema::Control,
+    ) -> Result<Option<Reading>, openbindings::PreparationFailure>
+    + 'a;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unsupported {
     Size,

@@ -11,8 +11,11 @@
 //! code points so the two dialects read it alike. Strict ECMA property names
 //! select scalar ranges from the pinned engine's Unicode tables. A terminal
 //! positive lookahead at the top level can consume its body because only match
-//! existence is observed. Other lookaround, backreferences, properties absent
-//! from those tables, and non-word-boundary assertions remain unsupported.
+//! existence is observed. Other lookaround and backreferences need a
+//! backtracking engine: [`Reading::Backtrack`] holds their form, and
+//! [`backtrack`] compiles and matches them. Properties absent from those
+//! tables, and non-word-boundary assertions outside such a pattern, remain
+//! unsupported.
 //! The word boundary `\b` has a form: ECMA-262 reads it with
 //! `\w` as `[A-Za-z0-9_]`, as the regex crate's ASCII word boundary does, and
 //! an ASCII word boundary never falls inside a multi-byte character. Its
@@ -24,7 +27,7 @@
 //! string with an unpaired surrogate is refused before any pattern reads it. A
 //! pattern can still name a lone surrogate with an escape; such an atom matches
 //! nothing those strings hold, and a class gains nothing from it.
-use std::{collections::BTreeSet, fmt::Write, sync::Arc};
+use std::{collections::BTreeMap, fmt::Write, sync::Arc};
 
 /// What the evaluator can do with a valid pattern.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +35,9 @@ pub(crate) enum Reading {
     /// The pattern in the `regex` crate's syntax, written to have the same
     /// matches.
     Linear(Linear),
+    /// A pattern with lookaround or backreferences, which the backtracking
+    /// matcher compiles from its source.
+    Backtrack(Backtrack),
     /// A valid pattern the evaluator does not match.
     Unsupported(Unsupported),
 }
@@ -43,6 +49,14 @@ pub(crate) struct Linear {
     /// A matcher that needs no compiled automaton, for the patterns that are
     /// one anchored sequence of single-character runs.
     pub(crate) simple: Option<Simple>,
+}
+/// A pattern the backtracking matcher matches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Backtrack {
+    /// Its normalized form: the linear form's spelling, with lookaround,
+    /// backreferences by group number and `\B` written out, so that two
+    /// patterns share a form only when they match alike.
+    pub(crate) form: String,
 }
 /// Completed construction facts. Both lanes share the matcher, while temporary
 /// preparation indices share the normalized form until construction finishes.
@@ -59,11 +73,32 @@ impl From<Linear> for Shared {
         }
     }
 }
+/// A pattern as Original completed it, for the compiled lane: its form, its
+/// run matcher when it has one, and what a search through it is charged.
+#[derive(Clone)]
+pub(crate) struct Completed {
+    pub(crate) form: Arc<str>,
+    pub(crate) simple: Option<Arc<Simple>>,
+    pub(crate) charge: Charge,
+}
+/// The SDK work one search through a pattern's program is charged, in either
+/// lane: `work` units for each byte it may read, at most `bytes` of them, and
+/// for the end of the input. `Limits::pattern_search_work_units` bounds one
+/// search's charge, and `Limits::evaluation_sdk_work_units` their sum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Charge {
+    pub(crate) work: usize,
+    pub(crate) bytes: usize,
+}
+impl Charge {
+    /// The units a search through `len` bytes is charged.
+    pub(crate) fn units(self, len: usize) -> u64 {
+        (len.min(self.bytes) as u64 + 1).saturating_mul(self.work as u64)
+    }
+}
 /// Why a pattern is not matched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unsupported {
-    /// It needs a backtracking engine.
-    Backtracking,
     /// Its valid Unicode property is absent from the pinned engine tables.
     PropertyEscape,
     /// It has a non-word-boundary assertion, `\B`.
@@ -140,6 +175,9 @@ fn read_general(pattern: &str, max_depth: usize, max_form: usize) -> Result<Read
         max_form,
         out: String::with_capacity(pattern.len() + 8),
         unsupported: None,
+        backtracking: false,
+        lookaround: false,
+        property: false,
         shape: Some(Shape::default()),
     };
     parser.disjunction(0)?;
@@ -150,12 +188,30 @@ fn read_general(pattern: &str, max_depth: usize, max_form: usize) -> Result<Read
     if parser.out.len() > max_form {
         parser.unsupported(Unsupported::Size);
     }
-    Ok(match parser.unsupported {
-        Some(unsupported) => Reading::Unsupported(unsupported),
-        None => Reading::Linear(Linear {
-            simple: parser.shape.and_then(Shape::finish),
-            form: parser.out,
-        }),
+    // A lookahead the linear engine reads as consuming its body still makes
+    // the pattern the backtracking matcher's when that engine cannot match it
+    // for its `\B`.
+    let backtracking = parser.backtracking
+        || (parser.lookaround && parser.unsupported == Some(Unsupported::NonWordBoundary));
+    Ok(if backtracking {
+        // The backtracking matcher matches every other construct, `\B`
+        // included, but not a property absent from the tables, nor a form
+        // past its limit.
+        if parser.property {
+            Reading::Unsupported(Unsupported::PropertyEscape)
+        } else if parser.out.len() > max_form {
+            Reading::Unsupported(Unsupported::Size)
+        } else {
+            Reading::Backtrack(Backtrack { form: parser.out })
+        }
+    } else {
+        match parser.unsupported {
+            Some(unsupported) => Reading::Unsupported(unsupported),
+            None => Reading::Linear(Linear {
+                simple: parser.shape.and_then(Shape::finish),
+                form: parser.out,
+            }),
+        }
     })
 }
 
@@ -272,13 +328,14 @@ const DOT: &[(u32, u32)] = &[(0x0A, 0x0A), (0x0D, 0x0D), (0x2028, 0x2029)];
 // before or after itself.
 struct Groups {
     count: usize,
-    names: BTreeSet<String>,
+    // Each name and its group's number.
+    names: BTreeMap<String, usize>,
 }
 impl Groups {
     fn scan(chars: &[char]) -> Result<Self, Refusal> {
         let mut groups = Groups {
             count: 0,
-            names: BTreeSet::new(),
+            names: BTreeMap::new(),
         };
         let mut at = 0;
         let mut class = false;
@@ -297,7 +354,7 @@ impl Groups {
                         let mut end = at + 3;
                         // Only a well-formed name counts; the parser refuses the rest.
                         if let Ok(name) = group_name(chars, &mut end)
-                            && !groups.names.insert(name)
+                            && groups.names.insert(name, groups.count).is_some()
                         {
                             return Err(Refusal::Invalid);
                         }
@@ -392,6 +449,7 @@ fn hex(chars: &[char], at: &mut usize, digits: usize) -> Result<u32, Refusal> {
     Ok(value)
 }
 
+pub(crate) mod backtrack;
 pub(crate) mod identifier;
 
 // One class member: a code point, or a set a class escape names.
@@ -409,6 +467,14 @@ struct Parser<'a> {
     max_form: usize,
     out: String,
     unsupported: Option<Unsupported>,
+    // Whether the pattern has lookaround or a backreference, which only the
+    // backtracking matcher matches.
+    backtracking: bool,
+    // Whether it has lookaround, even one the linear engine matches.
+    lookaround: bool,
+    // Whether the pattern names a property absent from the tables, which
+    // even the backtracking matcher does not match.
+    property: bool,
     // The run matcher while the top-level terms are one sequence of anchors
     // and single-character atoms with simple quantifiers, and the pattern is
     // one the evaluator matches.
@@ -434,13 +500,19 @@ impl Parser<'_> {
             false
         }
     }
-    // A backtracking construct takes precedence over a property escape: it
-    // would stay unmatched even with property tables. A pattern the evaluator
-    // does not match has no run matcher.
+    // A pattern the linear engine does not match has no run matcher.
     fn unsupported(&mut self, kind: Unsupported) {
-        if self.unsupported != Some(Unsupported::Backtracking) {
-            self.unsupported = Some(kind);
+        if kind == Unsupported::PropertyEscape {
+            self.property = true;
         }
+        self.unsupported = Some(kind);
+        self.shape = None;
+    }
+    // Lookaround or a backreference: the pattern is the backtracking
+    // matcher's.
+    fn backtracking(&mut self) {
+        self.backtracking = true;
+        self.lookaround = true;
         self.shape = None;
     }
     fn disjunction(&mut self, depth: usize) -> Result<(), Refusal> {
@@ -482,6 +554,8 @@ impl Parser<'_> {
                 if c == 'b' {
                     self.out.push_str("(?-u:\\b)");
                 } else {
+                    // Written for the backtracking matcher's form only.
+                    self.out.push_str("(?-u:\\B)");
                     self.unsupported(Unsupported::NonWordBoundary);
                 }
                 if depth == 0 {
@@ -492,22 +566,27 @@ impl Parser<'_> {
             (Some('('), Some('?'), Some('=' | '!')) => {
                 let positive = self.peek_at(2) == Some('=');
                 self.at += 3;
+                self.lookaround = true;
+                let open = self.out.len();
                 self.out.push_str("(?:");
                 self.group_body(depth)?;
                 self.out.push(')');
                 // Only existence of a match is observable. A positive lookahead
                 // ending a top-level alternative is equivalent to consuming its
-                // body there. Nested/negative/nonterminal assertions retain the
-                // explicit unsupported result; they cannot use this equivalence.
+                // body there. Nested/negative/nonterminal assertions need the
+                // backtracking matcher; they cannot use this equivalence.
                 if !(positive && depth == 0 && matches!(self.peek(), None | Some('|'))) {
-                    self.unsupported(Unsupported::Backtracking);
+                    let opener = if positive { "(?=" } else { "(?!" };
+                    self.out.replace_range(open..open + 3, opener);
+                    self.backtracking();
                 }
                 self.shape = None;
                 return Ok(());
             }
             (Some('('), Some('?'), Some('<')) if matches!(self.peek_at(3), Some('=' | '!')) => {
+                let negative = self.peek_at(3) == Some('!');
                 self.at += 4;
-                return self.lookaround(depth);
+                return self.lookbehind(depth, negative);
             }
             _ => {}
         }
@@ -528,9 +607,12 @@ impl Parser<'_> {
             self.shape = None;
         }
     }
-    fn lookaround(&mut self, depth: usize) -> Result<(), Refusal> {
-        self.unsupported(Unsupported::Backtracking);
-        self.group_body(depth)
+    fn lookbehind(&mut self, depth: usize, negative: bool) -> Result<(), Refusal> {
+        self.backtracking();
+        self.out.push_str(if negative { "(?<!" } else { "(?<=" });
+        self.group_body(depth)?;
+        self.out.push(')');
+        Ok(())
     }
     fn group_body(&mut self, depth: usize) -> Result<(), Refusal> {
         if depth >= self.max_depth {
@@ -581,7 +663,8 @@ impl Parser<'_> {
                 if value > self.groups.count {
                     return Err(Refusal::Invalid);
                 }
-                self.unsupported(Unsupported::Backtracking);
+                let _ = write!(self.out, "\\k<{value}>");
+                self.backtracking();
                 Ok(None)
             }
             'k' => {
@@ -590,10 +673,11 @@ impl Parser<'_> {
                     return Err(Refusal::Invalid);
                 }
                 let name = group_name(self.chars, &mut self.at)?;
-                if !self.groups.names.contains(&name) {
+                let Some(&group) = self.groups.names.get(&name) else {
                     return Err(Refusal::Invalid);
-                }
-                self.unsupported(Unsupported::Backtracking);
+                };
+                let _ = write!(self.out, "\\k<{group}>");
+                self.backtracking();
                 Ok(None)
             }
             _ => Ok(Some(match self.class_escape(false)? {
@@ -1589,27 +1673,51 @@ mod tests {
         }
     }
     #[test]
-    fn unsupported_assertions_and_backreferences_are_read_but_not_matched() {
-        for (pattern, kind) in [
-            ("^(?=a)b", Unsupported::Backtracking),
-            ("(?<=a)b", Unsupported::Backtracking),
-            (r"(a)\1", Unsupported::Backtracking),
-            (r"\1(a)", Unsupported::Backtracking),
-            (r"(?<x>a)\k<x>", Unsupported::Backtracking),
-            (r"\k<x>(?<x>a)", Unsupported::Backtracking),
-            (r"(?<z>x)(?<a>y)\2", Unsupported::Backtracking),
-            ("(?<é>x)\\k<é>", Unsupported::Backtracking),
-            (r"\p{L}(?=a)b", Unsupported::Backtracking),
-            (r"\Bx", Unsupported::NonWordBoundary),
-            (r"^.*$|\B", Unsupported::NonWordBoundary),
-            (r"\B(?=a)b", Unsupported::Backtracking),
+    fn lookaround_and_backreferences_are_the_backtracking_matchers() {
+        let backtrack = |form: &str| Ok(Reading::Backtrack(Backtrack { form: form.into() }));
+        for (pattern, reading) in [
+            ("^(?=a)b", backtrack("^(?=a)b")),
+            ("(?!a)", backtrack("(?!a)")),
+            ("(?<=a)b", backtrack("(?<=a)b")),
+            ("(?<!a)b", backtrack("(?<!a)b")),
+            (r"(a)\1", backtrack(r"(a)\k<1>")),
+            (r"\1(a)", backtrack(r"\k<1>(a)")),
+            (r"(?<x>a)\k<x>", backtrack(r"(a)\k<1>")),
+            (r"\k<x>(?<x>a)", backtrack(r"\k<1>(a)")),
+            (r"(?<z>x)(?<a>y)\2", backtrack(r"(x)(y)\k<2>")),
+            ("(?<é>x)\\k<é>", backtrack(r"(x)\k<1>")),
+            (r"\B(?=a)b", backtrack(r"(?-u:\B)(?=a)b")),
+            (r"\B(?=a)", backtrack(r"(?-u:\B)(?:a)")),
+            // Outside such a pattern, `\B` is not matched.
+            (
+                r"\Bx",
+                Ok(Reading::Unsupported(Unsupported::NonWordBoundary)),
+            ),
+            (
+                r"^.*$|\B",
+                Ok(Reading::Unsupported(Unsupported::NonWordBoundary)),
+            ),
+            // Nor is a property absent from the tables, in any pattern.
+            (
+                r"\p{Cs}(?=a)b",
+                Ok(Reading::Unsupported(Unsupported::PropertyEscape)),
+            ),
+            (
+                r"(?=a)b\p{Cs}",
+                Ok(Reading::Unsupported(Unsupported::PropertyEscape)),
+            ),
         ] {
-            assert_eq!(
-                read(pattern, 32, 1 << 20),
-                Ok(Reading::Unsupported(kind)),
-                "{pattern}"
-            );
+            assert_eq!(read(pattern, 32, 1 << 20), reading, "{pattern}");
         }
+        assert!(matches!(
+            read(r"\p{L}(?=a)b", 32, 1 << 20),
+            Ok(Reading::Backtrack(_))
+        ));
+        // A form past its limit is not matched.
+        assert_eq!(
+            read(r"(?=a)\S", 32, 16),
+            Ok(Reading::Unsupported(Unsupported::Size))
+        );
     }
     #[test]
     fn many_names_preserve_source_order_and_reference_identity() {
@@ -1622,7 +1730,9 @@ mod tests {
         write!(&mut source, r"\k<{prefix}0000>").unwrap();
         assert_eq!(
             read(&source, 32, 1 << 20),
-            Ok(Reading::Unsupported(Unsupported::Backtracking))
+            Ok(Reading::Backtrack(Backtrack {
+                form: format!(r"{}\k<1024>", "(a)".repeat(1024))
+            }))
         );
         write!(&mut source, "(?<{prefix}03ff>b)").unwrap();
         assert_eq!(read(&source, 32, 1 << 20), Err(Refusal::Invalid));

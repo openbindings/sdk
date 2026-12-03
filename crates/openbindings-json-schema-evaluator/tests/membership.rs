@@ -163,7 +163,11 @@ fn enum_index_uses_evaluation_reservation_and_healthy_retry() {
         .map(|i| format!("\"v{i}\""))
         .collect::<Vec<_>>()
         .join(",");
-    let doc = schema_doc(&format!(r#"{{"items":{{"enum":[{choices}]}}}}"#));
+    // `unevaluatedItems` keeps this schema on Original, which indexes the
+    // choices; the compiled lane scans them and keeps no index.
+    let doc = schema_doc(&format!(
+        r#"{{"items":{{"enum":[{choices}]}},"unevaluatedItems":true}}"#
+    ));
     let boundary = 20_000usize.ilog2() as usize;
     let linear = repeated(r#""v0""#, boundary);
     let indexed = repeated(r#""v0""#, boundary + 1);

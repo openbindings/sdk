@@ -35,20 +35,18 @@ fn patterns_at_the_default_depth_prepare_and_check_on_a_small_stack() {
         .stack_size(256 * 1024)
         .spawn(|| {
             let depth = Limits::default().pattern_depth;
-            // (opening, closing, whether the evaluator matches it)
-            for (open, close, matched) in [
-                ("(", ")", true),
-                ("(?:", ")*", true),
-                ("(?:a|", ")", true),
-                ("(?:[a-z]", ")+", true),
-                ("(?=", ")", false),
-                ("(?!", ")", false),
-                ("(?<=", ")", false),
+            for (open, close) in [
+                ("(", ")"),
+                ("(?:", ")*"),
+                ("(?:a|", ")"),
+                ("(?:[a-z]", ")+"),
+                ("(?=", ")"),
+                ("(?!", ")"),
+                ("(?<=", ")"),
+                ("(?<!", ")"),
             ] {
                 let pattern = format!("{}a{}", open.repeat(depth), close.repeat(depth));
                 let quoted = serde_json::to_string(&pattern).unwrap();
-                // Both keywords retain local capability limits until a value
-                // actually demands the unsupported match.
                 for (keyword, schema, value) in [
                     ("pattern", format!(r#"{{"pattern":{quoted}}}"#), r#""a""#),
                     (
@@ -60,22 +58,17 @@ fn patterns_at_the_default_depth_prepare_and_check_on_a_small_stack() {
                     let value = JsonValue::parse(value).unwrap();
                     let contract = prepared(&schema).unwrap();
                     for outcome in [contract.evaluate(&value), contract.explain(&value)] {
+                        // Every pattern but one finds "a" in "a"; that one
+                        // asks for a further character.
                         let accepts_a = open != "(?:[a-z]";
-                        if matched && ((keyword == "pattern") == accepts_a) {
+                        if (keyword == "pattern") == accepts_a {
                             assert!(
                                 matches!(outcome, ValueOutcome::Satisfies),
                                 "{pattern}: {outcome:?}"
                             );
-                        } else if matched {
-                            assert!(
-                                matches!(outcome, ValueOutcome::Fails { .. }),
-                                "{pattern}: {outcome:?}"
-                            );
                         } else {
                             assert!(
-                                matches!(&outcome, ValueOutcome::NoVerdict { detail }
-                                    if detail.reason == NoVerdictReason::UnsupportedCapability
-                                    && detail.code == "pattern-backtracking"),
+                                matches!(outcome, ValueOutcome::Fails { .. }),
                                 "{pattern}: {outcome:?}"
                             );
                         }
