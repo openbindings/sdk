@@ -17,13 +17,15 @@ use super::{Groups, Member, Parser, Refusal, among, complement};
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Program {
     insts: Box<[Inst]>,
-    sets: Box<[Box<[(u32, u32)]>]>,
+    sets: Box<[Ranges]>,
     // One more than the capturing groups: as in the specification, group
     // numbers start at 1.
     captures: usize,
     loops: usize,
     looks: Box<[Look]>,
 }
+/// A set's sorted, disjoint, inclusive code point ranges.
+type Ranges = Box<[(u32, u32)]>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Look {
     negative: bool,
@@ -606,7 +608,7 @@ impl Program {
     /// Retained heap bytes, not counting allocator overhead.
     pub(crate) fn heap_bytes(&self) -> usize {
         self.insts.len() * size_of::<Inst>()
-            + self.sets.len() * size_of::<Box<[(u32, u32)]>>()
+            + self.sets.len() * size_of::<Ranges>()
             + self
                 .sets
                 .iter()
