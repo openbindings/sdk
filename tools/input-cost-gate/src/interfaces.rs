@@ -228,7 +228,10 @@ fn pull(id: &str, n: usize) -> Value {
                     None,
                     || completed(provider.pull_source(request, token)),
                     |r| {
-                        let (_, proof) = r.expect("checked fixture");
+                        let (_, proof) = r
+                            .expect("checked fixture")
+                            .into_pulled()
+                            .expect("source pulled");
                         Outcome::new("conformant").count(proof.operations().len())
                     },
                 );
@@ -662,7 +665,7 @@ fn invocation(id: &str, n: usize) -> Value {
             None,
             || completed(invoker.preflight(request, token).unwrap()),
             |r| {
-                assert!(r.unwrap().is_none());
+                assert!(r.unwrap().challenge.is_none());
                 Outcome::new("no-prediction")
             },
         );
