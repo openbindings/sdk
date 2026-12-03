@@ -4,11 +4,12 @@
 #![warn(missing_docs)]
 #![doc = include_str!("../README.md")]
 
-pub mod binding;
+mod binding;
 mod boundary;
 mod channel;
+mod erased;
 mod error;
-pub mod operation;
+mod operation;
 mod value;
 
 pub use binding::{BindingInvoker, BindingInvokerExt, InvocationSupport};
@@ -17,10 +18,13 @@ pub use channel::{
     Invocation, InvocationControl, InvocationInput, InvocationLimits, InvocationOutput, LimitError,
     OutputEvent, ProviderInput, ProviderIo, ProviderOutput, WriteError,
 };
+pub use erased::{BoxBindingInvoker, LocalBoxBindingInvoker};
 pub use error::InvocationError;
-pub use openbindings_context::{ChallengeShapeError, Context, ContextChallenge, ContextShapeError};
+pub use openbindings_context::{CarrierError, CarrierErrorKind, Context, ContextChallenge};
 pub use operation::{
-    DefaultOperationInvoker, OperationAddress, OperationInvoker, OperationRequest,
+    BindingChoice, DefaultOperationInvoker, Direction, OperationAddress, OperationInvoker,
+    OperationPreparationFailure, OperationRequest, PreparedOperation, ValidationEvidence,
+    ValidationFailure,
 };
 pub use value::BindingRequest;
 

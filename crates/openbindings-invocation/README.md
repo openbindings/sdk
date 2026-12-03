@@ -1,13 +1,15 @@
 # OpenBindings invocation
 
 `INVOKE_BINDING` and `PREFLIGHT_BINDING` are the full pinned binding-invoker
-operation keys for aliases and support claims. `ContextShapeError` and
-`ChallengeShapeError` are re-exported with `Context` and `ContextChallenge`.
-`operation::OperationPreparationFailure` is non-exhaustive; downstream matches
+operation keys for aliases and support claims. `CarrierError` and
+`CarrierErrorKind` are re-exported with `Context` and `ContextChallenge`.
+`OperationPreparationFailure` is non-exhaustive; downstream matches
 must refuse or propagate unknown failure categories.
 
-For an application call with schema gates and typed output, read
-[document to typed result](https://github.com/openbindings/sdk/blob/main/docs/document-to-typed-result.md).
+For the shortest application call, read
+[call an operation](https://github.com/openbindings/sdk/blob/main/docs/first-call.md);
+for schema gates, every failure and typed output, read
+[handle every outcome](https://github.com/openbindings/sdk/blob/main/docs/document-to-typed-result.md).
 
 For a complete protocol implementation walkthrough, read
 [writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
@@ -24,6 +26,12 @@ These SDK-owned methods perform admission, cancellation and result checks;
 calling a `handle_*` method explicitly bypasses those checks. Custom handoff
 limits are arguments to `invoke_with_limits` and `preflight_with_limits`.
 Invalid limits return `BoundaryFailureKind::InvalidLimits` before provider work.
+
+The role's associated futures borrow the provider, so `BindingInvoker` is not a
+trait object. A host routing among several kinds holds each invoker as a
+`BoxBindingInvoker` (`Send` futures) or `LocalBoxBindingInvoker` (local futures).
+Both implement `BindingInvoker` and `InvocationSupport`, so checked calls and
+`DefaultOperationInvoker` work over them; each call allocates its future once.
 
 This implementation targets the binding-invoker and operation-invoker **0.1.0**
 interfaces at revision `6e42c0ab322f896a9d3497cf640bffe46861eda5`, independently of

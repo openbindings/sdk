@@ -1,7 +1,8 @@
 # Invocation lifecycle
 
-Start with [document to typed result](document-to-typed-result.md) for a complete
-application with an in-process adapter.
+Start with [call an operation](first-call.md) for the shortest call, and
+[handle every outcome](document-to-typed-result.md) for a complete application
+with an in-process adapter.
 
 `BindingInvoker` runs an explicitly named binding from an owned conformant
 interface. Import `BindingInvokerExt` to call its checked methods directly.

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod budget;
+mod decision;
 mod directional;
 mod error;
 mod input;
@@ -14,6 +15,7 @@ mod reference_identity;
 mod value;
 
 pub use budget::ComparisonLimits;
+pub use decision::{Decision, Operand, Unresolved};
 pub use directional::{Comparison, Direction, Verdict, compare, compare_with_control};
 pub use error::{ComparisonFailure, ComparisonFailureKind, ComparisonSide};
 pub use input::{ComparisonContext, SchemaInput};

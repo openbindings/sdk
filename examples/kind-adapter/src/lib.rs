@@ -101,7 +101,8 @@ impl InvocationSupport for Memory {
 
 // guide:describe:start
 use openbindings_kind_description::{
-    DescribeKindRequest, KindDescription, KindDescriptor, KindSummary,
+    DescribeKindRequest, InvokeDescription, KindDescription, KindDescriptor, KindSummary,
+    PullDescription,
 };
 
 const SUPPORTS: [&str; 2] = [
@@ -116,11 +117,10 @@ impl KindDescriptor for Memory {
 
     fn handle_list_kinds(&self, _: CancellationToken) -> Self::List<'_> {
         ready(Ok(vec![
-            KindSummary::from_json(object([
-                ("kind", string(KIND)),
-                ("supports", JsonValue::from_serializable(&SUPPORTS).unwrap()),
-            ]))
-            .unwrap(),
+            KindSummary::builder(KIND)
+                .supports(SUPPORTS)
+                .build()
+                .unwrap(),
         ]))
     }
     fn handle_describe_kind(
@@ -131,15 +131,17 @@ impl KindDescriptor for Memory {
         if request.kind().as_str() != Some(KIND) {
             return ready(Err(AdapterError("unsupported kind")));
         }
-        ready(Ok(KindDescription::from_json(object([
-            ("kind", string(KIND)),
-            ("supports", JsonValue::from_serializable(&SUPPORTS).unwrap()),
-            ("description", string("Echo exact JSON through a local channel.")),
-            ("invoke", json(r#"{"description":"Echoes each input until input closes.","executes":false}"#)),
-            ("pull", json(r#"{"description":"Reads a fixed local inventory.","executes":false}"#)),
-            ("sourceData", json(r#"{"type":"object","properties":{"channel":{"const":"local"}},"required":["channel"],"additionalProperties":false}"#)),
-            ("bindingData", json(r#"{"type":"object","properties":{"mode":{"const":"echo"}},"required":["mode"],"additionalProperties":false}"#)),
-        ])).unwrap()))
+        let description = "Echo exact JSON through a local channel.";
+        let invoke = "Echoes each input until input closes.";
+        let pull = "Reads a fixed local inventory.";
+        ready(Ok(KindDescription::builder(KIND, description)
+            .supports(SUPPORTS)
+            .invoke(InvokeDescription::new(invoke, false).unwrap())
+            .pull(PullDescription::new(pull, false).unwrap())
+            .source_data(json(r#"{"type":"object","properties":{"channel":{"const":"local"}},"required":["channel"],"additionalProperties":false}"#))
+            .binding_data(json(r#"{"type":"object","properties":{"mode":{"const":"echo"}},"required":["mode"],"additionalProperties":false}"#))
+            .build()
+            .unwrap()))
     }
 }
 // guide:describe:end

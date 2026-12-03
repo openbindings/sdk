@@ -256,10 +256,17 @@ source or binding data names. Starting a command to list MCP tools has
 The application decides whether to authorize execution. Listing and describing
 perform no operation under the kind.
 
+Build both with the typed builders. `KindSummary::builder` and
+`KindDescription::builder` check exactly what decoding the published JSON checks,
+so a repeated claim or a claim without its disclosure fails at `build()` with the
+same `CarrierError` a decoder reports. `CheckedSource::new` and
+`CheckRejection::new` do the same for a source checker's answers.
+
 <!-- guide:describe -->
 ```rust
 use openbindings_kind_description::{
-    DescribeKindRequest, KindDescription, KindDescriptor, KindSummary,
+    DescribeKindRequest, InvokeDescription, KindDescription, KindDescriptor, KindSummary,
+    PullDescription,
 };
 
 const SUPPORTS: [&str; 2] = [
@@ -274,11 +281,10 @@ impl KindDescriptor for Memory {
 
     fn handle_list_kinds(&self, _: CancellationToken) -> Self::List<'_> {
         ready(Ok(vec![
-            KindSummary::from_json(object([
-                ("kind", string(KIND)),
-                ("supports", JsonValue::from_serializable(&SUPPORTS).unwrap()),
-            ]))
-            .unwrap(),
+            KindSummary::builder(KIND)
+                .supports(SUPPORTS)
+                .build()
+                .unwrap(),
         ]))
     }
     fn handle_describe_kind(
@@ -289,15 +295,17 @@ impl KindDescriptor for Memory {
         if request.kind().as_str() != Some(KIND) {
             return ready(Err(AdapterError("unsupported kind")));
         }
-        ready(Ok(KindDescription::from_json(object([
-            ("kind", string(KIND)),
-            ("supports", JsonValue::from_serializable(&SUPPORTS).unwrap()),
-            ("description", string("Echo exact JSON through a local channel.")),
-            ("invoke", json(r#"{"description":"Echoes each input until input closes.","executes":false}"#)),
-            ("pull", json(r#"{"description":"Reads a fixed local inventory.","executes":false}"#)),
-            ("sourceData", json(r#"{"type":"object","properties":{"channel":{"const":"local"}},"required":["channel"],"additionalProperties":false}"#)),
-            ("bindingData", json(r#"{"type":"object","properties":{"mode":{"const":"echo"}},"required":["mode"],"additionalProperties":false}"#)),
-        ])).unwrap()))
+        let description = "Echo exact JSON through a local channel.";
+        let invoke = "Echoes each input until input closes.";
+        let pull = "Reads a fixed local inventory.";
+        ready(Ok(KindDescription::builder(KIND, description)
+            .supports(SUPPORTS)
+            .invoke(InvokeDescription::new(invoke, false).unwrap())
+            .pull(PullDescription::new(pull, false).unwrap())
+            .source_data(json(r#"{"type":"object","properties":{"channel":{"const":"local"}},"required":["channel"],"additionalProperties":false}"#))
+            .binding_data(json(r#"{"type":"object","properties":{"mode":{"const":"echo"}},"required":["mode"],"additionalProperties":false}"#))
+            .build()
+            .unwrap()))
     }
 }
 ```
@@ -622,6 +630,10 @@ an object member and `at("/items/0")` for a JSON Pointer. `members()` iterates
 `JsonMember { name, value }`; `elements()` iterates array values. Both return
 `None` for the wrong container type. `number_text()` and `text()` borrow exact
 number tokens and JSON spelling without floating-point conversion.
+`as_number()` returns a `JsonNumberRef` that compares values exactly, reads an
+`i64` or `u64` only when the value is that integer, and writes the value's one
+plain decimal numeral with `canonical_text(max_len)`, for a protocol that needs
+one spelling per number.
 `as_str()` returns scalar text only: it is `None` for a non-string or a string
 with unpaired UTF-16. Use `as_string()` to distinguish those cases and
 `JsonStringRef::utf16_units()` when the protocol can preserve unpaired units;
@@ -888,15 +900,21 @@ The [two-kind host](../examples/kind-adapter/tests/two_kinds.rs) registers the
 memory adapter and a second local notice kind, then describes, checks, pulls,
 preflights and invokes through public checked APIs. It includes:
 
-- [Object-safe twins](../examples/kind-adapter/tests/host/erased.rs) for all four
-  role traits. The SDK traits' lifetime-generic associated futures prevent trait
-  objects. The twins box futures under one local-host policy; a statically linked
-  host can instead dispatch through its own enum.
-- A `KindFault` newtype implementing `Error` with fixed formatting and `source()`
-  pointing to the native error. `Box<dyn Error>` itself does not implement `Error`
-  for these generic wrapper bounds. `map_error` handles the error half only;
-  it does not erase the role or its future type. The test follows the source chain
-  back to the adapter's error.
+- The SDK's boxed role twins, one slot type for every kind:
+  `LocalBoxKindDescriptor`, `LocalBoxSourceChecker`, `LocalBoxSourcePuller` and
+  `LocalBoxBindingInvoker`. The role traits' lifetime-generic associated futures
+  prevent trait objects, so each twin implements its role trait with a boxed
+  future and the checked calls work over it unchanged. This host polls on one
+  thread. For a host that spawns across threads, `BoxKindDescriptor`,
+  `BoxSourceChecker`, `BoxSourcePuller` and `BoxBindingInvoker` take only `Send`
+  futures and are `Send + Sync` themselves. Each call through a twin allocates its
+  future once; a statically linked host can instead dispatch through its own enum.
+- A [`KindFault`](../examples/kind-adapter/tests/host/fault.rs) newtype implementing
+  `Error` with fixed formatting and `source()` pointing to the native error. A twin
+  takes the function that maps each kind's native error to the host's, here
+  `KindFault::new`. `Box<dyn Error>` itself does not implement `Error` for the
+  generic wrapper bounds. The test follows the source chain back to the adapter's
+  error.
 - A [registry and router](../examples/kind-adapter/tests/host/registry.rs) keyed
   by exact kind string. Registration compares listing and description `supports`
   with the registered roles and `can_invoke` before inserting. Invocation forwards

@@ -6,9 +6,9 @@ use openbindings::{
 };
 use openbindings_invocation::{
     BindingInvoker, BindingInvokerExt, BindingRequest, BoundaryFailureKind, CancellationToken,
-    Context, ContextChallenge, DefaultOperationInvoker, InvocationError, InvocationLimits,
-    InvocationSupport, OperationRequest, OutputEvent, ProviderIo,
-    operation::{Direction, ValidationEvidence},
+    Context, ContextChallenge, DefaultOperationInvoker, Direction, InvocationError,
+    InvocationLimits, InvocationSupport, OperationRequest, OutputEvent, ProviderIo,
+    ValidationEvidence,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use std::{
@@ -212,7 +212,7 @@ async fn explicit_operation_binding_bypasses_selection_support() {
         selected.key()
     );
     let prepared = client.prepare(document("{}"), "echo", &control()).unwrap();
-    let choice = openbindings_invocation::operation::BindingChoice::Binding("b".into());
+    let choice = openbindings_invocation::BindingChoice::Binding("b".into());
     let selected = prepared.select(&provider, &choice).unwrap();
     let (_, mut output) = prepared
         .invoke(&provider, choice, None, control())
@@ -397,7 +397,7 @@ fn evaluator(refusal: bool) -> (LocalEvaluator, Rc<Cell<usize>>, Rc<Cell<usize>>
 }
 #[test]
 fn selection_requires_only_support_and_does_no_schema_or_dispatch_work() {
-    use openbindings_invocation::{OperationAddress, operation::BindingChoice};
+    use openbindings_invocation::{BindingChoice, OperationAddress};
 
     // This signature protects select's bounds independently of construction.
     fn select<P: InvocationSupport, E>(
@@ -446,7 +446,7 @@ fn selection_requires_only_support_and_does_no_schema_or_dispatch_work() {
 }
 #[test]
 fn selection_refusals_are_code_only_and_do_not_disclose_addresses() {
-    use openbindings_invocation::{OperationAddress, operation::BindingChoice};
+    use openbindings_invocation::{BindingChoice, OperationAddress};
     let provider = Provider::new(Mode::Empty);
     let client = DefaultOperationInvoker::new(
         &provider,
@@ -714,7 +714,7 @@ fn current_wire_addressing_is_closed_and_preserves_exact_values() {
 
 #[tokio::test]
 async fn prepared_local_validators_are_reused_without_requiring_provider_clone() {
-    use openbindings_invocation::operation::BindingChoice;
+    use openbindings_invocation::BindingChoice;
     let (eval, preparations, evaluations) = evaluator(false);
     // Provider itself is deliberately not Clone; only the owned validator is.
     let client =
@@ -773,7 +773,7 @@ impl SchemaEvaluator for LocalCompiler {
 }
 #[tokio::test]
 async fn prepared_driver_is_send_without_sync_validator_or_send_evaluator() {
-    use openbindings_invocation::operation::BindingChoice;
+    use openbindings_invocation::BindingChoice;
     let client = DefaultOperationInvoker::new(
         Provider::new(Mode::Echo),
         LocalCompiler(Rc::new(Cell::new(0))),
@@ -806,7 +806,7 @@ async fn prepared_driver_is_send_without_sync_validator_or_send_evaluator() {
 }
 #[tokio::test]
 async fn prepared_snapshot_and_operation_membership_are_stable() {
-    use openbindings_invocation::operation::BindingChoice;
+    use openbindings_invocation::BindingChoice;
     let provider = Provider::new(Mode::Echo);
     let client = DefaultOperationInvoker::new(
         &provider,
@@ -873,7 +873,7 @@ impl SchemaEvaluator for CancelDuringPreparation {
 }
 #[test]
 fn preparation_cancellation_has_a_direction_only_when_a_schema_was_being_prepared() {
-    use openbindings_invocation::operation::OperationPreparationFailure;
+    use openbindings_invocation::OperationPreparationFailure;
     use std::error::Error;
     let cancel = control();
     cancel.cancel();
@@ -1145,7 +1145,7 @@ impl SchemaEvaluator for PreparationProbe {
 }
 #[test]
 fn second_direction_failure_or_late_cancel_releases_partial_preparation_and_allows_retry() {
-    use openbindings_invocation::operation::OperationPreparationFailure;
+    use openbindings_invocation::OperationPreparationFailure;
     for cancel_late in [false, true] {
         let cancellation = control();
         let probe = std::sync::Arc::new(PreparationProbe {
@@ -1191,7 +1191,7 @@ fn second_direction_failure_or_late_cancel_releases_partial_preparation_and_allo
 }
 #[test]
 fn explicit_preparation_distinguishes_absence_missing_name_and_declared_refusal() {
-    use openbindings_invocation::operation::OperationPreparationFailure;
+    use openbindings_invocation::OperationPreparationFailure;
     let provider = Provider::new(Mode::Empty);
     let (eval, preps, evaluations) = evaluator(true);
     let client = DefaultOperationInvoker::new(&provider, eval, ExternalSchemas::default());
@@ -1225,7 +1225,7 @@ fn explicit_preparation_distinguishes_absence_missing_name_and_declared_refusal(
 }
 #[tokio::test]
 async fn prepared_choice_admission_and_complete_membership_checks_precede_support() {
-    use openbindings_invocation::operation::BindingChoice;
+    use openbindings_invocation::BindingChoice;
     let provider = Provider::new(Mode::Empty);
     let client = DefaultOperationInvoker::new(
         &provider,
@@ -1272,7 +1272,7 @@ async fn prepared_choice_admission_and_complete_membership_checks_precede_suppor
 
 #[tokio::test]
 async fn concurrent_prepared_clones_keep_selection_context_cancellation_and_evidence_separate() {
-    use openbindings_invocation::operation::BindingChoice;
+    use openbindings_invocation::BindingChoice;
     let provider = Provider::new(Mode::Echo);
     let client = DefaultOperationInvoker::new(
         &provider,
@@ -1386,7 +1386,7 @@ async fn concurrent_prepared_clones_keep_selection_context_cancellation_and_evid
 
 #[tokio::test]
 async fn empty_operation_addresses_resolve_as_absent_names() {
-    use openbindings_invocation::operation::OperationPreparationFailure;
+    use openbindings_invocation::OperationPreparationFailure;
     let provider = Provider::new(Mode::Empty);
     let client = DefaultOperationInvoker::new(
         &provider,

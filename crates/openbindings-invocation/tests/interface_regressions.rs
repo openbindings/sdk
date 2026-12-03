@@ -386,7 +386,7 @@ fn invocation_writer_preserves_exact_values_and_byte_limits() {
 #[tokio::test]
 async fn explain_detail_covers_both_directions_and_names_value_members() {
     use openbindings::{Detail, ValueOutcome};
-    use openbindings_invocation::operation::{Direction, ValidationEvidence};
+    use openbindings_invocation::{Direction, ValidationEvidence};
     struct EmitMember;
     impl InvocationSupport for EmitMember {
         fn can_invoke(&self, _: &str) -> bool {

@@ -1,5 +1,60 @@
 # Changelog
 
+## 2026-12-02 public surface (unreleased)
+
+### Added
+
+- `JsonRef::as_number` returns a `JsonNumberRef`, a borrowed, read-only view of an exact JSON number. Equality and
+  ordering compare mathematical values, so `1`, `1.0` and `10e-1` are equal and `1e400` orders above every `i64`;
+  `is_integer`, `to_i64` and `to_u64` read integers without rounding; and `canonical_text(max_len)` gives the value's
+  one plain decimal numeral (no exponent, no trailing fraction zeros, every zero as `0`), refused rather than built
+  when it would be longer than `max_len`. Nothing passes through a binary float. Callers had imported the unsupported
+  internal crate's `Decimal` or kept their own numeral code for this. Rust only for now.
+- `Comparison::decision()` and `InterfaceIssue::decision()` give a non-compatible finding as data beside its reason.
+  A `Decision` holds `path()`, a JSON Pointer from the compared schema through `properties`, `items` and
+  `additionalProperties` steps; `keyword()`, the deciding keyword the reason starts with; `target()` and
+  `candidate()`, each an `Operand` with the keyword it comes from and the exact `JsonValue` the reason names; and
+  `unresolved()`, an `Unresolved` value saying why a failure leaves the answer indeterminate. Reason words are for
+  people and may change, so a caller that split them to recover a path or a value can match the data instead. A
+  returned decision counts toward `ComparisonLimits::max_allocation_bytes` as its reason does.
+- Boxed twins of the role traits, for a host that holds several kinds' providers behind one type:
+  `BoxBindingInvoker` and `LocalBoxBindingInvoker` in the invocation companion, `BoxKindDescriptor`,
+  `LocalBoxKindDescriptor`, `BoxSourceChecker` and `LocalBoxSourceChecker` in kind description, and `BoxSourcePuller`
+  and `LocalBoxSourcePuller` in source pull. The role traits' borrowed associated futures keep them from being trait
+  objects, so hosts wrote this erasure themselves. Each twin implements its role trait with a boxed future, so the
+  checked calls and `DefaultOperationInvoker` work over it unchanged. The `Box*` twins take only `Send` futures and
+  are `Send + Sync`; the `LocalBox*` twins take local futures. The description and pull twins take the function that
+  maps the provider's native error to the host's error type. The role traits are unchanged, so a provider used through
+  its own type allocates nothing more. The two-kind host example uses them in place of its own twins.
+- Typed builders for the carriers a kind writes: `KindSummary::builder(kind)` and
+  `KindDescription::builder(kind, description)`, `CheckDescription::new`, `PullDescription::new` and
+  `InvokeDescription::new` (each `(description, executes)`), `CheckedSource::new(kind, data)` and
+  `CheckRejection::new(code, message, data)`. Each assembles the published JSON and admits it through the carrier's
+  `from_json`, so a built carrier passes exactly the checks a decoded one does and a refusal is the same
+  `CarrierError` at the same location. Kinds assembled these records as JSON before. `DescribeKindRequest::new` and
+  `CheckSourceRequest::new` use the same assembly.
+
+### Changed
+
+- Breaking: each public item has one path, the crate root. The `openbindings` modules `json`, `conformance`,
+  `document`, `schema` (with `schema::evaluation`, `schema::inventory`, `schema::references` and
+  `schema::resources`) and `control`, and the invocation companion's `binding` and `operation` modules, are private;
+  every item they held is still exported at the crate root, where the guides already named it. `BindingChoice`,
+  `Direction`, `OperationPreparationFailure`, `PreparedOperation`, `ValidationEvidence` and `ValidationFailure` were
+  reachable only under `openbindings_invocation::operation` and are now at the invocation crate's root.
+- Breaking: every interface carrier with the wrong shape fails with one `CarrierError`, defined in
+  `openbindings-context` and re-exported by the invocation, kind-description and source-pull crates. It replaces
+  `ContextShapeError`, `ChallengeShapeError` and the two role crates' own `CarrierError` types, and
+  `RequestError::Shape` now holds it. `kind()` gives a Copy, non-exhaustive `CarrierErrorKind` that keeps the
+  role-specific detail (the field label, a support or report relationship), and `pointer()` locates the failure in
+  the carrier: context and challenge failures now say which field failed.
+- The first-hour guides are short task pages with reference pages behind them. The README starts with tasks and
+  points its setup at first use instead of the maintainer's source replay. A new page, `docs/first-call.md`, calls an
+  operation in one short program; the full walkthrough is now the reference for every outcome of a call. Rust first
+  use keeps its program and moves the rest to `docs/rust-reference.md`. The TypeScript README keeps first use,
+  disposal, initialization and discovery, and moves results, editing, limits and evaluation to
+  `docs/typescript-reference.md`. No API changed.
+
 ## 2026-12-02 stock-take fixes (unreleased)
 
 ### Added

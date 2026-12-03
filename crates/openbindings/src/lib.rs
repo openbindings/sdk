@@ -3,20 +3,20 @@
 #![warn(clippy::return_self_not_must_use)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
-pub mod json;
+mod json;
 mod uri;
 mod version;
 pub use json::*;
 pub use version::*;
 
-pub mod conformance;
-pub mod document;
+mod conformance;
+mod document;
 pub use conformance::*;
 mod fixed_schema;
 pub use document::*;
 
-pub mod schema;
+mod schema;
 pub use schema::*;
 
-pub mod control;
+mod control;
 pub use control::*;

@@ -1,123 +1,21 @@
-use openbindings::{JsonKind, JsonObject, JsonRef, JsonStringRef, JsonValue, Pointer};
-use std::{collections::BTreeSet, fmt};
+use openbindings::{JsonKind, JsonObject, JsonRef, JsonStringRef, JsonValue};
+use openbindings_context::{CarrierError, CarrierErrorKind};
+use std::collections::BTreeSet;
 
-/// Category of invalid local carrier shape or proposal authority, not an OBI finding.
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum CarrierErrorKind {
-    /// An object carrier was required.
-    ExpectedObject,
-    /// The carrier repeats a decoded member name.
-    DuplicateMember,
-    /// A required published field is absent. A name several carriers share is
-    /// labelled with its carrier, as `existing/message`.
-    /// Labels are available for inspection but omitted from Display and Debug.
-    MissingField(&'static str),
-    /// A published field has an invalid type or finite value, labelled the same way.
-    FieldType(&'static str),
-    /// A required nonempty string is empty, labelled the same way.
-    EmptyString(&'static str),
-    /// An existing entry names zero or multiple entry types.
-    ExistingTarget,
-    /// Status and its accompanying fields contradict each other.
-    StatusFields,
-    /// A proposal carries a known field outside the kind's edit authority.
-    ProposalAuthority,
-    /// A binding proposal carries none of data, input, output or remove.
-    EmptyBindingProposal,
-    /// A uses list repeats an exact label.
-    DuplicateUse,
+/// Locate a failure at one report row. This is not a nested-field path.
+pub(crate) fn at_row(error: CarrierError, collection: &'static str, index: usize) -> CarrierError {
+    let pointer = format!("/{collection}/{index}").parse();
+    CarrierError::new(error.kind(), Some(pointer.expect("fixed row pointer")))
 }
-impl fmt::Debug for CarrierErrorKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::ExpectedObject => "ExpectedObject",
-            Self::DuplicateMember => "DuplicateMember",
-            Self::MissingField(_) => "MissingField { .. }",
-            Self::FieldType(_) => "FieldType { .. }",
-            Self::EmptyString(_) => "EmptyString { .. }",
-            Self::ExistingTarget => "ExistingTarget",
-            Self::StatusFields => "StatusFields",
-            Self::ProposalAuthority => "ProposalAuthority",
-            Self::EmptyBindingProposal => "EmptyBindingProposal",
-            Self::DuplicateUse => "DuplicateUse",
-        })
-    }
+/// Prefix a report row's location for whole-result admission.
+pub(crate) fn in_report(error: CarrierError) -> CarrierError {
+    let pointer = error.pointer().map(|pointer| {
+        format!("/report{}", pointer.as_str().expect("fixed row pointer"))
+            .parse()
+            .expect("fixed report row pointer")
+    });
+    CarrierError::new(error.kind(), pointer)
 }
-impl fmt::Display for CarrierErrorKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ExpectedObject => f.write_str("expected an object carrier"),
-            Self::DuplicateMember => f.write_str("a carrier member is repeated"),
-            Self::MissingField(_) => f.write_str("a required carrier field is absent"),
-            Self::FieldType(_) => f.write_str("a carrier field has an invalid value"),
-            Self::EmptyString(_) => f.write_str("a carrier field must not be empty"),
-            Self::ExistingTarget => {
-                f.write_str("an existing entry must name exactly one entry type")
-            }
-            Self::StatusFields => {
-                f.write_str("the report status contradicts its accompanying fields")
-            }
-            Self::ProposalAuthority => {
-                f.write_str("the proposal exceeds the kind's edit authority")
-            }
-            Self::EmptyBindingProposal => {
-                f.write_str("a binding proposal requires data, input, output or remove")
-            }
-            Self::DuplicateUse => f.write_str("the uses list repeats a label"),
-        }
-    }
-}
-/// Invalid local carrier shape, optionally located at a failing pull report row.
-/// Locations contain only fixed collection labels and numeric row indices.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CarrierError {
-    kind: CarrierErrorKind,
-    pointer: Option<Pointer>,
-}
-impl CarrierError {
-    /// Read the Copy category independently of the optional location.
-    pub fn kind(&self) -> CarrierErrorKind {
-        self.kind
-    }
-    /// Borrow the failing report row, when known. This is not a nested-field path.
-    /// Whole-result admission prefixes report rows with `/report`.
-    pub fn pointer(&self) -> Option<&Pointer> {
-        self.pointer.as_ref()
-    }
-    pub(crate) fn at_row(mut self, collection: &'static str, index: usize) -> Self {
-        self.pointer = Some(
-            format!("/{collection}/{index}")
-                .parse()
-                .expect("fixed row pointer"),
-        );
-        self
-    }
-    pub(crate) fn in_report(mut self) -> Self {
-        if let Some(pointer) = &self.pointer {
-            self.pointer = Some(
-                format!("/report{}", pointer.as_str().expect("fixed row pointer"))
-                    .parse()
-                    .expect("fixed report row pointer"),
-            );
-        }
-        self
-    }
-}
-impl From<CarrierErrorKind> for CarrierError {
-    fn from(kind: CarrierErrorKind) -> Self {
-        Self {
-            kind,
-            pointer: None,
-        }
-    }
-}
-impl fmt::Display for CarrierError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.kind.fmt(f)
-    }
-}
-impl std::error::Error for CarrierError {}
 pub(crate) fn object(value: JsonValue) -> Result<JsonObject, CarrierError> {
     let object = value
         .as_object()

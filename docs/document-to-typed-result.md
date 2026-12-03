@@ -1,4 +1,8 @@
-# From a document to a typed result
+# Handle every outcome of a call
+
+[Call an operation](first-call.md) shows the shortest correct call. This page is
+the reference behind it: the same call with every failure handled separately, the
+table of error codes, and output decoded into a Rust type.
 
 An operation describes caller-facing input and output. A binding names one
 realization and its source; the source's kind defines how an adapter interprets
@@ -20,9 +24,9 @@ runtime. The complete `src/main.rs` below prints `count: 7`:
 ```rust
 use openbindings::{Detail, Document, ExternalSchemas, JsonValue, ValueOutcome};
 use openbindings_invocation::{
-    BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, DefaultOperationInvoker,
-    InvocationError, InvocationSupport, OutputEvent, ProviderIo,
-    operation::{BindingChoice, OperationPreparationFailure, ValidationEvidence},
+    BindingChoice, BindingInvoker, BindingRequest, CancellationToken, ContextChallenge,
+    DefaultOperationInvoker, InvocationError, InvocationSupport, OperationPreparationFailure,
+    OutputEvent, ProviderIo, ValidationEvidence,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use serde::Deserialize;
@@ -284,7 +288,7 @@ fit `Reply::count`, so decoding still fails. Choose types that represent your
 contract; use exact `JsonValue` fields when ordinary Rust types cannot preserve it.
 For ongoing streams, decode each value while continuing to observe the terminal.
 
-TypeScript has no invocation surface; use its [document validation](../packages/typescript/README.md#first-useful-result) and [value evaluation](../packages/typescript/README.md#evaluate-values) guides.
+TypeScript has no invocation surface; use its [document validation](../packages/typescript/README.md#first-useful-result) and [value evaluation](typescript-reference.md#evaluate-values) guides.
 
 The [invocation guide](invocation.md) covers streaming, cancellation and context
 in more detail. [Host support](support.md) explains isolation for expensive work.

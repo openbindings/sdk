@@ -1,39 +1,44 @@
-//! A complete local host, assembled from the four object-safe twins.
+//! A complete local host, assembled from the SDK's boxed role twins.
 #[path = "host/context.rs"]
 mod context;
-#[path = "host/erased.rs"]
-mod erased;
+#[path = "host/fault.rs"]
+mod fault;
 #[path = "host/notice.rs"]
 mod notice;
 #[path = "host/registry.rs"]
 mod registry;
 
+use fault::KindFault;
 use kind_adapter::{AdapterError, Memory};
 use openbindings::{ConformantDocument, Document, Edit, JsonValue};
 use openbindings_invocation::{
-    BindingInvokerExt, BindingRequest, CancellationToken, Context, InvocationSupport, OutputEvent,
+    BindingInvokerExt, BindingRequest, CancellationToken, Context, InvocationSupport,
+    LocalBoxBindingInvoker, OutputEvent,
 };
-use openbindings_kind_description::{CheckSourceRequest, DescribeKindRequest, DescriptionLimits};
-use openbindings_source_pull::{PullLimits, PullRequest};
+use openbindings_kind_description::{
+    CheckSourceRequest, DescribeKindRequest, DescriptionLimits, KindDescriptorExt,
+    LocalBoxKindDescriptor, LocalBoxSourceChecker, SourceCheckerExt,
+};
+use openbindings_source_pull::{LocalBoxSourcePuller, PullLimits, PullRequest, SourcePullerExt};
 use registry::{Registry, Slot};
 use std::{error::Error, rc::Rc};
 
 fn memory_slot() -> Slot {
     let adapter = Rc::new(Memory);
     Slot {
-        descriptor: adapter.clone(),
+        descriptor: LocalBoxKindDescriptor::new(adapter.clone(), KindFault::new),
         checker: None,
-        puller: Some(adapter.clone()),
-        invoker: Some(adapter),
+        puller: Some(LocalBoxSourcePuller::new(adapter.clone(), KindFault::new)),
+        invoker: Some(LocalBoxBindingInvoker::new(adapter)),
     }
 }
 fn notice_slot() -> Slot {
     let adapter = Rc::new(notice::Notice);
     Slot {
-        descriptor: adapter.clone(),
-        checker: Some(adapter.clone()),
+        descriptor: LocalBoxKindDescriptor::new(adapter.clone(), KindFault::new),
+        checker: Some(LocalBoxSourceChecker::new(adapter.clone(), KindFault::new)),
         puller: None,
-        invoker: Some(adapter),
+        invoker: Some(LocalBoxBindingInvoker::new(adapter)),
     }
 }
 fn document() -> ConformantDocument {
@@ -67,7 +72,7 @@ async fn two_kinds_describe_check_pull_preflight_and_invoke() -> Result<(), Box<
         .checker
         .as_ref()
         .unwrap()
-        .check(
+        .check_source_with_limits(
             CheckSourceRequest::from_json(JsonValue::parse(
                 r#"{"kind":"example.notice@1","context":{"approval":true}}"#,
             )?)?,
@@ -82,7 +87,7 @@ async fn two_kinds_describe_check_pull_preflight_and_invoke() -> Result<(), Box<
         .puller
         .as_ref()
         .unwrap()
-        .pull(
+        .pull_source_with_limits(
             PullRequest::new(document(), "memory"),
             CancellationToken::new(),
             PullLimits::default(),
@@ -142,7 +147,7 @@ async fn registration_refuses_missing_roles_and_keeps_native_error_sources() {
         .get(kind_adapter::KIND)
         .unwrap()
         .descriptor
-        .describe(
+        .describe_kind_with_limits(
             DescribeKindRequest::new("example.unknown@1").unwrap(),
             CancellationToken::new(),
             DescriptionLimits::default(),

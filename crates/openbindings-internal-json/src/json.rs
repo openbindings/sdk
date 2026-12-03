@@ -603,6 +603,10 @@ impl<'a> JsonRef<'a> {
     pub fn number_text(self) -> Option<&'a str> {
         (self.kind() == JsonKind::Number).then(|| self.text())
     }
+    /// Borrow an exact number to compare or read without rounding; None means a non-number.
+    pub fn as_number(self) -> Option<crate::JsonNumberRef<'a>> {
+        (self.kind() == JsonKind::Number).then_some(crate::JsonNumberRef { json: self })
+    }
     /// Borrow the first object member with this decoded name; absent or non-object lookup returns `None`. Use members() to inspect duplicate occurrences.
     pub fn get(self, name: &str) -> Option<Self> {
         self.owner.get(self.id, name).map(|id| Self {

@@ -209,7 +209,11 @@ two present `SchemaInput`s. `compare_with_control` adds cooperative cancellation
 Both return `Result<Comparison, ComparisonFailure>`. `Comparison::verdict()` is
 `Compatible`, `Incompatible`, or `Indeterminate`; `reason()` exposes report data
 and `finding()` distinguishes `outside-profile` boundaries from `unresolved`
-proof obligations and ineligible failures. Public
+proof obligations and ineligible failures. `decision()` holds the reason's finding
+as data: a JSON Pointer path to where it was made, the deciding keyword, each
+side's exact value the reason names, and why an unresolved failure stays
+unresolved. Match on it rather than on reason words, which stay free to change;
+`InterfaceIssue::decision()` gives the same for an interface issue. Public
 `Debug` and diagnostic `Display` never disclose schema values or reason strings.
 Reference failures and resource refusals are errors without a verdict; an
 unsatisfiable merge is not an error but the empty schema `{"not":{}}` at its

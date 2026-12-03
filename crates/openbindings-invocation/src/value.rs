@@ -3,7 +3,7 @@ use crate::boundary::{
     BoundaryFailure, BoundaryFailureKind, encode, failure, nonempty, object, required, string,
 };
 use openbindings::{ConformantDocument, Document, JsonLimits, JsonRef, JsonValue};
-use openbindings_context::{Context, ContextShapeError};
+use openbindings_context::{CarrierErrorKind, Context};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 use std::fmt;
 
@@ -124,8 +124,8 @@ pub(crate) fn context(value: JsonRef<'_>) -> Result<Option<Context>, BoundaryFai
         .map(|value| {
             Context::try_from(value.to_owned()).map_err(|error| {
                 failure(
-                    match error {
-                        ContextShapeError::DuplicateMember => BoundaryFailureKind::DuplicateMember,
+                    match error.kind() {
+                        CarrierErrorKind::DuplicateMember => BoundaryFailureKind::DuplicateMember,
                         _ => BoundaryFailureKind::ExpectedObject,
                     },
                     "/context",

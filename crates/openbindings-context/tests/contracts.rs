@@ -1,7 +1,5 @@
 use openbindings::{JsonKind, JsonValue};
-use openbindings_context::{
-    ChallengeShapeError as Error, Context, ContextChallenge, ContextShapeError,
-};
+use openbindings_context::{CarrierErrorKind as Error, Context, ContextChallenge};
 
 fn json(text: &str) -> JsonValue {
     JsonValue::parse(text).unwrap()
@@ -32,32 +30,54 @@ fn every_pinned_context_challenge_case_has_its_original_shape_answer() {
 #[test]
 fn checked_fields_use_decoded_names_and_reject_ambiguous_carriers() {
     let cases = [
-        ("null", Error::ExpectedObject),
-        (r#"{"schema":{}}"#, Error::MissingMessage),
-        (r#"{"message":1,"schema":{}}"#, Error::ExpectedMessageString),
-        (r#"{"message":"","schema":{}}"#, Error::EmptyMessage),
-        (r#"{"message":"why"}"#, Error::MissingSchema),
+        ("null", Error::ExpectedObject, ""),
+        (
+            r#"{"schema":{}}"#,
+            Error::MissingField("message"),
+            "/message",
+        ),
+        (
+            r#"{"message":1,"schema":{}}"#,
+            Error::FieldType("message"),
+            "/message",
+        ),
+        (
+            r#"{"message":"","schema":{}}"#,
+            Error::EmptyString("message"),
+            "/message",
+        ),
+        (
+            r#"{"message":"why"}"#,
+            Error::MissingField("schema"),
+            "/schema",
+        ),
         (
             r#"{"message":"why","schema":true}"#,
-            Error::ExpectedSchemaObject,
+            Error::FieldType("schema"),
+            "/schema",
         ),
         (
             r#"{"message":"a","\u006dessage":"b","schema":{}}"#,
             Error::DuplicateMember,
+            "",
         ),
         (
             r#"{"message":"why","schema":{},"\u0073chema":{}}"#,
             Error::DuplicateMember,
+            "",
         ),
         (
             r#"{"message":"why","schema":{},"x-extra":1}"#,
             Error::UnexpectedMember,
+            "",
         ),
     ];
-    for (text, expected) in cases {
+    for (text, kind, location) in cases {
+        let error = ContextChallenge::try_from(json(text)).unwrap_err();
         assert_eq!(
-            ContextChallenge::try_from(json(text)).unwrap_err(),
-            expected
+            (error.kind(), error.pointer().and_then(|at| at.as_str())),
+            (kind, Some(location)),
+            "{text}"
         );
     }
     let challenge =
@@ -146,8 +166,8 @@ fn applied_context_authority_is_separate_from_package_version() {
 #[test]
 fn context_refuses_repeated_decoded_names_through_both_constructors() {
     assert_eq!(
-        Context::try_from(json("null")).unwrap_err(),
-        ContextShapeError::ExpectedObject
+        Context::try_from(json("null")).unwrap_err().kind(),
+        Error::ExpectedObject
     );
     for text in [
         r#"{"PRIVATE":1,"\u0050RIVATE":2}"#,
@@ -159,7 +179,7 @@ fn context_refuses_repeated_decoded_names_through_both_constructors() {
             Context::try_from(value.clone()).unwrap_err(),
             Context::new(value.as_object().unwrap()).unwrap_err(),
         ] {
-            assert_eq!(error, ContextShapeError::DuplicateMember);
+            assert_eq!(error.kind(), Error::DuplicateMember);
             assert!(!error.to_string().contains("PRIVATE"));
             assert!(!format!("{error:?}").contains("PRIVATE"));
         }

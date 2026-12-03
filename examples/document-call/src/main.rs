@@ -1,8 +1,8 @@
 use openbindings::{Detail, Document, ExternalSchemas, JsonValue, ValueOutcome};
 use openbindings_invocation::{
-    BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, DefaultOperationInvoker,
-    InvocationError, InvocationSupport, OutputEvent, ProviderIo,
-    operation::{BindingChoice, OperationPreparationFailure, ValidationEvidence},
+    BindingChoice, BindingInvoker, BindingRequest, CancellationToken, ContextChallenge,
+    DefaultOperationInvoker, InvocationError, InvocationSupport, OperationPreparationFailure,
+    OutputEvent, ProviderIo, ValidationEvidence,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use serde::Deserialize;

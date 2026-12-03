@@ -1,7 +1,4 @@
-use crate::{
-    CarrierErrorKind,
-    carrier::{self, CarrierError},
-};
+use crate::{CarrierError, CarrierErrorKind, carrier};
 use openbindings::{JsonKind, JsonObject, JsonRef, JsonStringRef, JsonValue};
 use std::fmt;
 
@@ -589,7 +586,7 @@ impl PullReport {
             .enumerate()
         {
             AddedEntry::from_json(entry.to_owned())
-                .map_err(|error| error.at_row("added", index))?;
+                .map_err(|error| carrier::at_row(error, "added", index))?;
         }
         if let Some(value) = object.value().get("existing") {
             for (index, entry) in value
@@ -598,7 +595,7 @@ impl PullReport {
                 .enumerate()
             {
                 ExistingEntry::from_json(entry.to_owned())
-                    .map_err(|error| error.at_row("existing", index))?;
+                    .map_err(|error| carrier::at_row(error, "existing", index))?;
             }
         }
         if let Some(value) = object.value().get("omitted") {
@@ -608,7 +605,7 @@ impl PullReport {
                 .enumerate()
             {
                 OmittedEntry::from_json(entry.to_owned())
-                    .map_err(|error| error.at_row("omitted", index))?;
+                    .map_err(|error| carrier::at_row(error, "omitted", index))?;
             }
         }
         Ok(Self(object))
@@ -730,7 +727,7 @@ impl PullResult {
         let object = carrier::object(value)?;
         PullAdditions::from_json(carrier::field(&object, "additions")?.to_owned())?;
         PullReport::from_json(carrier::field(&object, "report")?.to_owned())
-            .map_err(CarrierError::in_report)?;
+            .map_err(carrier::in_report)?;
         Ok(Self(object))
     }
     /// Retain additions independently of this result owner.
