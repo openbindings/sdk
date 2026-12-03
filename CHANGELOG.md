@@ -78,6 +78,9 @@
   (`semantic-analysis-memory-limit`). Patterns the linear engine matches keep it, and a schema holding a backtracking
   pattern is evaluated on Original. A V8 differential of 635 patterns and 31,921 strings checks it, and the
   TypeScript suite rederives those results from the running V8.
+- `examples/rust-worker`: a Cloudflare Workers service written in Rust that checks request bodies against an
+  operation's input schema under the Workers guide's limits, with a native test and a local workerd test that also
+  times a check under those limits and under the defaults. It deploys nothing.
 
 ### Changed
 
