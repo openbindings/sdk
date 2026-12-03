@@ -13,9 +13,11 @@ fn at(kind: CarrierErrorKind, location: &'static str) -> CarrierError {
 }
 
 /// Version of the adopted context document, independent of the SDK version.
-pub const CONTEXT_VERSION: &str = "0.1";
+#[cfg_attr(not(test), allow(dead_code))]
+const CONTEXT_VERSION: &str = "0.1";
 /// Exact interfaces repository revision whose context document is applied.
-pub const APPLIED_INTERFACE_REVISION: &str = "6e42c0ab322f896a9d3497cf640bffe46861eda5";
+#[allow(dead_code)] // Read by tools/verify-authority-pins.py.
+const APPLIED_INTERFACE_REVISION: &str = "6e42c0ab322f896a9d3497cf640bffe46861eda5";
 
 /// One opaque context object, supplied by value for an attempt.
 ///
@@ -148,5 +150,13 @@ impl TryFrom<JsonValue> for ContextChallenge {
 impl fmt::Debug for ContextChallenge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ContextChallenge").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn context_version_matches_the_adopted_document() {
+        assert_eq!(super::CONTEXT_VERSION, "0.1");
     }
 }

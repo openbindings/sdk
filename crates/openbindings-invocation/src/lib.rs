@@ -31,7 +31,8 @@ pub use value::BindingRequest;
 /// Version of the binding and operation invocation interfaces, independent of the OpenBindings specification version.
 pub const INTERFACE_VERSION: &str = "0.1.0";
 /// Immutable current interfaces revision targeted by this implementation.
-pub const APPLIED_INTERFACE_REVISION: &str = "6e42c0ab322f896a9d3497cf640bffe46861eda5";
+#[allow(dead_code)] // Read by tools/verify-authority-pins.py.
+const APPLIED_INTERFACE_REVISION: &str = "6e42c0ab322f896a9d3497cf640bffe46861eda5";
 
 pub use openbindings_internal_cancellation::{Cancellation, CancellationToken};
 

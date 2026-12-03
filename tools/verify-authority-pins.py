@@ -1,4 +1,4 @@
-"""Bind public applied-revision declarations to the SDK's pinned qualification inputs."""
+"""Bind applied-revision declarations to the SDK's pinned qualification inputs."""
 import argparse
 import json
 from pathlib import Path
@@ -14,12 +14,16 @@ DECLARATIONS = [
 ]
 
 
+def declaration_pattern(name):
+    return rf'^(?:pub(?:\(crate\))? )?const {name}: &str = "([^"]*)";$'
+
+
 def check(sources, pins):
     for path, name, authority in DECLARATIONS:
         expected = pins[authority]
         assert re.fullmatch('[0-9a-f]{40}', expected), f'invalid pinned revision: {authority}'
         declarations = re.findall(
-            rf'^pub const {name}: &str = "([^"]*)";$', sources[path], re.MULTILINE)
+            declaration_pattern(name), sources[path], re.MULTILINE)
         assert declarations == [expected], f'{path}: {name} does not identify the pinned {authority}'
 
 
@@ -28,7 +32,7 @@ def controls(sources, pins):
     for path, name, authority in DECLARATIONS:
         for mutation in ['stale', 'missing', 'duplicate']:
             changed = dict(sources)
-            declaration = f'pub const {name}: &str = "{pins[authority]}";'
+            declaration = re.search(declaration_pattern(name), sources[path], re.MULTILINE)[0]
             replacement = {
                 'stale': declaration.replace(pins[authority], '0' * 40),
                 'missing': '',
