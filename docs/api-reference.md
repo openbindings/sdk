@@ -168,7 +168,8 @@ uses `references({ limits: { maxReportBytes } })`. The default stays 8 MiB.
 evidence. A single well-formed unsupported declaration yields the corpus outcome
 `not-assessed`, represented by Rust's `Err(VersionRefusal)` and TypeScript's
 `version-refused` status. A repeated `openbindings` member declares no version
-and violates OBI-01. Omitted findings do not erase an established violation. Use rule IDs,
+and violates OBI-01. The keys of `ValidationReport::evidence` list every assessed rule,
+including those marked `NotApplicable`, even when findings are omitted. Use rule IDs,
 codes and evidence for logic, and treat explanatory messages as display text.
 `ValidationLimits` (`max_findings`, `max_pointer_bytes`) passed to
 `Document::validate_with_limits` controls finding retention only. The defaults

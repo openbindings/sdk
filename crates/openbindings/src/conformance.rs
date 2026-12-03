@@ -13,7 +13,7 @@ use std::{
 };
 
 /// Stable rule identifiers OBI-01 through OBI-14, in specification order.
-pub const DOCUMENT_RULES: [&str; 14] = [
+const DOCUMENT_RULES: [&str; 14] = [
     "OBI-01", "OBI-02", "OBI-03", "OBI-04", "OBI-05", "OBI-06", "OBI-07", "OBI-08", "OBI-09",
     "OBI-10", "OBI-11", "OBI-12", "OBI-13", "OBI-14",
 ];
@@ -232,7 +232,7 @@ pub struct ValidationReport {
     pub revision: &'static str,
     /// Aggregate normative conclusion derived from all rule evidence.
     pub conclusion: Conformance,
-    /// One entry for every [`DOCUMENT_RULES`] identifier, including inconclusive and not-applicable rules.
+    /// One entry for each rule from OBI-01 through OBI-14, including inconclusive and not-applicable rules.
     pub evidence: BTreeMap<&'static str, Evidence>,
     /// Retained explanatory findings; an empty or truncated list alone does not prove conformance.
     pub findings: Vec<Finding>,

@@ -540,7 +540,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
             &[("rule", "<redacted>"), ("code", custom_rule.code)],
         ));
     }
-    for rule in DOCUMENT_RULES {
+    for &rule in decision.report().evidence.keys() {
         let finding = probe_finding(rule, "schema-mismatch", Some(probe_location()));
         rows.push(row_with_fields(
             "Finding known OBI rule",

@@ -237,7 +237,7 @@ fn localized_findings_preserve_all_rule_evidence_under_the_findings_cap() {
         assert_eq!(report.findings_truncated, count > 4096);
         assert_eq!(report.evidence["OBI-02"], Evidence::Met);
         assert_eq!(report.evidence["OBI-10"], Evidence::Violated);
-        assert_eq!(report.evidence.len(), DOCUMENT_RULES.len());
+        assert_eq!(report.evidence.len(), 14);
         assert!(
             report
                 .findings

@@ -24,8 +24,9 @@ fn later_rules_require_scalar_document_strings_but_allow_deep_opaque_data() {
         assert_eq!(validation.report().conclusion, Conformance::NonConformant, "{rules:?}");
         if text.contains(r"\ud") {
             assert_eq!(validation.report().evidence["OBI-01"], Evidence::Violated);
-            for rule in &DOCUMENT_RULES[1..] {
-                assert_eq!(validation.report().evidence[rule], Evidence::NotApplicable);
+            for number in 2..=14 {
+                let rule = format!("OBI-{number:02}");
+                assert_eq!(validation.report().evidence[rule.as_str()], Evidence::NotApplicable);
             }
         }
         // A permitted pair restores the prerequisite, exposing every original
@@ -188,7 +189,7 @@ fn the_default_byte_limit_admits_32_mib_and_locates_its_refusal() {
     let validation = checked(&over);
     let report = validation.report();
     assert_eq!(report.conclusion, Conformance::Undetermined);
-    assert_eq!(report.findings.len(), DOCUMENT_RULES.len());
+    assert_eq!(report.findings.len(), 14);
     for finding in &report.findings {
         assert_eq!(finding.code, "byte-limit");
         let at = finding.location.as_ref().unwrap();

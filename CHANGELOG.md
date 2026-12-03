@@ -11,6 +11,8 @@
 - Document the HTTP Discovery 0.1.0 rules at the new revision. A 304 response is an HTTP status.
   Discovery retains the final retrieval URI after redirects, including for a 0.1 document whose
   relative references use that URI.
+- Breaking: `openbindings::DOCUMENT_RULES` is private. To list the rules of an assessed
+  document, iterate `ValidationReport::evidence`. It includes every rule even when findings are capped.
 
 ## 2026-12-03 interfaces re-pin (unreleased)
 

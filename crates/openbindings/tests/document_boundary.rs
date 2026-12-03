@@ -38,12 +38,16 @@ fn states_do_not_confuse_empty_findings_with_conformance() {
     let checked = parsed.validate().unwrap();
     assert_eq!(checked.report().conclusion, Conformance::NonConformant);
     assert!(checked.conformant().is_none());
-    assert_eq!(checked.report().evidence.len(), DOCUMENT_RULES.len());
+    assert_eq!(checked.report().evidence.len(), 14);
     let invalid = validate_document(b"{broken").unwrap();
     assert!(invalid.document().is_none());
     assert_eq!(invalid.report().evidence["OBI-01"], Evidence::Violated);
-    for rule in &DOCUMENT_RULES[1..] {
-        assert_eq!(invalid.report().evidence[rule], Evidence::NotApplicable);
+    for number in 2..=14 {
+        let rule = format!("OBI-{number:02}");
+        assert_eq!(
+            invalid.report().evidence[rule.as_str()],
+            Evidence::NotApplicable
+        );
     }
 }
 #[test]
