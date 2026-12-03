@@ -36,8 +36,8 @@ impl Header {
 pub struct ResponseMetadata {
     /// Normalized initial URL sent to the caller's transport.
     pub requested_url: String,
-    /// Resolved URL of the observed response, metadata only and never a schema
-    /// base. Portable discovery follows each hop itself and always records the
+    /// Final retrieval URI after redirects. OpenBindings 0.1 uses it for relative
+    /// references. OpenBindings 0.2 uses no retrieval base. Portable discovery records the
     /// URL it last dispatched; on a host-following transport, `None` when the
     /// host cannot expose the final URL.
     pub final_url: Option<String>,
@@ -193,7 +193,7 @@ pub trait ResponseBody {
 /// One response before bounded body reading. Portable transports expose individual hops;
 /// credentials, TLS, DNS/peer restrictions and decoding remain host obligations.
 pub struct HttpResponse<B> {
-    /// Final URL when known, for metadata only; never an implicit schema base or acquisition permission.
+    /// Final retrieval URI when known. OpenBindings 0.2 uses no retrieval base.
     pub final_url: Option<String>,
     /// Observed HTTP response status.
     pub status: u16,

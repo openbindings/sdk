@@ -143,6 +143,22 @@ test("a host hiding redirects is followed by the host and its final URL checked"
   result.document.dispose();
 });
 
+test("a redirected 0.1 document retains its bytes and retrieval URI", async () => {
+  const initial = "https://example.test/.well-known/openbindings";
+  const final = "https://other.test/api/document";
+  const legacy = '{"openbindings":"0.1.0","operations":{}}';
+  const { fetch } = transport({
+    [initial]: () => redirectTo(final),
+    [final]: () => new Response(legacy),
+  });
+  const result = await discovery.discover("https://example.test", { fetch });
+  assert.equal(result.status, "version-refused");
+  assert.equal(result.refusal.declared, "0.1.0");
+  assert.deepEqual(result.body, new TextEncoder().encode(legacy));
+  assert.equal(result.metadata.requestedUrl, initial);
+  assert.equal(result.metadata.finalUrl, final);
+});
+
 // one observed opaqueredirect makes later discoveries through that transport follow directly.
 test("a transport seen hiding redirects is followed directly afterwards, others keep hop checks", async () => {
   const modes = [];

@@ -200,7 +200,16 @@ late success. A hard CPU latency bound requires isolated validation and a
 responsive supervisor, such as a browser Worker. Complete bounded bytes and
 observed metadata survive validation-boundary expiry.
 
-Only an origin-discovery 404 means absence. A 404 at an explicit document URL
+DISC-S-01 allows a server to publish a conformant document of any line. This SDK
+can prove and publish documents of the stable 0.2 line. When discovery retrieves
+a document declaring another line, the result carries the bounded bytes, a
+version refusal and the response metadata. For 0.1 relative references, use the
+final retrieval URI after redirects (`final_url` in Rust, `finalUrl` in
+TypeScript). OpenBindings 0.2 uses no retrieval base.
+
+Only an origin-discovery 404 means absence. Under DISC-C-03, a 304 to a conditional
+request confirms the cached representation. The SDK exposes the 304 as
+`HttpStatus` in Rust or `http-status` in TypeScript. The caller owns the cache. A 404 at an explicit document URL
 remains an HTTP status. A 401 or 403 means the server gated the request.
 Other statuses remain explicit. An observed status is committed before best-effort cleanup; timeout or
 cancellation stops cleanup without replacing the status. Native HTTP/1 cleanup

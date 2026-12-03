@@ -175,7 +175,10 @@ Comparison remains independent of OpenBindings conformance.
 
 HTTP discovery acquires an interface document from an origin's well-known route,
 or from an explicit document URL, with bounded decoded bytes and an
-optional attempt deadline that the caller sets. Publication serves a conformant document's immutable bytes. Applications own
+optional attempt deadline that the caller sets. It retains the final retrieval URI
+after redirects. A client can use it with the returned bytes for 0.1 relative
+references. OpenBindings 0.2 uses no retrieval base. A 304 is an HTTP status
+the caller can use with its cache. Publication serves a conformant document's immutable bytes. Applications own
 authentication, additional network policy and credentialed CORS. Browser Fetch
 limits what redirect and network facts the SDK can observe. See
 [HTTP policy](docs/http-discovery.md).

@@ -364,7 +364,9 @@ fn fixed_cors_origin_matches_the_published_syntax_policy() {
 }
 #[tokio::test(flavor = "current_thread")]
 async fn status_is_never_collapsed_into_absence_and_every_body_is_released() {
-    for status in [200, 301, 302, 303, 307, 308, 400, 401, 403, 404, 429, 500] {
+    for status in [
+        200, 301, 302, 303, 304, 307, 308, 400, 401, 403, 404, 429, 500,
+    ] {
         let (result, counts) = get(status, DOCUMENT, DEFAULT_MAX_DOCUMENT_BYTES).await;
         assert_eq!(result.metadata.as_ref().unwrap().status, status);
         assert_eq!(
@@ -632,6 +634,7 @@ fn publication_copies_a_conformant_snapshot_and_serves_head_and_method_policy() 
     bytes.fill(b'x');
     let get = publication.respond("GET", WELL_KNOWN_PATH);
     let head = publication.respond("HEAD", WELL_KNOWN_PATH);
+    assert_eq!(get.status, 200);
     assert_eq!(get.body.as_ref(), DOCUMENT);
     assert!(head.body.is_empty());
     assert_eq!(get.headers, head.headers);
