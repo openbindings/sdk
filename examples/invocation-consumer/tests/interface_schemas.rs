@@ -232,7 +232,18 @@ async fn selection_uses_exact_owned_codes_and_order_without_hidden_ranking() {
         assert!(out.is_empty());
         let e = r.unwrap_err();
         assert_eq!(e.code(), code);
-        assert!(e.data().is_none());
+        if code == "ERR_BINDING_SELECTION_REQUIRED" {
+            let candidates = e.data().unwrap().get("candidates").unwrap();
+            let mut keys: Vec<_> = candidates
+                .elements()
+                .unwrap()
+                .map(|key| key.as_str().unwrap())
+                .collect();
+            keys.sort_unstable();
+            assert_eq!(keys, ["a", "b"]);
+        } else {
+            assert!(e.data().is_none());
+        }
     }
     assert!(p.starts.lock().unwrap().is_empty());
     let (out, end) = exchange(

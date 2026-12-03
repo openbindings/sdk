@@ -40,7 +40,9 @@ async fn main() {
         let seed = provider
             .handle_pull_source(request.clone(), control.clone())
             .await
-            .unwrap();
+            .unwrap()
+            .into_pulled()
+            .expect("source pulled");
         assert_eq!(seed.report().added().len(), size);
         assert!(seed.report().is_complete());
         let limits = PullLimits::default();

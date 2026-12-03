@@ -445,7 +445,7 @@ fn selection_requires_only_support_and_does_no_schema_or_dispatch_work() {
     assert_eq!(provider.preflights.load(Ordering::Relaxed), 0);
 }
 #[test]
-fn selection_refusals_are_code_only_and_do_not_disclose_addresses() {
+fn selection_refusals_do_not_disclose_addresses_in_diagnostics() {
     use openbindings_invocation::{BindingChoice, OperationAddress};
     let provider = Provider::new(Mode::Empty);
     let client = DefaultOperationInvoker::new(
@@ -484,7 +484,10 @@ fn selection_refusals_are_code_only_and_do_not_disclose_addresses() {
             .unwrap_err(),
     );
     for error in errors {
-        assert!(error.data().is_none());
+        assert_eq!(
+            error.data().is_some(),
+            error.code() == "ERR_BINDING_SELECTION_REQUIRED"
+        );
         for rendered in [
             format!("{error}"),
             format!("{error:#}"),
