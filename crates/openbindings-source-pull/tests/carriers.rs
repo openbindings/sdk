@@ -42,7 +42,7 @@ fn all_42_pinned_pull_report_cases_keep_shape_and_complete_answers() {
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 #[test]
-fn all_six_published_example_results_are_admitted_without_projection_or_edits() {
+fn published_pull_examples_carry_six_reports_and_a_source_challenge() {
     let publication = json(include_str!("fixtures/source-puller.json"));
     let examples = publication
         .get("operations")
@@ -51,7 +51,8 @@ fn all_six_published_example_results_are_admitted_without_projection_or_edits() 
         .unwrap()
         .get("examples")
         .unwrap();
-    assert_eq!(examples.members().unwrap().len(), 6);
+    let mut reports = 0;
+    let mut challenges = 0;
     for example in examples.members().unwrap() {
         let input = example.value.get("input").unwrap().to_owned();
         let request = PullRequest::from_json(&input).unwrap();
@@ -60,9 +61,21 @@ fn all_six_published_example_results_are_admitted_without_projection_or_edits() 
             input.get("keyPrefix").and_then(|value| value.as_string())
         );
         let value = example.value.get("output").unwrap().to_owned();
-        let result = PullResult::from_json(value.clone()).unwrap();
-        assert_eq!(result.value().value().text(), value.text());
+        let answer = PullOutcome::from_json(value.clone()).unwrap();
+        let admitted = match &answer {
+            PullOutcome::Pulled(result) => {
+                reports += 1;
+                result.value()
+            }
+            PullOutcome::ContextRequired(result) => {
+                challenges += 1;
+                result.value()
+            }
+            _ => panic!("unknown pull answer"),
+        };
+        assert_eq!(admitted.value().text(), value.text());
     }
+    assert_eq!((reports, challenges), (6, 1));
 }
 #[test]
 fn opaque_output_fields_and_owned_children_keep_exact_values_after_parent_drop() {

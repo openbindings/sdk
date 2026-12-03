@@ -162,7 +162,7 @@ metadata. Existing binding `references` name what the data refers to in the
 input document; follow schema references for what those entries reach in turn.
 
 Qualification includes the 42 pinned pull-report cases (31 valid, 11 invalid, three of them reusing operations
-through a recursive schema under the accounted-reference rule), six published examples,
+through a recursive schema under the accounted-reference rule), six published report examples and one challenge example,
 74 independently designed controls and two illustrative kind consumers. The old
 inspection/synthesis companions and consumers are removed; full SDK integration
 and final performance qualification remain separate work.

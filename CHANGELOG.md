@@ -18,7 +18,8 @@
   context challenge. Checked pulls attach the prospective document to a pulled
   result. Invocation errors still carry any challenge from the service itself.
 - `PullRequest` carries an optional, nonempty `keyPrefix` to the puller. The
-  pinned source-pull corpus now has six examples and 31 valid pull-report cases.
+  pinned source-pull examples now include six reports and one context challenge.
+  The corpus has 31 valid pull-report cases.
 - Directional schema comparison reports a cycle-closing reference as
   indeterminate at its position. An independent eligible failure still decides
   incompatible. Identical mode retains its `ReferenceCycle` error.
