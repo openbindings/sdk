@@ -428,7 +428,8 @@ fn checked_kind(id: &str, n: usize) -> Value {
 
 fn kind_carriers(id: &str, n: usize) -> Value {
     if id == "kind-rejection" {
-        let value = exact(&json!({"code":"example","message":"x".repeat(n),"data":true}));
+        let value =
+            exact(&json!({"rejection":{"code":"example","message":"x".repeat(n),"data":true}}));
         return measured(
             value.bytes().len(),
             None,

@@ -216,7 +216,7 @@ families! {
     register_identity: (256, 36, 6928, "registered"), (65536, 36, 757648, "registered"), 776047;
     pull_report_rows: (2, 100, 5097, "admitted"), (256, 10129, 532441, "admitted"), 337795;
     kind_disclosures: (8, 48, 2857, "admitted"), (2048, 48, 2857, "admitted"), 776047;
-    kind_rejection: (8, 8, 432, "admitted"), (2048, 8, 432, "admitted"), 776047;
+    kind_rejection: (8, 12, 818, "admitted"), (2048, 12, 818, "admitted"), 776047;
     publication_route: (8, 4, 83, "absent"), (2048, 4, 83, "absent"), 776047;
     origin: (8, 0, 0, "invalid-origin"), (2048, 0, 0, "invalid-origin"), 776047;
     edit_remove: (8, 24, 4782, "edited"), (2048, 43, 865598, "edited"), 776047;
