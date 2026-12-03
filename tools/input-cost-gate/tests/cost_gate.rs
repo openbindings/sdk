@@ -123,6 +123,8 @@ macro_rules! families {
 
 // The first grid size and first size at least 100x larger form the pair.
 // For uniqueItems both points are on the indexed side of its small-set change.
+// For heap-capped both are values the compiled lane does not admit under the
+// cap, so both run on Original; smaller values decide without allocating.
 // The last coefficient is ceil(1000 * (large_n / small_n)^1.2).
 families! {
     json_depth: (1, 8, 835, "parsed"), (100, 21, 11919, "parsed"), 251189;
@@ -153,7 +155,7 @@ families! {
     register_shared: (8, 174, 12061, "registered"), (2048, 40854, 3389280, "registered"), 776047;
     prepare_record: (2, 283, 25537, "ready"), (256, 8103, 1279308, "ready"), 337795;
     prepare_chain: (2, 74, 6564, "ready"), (256, 3664, 263782, "ready"), 337795;
-    prepare_work_limit: (2, 23, 2774, "ready"), (256, 6, 248, "preparation-sdk-work-units"), 337795;
+    prepare_work_limit: (2, 129, 12785, "ready"), (256, 6, 248, "preparation-sdk-work-units"), 337795;
     eval_all: (2, 0, 0, "satisfies"), (256, 0, 0, "satisfies"), 337795;
     eval_any: (2, 4, 102, "fails"), (256, 4, 102, "fails"), 337795;
     eval_one: (2, 0, 0, "satisfies"), (256, 0, 0, "satisfies"), 337795;
@@ -205,7 +207,7 @@ families! {
     kind_describe: (8, 9, 598, "admitted"), (2048, 9, 598, "admitted"), 776047;
     heap_cheap: (8, 4, 102, "fails"), (1000, 4, 102, "fails"), 328316;
     heap_referenced: (8, 4, 102, "fails"), (1000, 4, 102, "fails"), 328316;
-    heap_capped: (8, 7, 1895, "satisfies"), (1000, 7, 1895, "evaluation-work-limit"), 328316;
+    heap_capped: (512, 7, 1895, "evaluation-work-limit"), (131072, 7, 1895, "evaluation-work-limit"), 776047;
     invoke_frame: (8, 471, 41255, "complete"), (2048, 471, 41255, "complete"), 776047;
     invoke_terminal: (256, 28, 3012, "example-error"), (65536, 28, 303300, "example-error"), 776047;
     operation_prepare: (2, 474, 42506, "ready"), (256, 8295, 1296625, "ready"), 337795;

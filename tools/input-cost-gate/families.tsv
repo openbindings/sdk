@@ -79,7 +79,7 @@ kind-check	kind	8,32,128,512,2048,8192	SourceCheckerExt::check_source	ready prov
 kind-describe	kind	8,32,128,512,2048,8192	KindDescriptorExt::describe_kind	checked description with a long scalar kind name
 heap-cheap	evaluation	8,32,128,512,1000,2048,8192,50000	PreparedSchema::evaluate	ordinary zero array from the documented cheap-value heap qualification
 heap-referenced	evaluation	8,32,128,512,1000,2048,8192,50000	PreparedSchema::evaluate	same qualification through a local schema reference
-heap-capped	evaluation	8,32,128,512,1000,2048,8192,50000	PreparedSchema::evaluate	same qualification with 1000 evaluation work units
+heap-capped	evaluation	8,32,128,512,1000,2048,8192,50000,131072	PreparedSchema::evaluate	same qualification with 1000 evaluation work units
 invoke-frame	invocation	8,32,128,512,2048,8192	DefaultOperationInvoker::invoke	one exact input and output checked on an in-memory echo operation
 invoke-terminal	invocation	256,1024,4096,16384,65536,65537,131072	InvocationOutput::next	encoded provider terminal with growing opaque string data
 operation-prepare	invocation	2,8,32,128,256	DefaultOperationInvoker::prepare	operation with a wide input schema and a scalar output
