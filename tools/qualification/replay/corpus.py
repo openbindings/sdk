@@ -49,7 +49,7 @@ def load():
             cases.append({'id':f"{file['path']}#/tests/{index}",'file':file['path'],'action':'validate-document','given':test,'expected':expected})
     for file in manifest['scenarioFiles']:
         data=read(CORPUS/file['path']); counted[file['path']]=len(data['scenarios'])
-        if data['format']!='openbindings.core-scenarios@4' or len(data['scenarios'])!=int(file['scenarios']): raise ValueError('Scenario format/count mismatch')
+        if data['format']!='openbindings.document-scenarios@4' or len(data['scenarios'])!=int(file['scenarios']): raise ValueError('Scenario format/count mismatch')
         for case in data['scenarios']: cases.append(dict(case,file=file['path']))
     actual=sorted(c['id'] for c in cases); expected=read(OUT/'inputs/blueprint/case-inventory.json')['ids']
     if actual!=expected or len(set(actual))!=len(actual): raise ValueError('Frozen case inventory mismatch')
@@ -96,6 +96,7 @@ def judge(case,actual,profile=PROFILE):
     unsupported=lacking(want.get('dependsOn',[]),profile)
     if action=='validate-document':
         result=actual['outcome']; required=want.get('violates',[]); forbidden=want.get('notViolated',[])
+        if want['outcome']=='not-assessed': return result=='not-assessed'
         if want['outcome']=='conformant': return result=='conformant' or result=='undetermined' and unsupported
         return result=='non-conformant' and all(actual['rules'].get(r)=='violated' for r in required) and all(actual['rules'].get(r)!='violated' for r in forbidden)
     if action=='resolve-operation':
@@ -142,6 +143,10 @@ def controls():
         'accept_unavailable_for_external_requirement':judge_value('external',{'status':'preparation-refused','failure':{'kind':'resolution','details':{'cause':{'kind':'resource-unavailable','details':{'uri':'https://missing.test/'}}}}},[],PROFILE),
         'reject_preparation_defect_as_value_undefined':not judge_value('undefined',{'status':'preparation-refused','failure':{'kind':'resolution','details':{'cause':{'kind':'undefined','details':'missing-anchor'}}}},[],PROFILE),
     })
+    unassessed = next(c for c in cases if c['expected'].get('outcome') == 'not-assessed')
+    for wrong in ['conformant', 'non-conformant', 'undetermined']:
+        checks['reject_' + wrong + '_for_not_assessed'] = not judge(
+            unassessed, {'id':unassessed['id'], 'executed':True, 'outcome':wrong, 'rules':{}})
     for n in range(1,15):
         rule=f'OBI-{n:02}'; case=next(c for c in cases if rule in c['expected'].get('violates',[]))
         result={'id':case['id'],'executed':True,'outcome':'non-conformant','rules':{r:'violated' for r in case['expected']['violates']}}

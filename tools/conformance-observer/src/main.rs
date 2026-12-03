@@ -33,7 +33,7 @@ fn observe(request: &Value) -> String {
                 return with_findings(out, &report.findings);
             }
             Err(error) => {
-                out["outcome"] = json!("version-refused");
+                out["outcome"] = json!("not-assessed");
                 out["refusal"] = json!(error);
             }
         },

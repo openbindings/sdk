@@ -6,7 +6,8 @@ those calls guarantees and how to go further.
 
 ## Validate a document
 
-`validate_document` returns a document report or an unsupported-version refusal.
+An unsupported declaration gives `Err(VersionRefusal)` from `validate_document`.
+This is the `validate-document` corpus outcome `not-assessed`.
 It judges the bytes as they are: invalid UTF-8, a byte order mark or a JSON syntax
 error is an OBI-01 violation in the report, located like any other finding.
 Admission limits leave every rule inconclusive with `byte-limit`, `depth-limit` or

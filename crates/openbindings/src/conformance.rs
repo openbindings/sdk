@@ -250,7 +250,8 @@ impl std::fmt::Debug for ValidationReport {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
-/// A well-formed declared version outside this implementation's supported line. This is separate from conformance evidence.
+/// A well-formed declared version outside this implementation's supported line.
+/// The `validate-document` corpus records this refusal as `not-assessed`.
 /// Later versions may add fields: read them by name and match with `..`.
 #[non_exhaustive]
 pub struct VersionRefusal {

@@ -1,9 +1,9 @@
 # Pinned qualification fixtures
 
-The current specification corpus is copied from revision c1419c9fc3ae5a00c2b83da710c11bf67dab7934: 372 document cases and 133 scenarios (505 total). The public-API observer and independent Python judge preserve exact text/base64 carriage and include deliberately wrong-result controls. Generated observations are ignored. The evaluator kit still carries its historical 1,566-case source; the migration adjudication assigns 1,546 value cases and 20 document-admission cases. Applying that adjudication to the evaluator runner is separate from this document-admission checkpoint.
+The current specification corpus is copied from revision e045514233b6c7ae33ef48f4fa8203b583168f23: 373 document cases and 135 scenarios (508 total). The public-API observer and independent Python judge preserve exact text/base64 carriage and include deliberately wrong-result controls. Generated observations are ignored. The evaluator kit still carries its historical 1,566-case source; the migration adjudication assigns 1,546 value cases and 20 document-admission cases. Applying that adjudication to the evaluator runner is separate from this document-admission checkpoint.
 
 For a specification re-pin, replace only the files already present in
-`inputs/spec/` with the same paths from the selected checkout. Rebuild
+`inputs/spec/` with the same paths from the selected checkout. Remove any that the specification deleted. Rebuild
 `inputs/blueprint/case-inventory.json` from `conformance/manifest.json`: for each
 `files` entry enumerate `path#/tests/index`; for each `scenarioFiles` entry collect
 its scenario `id` values. Sort the combined IDs, check uniqueness and the manifest

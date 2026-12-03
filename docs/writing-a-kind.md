@@ -661,7 +661,7 @@ See also the [API reference](api-reference.md).
 An OpenAPI, AsyncAPI or MCP artifact is not itself a JSON Schema resource.
 A reference such as `https://example.test/openapi.json#/components/schemas/Node`
 has undefined results under
-[specification section 7.5](https://github.com/openbindings/spec/blob/c1419c9fc3ae5a00c2b83da710c11bf67dab7934/openbindings.md#75-notes-and-examples-informative).
+[specification section 7.5](https://github.com/openbindings/spec/blob/e045514233b6c7ae33ef48f4fa8203b583168f23/openbindings.md#75-notes-and-examples-informative).
 Extract and translate the schema before the SDK evaluates or references it.
 Two routes are shown in the compiled
 [schema placement example](../examples/kind-adapter/tests/exact_data.rs):

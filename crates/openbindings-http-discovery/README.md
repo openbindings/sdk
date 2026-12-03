@@ -5,7 +5,7 @@ document's immutable bytes through your HTTP server. OpenBindings document seman
 independent of acquisition metadata.
 
 The applied HTTP discovery companion is version 0.1.0 at specification revision
-[`c1419c9`](https://github.com/openbindings/spec/blob/c1419c9fc3ae5a00c2b83da710c11bf67dab7934/http-discovery.md).
+[`e045514`](https://github.com/openbindings/spec/blob/e045514233b6c7ae33ef48f4fa8203b583168f23/http-discovery.md).
 Its version and conformance classes remain separate from OpenBindings document
 conformance and the SDK package version.
 

@@ -12,7 +12,8 @@ says what each result means and how to go further.
 `validateDocument(bytes)` returns a plain `DocumentReport` union, with no proof
 and nothing to dispose: `{ status: "report", report }` or
 `{ status: "version-refused", refusal }`; narrow on `status` before reading the
-report. `validateDocument`, `Document.parse`, `parseJson`, `evaluateJson` and
+report. The `version-refused` branch represents the corpus outcome `not-assessed`.
+`validateDocument`, `Document.parse`, `parseJson`, `evaluateJson` and
 `explainJson` take JSON text or UTF-8 bytes as a `Uint8Array`, including one made
 in another realm such as a worker or a vm context. Text holding a literal unpaired
 UTF-16 unit throws a standard `TypeError` with `.code` `unpaired-surrogate`

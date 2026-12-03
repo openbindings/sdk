@@ -8,16 +8,13 @@ A document given as a JSON value (`document`) stands for its serialization as UT
 
 ## Status
 
-The core files in `document/` and `scenarios/` test the current unreleased
+The fixtures in `document/` and `scenarios/` test the current unreleased
 sources text, including binding source references under OBI-07, source data,
 binding data, contained schema references, and OBI-14. The manifest indexes
 these cases. This is a qualification baseline, not a claim that any SDK passes it.
 
-[draft checks](draft-checks/README.md) retains focused design checks. The
-[Go adapter](runners/go/README.md) and its recorded failures are historical
-evidence from an earlier model, restricted to their original corpus; they do
-not qualify an implementation against this baseline. A current adapter must run
-the complete manifest and report its actual results.
+[draft checks](draft-checks/README.md) retains focused design checks. An
+adapter must run the complete manifest and report its actual results.
 [SOURCE-MODEL-DRAFT.md](../SOURCE-MODEL-DRAFT.md) records the remaining
 implementation and family-candidate work.
 
@@ -27,15 +24,15 @@ Each row names a rule of §10 or a section of `openbindings.md`, the files that 
 
 | Cited | Files | Coverage |
 |---|---|---|
-| 5 | `document/section-5.json` | Author claims. Each document carries a claim a plausibility heuristic would doubt (an `idempotent` claim either way, examples outside their contracts, and realization, consumption, and correspondence claims a description seems to contradict); whether a claim is true is outside conformance, so each document conforms. The fixtures concern the document only: whether a claim holds against a real target, consuming component, or shared contract is outside any document fixture. |
+| 5 | `document/section-5.json` | Author claims. Each document carries a claim a plausibility heuristic would doubt (an `idempotent` claim either way, examples outside their schemas, and realization, consumption, and correspondence claims a description seems to contradict); whether a claim is true is outside conformance, so each document conforms. The fixtures concern the document only: whether a claim holds against a realization, the software the OBI describes, or a published set of operations is outside any document fixture. |
 | 5.1 | `scenarios/5.1-names.json`, `scenarios/5.1-examples.json` | Which operation a string identifies: keys and aliases alike, exact strings only (case, white space, a trailing newline, prefixes, qualified segments), prototype-like names, `x-` keys, and the keys of other maps, which identify nothing; an operation's bindings are those whose `operation` holds its key, whatever their `deprecated`, `preference`, and `data`. What examples claim for each value: true, false, no claim where no schema is stated, undefined, and resting on a resource the document does not contain. |
 | 5.2 | `document/section-5.2.json` | A source's data is arbitrary JSON that the specification never reads as schemas. Schema-shaped values, dialects, IDs, duplicate anchors, dynamic anchors, malformed or dangling references and nested OBI documents in source data never enter the schema inventory or affect conformance. |
-| 5.5 | `scenarios/5.5-values.json` | Values against schemas under JSON Schema 2020-12: format annotations, pinned ECMA-262 Unicode regexes, recursion, exact numbers, supplied external schemas and dialects, no contract, and dependence on undefined or external results through applicators and annotations. Pointers into identified and nested relative resources preserve their bases. Malformed references within identified resources stay undefined. Former missing-target, ambiguous-name and document dynamic-anchor value scenarios now assert document nonconformance under OBI-12 or OBI-14. |
+| 5.5 | `scenarios/5.5-values.json` | Values against schemas under JSON Schema 2020-12: format annotations, pinned ECMA-262 Unicode regexes, recursion, exact numbers, supplied external schemas and dialects, no stated schema, and dependence on undefined or external results through applicators and annotations. Pointers into identified and nested relative resources preserve their bases. Malformed references within identified resources stay undefined. Former missing-target, ambiguous-name and document dynamic-anchor value scenarios now assert document nonconformance under OBI-12 or OBI-14. |
 | 6 | `scenarios/6-kinds.json` | Whether a binding meets a `kinds` constraint, compared with the kind of the binding's source: kinds are exact strings, with no case folding, trimming, Unicode normalization, URI or URN normalization, decomposition, or inferred order; URI-shaped kinds are names, not addresses; the kind is read from the source the binding names, never from another source or from an extension on the binding; `kinds` is an any-of constraint, and without it a dependency places no constraint on kind. |
-| 10 | `scenarios/10-conformance.json` | Whether a text conforms, beside the rule fixtures: the `version` field and an `x-openbindings` extension do not change the declared version, the patch number carries no meaning, a violating document violates the rules it breaks, and an escape that denotes an unpaired surrogate makes a text non-conformant. |
+| 10 | `scenarios/10-conformance.json` | Whether a text conforms, beside the rule fixtures: the `version` field and an `x-openbindings` extension do not change the declared version, the patch number carries no meaning, a violating document violates the rules it breaks, and an escape that denotes an unpaired surrogate makes a text non-conformant. A text declaring a version that no published text governs (`0.3.0`) is not assessed, while a lookalike that declares no version (its `openbindings` member repeated) is governed by these rules and assessed. |
 | OBI-01 | `document/OBI-01.json` | Complete. The fixture format's mutually exclusive `documentText` and `documentBase64` carriages preserve exact input text and bytes, covering malformed JSON (a truncation, a `NaN` literal, a trailing comma), malformed UTF-8, a leading UTF-8 BOM, and duplicate keys at root and nested positions, including a key that repeats another only once its escape is decoded (RFC 8259 §8.3), and escapes that denote unpaired surrogates in string values and member names, inside an embedded schema too, with a surrogate pair and an escaped noncharacter as positives, in addition to ordinary positives. A text that declares no version (§8.1, Version declaration: one that is not UTF-8, has a leading byte-order mark, does not parse as JSON, or repeats its `openbindings` member) is governed by these rules, whatever version it looks like it holds; an ill-formed byte anywhere in a text means it declares no version, so a text reading `0.3.0` with an ill-formed byte in another member violates OBI-01. A text that violates OBI-01 is non-conformant through it alone: OBI-02 to OBI-14 apply only to the JSON value of a text that meets OBI-01 (§10). |
 | OBI-02 | `document/OBI-02.json` | Structural constraints and optional members of current OBI-defined objects. A binding requires `operation` and `source`; a source requires a non-empty string `kind`, and a missing, empty, or non-string kind violates OBI-02 alone, never OBI-07. Source data and binding data may be any JSON, including present `null`; a source's `description` is a string, and only the listed members and `x-` extensions are allowed. The removed root `resources` map and the removed binding `kind` and `content` members are unknown fields. `sources` must be a map of source objects whose keys follow the name grammar. Reference name syntax overlaps OBI-06, OBI-07, and OBI-08; an unfamiliar kind is valid, and a non-empty kind has no grammar. Preference covers type, both bounds and the spelling 1.0. |
-| OBI-03 | `document/OBI-03.json` | Complete. An empty prerelease (`0.2.0-`) is not SemVer. Every positive declares a version on the 0.2 line, the only line with text. A missing, non-string, or non-SemVer member, one nested below the root, and a text that is not an object declare no version, so these rules govern them; a text declaring another line is governed by that line's text (§10), so the corpus has no case for it. |
+| OBI-03 | `document/OBI-03.json` | Complete. An empty prerelease (`0.2.0-`) is not SemVer. Every positive declares a version on the 0.2 line, the only line with text. A missing, non-string, or non-SemVer member, one nested below the root, and a text that is not an object declare no version, so these rules govern them; a text declaring another line is not governed by them (§10), so no fixture holds one, and `scenarios/10-conformance.json` carries the `not-assessed` case. |
 | OBI-04 | `document/OBI-04.json` | Every map key category and aliases, including source keys. x- source keys are ordinary entries and obey the same grammar; names inside a source's data are unconstrained. Includes non-string aliases and names ending in a newline. |
 | OBI-05 | `document/OBI-05.json` | Complete. A key repeated as another operation's alias, an alias shared by two operations or repeated within one, and an alias equal to its own key are negatives; names that differ only in case are distinct. |
 | OBI-06 | `document/OBI-06.json` | Complete. A binding's `operation` matches only operation keys, not an alias or a key that differs only in case; a prototype-like name is a name like any other. |
@@ -47,22 +44,13 @@ Each row names a rule of §10 or a section of `openbindings.md`, the files that 
 | OBI-12 | `document/OBI-12.json` | Same-document pointers and plain names must identify inventoried schemas. Pointers may enter identified and nested resources while preserving bases. References into any contained resource, including initial dynamic resolution, must identify a schema: missing pointers, maps, undeclared or repeated names fail. Absolute and relative resource references use exact OBI-13 identity; host-case and percent-encoding variants stay external. Source data and binding data never supply schemas or anchors, and a pointer into either identifies no schema. Malformed references within identified resources stay undefined. Document dynamic-anchor declarations separately violate OBI-14. |
 | OBI-13 | `document/OBI-13.json` | Duplicate plain names in the document resource and duplicate comparable IDs, including empty fragments, dot segments and nested relative IDs. Exact host case and percent-encoding stay distinct. Malformed or uncompared IDs do not collide. Duplicate anchors in an identified resource do not violate OBI-13 and, without a reference to that name, do not violate OBI-12. Objects at schema positions count even if meta-schema-invalid. |
 | OBI-14 | `document/OBI-14.json` | Document-resource dynamic anchors violate the rule in unused schemas entries and operation schemas, including malformed member values. Identified resources are permitted. Data under const, enum and unknown keywords, in extensions, binding data and source data is outside the schema inventory. |
-| 12 | `document/section-12.json` | Extensions on OBI-defined objects leave the document conforming; an x- member named like a core field remains an extension. A member beginning X- is not an extension. Scenarios also show that extensions change no core meaning. |
+| 12 | `document/section-12.json` | Extensions on OBI-defined objects leave the document conforming; an x- member named like an OBI-defined field remains an extension. A member beginning X- is not an extension. Scenarios also show that extensions change no meaning in the OpenBindings document model. |
 
-Per-family protocol rules (`…-P-…`, e.g. `GRPC-P-04`, `CONN-P-06`) are each family's binding-specification obligations and live in the [`binding-specs/`](binding-specs/README.md) subcorpus rather than the core rule format. Its portable processor scenarios cover every P-rule of the six standalone brownfield synthesis families without prescribing an SDK configuration API. The repository verifier checks their shape and rule coverage; they become cross-implementation execution evidence only when family adapters run them against independent processors. The invocation-only Operation Graph binding has its own identity-law and execution corpus because its operation contracts come from the containing OBI rather than its source document. Mirrored reference-SDK behavioral suites remain additional implementation evidence, not a substitute for those portable scenarios.
-
-[`reference-sdk-correspondence.json`](reference-sdk-correspondence.json) records the
-public Go/TypeScript role and family-name correspondence used for the 0.2.0
-implementation proof. It is intentionally not a language-neutral API mandate:
-observable behavior at the OpenBindings boundary is shared, while casing,
-goroutines versus promises/async iterables, cancellation plumbing, and other
-non-boundary details remain idiomatic. The names stay close enough that a reader
-moving between SDKs can identify the corresponding role without translation by
-guesswork.
+Per-family protocol rules (`…-P-…`, e.g. `GRPC-P-04`, `CONN-P-06`) are each family's binding-specification obligations and live in the [`binding-specs/`](binding-specs/README.md) subcorpus rather than the OpenBindings rule format. Its portable processor scenarios cover every P-rule of the six standalone brownfield synthesis families without prescribing an SDK configuration API. The repository verifier checks their shape and rule coverage; they become cross-implementation execution evidence only when family adapters run them against independent processors. The invocation-only Operation Graph binding has its own identity-law and execution corpus because the operations it binds are declared in the containing OBI rather than its source document. Mirrored reference-SDK behavioral suites remain additional implementation evidence, not a substitute for those portable scenarios.
 
 ## Subcorpora
 
-Two pre-kind candidate subcorpora live alongside the current core corpus, each with its own fixture format. Their verifiers check consistency against unpublished family candidates, not conformance of embedded or generated OBIs to the current core `kind` model. The core tooling below scans `document/` and `scenarios/`; the subcorpora have separate repository verifiers and execution harnesses:
+Two pre-kind candidate subcorpora live alongside the current OpenBindings corpus, each with its own fixture format. Their verifiers check consistency against unpublished family candidates, not conformance of embedded or generated OBIs to the current OpenBindings `kind` model. The OpenBindings tooling below scans `document/` and `scenarios/`; the subcorpora have separate repository verifiers and execution harnesses:
 
 | Subcorpus | Covers | Verifier |
 |---|---|---|
@@ -88,8 +76,6 @@ conformance/
     5.5-values.json
     6-kinds.json
     10-conformance.json
-  runners/
-    go/                         (historical Go harness; see its status note)
   binding-specs/                (per-family D-rule fixtures and portable P-rule scenarios; own README + verifier)
   invocation-fidelity/          (per-family invocation-fidelity scenarios; checked by the binding-specs verifier)
   abstraction-fidelity/         (abstraction-alignment ledger, informative; checked by the binding-specs verifier)
@@ -97,7 +83,7 @@ conformance/
   EVIDENCE-POLICY.md            (what conformance content is published, and what qualification evidence stays local)
 ```
 
-`manifest.json` is regenerated by `node scripts/generate-conformance-manifest.mjs`. Drift between the corpus and the spec is detected by `node scripts/verify-corpus.mjs`, which checks that every fixture and scenario validates against its published JSON Schema, that every rule and section a file cites exists in `openbindings.md`, that the [coverage table](#coverage) matches the files' citations, and the semantic checks the script lists. `node scripts/test-verify-corpus.mjs` runs the verifier's negative controls. The verifier requires `ajv-cli`, which CI installs before running it.
+`manifest.json` is regenerated by `node scripts/generate-conformance-manifest.mjs`. Drift between the corpus and the spec is detected by `node scripts/verify-corpus.mjs`, which checks that every fixture and scenario validates against its published JSON Schema, that every rule and section a file cites exists in `openbindings.md`, that each rule file quotes its rule, that the [coverage table](#coverage) matches the files' citations, and the semantic checks the script lists. `node scripts/test-verify-corpus.mjs` runs the verifier's negative controls. The verifier requires `ajv-cli`, which CI installs before running it.
 
 ## Fixture file format
 
@@ -127,7 +113,7 @@ Each fixture file cites either one rule of §10 or one section. A rule file is n
 Field semantics:
 - `rule` (rule files only): the identifier of the rule of §10 the file covers.
 - `section`: `"10"` for a rule file; otherwise the number of the `openbindings.md` heading whose text answers the file's tests.
-- `description`: the rule's or section's text, quoted or paraphrased.
+- `description`: in a rule file, the rule's text as §10 states it, written as plain text: links keep their text, code and emphasis marks are dropped, and nested list items join the sentence that introduces them. In a section file, the section's text, quoted or paraphrased.
 - `tests[*].description`: human-readable description of what this specific case tests.
 - `tests[*].document`, `tests[*].documentText`, or `tests[*].documentBase64`: exactly one input carriage. `document` embeds a parsed JSON value for ordinary cases. `documentText` preserves exact Unicode text for malformed-JSON and duplicate-key cases. `documentBase64` preserves exact bytes for encoding and BOM cases. A runner decodes the selected carriage and passes that input to the software under test without normalizing it first.
 - `tests[*].valid`: `true` if the text conforms (it meets every rule of §10); `false` if it does not.
@@ -140,7 +126,7 @@ A fixture test is identified by its file and position, `document/OBI-12.json#/te
 
 ## Scenario format
 
-What a document means beyond whether it conforms is tested by portable scenarios in format `openbindings.core-scenarios@4`, described by `scenario.schema.json`. Each file in `scenarios/` declares the `section` that answers its cases and is named after it (`5.5-values.json`). A scenario names an action, the given input, and what the document means for it. The format standardizes no SDK method, exception type, diagnostic text, validation library, or report serialization: an adapter translates its implementation's native surface to these inputs and outcomes.
+What a document means beyond whether it conforms is tested by portable scenarios in format `openbindings.document-scenarios@4`, described by `scenario.schema.json`. Each file in `scenarios/` declares the `section` that answers its cases and is named after it (`5.5-values.json`). A scenario names an action, the given input, and what the document means for it. The format standardizes no SDK method, exception type, diagnostic text, validation library, or report serialization: an adapter translates its implementation's native surface to these inputs and outcomes.
 
 Each scenario carries `id` (its file's prefix and a number, such as `VALUES-07`, unique in the corpus and never reused), `description` (what the document means, citing the section or rule that says so), `action`, `given`, and `expected`.
 
@@ -150,7 +136,7 @@ Each scenario carries `id` (its file's prefix and a number, such as `VALUES-07`,
 | `check-examples` | §5.1 | `document`, `operation` | per example and side the example supplies, the claim's truth: `true`, `false`, `undefined`, `external`, or `no-claim` |
 | `validate-operation-values` | §5.5 | `document`, `operation`, `side`, `values`; optional `resources` | one result per value; optional `dependsOn` |
 | `check-dependency-kind` | §5.4, §6 | `document`, `dependency`, `binding` | `meets` or `does-not-meet` |
-| `validate-document` | §10 | exactly one of `document`, `documentText`, `documentBase64` | `conformant`, or `non-conformant` with optional `violates` (a minimum set); optional `dependsOn` |
+| `validate-document` | §10 | exactly one of `document`, `documentText`, `documentBase64` | `conformant`; `non-conformant` with optional `violates` (a minimum set); or `not-assessed`, for a text declaring a version that no published text governs; optional `dependsOn` |
 
 **Value results.** A value result is one of:
 - `satisfies` or `fails`: the value satisfies or fails the schema (§5.5);
@@ -176,6 +162,7 @@ The corpus states what the document means; a runner judges the software's answer
 | `no-schema` / `no-claim` | no result | a result FAILs |
 | example claim `true` / `false` | the same claim truth | as `satisfies` / `fails` |
 | fixture, `validate-document` | every rule in `violates` violated and none in `notViolated`; a conforming text concluded conformant, or (for `validate-document` only, since fixtures carry no `dependsOn`) declined under a `dependsOn` feature the software declares unsupported | a wrong conclusion FAILs; a decline on a non-conforming text FAILs; a decline on a conforming text despite declared support is a SHORTFALL |
+| `not-assessed` | no conclusion: the software reports that this text does not assess the document | a `conformant` or `non-conformant` conclusion FAILs |
 | shared lookup `found` / `not-found` | the same outcome and, for `found`, the unchanged selected JSON value | another outcome, changed value, or decline FAILs |
 | `resolved` / `not-found`, `meets` / `does-not-meet` | the same outcome | another outcome FAILs |
 
@@ -200,21 +187,12 @@ A harness reports each case in exactly one category.
 |---|---|
 | pass | The answer is one the case allows, including a decline under a `dependsOn` feature the software declares unsupported. |
 | FAIL | The answer is one the case forbids. |
-| SHORTFALL | A decline where the software declares every feature the case depends on supported. The declaration is the software's own, so a harness holding software to it fails a SHORTFALL, as the Go adapter and the reference runner do. |
+| SHORTFALL | A decline where the software declares every feature the case depends on supported. The declaration is the software's own, so a harness that holds software to it fails a SHORTFALL. |
 | OMITTED | Not administered, with the reason, such as an action the software does not implement. |
 
-## Designated executors
+## Executors
 
-Each action records its designated executor and, where one exists, its second executor; an action with none is single-executor.
-
-| Action | Designated executor | Second executors |
-|---|---|---|
-| validity fixtures (`document/`) | Go core (`ValidateDocument`) | None published |
-| `validate-document` | Go core (`ValidateDocument`) | None published |
-| `resolve-operation` | Go core (`ResolveOperation` and `OperationBindings`) | None published |
-| `validate-operation-values` | Go core with `schemaeval` (schemas) | None published |
-| `check-dependency-kind` | Go core (the dependency's kind constraint) | None: single executor |
-| `check-examples` | A composition of the Go core's value validation; the core has no example checker | None: single executor |
+No implementation is designated to execute the corpus's actions, and the corpus records no implementation's results. An adapter for any implementation runs the complete manifest, administering every case or omitting it with its reason, and reports each case in one run category.
 
 ## Usage
 
@@ -229,13 +207,13 @@ The corpus tracks the spec version it was authored against: `openbindings.md` v0
 This corpus does not replace the spec text. Where prose and corpus disagree, the prose governs. Known limits:
 
 - **Rule-level reports are checked only where software gives them.** `violates` and `notViolated` bind software that reports violated rules; software that reports only a conclusion is judged by `valid` alone, and `notViolated` never forbids a rule the case does not list.
-- **Author claims are tested against the document only.** The §5 fixtures cover plausibility heuristics over the document; whether a claim holds against a real target, consuming component, or shared contract is outside any document fixture.
+- **Author claims are tested against the document only.** The §5 fixtures cover plausibility heuristics over the document; whether a claim holds against a realization, the software the OBI describes, or a published set of operations is outside any document fixture.
 - **Representative regular-expression divergences.** §5.5's ECMA-262 provision is tested through representative divergences between ECMA-262 with the `u` flag and other engines; others are not enumerated.
 - **Representative fields.** The scenarios observe the fields an action reads; `description` and `tags` carry no meaning an action observes.
 
 ## Adding fixtures and scenarios
 
-To add a validity case, append a test to the rule's or section's file in `document/`. To add a scenario, append it to the file for the section that answers it, with the next unused ID; add a file named after its section when no existing file fits, and extend `scenario.schema.json` only when no existing action can express the meaning, keeping actions semantic and implementation-neutral and recording the action's executors above. Update the [coverage table](#coverage) when a file's citation or coverage changes. After any change, regenerate `manifest.json` (`node scripts/generate-conformance-manifest.mjs`) and run `node scripts/verify-corpus.mjs`.
+To add a validity case, append a test to the rule's or section's file in `document/`. To add a scenario, append it to the file for the section that answers it, with the next unused ID; add a file named after its section when no existing file fits, and extend `scenario.schema.json` only when no existing action can express the meaning, keeping actions semantic and implementation-neutral. Update the [coverage table](#coverage) when a file's citation or coverage changes. After any change, regenerate `manifest.json` (`node scripts/generate-conformance-manifest.mjs`) and run `node scripts/verify-corpus.mjs`.
 
 ### Corpus identity in runner results
 
@@ -245,5 +223,5 @@ results and the expected failures, as well as the SDK `pin`. Use
 paths of the manifest, both format schemas and every manifest-listed case file,
 with each UTF-8 path, a NUL byte, the exact file bytes and another NUL byte.
 This detects rewritten expectations even when case IDs and counts are unchanged.
-The historical Go failure file deliberately has no current digest. No expected
-failure set for the current corpus is asserted until an adapter actually runs it.
+No expected failure set for the current corpus is asserted until an adapter
+actually runs it.
