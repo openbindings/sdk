@@ -1,5 +1,5 @@
 use crate::{CarrierError, CarrierErrorKind, Context, RequestError};
-use openbindings::{ConformantDocument, Document, JsonValue};
+use openbindings::{ConformantDocument, Document, JsonStringRef, JsonValue};
 use std::{fmt, sync::Arc};
 
 /// A request shape failure at its root or one named field.
@@ -15,7 +15,7 @@ pub struct PullRequest {
     interface: ConformantDocument,
     source: Arc<str>,
     context: Option<Context>,
-    key_prefix: Option<Arc<str>>,
+    key_prefix: Option<JsonValue>,
 }
 impl PullRequest {
     /// Retain an original document and an exact source key. The checked caller
@@ -44,12 +44,18 @@ impl PullRequest {
                 "/keyPrefix",
             ));
         }
-        self.key_prefix = Some(prefix.into());
+        self.key_prefix = Some(
+            JsonValue::string(&prefix)
+                .map_err(|_| shape(CarrierErrorKind::InputLimit, "/keyPrefix"))?,
+        );
         Ok(self)
     }
-    /// Borrow the prefix sent to the puller, if supplied.
-    pub fn key_prefix(&self) -> Option<&str> {
-        self.key_prefix.as_deref()
+    /// Borrow the exact prefix sent to the puller, if supplied. A puller that
+    /// needs Unicode scalar text can use [`JsonStringRef::as_str`].
+    pub fn key_prefix(&self) -> Option<JsonStringRef<'_>> {
+        self.key_prefix
+            .as_ref()
+            .map(|value| value.view().as_string().expect("admitted key prefix"))
     }
     /// Borrow the complete original conformant document.
     pub fn interface(&self) -> &ConformantDocument {
@@ -119,20 +125,27 @@ impl PullRequest {
                 })
             })
             .transpose()?;
-        let request = Self {
+        let key_prefix = value
+            .get("keyPrefix")
+            .map(|prefix| {
+                let text = prefix
+                    .as_string()
+                    .ok_or_else(|| shape(CarrierErrorKind::FieldType("keyPrefix"), "/keyPrefix"))?;
+                if text.utf16_units().next().is_none() {
+                    return Err(shape(
+                        CarrierErrorKind::EmptyString("keyPrefix"),
+                        "/keyPrefix",
+                    ));
+                }
+                Ok(prefix.to_owned())
+            })
+            .transpose()?;
+        Ok(Self {
             interface,
             source: source.into(),
             context,
-            key_prefix: None,
-        };
-        match value.get("keyPrefix") {
-            Some(prefix) => request.with_key_prefix(
-                prefix
-                    .as_str()
-                    .ok_or_else(|| shape(CarrierErrorKind::FieldType("keyPrefix"), "/keyPrefix"))?,
-            ),
-            None => Ok(request),
-        }
+            key_prefix,
+        })
     }
 }
 impl fmt::Debug for PullRequest {

@@ -141,7 +141,7 @@ fn original_owner_context_and_native_local_errors_are_preserved_without_retry() 
     let seen = provider.seen.borrow();
     let seen = seen.as_ref().unwrap();
     assert_eq!(seen.interface().as_bytes(), original);
-    assert_eq!(seen.key_prefix(), Some("billing_"));
+    assert_eq!(seen.key_prefix().unwrap().as_str(), Some("billing_"));
     assert_eq!(
         seen.context().unwrap().value().value().text(),
         context.value().value().text()
@@ -166,6 +166,34 @@ fn original_owner_context_and_native_local_errors_are_preserved_without_retry() 
     };
     assert_eq!(returned.as_ref(), native.as_ref());
     assert_eq!(provider.calls.get(), 1);
+}
+
+#[test]
+fn a_prefix_keeps_its_exact_string_until_the_puller_interprets_it() {
+    let original = request();
+    let parse = |prefix| {
+        let interface = original.interface().value().text();
+        PullRequest::from_json(&json(&format!(
+            r#"{{"interface":{interface},"source":"s","keyPrefix":{prefix}}}"#
+        )))
+    };
+    let supplied = parse(r#""\ud800""#).unwrap();
+    let provider = Provider::new(Reply::Result);
+    complete(provider.pull_source(supplied, CancellationToken::new())).unwrap();
+    let seen = provider.seen.borrow();
+    let prefix = seen.as_ref().unwrap().key_prefix().unwrap();
+    assert_eq!(prefix.utf16_units().collect::<Vec<_>>(), [0xd800]);
+    assert_eq!(prefix.json().text(), r#""\ud800""#);
+    for (value, kind) in [
+        (r#""""#, CarrierErrorKind::EmptyString("keyPrefix")),
+        ("null", CarrierErrorKind::FieldType("keyPrefix")),
+    ] {
+        let RequestError::Shape(error) = parse(value).unwrap_err() else {
+            panic!("prefix shape");
+        };
+        assert_eq!(error.kind(), kind);
+        assert_eq!(error.pointer().unwrap().as_str(), Some("/keyPrefix"));
+    }
 }
 
 #[test]

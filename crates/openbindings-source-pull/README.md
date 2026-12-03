@@ -23,7 +23,8 @@ authorize copying it into a document. No TypeScript interface API is implied.
 `PullRequest` retains a complete `ConformantDocument`, selected source key and
 optional shared `Context` and optional `keyPrefix`. Use
 `PullRequest::with_key_prefix` to supply a nonempty prefix from Rust. The puller
-reads it with `key_prefix()` and applies it to its projected keys and references.
+reads the exact string with `key_prefix()`, checks that it can begin a key, and
+applies it to its projected keys and references.
 `PullRequest::from_json` applies the shared
 [SDK admission policy](https://github.com/openbindings/sdk/blob/main/crates/openbindings-context/README.md)
 to context and refuses an object anywhere in it that repeats a decoded member

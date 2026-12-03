@@ -57,7 +57,7 @@ fn all_six_published_example_results_are_admitted_without_projection_or_edits() 
         let request = PullRequest::from_json(&input).unwrap();
         assert_eq!(
             request.key_prefix(),
-            input.get("keyPrefix").and_then(|value| value.as_str())
+            input.get("keyPrefix").and_then(|value| value.as_string())
         );
         let value = example.value.get("output").unwrap().to_owned();
         let result = PullResult::from_json(value.clone()).unwrap();
