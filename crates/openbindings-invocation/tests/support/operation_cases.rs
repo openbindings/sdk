@@ -445,7 +445,7 @@ fn selection_requires_only_support_and_does_no_schema_or_dispatch_work() {
     assert_eq!(provider.preflights.load(Ordering::Relaxed), 0);
 }
 #[test]
-fn selection_refusals_are_code_only_and_do_not_disclose_addresses() {
+fn selection_refusals_do_not_disclose_addresses_in_diagnostics() {
     use openbindings_invocation::{BindingChoice, OperationAddress};
     let provider = Provider::new(Mode::Empty);
     let client = DefaultOperationInvoker::new(
@@ -484,7 +484,10 @@ fn selection_refusals_are_code_only_and_do_not_disclose_addresses() {
             .unwrap_err(),
     );
     for error in errors {
-        assert!(error.data().is_none());
+        assert_eq!(
+            error.data().is_some(),
+            error.code() == "ERR_BINDING_SELECTION_REQUIRED"
+        );
         for rendered in [
             format!("{error}"),
             format!("{error:#}"),
@@ -565,7 +568,7 @@ async fn preflight_is_send_with_a_non_send_evaluator_and_never_prepares() {
         )
         .unwrap();
     require_send(&future);
-    assert!(future.await.unwrap().is_some());
+    assert!(future.await.unwrap().challenge.is_some());
     assert_eq!(preparations.get(), 0);
     assert_eq!(evaluations.get(), 0);
     assert_eq!(provider.calls.load(Ordering::Relaxed), 0);
@@ -589,10 +592,12 @@ async fn absent_contracts_and_error_data_are_not_validated() {
             input.send(json("null")).await.unwrap();
             input.close();
         }
-        let event = output.next().await;
+        let frame = output.next_frame().await.unwrap();
+        assert_eq!(frame.binding.as_deref(), Some("a"));
+        let event = frame.event;
         match mode {
-            Mode::Echo => assert!(matches!(event, Some(OutputEvent::Output(_)))),
-            Mode::Error => match event.unwrap() {
+            Mode::Echo => assert!(matches!(event, OutputEvent::Output(_))),
+            Mode::Error => match event {
                 OutputEvent::Error(error) => assert_eq!(
                     error.to_json().unwrap().text(),
                     r#"{"code":"fixture.error","data":null}"#
@@ -600,7 +605,7 @@ async fn absent_contracts_and_error_data_are_not_validated() {
                 other => panic!("{other:?}"),
             },
             Mode::Challenge => {
-                let Some(OutputEvent::Error(error)) = event else {
+                let OutputEvent::Error(error) = event else {
                     panic!("challenge")
                 };
                 assert_eq!(

@@ -1,8 +1,8 @@
 use crate::{
-    CancellationToken, ContextChallenge, PullLimits, PullRequest, PullResult, PullValidationError,
-    budget::Attempt, validation,
+    CancellationToken, CarrierError, ContextChallengeResult, PullLimits, PullRequest, PullResult,
+    PullValidationError, budget::Attempt, validation,
 };
-use openbindings::ConformantDocument;
+use openbindings::{ConformantDocument, JsonValue};
 use std::{fmt, future::Future};
 
 /// Provider outcome separate from local carrier/relationship validation.
@@ -16,7 +16,6 @@ use std::{fmt, future::Future};
 /// use openbindings_source_pull::PullFailure;
 /// fn classify(error: PullFailure<()>) {
 ///     match error {
-///         PullFailure::ContextRequired(_) => (),
 ///         PullFailure::Operational(_) => (),
 ///         PullFailure::Cancelled => (),
 ///     }
@@ -24,20 +23,17 @@ use std::{fmt, future::Future};
 /// ```
 #[non_exhaustive]
 pub enum PullFailure<E> {
-    /// The provider requires additional separately supplied context.
-    ContextRequired(ContextChallenge),
     /// Provider-defined transport, observation, projection or admission inability.
     Operational(E),
     /// The provider cancelled the attempt.
     Cancelled,
 }
 impl<E> PullFailure<E> {
-    /// Transform only the native operational error, preserving context and cancellation.
+    /// Transform only the native operational error, preserving cancellation.
     #[inline]
     pub fn map_error<F>(self, map: impl FnOnce(E) -> F) -> PullFailure<F> {
         match self {
             Self::Operational(error) => PullFailure::Operational(map(error)),
-            Self::ContextRequired(challenge) => PullFailure::ContextRequired(challenge),
             Self::Cancelled => PullFailure::Cancelled,
         }
     }
@@ -45,7 +41,6 @@ impl<E> PullFailure<E> {
 impl<E> fmt::Debug for PullFailure<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::ContextRequired(_) => "ContextRequired { .. }",
             Self::Operational(_) => "Operational { .. }",
             Self::Cancelled => "Cancelled",
         })
@@ -54,7 +49,6 @@ impl<E> fmt::Debug for PullFailure<E> {
 impl<E: fmt::Display> fmt::Display for PullFailure<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ContextRequired(_) => f.write_str("source pulling requires context"),
             Self::Operational(_) => f.write_str("source pulling could not complete"),
             Self::Cancelled => f.write_str("source pulling was cancelled"),
         }
@@ -68,6 +62,39 @@ impl<E: std::error::Error + 'static> std::error::Error for PullFailure<E> {
         }
     }
 }
+/// A pull answer. The checked caller pairs a pulled result with its conformant
+/// all-additions document. A source context request carries only its challenge.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum PullOutcome<T = PullResult> {
+    /// The kind projected additions and assessed the original document.
+    Pulled(T),
+    /// The kind needs context to reach the source.
+    ContextRequired(ContextChallengeResult),
+}
+impl<T> PullOutcome<T> {
+    /// Take the projected result when the source was pulled.
+    pub fn into_pulled(self) -> Option<T> {
+        match self {
+            Self::Pulled(result) => Some(result),
+            Self::ContextRequired(_) => None,
+        }
+    }
+}
+impl PullOutcome {
+    /// Admit the published pull response carrier.
+    pub fn from_json(value: JsonValue) -> Result<Self, CarrierError> {
+        if value.get("challenge").is_some() {
+            if value.get("additions").is_some() && value.get("report").is_some() {
+                return Err(crate::CarrierErrorKind::UnexpectedMember.into());
+            }
+            ContextChallengeResult::from_json(value).map(Self::ContextRequired)
+        } else {
+            PullResult::from_json(value).map(Self::Pulled)
+        }
+    }
+}
+
 /// Explicit kind-owned source observation and projection; no source operation is invoked.
 /// See [writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md)
 /// for implementation, report obligations and checked calls.
@@ -75,7 +102,7 @@ pub trait SourcePuller {
     /// Native operational error, including inability to produce a truthful report.
     type Error;
     /// Borrowed finite work, without an async runtime, Send or Sync requirement.
-    type Pull<'a>: Future<Output = Result<PullResult, PullFailure<Self::Error>>>
+    type Pull<'a>: Future<Output = Result<PullOutcome, PullFailure<Self::Error>>>
     where
         Self: 'a;
     /// Observe the selected source and return additions/reports against the original document.
@@ -117,7 +144,7 @@ forward!(&P, Box<P>, std::sync::Arc<P>, std::rc::Rc<P>);
 /// ```
 #[non_exhaustive]
 pub enum PullError<E> {
-    /// The provider reported a challenge or operational inability.
+    /// The provider reported an operational inability.
     Provider(PullFailure<E>),
     /// Request handoff, result relationships or prospective conformance failed.
     Validation(PullValidationError),
@@ -126,15 +153,12 @@ pub enum PullError<E> {
 }
 impl<E> PullError<E> {
     /// Transform only the native provider error, preserving all local failures.
-    /// The closure is not called for context challenges or cancellation.
+    /// Cancellation bypasses the closure.
     #[inline]
     pub fn map_error<F>(self, map: impl FnOnce(E) -> F) -> PullError<F> {
         match self {
             Self::Provider(PullFailure::Operational(error)) => {
                 PullError::Provider(PullFailure::Operational(map(error)))
-            }
-            Self::Provider(PullFailure::ContextRequired(challenge)) => {
-                PullError::Provider(PullFailure::ContextRequired(challenge))
             }
             Self::Provider(PullFailure::Cancelled) => PullError::Provider(PullFailure::Cancelled),
             Self::Validation(error) => PullError::Validation(error),
@@ -181,12 +205,12 @@ impl<E> From<PullValidationError> for PullError<E> {
 // Keep the async state generic over the concrete future, rather than a provider
 // GAT projection. This preserves conditional Send for providers borrowing local
 // state without introducing a higher-ranked 'static requirement.
-async fn checked_pull<E, F: Future<Output = Result<PullResult, PullFailure<E>>>>(
+async fn checked_pull<E, F: Future<Output = Result<PullOutcome, PullFailure<E>>>>(
     limits: PullLimits,
     request: PullRequest,
     control: CancellationToken,
     start: impl FnOnce(PullRequest, CancellationToken) -> F,
-) -> Result<(PullResult, ConformantDocument), PullError<E>> {
+) -> Result<PullOutcome<(PullResult, ConformantDocument)>, PullError<E>> {
     let mut attempt = Attempt::new(limits, &control);
     attempt.request(&request)?;
     let original = request.clone();
@@ -197,17 +221,17 @@ async fn checked_pull<E, F: Future<Output = Result<PullResult, PullFailure<E>>>>
     .ok_or(PullError::Cancelled)?;
     attempt.check()?;
     let result = match response {
-        Ok(result) => result,
-        Err(PullFailure::Cancelled) => return Err(PullError::Cancelled),
-        Err(PullFailure::ContextRequired(challenge)) => {
+        Ok(PullOutcome::Pulled(result)) => result,
+        Ok(PullOutcome::ContextRequired(challenge)) => {
             attempt.response(challenge.value().value().text().len())?;
-            return Err(PullError::Provider(PullFailure::ContextRequired(challenge)));
+            return Ok(PullOutcome::ContextRequired(challenge));
         }
+        Err(PullFailure::Cancelled) => return Err(PullError::Cancelled),
         Err(error) => return Err(PullError::Provider(error)),
     };
     let prospective = validation::validate(&result, &original, &mut attempt)?;
     attempt.check()?;
-    Ok((result, prospective))
+    Ok(PullOutcome::Pulled((result, prospective)))
 }
 
 /// Checked source pulling. Import this trait to call a [`SourcePuller`].
@@ -221,7 +245,9 @@ pub trait SourcePullerExt: SourcePuller {
         &self,
         request: PullRequest,
         control: CancellationToken,
-    ) -> impl Future<Output = Result<(PullResult, ConformantDocument), PullError<Self::Error>>>;
+    ) -> impl Future<
+        Output = Result<PullOutcome<(PullResult, ConformantDocument)>, PullError<Self::Error>>,
+    >;
     /// Pull with caller-selected limits; all checks remain lazy.
     /// Returns the same result and all-additions snapshot as [`Self::pull_source`].
     fn pull_source_with_limits(
@@ -229,14 +255,17 @@ pub trait SourcePullerExt: SourcePuller {
         request: PullRequest,
         control: CancellationToken,
         limits: PullLimits,
-    ) -> impl Future<Output = Result<(PullResult, ConformantDocument), PullError<Self::Error>>>;
+    ) -> impl Future<
+        Output = Result<PullOutcome<(PullResult, ConformantDocument)>, PullError<Self::Error>>,
+    >;
 }
 impl<P: SourcePuller + ?Sized> SourcePullerExt for P {
     fn pull_source<'a>(
         &'a self,
         request: PullRequest,
         control: CancellationToken,
-    ) -> impl Future<Output = Result<(PullResult, ConformantDocument), PullError<P::Error>>> {
+    ) -> impl Future<Output = Result<PullOutcome<(PullResult, ConformantDocument)>, PullError<P::Error>>>
+    {
         checked_pull(
             PullLimits::default(),
             request,
@@ -249,7 +278,8 @@ impl<P: SourcePuller + ?Sized> SourcePullerExt for P {
         request: PullRequest,
         control: CancellationToken,
         limits: PullLimits,
-    ) -> impl Future<Output = Result<(PullResult, ConformantDocument), PullError<P::Error>>> {
+    ) -> impl Future<Output = Result<PullOutcome<(PullResult, ConformantDocument)>, PullError<P::Error>>>
+    {
         checked_pull(limits, request, control, |request, local| -> P::Pull<'a> {
             self.handle_pull_source(request, local)
         })

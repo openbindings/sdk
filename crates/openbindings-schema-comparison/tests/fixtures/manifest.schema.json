@@ -60,7 +60,8 @@
                 "unspecified",
                 "numeric-bounds",
                 "length-bounds",
-                "outside-profile"
+                "outside-profile",
+                "reference-cycle"
               ]
             },
             "description": "Informative labels for the deciding rule families behind a non-compatible verdict (empty for compatible fixtures). Harnesses assert verdicts, not findings; the labels exist for corpus navigation and coverage accounting."

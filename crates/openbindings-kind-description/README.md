@@ -4,7 +4,7 @@
 keys for aliases and support claims. Disclosure checks use the invocation and
 source-pull crates' operation constants. `CarrierError` and `CarrierErrorKind`,
 the one shape error of every interface carrier, are re-exported with `Context`
-and `ContextChallenge`.
+and `ContextChallenge`. Checks also use the shared `ContextChallengeResult`.
 
 For a complete protocol implementation walkthrough, read
 [writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
@@ -79,8 +79,7 @@ request/response kind matching and cooperative cancellation. The corresponding
 Explicit `handle_*` calls bypass SDK checks. Local checked failures are `KindError`.
 
 `CheckFailure::map_error` consumes a failure and maps only its native operational
-error with an `FnOnce`. Context challenges, rejections and cancellation pass
-through unchanged without calling the closure. `KindError::map_error` maps its
+error with an `FnOnce`. Cancellation passes through without calling the closure. `KindError::map_error` maps its
 provider failure and preserves every local failure. A host combining kinds with
 different errors can use `failure.map_error(HostError::FirstKind)`; for a checked
 source check, use `error.map_error(|failure| failure.map_error(HostError::FirstKind))`.
@@ -95,9 +94,11 @@ the host's `E`; rejections, challenges and cancellation pass through. The twins
 implement the role traits, so the checked calls work over them; each call
 allocates its future once.
 Providers own admission of their outputs. A transport, decoding or admission
-failure remains `CheckFailure::Operational`; a kind's rejection carries its own
-code, readable message and optional exact data. `ContextRequired` carries the
-shared context challenge. The SDK never acquires context or retries a check.
+failure uses `CheckFailure::Operational`. The three `CheckResult` answers are a
+checked source entry, a rejection with code and readable message, or a source
+context challenge. `CheckRejection::value` retains the complete `{rejection}`
+envelope. `ContextChallengeResult::value` retains the `{challenge}` envelope.
+The SDK leaves context acquisition and any next attempt to the caller.
 Native errors are not serialized or measured as JSON carriers. `Display` prints
 each SDK error's own layer and `Debug` keeps payloads hidden, including caller-built
 `KindError::LimitExceeded` labels. Match the variant to read its label. Read a rejection's
@@ -109,14 +110,14 @@ printing a native cause or a cause chain.
 ```rust
 use openbindings::JsonValue;
 use openbindings_kind_description::{
-    CancellationToken, CheckFailure, CheckSourceRequest, CheckedSource,
+    CancellationToken, CheckFailure, CheckResult, CheckSourceRequest,
     KindError, SourceCheckerExt, SourceChecker,
 };
 
 async fn check_explicit_proposal<P: SourceChecker>(
     provider: &P,
     control: CancellationToken,
-) -> Result<CheckedSource, KindError<CheckFailure<P::Error>>> {
+) -> Result<CheckResult, KindError<CheckFailure<P::Error>>> {
     // The application has already chosen to run the kind's disclosed check.
     let proposal = CheckSourceRequest::new(
         "example.embedded@1", Some(JsonValue::null()), None,
@@ -135,8 +136,8 @@ cleanup cannot run inside it afterward. Synchronous `Drop` can release held
 resources. The attempt token is useful for detached work and synchronous loops
 that stop cooperatively. The SDK does not undo effects already performed.
 
-This unpublished companion applies interface version `0.1.0` at revision
-`6e42c0ab322f896a9d3497cf640bffe46861eda5`, alongside the OpenBindings 0.2 document
+This unpublished companion applies interface version `0.1` at revision
+`008375ee7666ad35176f92994b556c1713838b9f`, alongside the OpenBindings 0.2 document
 model. Interface and SDK versions are independent. No TypeScript interface API is
 claimed.
 

@@ -1,8 +1,8 @@
 //! The source-checker stage linked from the adapter guide.
 use openbindings::JsonValue;
 use openbindings_kind_description::{
-    CancellationToken, CheckFailure, CheckSourceRequest, DescribeKindRequest, KindDescriptorExt,
-    KindError, SourceCheckerExt,
+    CancellationToken, CheckResult, CheckSourceRequest, DescribeKindRequest, KindDescriptorExt,
+    SourceCheckerExt,
 };
 use source_pull_consumer::KindCatalog;
 
@@ -48,8 +48,8 @@ async fn accepted_entry_excludes_context_and_rejection_has_fixed_text() {
             CancellationToken::new(),
         )
         .await
-        .unwrap_err();
-    let KindError::Provider(CheckFailure::Rejected(rejection)) = rejected else {
+        .unwrap();
+    let CheckResult::Rejected(rejection) = rejected else {
         panic!("expected a source rejection");
     };
     assert_eq!(rejection.code().as_str(), Some("example.invalid-source"));

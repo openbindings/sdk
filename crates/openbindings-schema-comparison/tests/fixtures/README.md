@@ -1,7 +1,7 @@
 # Pinned schema-comparison test inputs
 
 Interface-derived inputs target revision
-`6e42c0ab322f896a9d3497cf640bffe46861eda5`. The crate's tests and guide state the
+`008375ee7666ad35176f92994b556c1713838b9f`. The crate's tests and guide state the
 supported interface/profile scope. All copied inputs retain the publication's bytes.
 Additional SDK controls are identified below;
 they are test evidence, not replacements for the pinned publication.
@@ -12,8 +12,8 @@ they are test evidence, not replacements for the pinned publication.
 | `exact-values.schema.json` | Pinned interfaces | `67b8c8efae79446c05b6bd9337a3c1ee75250f6cca1b4e18ac48b1b7f26c7c58` |
 | `fixture.schema.json` | Pinned interfaces | `a738f791905fb18fefd25434cd4de98073541bb39d2790fc6c6a03b6ab8fd683` |
 | `independent.json` | SDK controls | `b1fb34faa3480283135ea23d28dd97e0caf11c4712606fc3a71cbe70e31de185` |
-| `manifest.json` | Pinned interfaces | `4aa05acf55dd26e8df2f4c1f07e2913bd0099afe2590085e2b8d319daee67583` |
-| `manifest.schema.json` | Pinned interfaces | `d1cf9514daf1c78321736d38383181cddecc4e1e9a865d1458618f389734ae5e` |
+| `manifest.json` | Pinned interfaces | `f870e4923dd9a687e9322fc724d2f0de5e1ab66f714e9ce395578427be113bbf` |
+| `manifest.schema.json` | Pinned interfaces | `31db9cd525fb01ba3d37684cc39f2ec6541f0d3c237df85d0ed40b36dee50b1a` |
 | `profile/allof-ref-pattern-indeterminate.json` | Pinned interfaces | `0861640e3213333d5f5c18c3dc67324a381d7e3de89213fb63f99becfc679b19` |
 | `profile/allof-ref-union-indeterminate.json` | Pinned interfaces | `28a8bdda62e767ba9016aa0551e7ed369cbc3af342bb02e76a0cf75908328e98` |
 | `profile/annotations-ignored-compatible.json` | Pinned interfaces | `55750dd9e5630ac7977e049821fcf1f498aa5e5503301099bc1ebb4c5f6f4281` |
@@ -35,6 +35,8 @@ they are test evidence, not replacements for the pinned publication.
 | `profile/ref-beside-unevaluated-properties-inline-indeterminate.json` | Pinned interfaces | `94d3f5cdc7c1a2b49b2cd0e39947cc093f3f2f1cfe0cf9dfcc1cbfdd55bcb44c` |
 | `profile/ref-beside-unevaluated-properties-split-input-indeterminate.json` | Pinned interfaces | `f322bbd85b93a55937299be52529daeea156994fe8b229ce302bcf04a4221b01` |
 | `profile/ref-beside-unevaluated-properties-split-output-indeterminate.json` | Pinned interfaces | `d55ca2e798e9bd337e27cf5c6fdb800a4c154523830168ab89a4a25aba84ea61` |
+| `profile/reference-cycle-indeterminate.json` | Pinned interfaces | `6b921b394a32743dcf06b3817a32cf06265303ef5368bbc7190187ce25c653df` |
+| `profile/reference-cycle-sibling-failure-incompatible.json` | Pinned interfaces | `6a75ddb7f2a5a2b0975fa657db7bdc3bb330f465359d26a846fd7954b975af21` |
 | `profile/retained-reference-target-differs-indeterminate.json` | Pinned interfaces | `aadb2b0b0e9b2f5f73f3172fa01654b7cb56bd4eaa6dd1456ac5c0cc528d9faa` |
 | `profile/schema-2020-12-stripped-compatible.json` | Pinned interfaces | `3268e8ea605cc859b81c9f117814da0f8b28c4d3858d9810ac76cd5c4c187ed4` |
 | `profile/union-both-keywords-identity-compatible.json` | Pinned interfaces | `f62c9f30647b8f8269efd663ba48c4e113a565072ebc05938c3ef0c2dd13a157` |

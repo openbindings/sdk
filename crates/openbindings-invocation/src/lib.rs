@@ -16,22 +16,23 @@ pub use binding::{BindingInvoker, BindingInvokerExt, InvocationSupport};
 pub use boundary::{BoundaryFailure, BoundaryFailureKind};
 pub use channel::{
     Invocation, InvocationControl, InvocationInput, InvocationLimits, InvocationOutput, LimitError,
-    OutputEvent, ProviderInput, ProviderIo, ProviderOutput, WriteError,
+    OutputEvent, OutputFrame, ProviderInput, ProviderIo, ProviderOutput, WriteError,
 };
 pub use erased::{BoxBindingInvoker, LocalBoxBindingInvoker};
 pub use error::InvocationError;
 pub use openbindings_context::{CarrierError, CarrierErrorKind, Context, ContextChallenge};
 pub use operation::{
     BindingChoice, DefaultOperationInvoker, Direction, OperationAddress, OperationInvoker,
-    OperationPreparationFailure, OperationRequest, PreparedOperation, ValidationEvidence,
-    ValidationFailure,
+    OperationPreflightResult, OperationPreparationFailure, OperationRequest, PreparedOperation,
+    ValidationEvidence, ValidationFailure,
 };
 pub use value::BindingRequest;
 
 /// Version of the binding and operation invocation interfaces, independent of the OpenBindings specification version.
-pub const INTERFACE_VERSION: &str = "0.1.0";
+pub const INTERFACE_VERSION: &str = "0.1";
 /// Immutable current interfaces revision targeted by this implementation.
-pub const APPLIED_INTERFACE_REVISION: &str = "6e42c0ab322f896a9d3497cf640bffe46861eda5";
+#[allow(dead_code)] // Read by tools/verify-authority-pins.py.
+const APPLIED_INTERFACE_REVISION: &str = "008375ee7666ad35176f92994b556c1713838b9f";
 
 pub use openbindings_internal_cancellation::{Cancellation, CancellationToken};
 

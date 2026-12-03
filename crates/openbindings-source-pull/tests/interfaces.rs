@@ -64,7 +64,7 @@ impl Provider {
 }
 impl SourcePuller for Provider {
     type Error = Rc<str>;
-    type Pull<'a> = Ready<Result<PullResult, PullFailure<Self::Error>>>;
+    type Pull<'a> = Ready<Result<PullOutcome, PullFailure<Self::Error>>>;
     fn handle_pull_source(
         &self,
         request: PullRequest,
@@ -74,8 +74,15 @@ impl SourcePuller for Provider {
         *self.seen.borrow_mut() = Some(request);
         *self.child.borrow_mut() = Some(control);
         ready(match &self.reply {
-            Reply::Result => Ok(result()),
-            Reply::Challenge => Err(PullFailure::ContextRequired(ContextChallenge::try_from(json(r#"{"message":"supply context","schema":{"type":"object","x-exact":9007199254740993}}"#)).unwrap())),
+            Reply::Result => Ok(PullOutcome::Pulled(result())),
+            Reply::Challenge => {
+                let challenge = ContextChallenge::try_from(json(
+                    r#"{"message":"supply context","schema":{"type":"object","x-exact":9007199254740993}}"#,
+                )).unwrap();
+                Ok(PullOutcome::ContextRequired(
+                    ContextChallengeResult::new(challenge).unwrap(),
+                ))
+            }
             Reply::Operational(error) => Err(PullFailure::Operational(error.clone())),
             Reply::Cancelled => Err(PullFailure::Cancelled),
         })
@@ -124,13 +131,17 @@ fn original_owner_context_and_native_local_errors_are_preserved_without_retry() 
         r#"{"token":9007199254740993,"opaque":"\ud800","same":1}"#,
     ))
     .unwrap();
-    let supplied = request().with_context(context.clone());
+    let supplied = request()
+        .with_context(context.clone())
+        .with_key_prefix("billing_")
+        .unwrap();
     let original = supplied.interface().as_bytes().to_vec();
     let external = CancellationToken::new();
     complete(client.pull_source(supplied, external.clone())).unwrap();
     let seen = provider.seen.borrow();
     let seen = seen.as_ref().unwrap();
     assert_eq!(seen.interface().as_bytes(), original);
+    assert_eq!(seen.key_prefix().unwrap().as_str(), Some("billing_"));
     assert_eq!(
         seen.context().unwrap().value().value().text(),
         context.value().value().text()
@@ -158,15 +169,44 @@ fn original_owner_context_and_native_local_errors_are_preserved_without_retry() 
 }
 
 #[test]
+fn a_prefix_keeps_its_exact_string_until_the_puller_interprets_it() {
+    let original = request();
+    let parse = |prefix| {
+        let interface = original.interface().value().text();
+        PullRequest::from_json(&json(&format!(
+            r#"{{"interface":{interface},"source":"s","keyPrefix":{prefix}}}"#
+        )))
+    };
+    let supplied = parse(r#""\ud800""#).unwrap();
+    let provider = Provider::new(Reply::Result);
+    complete(provider.pull_source(supplied, CancellationToken::new())).unwrap();
+    let seen = provider.seen.borrow();
+    let prefix = seen.as_ref().unwrap().key_prefix().unwrap();
+    assert_eq!(prefix.utf16_units().collect::<Vec<_>>(), [0xd800]);
+    assert_eq!(prefix.json().text(), r#""\ud800""#);
+    for (value, kind) in [
+        (r#""""#, CarrierErrorKind::EmptyString("keyPrefix")),
+        ("null", CarrierErrorKind::FieldType("keyPrefix")),
+    ] {
+        let RequestError::Shape(error) = parse(value).unwrap_err() else {
+            panic!("prefix shape");
+        };
+        assert_eq!(error.kind(), kind);
+        assert_eq!(error.pointer().unwrap().as_str(), Some("/keyPrefix"));
+    }
+}
+
+#[test]
 fn challenges_are_exact_bounded_and_never_automatically_satisfied() {
     let provider = Provider::new(Reply::Challenge);
     let client = &provider;
-    let error = complete(client.pull_source(request(), CancellationToken::new())).unwrap_err();
-    let PullError::Provider(PullFailure::ContextRequired(challenge)) = error else {
+    let answer = complete(client.pull_source(request(), CancellationToken::new())).unwrap();
+    let PullOutcome::ContextRequired(challenge) = answer else {
         panic!("challenge")
     };
     assert_eq!(
         challenge
+            .challenge()
             .schema()
             .value()
             .get("x-exact")
@@ -204,10 +244,10 @@ struct PendingProvider {
 }
 struct Pending<'a>(&'a PendingProvider);
 impl Future for Pending<'_> {
-    type Output = Result<PullResult, PullFailure<()>>;
+    type Output = Result<PullOutcome, PullFailure<()>>;
     fn poll(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> Poll<Self::Output> {
         if self.0.ready {
-            Poll::Ready(Ok(result()))
+            Poll::Ready(Ok(PullOutcome::Pulled(result())))
         } else {
             Poll::Pending
         }
@@ -268,13 +308,13 @@ fn send_futures_can_borrow_non_static_providers_in_each_ownership_form() {
         type Error = ();
         type Pull<'a>
             =
-            Pin<Box<dyn Future<Output = Result<PullResult, PullFailure<Self::Error>>> + Send + 'a>>
+            Pin<Box<dyn Future<Output = Result<PullOutcome, PullFailure<Self::Error>>> + Send + 'a>>
         where
             Self: 'a;
         fn handle_pull_source(&self, _: PullRequest, _: CancellationToken) -> Self::Pull<'_> {
             Box::pin(async move {
                 self.0.fetch_add(1, Ordering::Relaxed);
-                Ok(result())
+                Ok(PullOutcome::Pulled(result()))
             })
         }
     }

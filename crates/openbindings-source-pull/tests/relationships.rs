@@ -144,7 +144,7 @@ fn independent_74_design_controls_match_the_current_rules() {
 }
 
 #[test]
-fn five_published_examples_pass_request_relationship_and_prospective_gates() {
+fn published_report_examples_pass_request_relationship_and_prospective_gates() {
     let publication = json(include_str!("fixtures/source-puller.json"));
     let examples = publication
         .get("operations")
@@ -153,15 +153,20 @@ fn five_published_examples_pass_request_relationship_and_prospective_gates() {
         .unwrap()
         .get("examples")
         .unwrap();
+    let mut reports = 0;
     for example in examples.members().unwrap() {
         let request =
             PullRequest::from_json(&example.value.get("input").unwrap().to_owned()).unwrap();
-        let result =
-            PullResult::from_json(example.value.get("output").unwrap().to_owned()).unwrap();
-        result
-            .validate_for(&request, &PullLimits::default(), &AtomicBool::new(false))
-            .unwrap_or_else(|e| panic!("{}: {e:?}", example.name.text()));
+        let answer =
+            PullOutcome::from_json(example.value.get("output").unwrap().to_owned()).unwrap();
+        if let PullOutcome::Pulled(result) = answer {
+            result
+                .validate_for(&request, &PullLimits::default(), &AtomicBool::new(false))
+                .unwrap_or_else(|e| panic!("{}: {e:?}", example.name.text()));
+            reports += 1;
+        }
     }
+    assert_eq!(reports, 6);
 }
 
 #[test]
@@ -458,10 +463,13 @@ fn published_valid_reports_pass_relationship_and_prospective_checks() {
         if case.get("schemaValid").unwrap().as_bool() != Some(true) {
             continue;
         }
-        let request = PullRequest::new(
+        let mut request = PullRequest::new(
             checked(case.get("interface").unwrap().text()),
             case.get("source").unwrap().as_str().unwrap(),
         );
+        if let Some(prefix) = case.get("keyPrefix").and_then(|v| v.as_str()) {
+            request = request.with_key_prefix(prefix).unwrap();
+        }
         let value = json(&format!(
             r#"{{"additions":{},"report":{}}}"#,
             case.get("additions").unwrap().text(),
@@ -475,7 +483,7 @@ fn published_valid_reports_pass_relationship_and_prospective_checks() {
             });
         passed += 1;
     }
-    assert_eq!(passed, 30);
+    assert_eq!(passed, 31);
 }
 
 #[test]

@@ -68,20 +68,41 @@ fn strings(value: &Value) -> Vec<String> {
 }
 async fn outcome<F: Future<Output = Result<(), InvocationError>>>(
     call: openbindings_invocation::Invocation<F>,
+    expected: &Value,
 ) -> Result<String, String> {
     let (mut input, mut output) = call.split();
     input.close();
-    let result = match output.next().await.unwrap() {
+    let frame = output.next_frame().await.unwrap();
+    assert_eq!(frame.binding.as_deref(), expected["binding"].as_str());
+    let result = match frame.event {
         OutputEvent::Output(value) => Ok(value.view().as_str().unwrap().to_owned()),
-        OutputEvent::Error(error) => Err(error.code().to_owned()),
+        OutputEvent::Error(error) => Err(selection_failure(error, expected)),
         other => panic!("{other:?}"),
     };
     if result.is_ok() {
-        assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
+        let terminal = output.next_frame().await.unwrap();
+        assert!(terminal.binding.is_none());
+        assert!(matches!(terminal.event, OutputEvent::Complete));
     }
     assert!(output.next().await.is_none());
     result
 }
+fn selection_failure(error: InvocationError, expected: &Value) -> String {
+    if let Some(candidates) = expected.get("candidates") {
+        let actual: Value = serde_json::from_str(error.data().unwrap().text()).unwrap();
+        let actual = strings(&actual["candidates"]);
+        let want = strings(candidates);
+        assert_eq!(actual.len(), want.len());
+        assert_eq!(
+            actual.into_iter().collect::<HashSet<_>>(),
+            want.into_iter().collect()
+        );
+    } else {
+        assert!(error.data().is_none());
+    }
+    error.code().to_owned()
+}
+
 #[tokio::test]
 async fn published_selection_cases_resolve_through_invocation_preparation_and_preflight() {
     let mut total = 0;
@@ -143,7 +164,7 @@ async fn published_selection_cases_resolve_through_invocation_preparation_and_pr
                     binding.source().key(),
                     case["document"]["bindings"][binding.key()]["source"]
                         .as_str()
-                        .unwrap()
+                        .unwrap(),
                 );
             }
             assert_eq!(
@@ -157,7 +178,8 @@ async fn published_selection_cases_resolve_through_invocation_preparation_and_pr
                 outcome(
                     client
                         .invoke(request.clone(), CancellationToken::new())
-                        .unwrap()
+                        .unwrap(),
+                    expected,
                 )
                 .await,
                 want,
@@ -178,7 +200,8 @@ async fn published_selection_cases_resolve_through_invocation_preparation_and_pr
                 outcome(
                     prepared
                         .invoke(&provider, choice, None, CancellationToken::new())
-                        .unwrap()
+                        .unwrap(),
+                    expected,
                 )
                 .await,
                 want,
@@ -188,13 +211,12 @@ async fn published_selection_cases_resolve_through_invocation_preparation_and_pr
                 .preflight(request, CancellationToken::new())
                 .unwrap()
                 .await
-                .map(|p| assert!((p).is_none()))
-                .map_err(|e| e.code().to_owned());
-            assert_eq!(
-                prediction,
-                want.map(drop),
-                "{cluster} preflight: {description}"
-            );
+                .map(|answer| {
+                    assert!(answer.challenge.is_none());
+                    answer.binding
+                })
+                .map_err(|error| selection_failure(error, expected));
+            assert_eq!(prediction, want, "{cluster} preflight: {description}");
         }
     }
     assert_eq!(total, 20);

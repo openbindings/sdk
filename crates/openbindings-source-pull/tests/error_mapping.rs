@@ -1,5 +1,5 @@
-use openbindings::{Document, Edit, JsonValue};
-use openbindings_source_pull::{ContextChallenge, PullError, PullFailure, PullValidationError};
+use openbindings::{Document, Edit};
+use openbindings_source_pull::{PullError, PullFailure, PullValidationError};
 use std::{error::Error, rc::Rc};
 
 #[test]
@@ -26,18 +26,7 @@ fn native_mapping_consumes_a_move_only_closure_and_preserves_borrowed_errors() {
 }
 
 #[test]
-fn challenges_and_both_cancellation_layers_pass_through_without_mapping() {
-    let challenge = ContextChallenge::try_from(
-        JsonValue::parse(r#"{"message":"private","schema":{"x-exact":9007199254740993}}"#).unwrap(),
-    )
-    .unwrap();
-    let value = challenge.value().value().text().to_owned();
-    let mapped = PullError::Provider(PullFailure::<()>::ContextRequired(challenge))
-        .map_error(|_| -> String { panic!("native errors only") });
-    let PullError::Provider(PullFailure::ContextRequired(challenge)) = mapped else {
-        panic!("challenge")
-    };
-    assert_eq!(challenge.value().value().text(), value);
+fn both_cancellation_layers_pass_through_without_mapping() {
     assert!(matches!(
         PullFailure::<()>::Cancelled.map_error(|_| -> String { panic!("native errors only") }),
         PullFailure::Cancelled

@@ -78,7 +78,9 @@ pub async fn pull_adopt_and_echo(text: String, operation: bool) -> Result<String
     let (_, adopted) = (Fixed)
         .pull_source(request.clone(), CancellationToken::new())
         .await
-        .map_err(failure)?;
+        .map_err(failure)?
+        .into_pulled()
+        .expect("source pulled");
     let value = JsonValue::parse(&text).map_err(failure)?;
     if operation {
         let client = DefaultOperationInvoker::new(

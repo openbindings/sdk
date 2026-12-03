@@ -2,8 +2,12 @@ use openbindings::JsonValue;
 use openbindings_source_pull::*;
 
 #[test]
-fn operation_keys_match_every_pinned_interface_operation() {
+fn interface_version_and_operation_keys_match_the_pinned_contract() {
     let document = JsonValue::parse(include_str!("fixtures/source-puller.json")).unwrap();
+    assert_eq!(
+        document.get("version").unwrap().as_str(),
+        Some(INTERFACE_VERSION)
+    );
     let operations = document.get("operations").unwrap();
     let keys = [PULL_SOURCE];
     assert_eq!(operations.members().unwrap().len(), keys.len());

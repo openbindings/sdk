@@ -1,6 +1,6 @@
 //! Boxed twins of the source puller role, for a host that holds several kinds'
 //! pullers behind one type.
-use crate::{PullFailure, PullRequest, PullResult, SourcePuller};
+use crate::{PullFailure, PullOutcome, PullRequest, SourcePuller};
 use openbindings_internal_cancellation::CancellationToken;
 use std::{fmt, future::Future, pin::Pin};
 
@@ -21,7 +21,7 @@ macro_rules! boxed_puller {
                 &self,
                 request: PullRequest,
                 control: CancellationToken,
-            ) -> Pin<Box<dyn Future<Output = Result<PullResult, PullFailure<E>>> $($future)* + '_>>;
+            ) -> Pin<Box<dyn Future<Output = Result<PullOutcome, PullFailure<E>>> $($future)* + '_>>;
         }
         impl<K, E> $erased<E> for Mapped<K, fn(K::Error) -> E>
         where
@@ -33,7 +33,7 @@ macro_rules! boxed_puller {
                 &self,
                 request: PullRequest,
                 control: CancellationToken,
-            ) -> Pin<Box<dyn Future<Output = Result<PullResult, PullFailure<E>>> $($future)* + '_>> {
+            ) -> Pin<Box<dyn Future<Output = Result<PullOutcome, PullFailure<E>>> $($future)* + '_>> {
                 let (work, error) = (self.inner.handle_pull_source(request, control), self.error);
                 Box::pin(async move { work.await.map_err(|failure| failure.map_error(error)) })
             }
@@ -60,7 +60,7 @@ macro_rules! boxed_puller {
         }
         impl<E> SourcePuller for $name<E> {
             type Error = E;
-            type Pull<'a> = Pin<Box<dyn Future<Output = Result<PullResult, PullFailure<E>>> $($future)* + 'a>>
+            type Pull<'a> = Pin<Box<dyn Future<Output = Result<PullOutcome, PullFailure<E>>> $($future)* + 'a>>
             where
                 Self: 'a;
             fn handle_pull_source(

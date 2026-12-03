@@ -23,3 +23,21 @@ fn context_shape_errors_are_available_from_the_role_crate() {
         ContextChallenge::try_from(JsonValue::parse("{}").unwrap()).unwrap_err();
     assert_eq!(challenge.kind(), CarrierErrorKind::MissingField("message"));
 }
+
+#[test]
+fn shared_boundary_and_carrier_shape_kinds_use_the_same_words() {
+    use openbindings_invocation::{BoundaryFailureKind as Boundary, CarrierErrorKind as Carrier};
+
+    for (boundary, carrier) in [
+        (Boundary::ExpectedObject, Carrier::ExpectedObject),
+        (Boundary::DuplicateMember, Carrier::DuplicateMember),
+        (Boundary::UnexpectedMember, Carrier::UnexpectedMember),
+        (Boundary::EmptyString, Carrier::EmptyString("field")),
+    ] {
+        let carrier = format!("{carrier:?}");
+        assert_eq!(
+            format!("{boundary:?}"),
+            carrier.split_whitespace().next().unwrap()
+        );
+    }
+}

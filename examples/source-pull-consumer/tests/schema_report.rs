@@ -4,7 +4,8 @@ use openbindings_schema_comparison::{
     ComparisonContext, ComparisonLimits, identical, identical_with_references,
 };
 use openbindings_source_pull::{
-    CancellationToken, PullFailure, PullRequest, PullResult, SourcePuller, SourcePullerExt,
+    CancellationToken, PullFailure, PullOutcome, PullRequest, PullResult, SourcePuller,
+    SourcePullerExt,
 };
 use std::{
     convert::Infallible,
@@ -20,9 +21,9 @@ fn json(text: &str) -> JsonValue {
 struct SchemaReport(PullResult);
 impl SourcePuller for SchemaReport {
     type Error = Infallible;
-    type Pull<'a> = Ready<Result<PullResult, PullFailure<Self::Error>>>;
+    type Pull<'a> = Ready<Result<PullOutcome, PullFailure<Self::Error>>>;
     fn handle_pull_source(&self, _: PullRequest, _: CancellationToken) -> Self::Pull<'_> {
-        ready(Ok(self.0.clone()))
+        ready(Ok(PullOutcome::Pulled(self.0.clone())))
     }
 }
 
@@ -114,7 +115,9 @@ async fn schemas_and_reference_conflict_pass_the_checked_pull() {
             CancellationToken::new(),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
     assert!(checked.report().is_complete());
     // Checking does not apply the stale proposal.
     assert_eq!(

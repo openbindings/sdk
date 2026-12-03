@@ -53,10 +53,10 @@ pub fn identical_with_control(
     let mut attempt = budget::Attempt::new(*limits, control);
     attempt.check()?;
     let left = left
-        .map(|input| normalize::normalize(input, ComparisonSide::Left, &mut attempt))
+        .map(|input| normalize::normalize(input, ComparisonSide::Left, false, &mut attempt))
         .transpose()?;
     let right = right
-        .map(|input| normalize::normalize(input, ComparisonSide::Right, &mut attempt))
+        .map(|input| normalize::normalize(input, ComparisonSide::Right, false, &mut attempt))
         .transpose()?;
     let equal = match (&left, &right) {
         (None, None) => true,
@@ -72,4 +72,5 @@ pub const PROFILE_IDENTIFIER: &str = "OB-2020-12";
 /// Version of the comparison profile, independent of the SDK and OpenBindings specification versions.
 pub const PROFILE_VERSION: &str = "0.1";
 /// Exact publication used to define this companion's comparison rules.
-pub const APPLIED_INTERFACE_REVISION: &str = "6e42c0ab322f896a9d3497cf640bffe46861eda5";
+#[allow(dead_code)] // Read by tools/verify-authority-pins.py.
+const APPLIED_INTERFACE_REVISION: &str = "008375ee7666ad35176f92994b556c1713838b9f";

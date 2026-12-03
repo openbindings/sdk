@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-03 interfaces re-pin (unreleased)
+
+### Changed
+
+- Apply interfaces revision `008375ee7666ad35176f92994b556c1713838b9f`.
+  The three invocation, kind-description and source-pull `INTERFACE_VERSION`
+  constants match the contracts' `0.1`. Context has one schema name, `Context`.
+  Applied interface revision pins and `CONTEXT_VERSION` are now private.
+- Operation invocation names the binding on its first frame, available through
+  `InvocationOutput::next_frame`. Operation preflight returns
+  `OperationPreflightResult` with the selected binding and advisory challenge.
+  Ambiguous selection returns its invocable keys under `data.candidates`.
+- Source check rejections and source context challenges now travel as answers.
+  `CheckResult` carries a checked source, `CheckRejection` or
+  `ContextChallengeResult`. `PullOutcome` carries a pull result or a source
+  context challenge. Checked pulls attach the prospective document to a pulled
+  result. Invocation errors still carry any challenge from the service itself.
+- `PullRequest` carries an optional, nonempty `keyPrefix` to the puller. The
+  pinned source-pull examples now include six reports and one context challenge.
+  The corpus has 31 valid pull-report cases.
+- Directional schema comparison reports a cycle-closing reference as
+  indeterminate at its position. An independent eligible failure still decides
+  incompatible. Identical mode retains its `ReferenceCycle` error.
+
 ## 2026-12-02 public surface (unreleased)
 
 ### Added

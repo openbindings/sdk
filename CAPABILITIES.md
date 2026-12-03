@@ -130,14 +130,14 @@ qualification scopes are recorded in [performance boundaries](docs/performance-b
 The optional [comparison companion](crates/openbindings-schema-comparison/README.md)
 implements normalized identity, directional compatibility and interface checking
 from `OB-2020-12` profile 0.1, amended in interfaces revision
-`6e42c0ab322f896a9d3497cf640bffe46861eda5`. It preserves optional
+`008375ee7666ad35176f92994b556c1713838b9f`. It preserves optional
 slots, exact numbers/strings, opaque keyword values and union multiplicity. Explicit
 caller roots, bases and resource records govern references; it performs no fetching
 and does not reuse OpenBindings `$id` interpretation or value evaluation. Its identity answer
 is profile identity, not general schema equivalence or a verified reuse claim.
 
 The comparison fixture harness passes 70 ordinary and 12 exact identity groups,
-plus all 217 ordinary and 32 exact directional groups, with no skipped groups. Directional verdicts distinguish compatible,
+plus all 219 ordinary and 32 exact directional groups, with no skipped groups. Directional verdicts distinguish compatible,
 incompatible and indeterminate; interface checking retains every operation,
 every distinct alias match, realization/consumption selected by a callback on
 each required/provided pair (or a missing match), skipped slots
@@ -158,8 +158,10 @@ exact literal checks, with const/enum intersections and the profile boundaries. 
 keep same-spelled accounted references as leaves and ask whether remaining drift
 lies only behind unaccounted targets. The caller supplies accounting.
 Enum intersections deduplicate exact values in first-occurrence order.
-Missing/cyclic followed references,
-resource exhaustion and cancellation are failures with no verdict. Defaults are
+Directional comparison keeps cycle-closing references as authored and answers
+indeterminate at those positions. An independent failure can still decide
+incompatible. Identity reports a normalization error for followed cycles.
+Missing references, resource exhaustion and cancellation are failures. Defaults are
 no work cap (`max_work: None`), 64 MiB conservative reservations for storage held
 at once and depth 128. The caller chooses a time bound through cancellation or
 `Some(work_units)`. Scratch drops after each slot; shared indexes, normalized
@@ -177,7 +179,9 @@ limits what redirect and network facts the SDK can observe. See
 [HTTP policy](docs/http-discovery.md).
 
 Invocation and [kind description/source checking](crates/openbindings-kind-description/README.md)
-are optional Rust companions. They define provider traits and checked callers.
+are optional Rust companions. Operation invocation names its selected binding
+on the first frame. Operation preflight returns the key and its advisory
+challenge. An ambiguous binding choice reports the invocable candidates.
 Kind descriptions retain per-operation support claims and disclose check, pull and invoke execution;
 source checks require an explicit call and never acquire context or retry by
 themselves. Shared Context admission refuses repeated decoded member names at
@@ -187,7 +191,8 @@ reason. Exact carriers retain allowed output members, numbers, strings and
 absent-versus-null data. Neither a description nor a checked source proves document
 conformance, availability or permission to execute. Default carrier handoff bounds
 are 32 MiB per request/response and 100,000 listed kinds; they do not bound work
-inside a provider. Native provider failures remain distinct from kind rejections.
+inside a provider. Source checks answer with an entry, a rejection or a context
+challenge. Native provider failures are unsuccessful completions.
 
 Kind implementations supply source interpretation, binding behavior and acquisition
 policy in separate projects. Applications choose providers; kinds remain exact
@@ -195,7 +200,9 @@ opaque strings in OpenBindings. No fixed registry or universal kind-support clai
 from installing the SDK. TypeScript does not expose interface APIs.
 
 [Source pulling](crates/openbindings-source-pull/README.md) provides exact carriers,
-original-document requests, borrowed providers and checked lazy callers. The SDK
+original-document requests, borrowed providers and checked lazy callers.
+Requests can carry a `keyPrefix` for the puller to apply. A pull can answer with a
+source context challenge in place of additions and a report. The SDK
 checks mechanically knowable report relationships and OpenBindings conformance of a
 prospective all-additions snapshot. It does not establish kind-owned fidelity,
 offered-schema identity or opaque dependency closure, and it never applies

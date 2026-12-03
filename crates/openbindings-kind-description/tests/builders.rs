@@ -56,7 +56,7 @@ fn built_carriers_equal_the_carriers_their_json_decodes_to() {
         (
             rejected.value().value().clone(),
             CheckRejection::from_json(exact(
-                r#"{"code":"bad-entry","message":"No such entry.","data":1.0}"#,
+                r#"{"rejection":{"code":"bad-entry","message":"No such entry.","data":1.0}}"#,
             ))
             .unwrap()
             .value()
@@ -80,8 +80,8 @@ fn builders_refuse_what_decoding_refuses_at_the_same_location() {
         .build()
         .unwrap_err();
     let empty = CheckDescription::new("", false).unwrap_err();
-    let reserved = CheckRejection::new("CONTEXT_REQUIRED", "sign in", None).unwrap_err();
-    let failures = [repeated, undisclosed, empty, reserved].map(|error| {
+    let missing_code = CheckRejection::new("", "sign in", None).unwrap_err();
+    let failures = [repeated, undisclosed, empty, missing_code].map(|error| {
         (
             error.kind(),
             error.pointer().map(|pointer| pointer.to_string()),
@@ -102,7 +102,10 @@ fn builders_refuse_what_decoding_refuses_at_the_same_location() {
                 CarrierErrorKind::EmptyString("check/description"),
                 Some("/description".into())
             ),
-            (CarrierErrorKind::ReservedCode, Some("/code".into())),
+            (
+                CarrierErrorKind::EmptyString("code"),
+                Some("/rejection/code".into())
+            ),
         ]
     );
     let decoded = KindSummary::from_json(exact(&format!(

@@ -199,8 +199,13 @@ Acquisition, approval, credential storage and retry policy belong to the host.
 with no prediction returns `Ok(None)`; a known requirement
 returns `Ok(Some(challenge))`. An error carries no prediction.
 Both checked invocation entry points synchronously admit preflight requests, then return the advisory
-future. Operation preflight selects exactly as invocation does, but never prepares
-schemas, consumes values, dispatches the operation or reserves a later choice.
+future. Operation preflight selects exactly as invocation does and returns
+`OperationPreflightResult { binding, challenge }`. It leaves preparation,
+dispatch and any later selection to a separate invocation.
+`InvocationOutput::next_frame` reports the selected binding on the first frame,
+including a terminal error or completion with no outputs. Later frames carry no
+binding. Resolve an ambiguous choice using the keys in
+`ERR_BINDING_SELECTION_REQUIRED` data under `candidates`.
 Its future captures no evaluator, so a local evaluator does not prevent a Send
 advisory future when the provider supports it.
 

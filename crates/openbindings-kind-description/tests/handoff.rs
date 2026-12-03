@@ -106,21 +106,21 @@ impl KindDescriptor for Provider {
 }
 impl SourceChecker for Provider {
     type Error = CarrierError;
-    type Check<'a> = Finished<Result<CheckedSource, CheckFailure<Self::Error>>>;
+    type Check<'a> = Finished<Result<CheckResult, CheckFailure<Self::Error>>>;
     fn handle_check_source(
         &self,
         _: CheckSourceRequest,
         control: CancellationToken,
     ) -> Self::Check<'_> {
         let outcome = match self.mode {
-            0 => CheckedSource::from_json(json(r#"{"kind":"k"}"#)).map_err(CheckFailure::Operational),
-            1 => Err(CheckFailure::Rejected(CheckRejection::from_json(json(
-                r#"{"code":"NO_ENTRY","message":"Entry is unavailable","data":9007199254740993}"#,
+            0 => CheckResult::from_json(json(r#"{"kind":"k"}"#)).map_err(CheckFailure::Operational),
+            1 => Ok(CheckResult::Rejected(CheckRejection::from_json(json(
+                r#"{"rejection":{"code":"NO_ENTRY","message":"Entry is unavailable","data":9007199254740993}}"#,
             )).unwrap())),
-            2 => Err(CheckFailure::ContextRequired(ContextChallenge::try_from(json(
-                r#"{"message":"Provide context","schema":{"type":"object"}}"#,
+            2 => Ok(CheckResult::ContextRequired(ContextChallengeResult::from_json(json(
+                r#"{"challenge":{"message":"Provide context","schema":{"type":"object"}}}"#,
             )).unwrap())),
-            3 => CheckedSource::from_json(json(r#"{"kind":"k","context":{}}"#)).map_err(CheckFailure::Operational),
+            3 => CheckResult::from_json(json(r#"{"kind":"k","context":{}}"#)).map_err(CheckFailure::Operational),
             _ => Err(CheckFailure::Cancelled),
         };
         self.finish(outcome, control)
@@ -182,7 +182,7 @@ fn malformed_provider_outputs_remain_operational_failures_and_never_kind_rejecti
 }
 
 #[test]
-fn check_failures_keep_exact_payloads_and_are_subject_to_carrier_handoff_bounds() {
+fn check_answers_keep_exact_payloads_and_are_subject_to_carrier_handoff_bounds() {
     for mode in [1, 2] {
         let caller = CancellationToken::new();
         let provider = Provider {
@@ -190,21 +190,16 @@ fn check_failures_keep_exact_payloads_and_are_subject_to_carrier_handoff_bounds(
             boundary: Boundary::None,
             mode,
         };
-        let error = complete(provider.check_source(request(), caller.clone())).unwrap_err();
-        if mode == 1 {
-            assert!(!format!("{error:?}").contains("NO_ENTRY"));
-            assert!(!error.to_string().contains("Entry is unavailable"));
-            let cause = std::error::Error::source(&error).unwrap();
-            assert_eq!(cause.to_string(), "the kind rejected the proposed source");
-        }
-        match error {
-            KindError::Provider(CheckFailure::Rejected(value)) => {
+        let answer = complete(provider.check_source(request(), caller.clone())).unwrap();
+        assert!(!format!("{answer:?}").contains("NO_ENTRY"));
+        match answer {
+            CheckResult::Rejected(value) => {
                 assert_eq!(value.code().as_str(), Some("NO_ENTRY"));
                 assert_eq!(value.message().as_str(), Some("Entry is unavailable"));
                 assert_eq!(value.data().unwrap().text(), "9007199254740993")
             }
-            KindError::Provider(CheckFailure::ContextRequired(value)) => {
-                assert!(value.value().value().get("schema").is_some())
+            CheckResult::ContextRequired(value) => {
+                assert!(value.challenge().value().value().get("schema").is_some())
             }
             other => panic!("unexpected error: {other:?}"),
         }

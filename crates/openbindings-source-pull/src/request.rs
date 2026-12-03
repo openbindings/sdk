@@ -1,5 +1,5 @@
 use crate::{CarrierError, CarrierErrorKind, Context, RequestError};
-use openbindings::{ConformantDocument, Document, JsonValue};
+use openbindings::{ConformantDocument, Document, JsonStringRef, JsonValue};
 use std::{fmt, sync::Arc};
 
 /// A request shape failure at its root or one named field.
@@ -15,6 +15,7 @@ pub struct PullRequest {
     interface: ConformantDocument,
     source: Arc<str>,
     context: Option<Context>,
+    key_prefix: Option<JsonValue>,
 }
 impl PullRequest {
     /// Retain an original document and an exact source key. The checked caller
@@ -24,6 +25,7 @@ impl PullRequest {
             interface,
             source: Arc::from(source.into()),
             context: None,
+            key_prefix: None,
         }
     }
     /// Supply this attempt's opaque context, without combining or interpreting it.
@@ -31,6 +33,29 @@ impl PullRequest {
     pub fn with_context(mut self, context: Context) -> Self {
         self.context = Some(context);
         self
+    }
+    /// Supply a nonempty prefix for keys the puller projects from the source.
+    /// The puller owns applying it and determining whether it can begin a key.
+    pub fn with_key_prefix(mut self, prefix: impl Into<String>) -> Result<Self, RequestError> {
+        let prefix = prefix.into();
+        if prefix.is_empty() {
+            return Err(shape(
+                CarrierErrorKind::EmptyString("keyPrefix"),
+                "/keyPrefix",
+            ));
+        }
+        self.key_prefix = Some(
+            JsonValue::string(&prefix)
+                .map_err(|_| shape(CarrierErrorKind::InputLimit, "/keyPrefix"))?,
+        );
+        Ok(self)
+    }
+    /// Borrow the exact prefix sent to the puller, if supplied. A puller that
+    /// needs Unicode scalar text can use [`JsonStringRef::as_str`].
+    pub fn key_prefix(&self) -> Option<JsonStringRef<'_>> {
+        self.key_prefix
+            .as_ref()
+            .map(|value| value.view().as_string().expect("admitted key prefix"))
     }
     /// Borrow the complete original conformant document.
     pub fn interface(&self) -> &ConformantDocument {
@@ -56,7 +81,7 @@ impl PullRequest {
     /// [`CarrierErrorKind::DuplicateMember`]. Document admission failures are
     /// [`RequestError::Version`] and [`RequestError::Interface`].
     pub fn from_json(value: &JsonValue) -> Result<Self, RequestError> {
-        let mut seen = [false; 3];
+        let mut seen = [false; 4];
         for member in value
             .view()
             .members()
@@ -66,6 +91,7 @@ impl PullRequest {
                 Some("interface") => 0,
                 Some("source") => 1,
                 Some("context") => 2,
+                Some("keyPrefix") => 3,
                 _ => return Err(shape(CarrierErrorKind::UnexpectedMember, "")),
             };
             if std::mem::replace(&mut seen[index], true) {
@@ -99,10 +125,26 @@ impl PullRequest {
                 })
             })
             .transpose()?;
+        let key_prefix = value
+            .get("keyPrefix")
+            .map(|prefix| {
+                let text = prefix
+                    .as_string()
+                    .ok_or_else(|| shape(CarrierErrorKind::FieldType("keyPrefix"), "/keyPrefix"))?;
+                if text.utf16_units().next().is_none() {
+                    return Err(shape(
+                        CarrierErrorKind::EmptyString("keyPrefix"),
+                        "/keyPrefix",
+                    ));
+                }
+                Ok(prefix.to_owned())
+            })
+            .transpose()?;
         Ok(Self {
             interface,
             source: source.into(),
             context,
+            key_prefix,
         })
     }
 }
@@ -110,6 +152,7 @@ impl fmt::Debug for PullRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PullRequest")
             .field("context_present", &self.context.is_some())
+            .field("key_prefix_present", &self.key_prefix.is_some())
             .finish_non_exhaustive()
     }
 }

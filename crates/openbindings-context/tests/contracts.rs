@@ -155,15 +155,6 @@ fn malformed_context_and_challenge_display_fixed_diagnostics() {
 }
 
 #[test]
-fn applied_context_authority_is_separate_from_package_version() {
-    assert_eq!(openbindings_context::CONTEXT_VERSION, "0.1");
-    assert_eq!(
-        openbindings_context::APPLIED_INTERFACE_REVISION,
-        "6e42c0ab322f896a9d3497cf640bffe46861eda5"
-    );
-}
-
-#[test]
 fn context_refuses_repeated_decoded_names_through_both_constructors() {
     assert_eq!(
         Context::try_from(json("null")).unwrap_err().kind(),

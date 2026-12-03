@@ -30,8 +30,6 @@ pub enum CarrierErrorKind {
     InputLimit,
     /// A kind's operation-key support list repeats a key.
     DuplicateSupport,
-    /// A check rejection uses `CONTEXT_REQUIRED`, which only a context challenge carries.
-    ReservedCode,
     /// A kind's check disclosure contradicts its support claims.
     InconsistentCheckSupport,
     /// A kind's pull disclosure contradicts its support claims.
@@ -60,7 +58,6 @@ impl fmt::Debug for CarrierErrorKind {
             Self::EmptyString(_) => "EmptyString { .. }",
             Self::InputLimit => "InputLimit",
             Self::DuplicateSupport => "DuplicateSupport",
-            Self::ReservedCode => "ReservedCode",
             Self::InconsistentCheckSupport => "InconsistentCheckSupport",
             Self::InconsistentPullSupport => "InconsistentPullSupport",
             Self::InconsistentInvokeSupport => "InconsistentInvokeSupport",
@@ -83,7 +80,6 @@ impl fmt::Display for CarrierErrorKind {
             Self::EmptyString(_) => "a carrier field must not be empty",
             Self::InputLimit => "the carrier exceeds exact JSON admission limits",
             Self::DuplicateSupport => "the support list repeats an operation key",
-            Self::ReservedCode => "the reserved code requires a context challenge",
             Self::InconsistentCheckSupport => "check disclosure contradicts support claims",
             Self::InconsistentPullSupport => "pull disclosure contradicts support claims",
             Self::InconsistentInvokeSupport => "invoke disclosure contradicts support claims",

@@ -13,9 +13,11 @@ fn at(kind: CarrierErrorKind, location: &'static str) -> CarrierError {
 }
 
 /// Version of the adopted context document, independent of the SDK version.
-pub const CONTEXT_VERSION: &str = "0.1";
+#[cfg_attr(not(test), allow(dead_code))]
+const CONTEXT_VERSION: &str = "0.1";
 /// Exact interfaces repository revision whose context document is applied.
-pub const APPLIED_INTERFACE_REVISION: &str = "6e42c0ab322f896a9d3497cf640bffe46861eda5";
+#[allow(dead_code)] // Read by tools/verify-authority-pins.py.
+const APPLIED_INTERFACE_REVISION: &str = "008375ee7666ad35176f92994b556c1713838b9f";
 
 /// One opaque context object, supplied by value for an attempt.
 ///
@@ -148,5 +150,82 @@ impl TryFrom<JsonValue> for ContextChallenge {
 impl fmt::Debug for ContextChallenge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ContextChallenge").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn context_version_matches_the_adopted_document() {
+        assert_eq!(super::CONTEXT_VERSION, "0.1");
+    }
+}
+
+/// A source operation's answer asking for context to reach the source.
+#[derive(Clone)]
+pub struct ContextChallengeResult {
+    value: JsonObject,
+    challenge: ContextChallenge,
+}
+impl ContextChallengeResult {
+    /// Wrap a challenge as `{challenge}` within the default JSON admission limits.
+    pub fn new(challenge: ContextChallenge) -> Result<Self, CarrierError> {
+        let limits = openbindings::JsonLimits::default();
+        let text = challenge.value().value().text();
+        if text.len().saturating_add(14) > limits.max_bytes {
+            return Err(CarrierErrorKind::InputLimit.into());
+        }
+        let value = JsonValue::parse(format!(r#"{{"challenge":{text}}}"#))
+            .map_err(|_| CarrierError::from(CarrierErrorKind::InputLimit))?;
+        Self::from_json(value)
+    }
+
+    /// Admit the published answer and retain its original JSON.
+    pub fn from_json(value: JsonValue) -> Result<Self, CarrierError> {
+        let value = value
+            .as_object()
+            .map_err(|_| at(CarrierErrorKind::ExpectedObject, ""))?;
+        let mut names = std::collections::BTreeSet::new();
+        for member in value.value().view().members().expect("object view") {
+            let name = member.name.as_string().expect("member name");
+            if !names.insert(name.utf16_units().collect::<Vec<_>>()) {
+                return Err(at(CarrierErrorKind::DuplicateMember, ""));
+            }
+        }
+        let challenge = value
+            .value()
+            .get("challenge")
+            .ok_or_else(|| at(CarrierErrorKind::MissingField("challenge"), "/challenge"))?;
+        let challenge = ContextChallenge::try_from(challenge.to_owned()).map_err(|error| {
+            let path = error
+                .pointer()
+                .and_then(|pointer| pointer.as_str())
+                .unwrap_or("");
+            CarrierError::new(
+                error.kind(),
+                Some(
+                    format!("/challenge{path}")
+                        .parse()
+                        .expect("fixed challenge pointer"),
+                ),
+            )
+        })?;
+        Ok(Self { value, challenge })
+    }
+
+    /// Borrow the source's exact context challenge.
+    pub fn challenge(&self) -> &ContextChallenge {
+        &self.challenge
+    }
+
+    /// Borrow the original answer, including any metadata.
+    pub fn value(&self) -> &JsonObject {
+        &self.value
+    }
+}
+impl fmt::Debug for ContextChallengeResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ContextChallengeResult")
+            .finish_non_exhaustive()
     }
 }

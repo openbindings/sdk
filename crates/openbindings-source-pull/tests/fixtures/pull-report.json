@@ -2124,6 +2124,112 @@
       },
       "schemaValid": true,
       "completePull": true
+    },
+    {
+      "description": "Under a key prefix, every key the pull adds carries the prefix, and the references to added keys in operations, schemas and binding data spell the prefixed keys. The offered getUser, a conflict with the document's getUser without a prefix, is judged as api_getUser and added beside it",
+      "interface": {
+        "openbindings": "0.2.0",
+        "operations": {
+          "getUser": {
+            "input": {
+              "type": "string"
+            },
+            "output": {
+              "type": "object"
+            }
+          }
+        },
+        "sources": {
+          "legacy": {
+            "kind": "example.report@1",
+            "data": {
+              "location": "https://legacy.example.com/openapi.json"
+            }
+          },
+          "api": {
+            "kind": "example.report@1",
+            "data": {
+              "location": "https://example.com/openapi.json"
+            }
+          }
+        },
+        "bindings": {
+          "getUser.legacy": {
+            "operation": "getUser",
+            "source": "legacy",
+            "data": {
+              "selector": "#/paths/~1user~1{id}/get"
+            }
+          }
+        }
+      },
+      "source": "api",
+      "keyPrefix": "api_",
+      "additions": {
+        "schemas": {
+          "api_User": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "address": {
+                "$ref": "#/schemas/api_Address"
+              }
+            }
+          },
+          "api_Address": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            }
+          },
+          "api_ApiError": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "operations": {
+          "api_getUser": {
+            "input": {
+              "type": "integer"
+            },
+            "output": {
+              "$ref": "#/schemas/api_User"
+            }
+          }
+        },
+        "bindings": {
+          "api_getUser.api": {
+            "operation": "api_getUser",
+            "source": "api",
+            "data": {
+              "selector": "#/paths/~1user~1{id}/get",
+              "errors": "api_ApiError"
+            }
+          }
+        }
+      },
+      "report": {
+        "exhaustive": true,
+        "added": [
+          {
+            "binding": "api_getUser.api",
+            "operation": "api_getUser",
+            "uses": [
+              "schemas/api_ApiError"
+            ]
+          }
+        ]
+      },
+      "schemaValid": true,
+      "completePull": true
     }
   ]
 }

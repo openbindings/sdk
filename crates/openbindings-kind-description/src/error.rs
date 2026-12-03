@@ -1,27 +1,30 @@
-use crate::{CarrierError, CarrierErrorKind, ContextChallenge, model};
+use crate::{CarrierError, model};
 use openbindings::{JsonObject, JsonStringRef, JsonValue};
 use std::fmt;
 
-/// A check-specific rejection, preserving its code, readable message and optional data.
-/// The closed object constructor is an SDK representation policy, not a separately
-/// published interface wire schema. This is not an invocation error record.
+/// The check's answer that it will not stand behind the proposed source.
 #[derive(Clone)]
-pub struct CheckRejection(JsonObject);
+pub struct CheckRejection {
+    value: JsonObject,
+    rejection: JsonObject,
+}
 impl CheckRejection {
-    /// Admit `{code, message, data?}` with nonempty exact strings. The reserved
-    /// CONTEXT_REQUIRED code belongs to [`CheckFailure::ContextRequired`].
+    /// Admit `{rejection: {code, message}}` with nonempty exact strings.
     pub fn from_json(value: JsonValue) -> Result<Self, CarrierError> {
-        let object = model::object(value, Some((&["code", "message", "data"], false)))?;
-        let code = model::string(model::field(&object, "code")?, "code", true)?;
-        if code == "CONTEXT_REQUIRED" {
-            return Err(model::at_field(CarrierErrorKind::ReservedCode, "code"));
-        }
-        model::string(model::field(&object, "message")?, "message", true)?;
-        Ok(Self(object))
+        let value = model::object(value, None)?;
+        let details = model::field(&value, "rejection")?;
+        let rejection = (|| {
+            let rejection = model::object(details.to_owned(), None)?;
+            model::string(model::field(&rejection, "code")?, "code", true)?;
+            model::string(model::field(&rejection, "message")?, "message", true)?;
+            Ok(rejection)
+        })()
+        .map_err(|error| model::in_field(error, "rejection"))?;
+        Ok(Self { value, rejection })
     }
     /// Borrow the kind's exact rejection code.
     pub fn code(&self) -> JsonStringRef<'_> {
-        self.0
+        self.rejection
             .value()
             .get("code")
             .and_then(|v| v.as_string())
@@ -29,19 +32,22 @@ impl CheckRejection {
     }
     /// Borrow the exact message intended for the person checking the entry.
     pub fn message(&self) -> JsonStringRef<'_> {
-        self.0
+        self.rejection
             .value()
             .get("message")
             .and_then(|v| v.as_string())
             .expect("admitted message")
     }
-    /// Retain optional data, distinguishing absence from JSON null.
+    /// Retain optional rejection data, distinguishing absence from JSON null.
     pub fn data(&self) -> Option<JsonValue> {
-        self.0.value().get("data").map(|value| value.to_owned())
+        self.rejection
+            .value()
+            .get("data")
+            .map(|value| value.to_owned())
     }
-    /// Borrow this SDK record's exact original object.
+    /// Borrow the complete original answer.
     pub fn value(&self) -> &JsonObject {
-        &self.0
+        &self.value
     }
 }
 impl fmt::Debug for CheckRejection {
@@ -54,10 +60,6 @@ impl fmt::Debug for CheckRejection {
 #[derive(Clone)]
 #[non_exhaustive]
 pub enum CheckFailure<E = std::convert::Infallible> {
-    /// The kind requires caller-provided context; the caller never acquires or retries it.
-    ContextRequired(ContextChallenge),
-    /// The kind rejected the entry with a code and a human-readable message.
-    Rejected(CheckRejection),
     /// The provider cooperatively stopped a cancelled call; not a portable rejection code.
     Cancelled,
     /// Native acquisition, decoding or carrier-admission failure. This makes no
@@ -65,14 +67,11 @@ pub enum CheckFailure<E = std::convert::Infallible> {
     Operational(E),
 }
 impl<E> CheckFailure<E> {
-    /// Transform only the native operational error, preserving rejections,
-    /// context challenges and cancellation without calling the closure for them.
+    /// Transform the native operational error. Cancellation bypasses the closure.
     #[inline]
     pub fn map_error<F>(self, map: impl FnOnce(E) -> F) -> CheckFailure<F> {
         match self {
             Self::Operational(error) => CheckFailure::Operational(map(error)),
-            Self::ContextRequired(challenge) => CheckFailure::ContextRequired(challenge),
-            Self::Rejected(rejection) => CheckFailure::Rejected(rejection),
             Self::Cancelled => CheckFailure::Cancelled,
         }
     }
@@ -80,8 +79,6 @@ impl<E> CheckFailure<E> {
 impl<E> fmt::Debug for CheckFailure<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::ContextRequired(_) => "CheckFailure::ContextRequired { .. }",
-            Self::Rejected(_) => "CheckFailure::Rejected { .. }",
             Self::Cancelled => "CheckFailure::Cancelled",
             Self::Operational(_) => "CheckFailure::Operational { .. }",
         })
@@ -90,8 +87,6 @@ impl<E> fmt::Debug for CheckFailure<E> {
 impl<E: fmt::Display> fmt::Display for CheckFailure<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ContextRequired(_) => f.write_str("source checking requires context"),
-            Self::Rejected(_) => f.write_str("the kind rejected the proposed source"),
             Self::Cancelled => f.write_str("source checking was cancelled"),
             Self::Operational(_) => f.write_str("source checking could not complete"),
         }

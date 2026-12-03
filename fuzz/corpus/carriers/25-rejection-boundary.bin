@@ -1,1 +1,1 @@
-{"code":"CONTEXT_REQUIRED","message":"FUZZ_PRIVATE_message"}
+{"rejection":{"code":"CONTEXT_REQUIRED","message":"FUZZ_PRIVATE_message"}}

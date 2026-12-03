@@ -46,7 +46,9 @@ async fn pull_then_invoke() -> Result<(), Box<dyn std::error::Error>> {
     let request = PullRequest::new(original, "s");
     let (result, interface) = adapter
         .pull_source(request.clone(), CancellationToken::new())
-        .await?;
+        .await?
+        .into_pulled()
+        .expect("source pulled");
     assert!(result.report().is_complete());
     // This application chooses every addition. No stale proposal is applied.
     let call = adapter.invoke(
@@ -118,7 +120,9 @@ async fn describe_and_preflight_agree_with_implemented_facets() {
     let (_, interface) = adapter
         .pull_source(request.clone(), CancellationToken::new())
         .await
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
     assert!(matches!(
         adapter
             .preflight(
@@ -137,14 +141,18 @@ async fn repeat_pull_is_current_and_schema_drift_is_a_removal_proposal() {
     let (_, interface) = Memory
         .pull_source(request.clone(), CancellationToken::new())
         .await
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
     let (repeat, _) = Memory
         .pull_source(
             PullRequest::new(interface.clone(), "s"),
             CancellationToken::new(),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
     assert_eq!(repeat.report().added().len(), 0);
     assert_eq!(
         repeat.report().existing().unwrap().next().unwrap().status(),
@@ -164,7 +172,9 @@ async fn repeat_pull_is_current_and_schema_drift_is_a_removal_proposal() {
     let (drift, _) = Memory
         .pull_source(PullRequest::new(edited, "s"), CancellationToken::new())
         .await
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
     let entry = drift.report().existing().unwrap().next().unwrap();
     assert_eq!(entry.status(), ExistingStatus::Stale);
     let Some(Proposal::Binding(proposal)) = entry.proposal() else {
@@ -196,7 +206,9 @@ async fn reuse_resolves_aliases_and_conflicts_are_not_reuse() {
         let (result, _) = Memory
             .pull_source(PullRequest::new(interface, "s"), CancellationToken::new())
             .await
-            .unwrap();
+            .unwrap()
+            .into_pulled()
+            .expect("source pulled");
         if reused {
             let entry = result.report().added().next().unwrap();
             assert!(entry.reused());
@@ -291,7 +303,9 @@ async fn streams_past_queue_capacity_in_order() {
     let (_, interface) = Memory
         .pull_source(request.clone(), CancellationToken::new())
         .await
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
     let call = Memory
         .invoke(
             BindingRequest::new(interface, "echo.s"),
@@ -444,7 +458,9 @@ async fn object_schema_comparison_gaps_are_explicit() {
         let (result, _) = Memory
             .pull_source(PullRequest::new(interface, "s"), CancellationToken::new())
             .await
-            .unwrap();
+            .unwrap()
+            .into_pulled()
+            .expect("source pulled");
         assert!(!result.report().is_complete());
         assert_eq!(result.report().added().len(), 0);
         if bound {

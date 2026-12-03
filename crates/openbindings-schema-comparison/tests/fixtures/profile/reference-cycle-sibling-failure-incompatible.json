@@ -1,0 +1,71 @@
+{
+  "version": "1.0",
+  "description": "A recursive schema whose text member changes type. The cycle leaves the replies position indeterminate, but a position the cycle does not reach still compares as usual, and its eligible failure decides incompatible.",
+  "mode": "subsume",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Comment": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "replies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/schemas/Comment"
+            }
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    "operations": {
+      "postComment": {
+        "input": {
+          "$ref": "#/schemas/Comment"
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Comment": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "integer"
+          },
+          "replies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/schemas/Comment"
+            }
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    "operations": {
+      "postComment": {
+        "input": {
+          "$ref": "#/schemas/Comment"
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "incompatible"
+    }
+  }
+}

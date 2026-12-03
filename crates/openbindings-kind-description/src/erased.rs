@@ -1,7 +1,7 @@
 //! Boxed twins of the kind descriptor and source checker roles, for a host that
 //! holds several kinds' providers behind one type.
 use crate::{
-    CheckFailure, CheckSourceRequest, CheckedSource, DescribeKindRequest, KindDescription,
+    CheckFailure, CheckResult, CheckSourceRequest, DescribeKindRequest, KindDescription,
     KindDescriptor, KindSummary, SourceChecker,
 };
 use openbindings_internal_cancellation::CancellationToken;
@@ -104,7 +104,7 @@ macro_rules! boxed_checker {
                 &self,
                 request: CheckSourceRequest,
                 control: CancellationToken,
-            ) -> Pin<Box<dyn Future<Output = Result<CheckedSource, CheckFailure<E>>> $($future)* + '_>>;
+            ) -> Pin<Box<dyn Future<Output = Result<CheckResult, CheckFailure<E>>> $($future)* + '_>>;
         }
         impl<K, E> $erased<E> for Mapped<K, fn(K::Error) -> E>
         where
@@ -116,7 +116,7 @@ macro_rules! boxed_checker {
                 &self,
                 request: CheckSourceRequest,
                 control: CancellationToken,
-            ) -> Pin<Box<dyn Future<Output = Result<CheckedSource, CheckFailure<E>>> $($future)* + '_>> {
+            ) -> Pin<Box<dyn Future<Output = Result<CheckResult, CheckFailure<E>>> $($future)* + '_>> {
                 let (work, error) = (self.inner.handle_check_source(request, control), self.error);
                 Box::pin(async move { work.await.map_err(|failure| failure.map_error(error)) })
             }
@@ -143,7 +143,7 @@ macro_rules! boxed_checker {
         }
         impl<E> SourceChecker for $name<E> {
             type Error = E;
-            type Check<'a> = Pin<Box<dyn Future<Output = Result<CheckedSource, CheckFailure<E>>> $($future)* + 'a>>
+            type Check<'a> = Pin<Box<dyn Future<Output = Result<CheckResult, CheckFailure<E>>> $($future)* + 'a>>
             where
                 Self: 'a;
             fn handle_check_source(

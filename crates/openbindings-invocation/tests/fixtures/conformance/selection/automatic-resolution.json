@@ -76,7 +76,11 @@
       ],
       "expected": {
         "error": true,
-        "kind": "ambiguous"
+        "kind": "ambiguous",
+        "candidates": [
+          "getThing.rest",
+          "getThing.rpc"
+        ]
       }
     },
     {
@@ -117,7 +121,11 @@
       ],
       "expected": {
         "error": true,
-        "kind": "ambiguous"
+        "kind": "ambiguous",
+        "candidates": [
+          "getThing.z",
+          "getThing.a"
+        ]
       }
     }
   ]

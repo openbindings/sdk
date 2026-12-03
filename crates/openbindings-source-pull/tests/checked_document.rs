@@ -1,6 +1,6 @@
 use openbindings::{Document, Edit, JsonLimits, JsonValue};
 use openbindings_source_pull::{
-    CancellationToken, PullFailure, PullLimits, PullRequest, PullResult, SourcePuller,
+    CancellationToken, PullFailure, PullLimits, PullOutcome, PullRequest, PullResult, SourcePuller,
     SourcePullerExt,
 };
 use std::{
@@ -12,9 +12,9 @@ use std::{
 struct Provider(PullResult);
 impl SourcePuller for Provider {
     type Error = ();
-    type Pull<'a> = Ready<Result<PullResult, PullFailure<()>>>;
+    type Pull<'a> = Ready<Result<PullOutcome, PullFailure<()>>>;
     fn handle_pull_source(&self, _: PullRequest, _: CancellationToken) -> Self::Pull<'_> {
-        ready(Ok(self.0.clone()))
+        ready(Ok(PullOutcome::Pulled(self.0.clone())))
     }
 }
 fn complete<F: Future>(future: F) -> F::Output {
@@ -34,7 +34,7 @@ fn both_checked_methods_return_all_additions_without_applying_stale_proposals() 
     let request = PullRequest::new(original.clone(), "s");
     let provider = Provider(PullResult::from_json(JsonValue::parse(r##"{"additions":{"operations":{"new":{"input":{"$ref":"#/schemas/S"}}},"schemas":{"S":false},"bindings":{"new":{"operation":"new","source":"s"}},"metadata":"private"},"report":{"exhaustive":true,"added":[{"binding":"new","operation":"new"}],"existing":[{"binding":"old","status":"stale","change":"dangerous","proposal":{"input":false,"data":null}}]}}"##).unwrap()).unwrap());
     for custom in [false, true] {
-        let (result, prospective) = if custom {
+        let outcome = if custom {
             complete(provider.pull_source_with_limits(
                 request.clone(),
                 CancellationToken::new(),
@@ -44,6 +44,7 @@ fn both_checked_methods_return_all_additions_without_applying_stale_proposals() 
         } else {
             complete(provider.pull_source(request.clone(), CancellationToken::new())).unwrap()
         };
+        let (result, prospective) = outcome.into_pulled().unwrap();
         assert_eq!(
             result.value().value().text(),
             provider.0.value().value().text()
@@ -109,8 +110,10 @@ fn empty_pulls_return_the_original_proof_and_keep_its_exact_document() {
         )
         .unwrap(),
     );
-    let (_, prospective) =
-        complete(provider.pull_source(request, CancellationToken::new())).unwrap();
+    let (_, prospective) = complete(provider.pull_source(request, CancellationToken::new()))
+        .unwrap()
+        .into_pulled()
+        .unwrap();
     assert_eq!(
         prospective.as_bytes().as_ptr(),
         original.as_bytes().as_ptr()

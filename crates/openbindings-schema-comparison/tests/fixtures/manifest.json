@@ -2326,6 +2326,24 @@
       "findings": [
         "outside-profile"
       ]
+    },
+    {
+      "path": "profile/reference-cycle-indeterminate.json",
+      "mode": "subsume",
+      "direction": "input",
+      "verdict": "indeterminate",
+      "findings": [
+        "reference-cycle"
+      ]
+    },
+    {
+      "path": "profile/reference-cycle-sibling-failure-incompatible.json",
+      "mode": "subsume",
+      "direction": "input",
+      "verdict": "incompatible",
+      "findings": [
+        "type"
+      ]
     }
   ]
 }

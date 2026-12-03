@@ -42,7 +42,7 @@ fn document_identity(left: &JsonValue, right: &JsonValue) -> Result<bool, Compar
     Ok(answer)
 }
 #[test]
-fn all_70_identity_and_217_directional_groups_preserve_the_published_verdicts() {
+fn all_70_identity_and_219_directional_groups_preserve_the_published_verdicts() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let manifest: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/manifest.json")).unwrap();
@@ -95,6 +95,12 @@ fn all_70_identity_and_217_directional_groups_preserve_the_published_verdicts() 
                 "{}",
                 record["path"]
             );
+            if record["path"] == "profile/reference-cycle-indeterminate.json" {
+                let finding = report.operations()[0].input().unwrap().as_ref().unwrap();
+                let decision = finding.decision().unwrap();
+                assert_eq!(decision.keyword(), "reference-cycle");
+                assert_eq!(decision.path().as_str(), Some("/properties/replies/items"));
+            }
             continue;
         }
         identity += 1;
@@ -117,7 +123,7 @@ fn all_70_identity_and_217_directional_groups_preserve_the_published_verdicts() 
     }
     assert_eq!(
         (identity, directional),
-        (70, 217),
+        (70, 219),
         "every identity and directional group ran"
     );
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));

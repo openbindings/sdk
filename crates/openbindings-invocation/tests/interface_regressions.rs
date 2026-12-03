@@ -144,20 +144,23 @@ async fn check_forwarding<P: BindingInvoker + InvocationSupport>(
         DefaultEvaluator::default(),
         ExternalSchemas::default(),
     );
-    let Some(challenge) = operation
+    let prediction = operation
         .preflight(OperationRequest::binding(doc("{}"), "b"), cancel())
         .unwrap()
         .await
-        .unwrap()
-    else {
-        panic!("prediction")
-    };
-    assert_eq!(challenge.value().value().text(), expected);
+        .unwrap();
+    assert_eq!(prediction.binding, "b");
+    assert_eq!(
+        prediction.challenge.unwrap().value().value().text(),
+        expected
+    );
     let (_, mut output) = operation
         .invoke(OperationRequest::binding(doc("{}"), "b"), cancel())
         .unwrap()
         .split();
-    assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
+    let frame = output.next_frame().await.unwrap();
+    assert_eq!(frame.binding.as_deref(), Some("b"));
+    assert!(matches!(frame.event, OutputEvent::Complete));
     assert_eq!(hooks.load(std::sync::atomic::Ordering::SeqCst), 4);
 }
 #[tokio::test]

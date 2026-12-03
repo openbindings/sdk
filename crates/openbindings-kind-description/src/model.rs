@@ -15,7 +15,7 @@ fn at_object(kind: CarrierErrorKind) -> CarrierError {
     CarrierError::new(kind, Some("".parse().expect("root pointer")))
 }
 /// Prefix a nested carrier's location with the field that holds it.
-fn in_field(error: CarrierError, field: &'static str) -> CarrierError {
+pub(crate) fn in_field(error: CarrierError, field: &'static str) -> CarrierError {
     let pointer = error.pointer().map(|pointer| {
         format!("/{field}{}", pointer.as_str().expect("fixed pointer"))
             .parse()
@@ -507,6 +507,54 @@ impl CheckedSource {
             .value()
             .get("description")
             .and_then(|value| value.as_string())
+    }
+}
+
+/// An answer to a source check.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum CheckResult {
+    /// A source entry the kind stands behind.
+    Checked(CheckedSource),
+    /// The kind declines the proposed entry.
+    Rejected(crate::CheckRejection),
+    /// The kind needs context to reach the source.
+    ContextRequired(crate::ContextChallengeResult),
+}
+impl CheckResult {
+    /// Admit one of the published check answers.
+    pub fn from_json(value: JsonValue) -> Result<Self, CarrierError> {
+        let view = value.view();
+        if view.get("kind").is_some()
+            && (view.get("rejection").is_some() || view.get("challenge").is_some())
+        {
+            return Err(at_object(CarrierErrorKind::UnexpectedMember));
+        }
+        match (view.get("rejection"), view.get("challenge")) {
+            (Some(_), None) => crate::CheckRejection::from_json(value).map(Self::Rejected),
+            (None, Some(_)) => {
+                crate::ContextChallengeResult::from_json(value).map(Self::ContextRequired)
+            }
+            (None, None) => CheckedSource::from_json(value).map(Self::Checked),
+            (Some(_), Some(_)) => Err(at_object(CarrierErrorKind::UnexpectedMember)),
+        }
+    }
+
+    /// Take the checked source entry when the kind stands behind it.
+    pub fn into_checked(self) -> Option<CheckedSource> {
+        match self {
+            Self::Checked(entry) => Some(entry),
+            _ => None,
+        }
+    }
+
+    /// Borrow the exact output carrier.
+    pub fn value(&self) -> &JsonObject {
+        match self {
+            Self::Checked(entry) => entry.value(),
+            Self::Rejected(rejection) => rejection.value(),
+            Self::ContextRequired(challenge) => challenge.value(),
+        }
     }
 }
 

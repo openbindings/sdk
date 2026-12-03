@@ -38,8 +38,11 @@ of a pull follows schema references and each reached added binding's operation
 and `uses`, as the [adapter guide](writing-a-kind.md#what-goes-in-uses) explains.
 
 Both `SourcePullerExt::pull_source` and `pull_source_with_limits` return
-`Result<(PullResult, ConformantDocument), PullError<Self::Error>>` through their
-futures. The prospective document contains all additions, retains the original
+`Result<PullOutcome<(PullResult, ConformantDocument)>, PullError<Self::Error>>`
+through their futures. A `Pulled` answer holds the result and prospective snapshot.
+A `ContextRequired` answer holds the source's `ContextChallengeResult` envelope.
+`PullRequest::with_key_prefix` sets the optional, nonempty `keyPrefix` the puller
+applies. The prospective document contains all additions, retains the original
 JSON admission limits and leaves stale proposals unapplied. Adopting a selected
 subset or applying a proposal still requires validation of that edited document.
 Every interface carrier with the wrong shape fails with one struct,
@@ -58,7 +61,9 @@ The kind-description carriers a kind writes have typed builders:
 `KindSummary::builder(kind)`, `KindDescription::builder(kind, description)`,
 `CheckDescription::new`, `PullDescription::new` and `InvokeDescription::new`
 (each `(description, executes)`), `CheckedSource::new(kind, data)` and
-`CheckRejection::new(code, message, data)`. Each assembles the published JSON
+`CheckRejection::new(code, message, data)`. `CheckResult` carries the checked
+entry, a `{rejection: {code, message}}` answer, or a `{challenge}` answer.
+Each builder assembles the published JSON
 and admits it through the carrier's `from_json`, so a built carrier passes
 exactly the checks a decoded one does, and a refusal is the same `CarrierError`
 at the same location. Assembly beyond the default exact-JSON limits is
@@ -614,8 +619,11 @@ Parse failures expose `InputError::line()` and `byte_column()` in Rust and
 `InputFailure.error.line` and `byteColumn` in TypeScript. Lines and UTF-8 byte
 columns are one-based. They are computed once on failure; nothing changes on success.
 
-Invocation preflight returns `Option<ContextChallenge>`: `None` means no prediction,
-not guaranteed success. `Invocation` is `#[must_use]` because an unused lazy owner
+Binding preflight returns `Option<ContextChallenge>`. Operation preflight returns
+`OperationPreflightResult` with the selected `binding` and the optional `challenge`.
+`None` means no prediction. Read `InvocationOutput::next_frame` for the binding on
+the first operation frame. The event-only `next` and `Stream` consume those same
+frames. `ERR_BINDING_SELECTION_REQUIRED` carries `{"candidates":[...]}` as its data. `Invocation` is `#[must_use]` because an unused lazy owner
 runs no provider or validation work. Explicit `drop(invocation)` abandons it
 intentionally. `InvocationError::binding_not_found()` constructs the
 binding interface's missing-binding error. Invocation carriers decode through

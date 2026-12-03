@@ -266,6 +266,10 @@ impl<V: SchemaValidator> PreparedOperation<V> {
                 binding: binding.key().to_owned(),
                 context: request.context,
             });
+        let binding = selected
+            .as_ref()
+            .ok()
+            .map(|request| request.binding.clone());
         let schemas = self.schemas;
         let detail = self.detail;
         let shared = Shared::new(self.limits, schemas.each_ref().map(Option::is_some));
@@ -289,6 +293,10 @@ impl<V: SchemaValidator> PreparedOperation<V> {
             control,
             shared.clone(),
         );
-        Ok(Invocation::from_parts(shared, future))
+        let invocation = Invocation::from_parts(shared, future);
+        Ok(match binding {
+            Some(binding) => invocation.with_selected_binding(binding),
+            None => invocation,
+        })
     }
 }

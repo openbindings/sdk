@@ -126,8 +126,8 @@ impl<'a> Attempt<'a> {
     }
     pub(crate) fn request(&mut self, request: &PullRequest) -> Result<(), Failure> {
         self.check()?;
-        // Exact compact envelope size, retaining original interface/context text.
-        // The raw source length bounds the scan before counting JSON escapes.
+        // Count the request envelope with its original exact JSON tokens.
+        // Check the source length before scanning it for JSON escapes.
         let source = request.source();
         if source.len() > self.limits.max_request_bytes {
             return Err(self.refuse("request-bytes"));
@@ -146,6 +146,10 @@ impl<'a> Attempt<'a> {
         let bytes = 24usize
             .checked_add(request.interface().as_bytes().len())
             .and_then(|n| n.checked_add(quoted))
+            .and_then(|n| match request.key_prefix() {
+                Some(prefix) => n.checked_add(13)?.checked_add(prefix.json().text().len()),
+                None => Some(n),
+            })
             .and_then(|n| match request.context() {
                 Some(context) => n
                     .checked_add(11)?

@@ -14,6 +14,8 @@ pub(crate) enum Value {
     // Opaque schema plus assigned dialect and complete supplied context.
     Foreign(Box<Value>),
     Reference(Box<Value>, Box<Value>),
+    // The authored reference at a directional cycle closure. It never proves identity.
+    Cycle(JsonValue),
     Null,
     Boolean(bool),
     Number(JsonValue),
@@ -59,6 +61,7 @@ pub(crate) fn copy(
             attempt.allocate(std::mem::size_of::<Value>())?;
             Value::Foreign(Box::new(copy(value, depth + 1, attempt)?))
         }
+        Value::Cycle(value) => Value::Cycle(value.clone()),
         Value::Null => Value::Null,
         Value::Boolean(b) => Value::Boolean(*b),
         Value::Number(n) => Value::Number(n.clone()),

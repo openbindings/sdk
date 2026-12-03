@@ -293,9 +293,8 @@ impl CheckRejection {
     /// checking the entry, and optional exact data.
     ///
     /// # Errors
-    /// Refuses an empty code or message, the `CONTEXT_REQUIRED` code that only a
-    /// context challenge carries, or a rejection beyond the default exact-JSON
-    /// admission limits.
+    /// Refuses an empty code or message or a rejection beyond the default
+    /// exact-JSON admission limits.
     pub fn new(
         code: impl Into<String>,
         message: impl Into<String>,
@@ -307,6 +306,8 @@ impl CheckRejection {
         if let Some(data) = &data {
             carrier.json("data", data);
         }
-        Self::from_json(carrier.finish()?)
+        let mut answer = Assembly::new();
+        answer.json("rejection", &carrier.finish()?);
+        Self::from_json(answer.finish()?)
     }
 }

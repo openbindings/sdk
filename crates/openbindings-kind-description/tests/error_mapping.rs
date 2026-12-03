@@ -1,13 +1,6 @@
 use openbindings::JsonValue;
-use openbindings_kind_description::{CheckFailure, CheckRejection, ContextChallenge, KindError};
+use openbindings_kind_description::{CheckFailure, KindError};
 use std::{error::Error, rc::Rc};
-
-fn challenge() -> ContextChallenge {
-    ContextChallenge::try_from(
-        JsonValue::parse(r#"{"message":"private","schema":{"x-exact":9007199254740993}}"#).unwrap(),
-    )
-    .unwrap()
-}
 
 #[test]
 fn check_mapping_consumes_only_the_native_error_without_clone_or_static_bounds() {
@@ -24,23 +17,7 @@ fn check_mapping_consumes_only_the_native_error_without_clone_or_static_bounds()
 }
 
 #[test]
-fn check_mapping_preserves_exact_challenges_rejections_and_cancellation() {
-    let challenge = challenge();
-    let value = challenge.value().value().text().to_owned();
-    let mapped = CheckFailure::<()>::ContextRequired(challenge)
-        .map_error(|_| -> String { panic!("native errors only") });
-    let CheckFailure::ContextRequired(challenge) = mapped else {
-        panic!("challenge")
-    };
-    assert_eq!(challenge.value().value().text(), value);
-    let rejection = CheckRejection::from_json(JsonValue::parse(r#"{"code":"private","message":"private","data":{"n":9007199254740993,"units":"\ud800"}}"#).unwrap()).unwrap();
-    let value = rejection.value().value().text().to_owned();
-    let mapped = CheckFailure::<()>::Rejected(rejection)
-        .map_error(|_| -> String { panic!("native errors only") });
-    let CheckFailure::Rejected(rejection) = mapped else {
-        panic!("rejection")
-    };
-    assert_eq!(rejection.value().value().text(), value);
+fn check_mapping_preserves_cancellation() {
     assert!(matches!(
         CheckFailure::<()>::Cancelled.map_error(|_| -> String { panic!("native errors only") }),
         CheckFailure::Cancelled
@@ -70,12 +47,6 @@ fn kind_mapping_preserves_local_failures_and_composes_with_source_check_mapping(
             .is_some()
     );
     assert!(!format!("{mapped:?}: {mapped}").contains("private"));
-    let mapped = KindError::Provider(CheckFailure::<()>::ContextRequired(challenge()))
-        .map_error(|failure| failure.map_error(|_| -> String { panic!("native errors only") }));
-    assert!(matches!(
-        mapped,
-        KindError::Provider(CheckFailure::ContextRequired(_))
-    ));
 }
 
 #[test]

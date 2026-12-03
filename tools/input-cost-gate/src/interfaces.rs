@@ -153,13 +153,13 @@ fn pull_material(n: usize) -> (pull::PullRequest, pull::PullResult, usize) {
 struct LocalPull(pull::PullResult);
 impl pull::SourcePuller for LocalPull {
     type Error = ();
-    type Pull<'a> = Ready<Result<pull::PullResult, pull::PullFailure<()>>>;
+    type Pull<'a> = Ready<Result<pull::PullOutcome, pull::PullFailure<()>>>;
     fn handle_pull_source(
         &self,
         _: pull::PullRequest,
         _: pull::CancellationToken,
     ) -> Self::Pull<'_> {
-        ready(Ok(self.0.clone()))
+        ready(Ok(pull::PullOutcome::Pulled(self.0.clone())))
     }
 }
 
@@ -228,7 +228,10 @@ fn pull(id: &str, n: usize) -> Value {
                     None,
                     || completed(provider.pull_source(request, token)),
                     |r| {
-                        let (_, proof) = r.expect("checked fixture");
+                        let (_, proof) = r
+                            .expect("checked fixture")
+                            .into_pulled()
+                            .expect("source pulled");
                         Outcome::new("conformant").count(proof.operations().len())
                     },
                 );
@@ -382,13 +385,13 @@ fn kind_list(n: usize) -> Value {
 struct LocalCheck(kind::CheckedSource);
 impl kind::SourceChecker for LocalCheck {
     type Error = ();
-    type Check<'a> = Ready<Result<kind::CheckedSource, kind::CheckFailure<()>>>;
+    type Check<'a> = Ready<Result<kind::CheckResult, kind::CheckFailure<()>>>;
     fn handle_check_source(
         &self,
         _: kind::CheckSourceRequest,
         _: kind::CancellationToken,
     ) -> Self::Check<'_> {
-        ready(Ok(self.0.clone()))
+        ready(Ok(kind::CheckResult::Checked(self.0.clone())))
     }
 }
 
@@ -425,7 +428,8 @@ fn checked_kind(id: &str, n: usize) -> Value {
 
 fn kind_carriers(id: &str, n: usize) -> Value {
     if id == "kind-rejection" {
-        let value = exact(&json!({"code":"example","message":"x".repeat(n),"data":true}));
+        let value =
+            exact(&json!({"rejection":{"code":"example","message":"x".repeat(n),"data":true}}));
         return measured(
             value.bytes().len(),
             None,
@@ -662,7 +666,7 @@ fn invocation(id: &str, n: usize) -> Value {
             None,
             || completed(invoker.preflight(request, token).unwrap()),
             |r| {
-                assert!(r.unwrap().is_none());
+                assert!(r.unwrap().challenge.is_none());
                 Outcome::new("no-prediction")
             },
         );

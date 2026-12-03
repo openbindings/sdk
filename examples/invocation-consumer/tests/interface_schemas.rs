@@ -33,7 +33,9 @@ async fn fixed() -> ConformantDocument {
     let (_, prospective) = (Fixed)
         .pull_source(request.clone(), CancellationToken::new())
         .await
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
     prospective
 }
 async fn exchange<F: Future<Output = Result<(), InvocationError>>>(
@@ -162,6 +164,7 @@ async fn operation_forwards_exact_challenge_and_context_without_implicit_preflig
         .unwrap()
         .await
         .unwrap()
+        .challenge
     {
         Some(c) => c,
         _ => panic!("challenge"),
@@ -229,7 +232,18 @@ async fn selection_uses_exact_owned_codes_and_order_without_hidden_ranking() {
         assert!(out.is_empty());
         let e = r.unwrap_err();
         assert_eq!(e.code(), code);
-        assert!(e.data().is_none());
+        if code == "ERR_BINDING_SELECTION_REQUIRED" {
+            let candidates = e.data().unwrap().get("candidates").unwrap();
+            let mut keys: Vec<_> = candidates
+                .elements()
+                .unwrap()
+                .map(|key| key.as_str().unwrap())
+                .collect();
+            keys.sort_unstable();
+            assert_eq!(keys, ["a", "b"]);
+        } else {
+            assert!(e.data().is_none());
+        }
     }
     assert!(p.starts.lock().unwrap().is_empty());
     let (out, end) = exchange(
@@ -263,7 +277,9 @@ async fn embedded_kind_pull_adopt_and_binding_echo_keeps_exact_payload() {
     let (_, adopted) = (Embedded)
         .pull_source(request.clone(), CancellationToken::new())
         .await
-        .unwrap();
+        .unwrap()
+        .into_pulled()
+        .expect("source pulled");
     assert!(original.value().get("bindings").is_none());
     assert_eq!(
         adopted
