@@ -127,6 +127,16 @@ fn main() {
     let cases: Vec<Value> = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
     for case in cases {
         let text = std::fs::read(case["path"].as_str().unwrap()).unwrap();
+        if case["outcome"] == "not-assessed" {
+            // This input has no 0.2 findings to measure. Check the public refusal.
+            let refusal =
+                openbindings::validate_document(&text).expect_err("expected a version refusal");
+            println!(
+                "{}",
+                json!({"id":case["id"],"phase":"version-refusal","refusal":refusal})
+            );
+            continue;
+        }
         let value = match JsonValue::parse(&text) {
             Ok(value) => value,
             Err(error) => {
