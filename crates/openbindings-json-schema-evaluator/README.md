@@ -300,7 +300,7 @@ One search cannot be cancelled, so each is bounded: it charges SDK work for each
 step and stops at `pattern_search_work_units` (`pattern-search-work-limit`) or at
 the caller's cumulative cap (`evaluation-work-limit`), and its stack takes from
 `evaluation_sdk_reservation_bytes` (`semantic-analysis-memory-limit`). Each stop
-gives no verdict; see the [engine bound](PATTERN-WORK.md#backtracking-matcher).
+gives no verdict; see the [engine bound](https://github.com/openbindings/sdk/blob/main/crates/openbindings-json-schema-evaluator/PATTERN-WORK.md#backtracking-matcher).
 Missing property tables, and non-word-boundary assertions outside such a
 pattern, retain explicit capability refusals when validity depends on them. An
 invalid expression instead supplies a known undefined match.
