@@ -103,7 +103,9 @@
   one, a work cap included, keeps an eligible schema on that faster lane instead of moving it to Original. Under
   `evaluation_sdk_work_units` the compiled pass admits a value when its weighted applications, nodes and bytes fit the
   cap, charges each value read and pattern search as Original does, and returns `evaluation-work-limit` when the cap
-  runs out. A compiled construction that would exhaust the preparation allowance leaves the schema on Original instead
+  runs out. Its debits for a value can be smaller than Original's, so a cap can now decide a value that stopped Original
+  before: an array of 128 integers satisfies `{"type":"array","items":{"type":"integer"}}` within 1,000 units. A
+  compiled construction that would exhaust the preparation allowance or work cap leaves the schema on Original instead
   of refusing preparation; one whose construction charge already exceeds what remains is abandoned before its schema
   walk. `retained_bytes()` is `None` whenever a compiled validator is retained, at any limits.
 - The compiled lane enforces `pattern_search_work_units`, at its default too: a search whose charge exceeds it, or a
