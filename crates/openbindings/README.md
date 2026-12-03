@@ -46,7 +46,9 @@ inspectable but is refused by editing and conformance proof. Canonical domain en
 only from a `ConformantDocument`.
 
 The [Rust first-use guide](https://github.com/openbindings/sdk/blob/main/docs/rust-first-use.md)
-shows value validation and an exact opaque-member edit.
+shows value validation, and the
+[Rust reference](https://github.com/openbindings/sdk/blob/main/docs/rust-reference.md#edit-an-opaque-value)
+an exact opaque-member edit.
 
 ## Value schemas and limits
 

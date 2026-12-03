@@ -95,7 +95,7 @@ def main():
     # here with the same locked dependencies, including every Rust fence.
     # The discovery README is that crate's docs, so its client example runs as a
     # Cargo doctest with the native feature, linked the way Cargo links it.
-    for document in ['README.md', 'docs/rust-first-use.md', 'docs/document-to-typed-result.md', 'docs/invocation.md', 'docs/schema-evaluators.md']:
+    for document in ['README.md', 'docs/rust-first-use.md', 'docs/rust-reference.md', 'docs/first-call.md', 'docs/document-to-typed-result.md', 'docs/invocation.md', 'docs/schema-evaluators.md']:
         args = [os.environ.get('RUSTDOC', 'rustdoc'), '--test', '--edition=2024', ROOT / document]
         for crate, library in libraries.items():
             args += ['--extern', f'{crate}={library}', '-L', f'dependency={library.parent}']

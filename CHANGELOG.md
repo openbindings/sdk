@@ -48,6 +48,12 @@
   `RequestError::Shape` now holds it. `kind()` gives a Copy, non-exhaustive `CarrierErrorKind` that keeps the
   role-specific detail (the field label, a support or report relationship), and `pointer()` locates the failure in
   the carrier: context and challenge failures now say which field failed.
+- The first-hour guides are short task pages with reference pages behind them. The README starts with tasks and
+  points its setup at first use instead of the maintainer's source replay. A new page, `docs/first-call.md`, calls an
+  operation in one short program; the full walkthrough is now the reference for every outcome of a call. Rust first
+  use keeps its program and moves the rest to `docs/rust-reference.md`. The TypeScript README keeps first use,
+  disposal, initialization and discovery, and moves results, editing, limits and evaluation to
+  `docs/typescript-reference.md`. No API changed.
 
 ## 2026-12-02 stock-take fixes (unreleased)
 

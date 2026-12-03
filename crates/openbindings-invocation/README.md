@@ -6,8 +6,10 @@ operation keys for aliases and support claims. `CarrierError` and
 `OperationPreparationFailure` is non-exhaustive; downstream matches
 must refuse or propagate unknown failure categories.
 
-For an application call with schema gates and typed output, read
-[document to typed result](https://github.com/openbindings/sdk/blob/main/docs/document-to-typed-result.md).
+For the shortest application call, read
+[call an operation](https://github.com/openbindings/sdk/blob/main/docs/first-call.md);
+for schema gates, every failure and typed output, read
+[handle every outcome](https://github.com/openbindings/sdk/blob/main/docs/document-to-typed-result.md).
 
 For a complete protocol implementation walkthrough, read
 [writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).

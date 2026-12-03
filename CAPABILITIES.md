@@ -68,8 +68,8 @@ dependencies and custom callbacks. Dependency construction needs separate
 structural admission and measured resource qualification,
 plus the selected evaluator's capability and execution limits. Parser-limit
 findings use `byte-limit`, `depth-limit` or `node-limit` and describe the limit
-without API advice. The [Rust guide](docs/rust-first-use.md) explains how to
-choose admission limits. Ordinary Rust Serde conversion has a 128-container
+without API advice. The [Rust reference](docs/rust-reference.md#validate-a-document)
+explains how to choose admission limits. Ordinary Rust Serde conversion has a 128-container
 ceiling. Document reports retain at most 4,096 findings and 8 MiB of pointers by
 default. `ValidationLimits` and `Document::validate_with_limits` select other
 retention allowances. Truncation leaves rule evidence intact. OBI-02 findings include fixed-schema
