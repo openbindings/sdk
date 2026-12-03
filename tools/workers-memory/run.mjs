@@ -72,8 +72,9 @@ for (const capped of [false, true])
 table("Preparation sweep", ["Evaluation work cap", "Allowance MiB", "Contained records: result, growth MiB",
   "Supplied records: result, growth MiB", "Chain: result, growth MiB"], sweep);
 
-// All candidates are nondefault, keeping Original selected without adding a
-// work cap. Lower endpoint refuses; upper completes; relative bracket <= 1%.
+// The compiled lane is optional: where it does not fit a candidate, Original
+// alone completes, so the endpoints are what Original needs. No work cap is
+// added. Lower endpoint refuses; upper completes; relative bracket <= 1%.
 const thresholds = [], capacities = new Map([8, 16, 32, 64].map(cap => [cap, { records: 0, chain: 0 }]));
 for (const [kind, sizes] of [["records", [10, 100, 300, 1000, 3000]], ["chain", [1000, 4000, 16000, 49000]]]) {
   for (const n of sizes) {

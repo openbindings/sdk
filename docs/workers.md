@@ -4,6 +4,9 @@ Import `@openbindings/sdk/openbindings.wasm` as a compiled module and await
 `initialize(module)` inside the request context. Initialization checks host
 entropy before seeding the engine. See the
 [workerd service example](../packages/typescript/examples/workerd-service.mjs).
+A Worker written in Rust uses the crates directly; the
+[Rust Worker example](../examples/rust-worker/README.md) sets the limits below
+and is tested on a local workerd.
 
 The platform's **128 MB ceiling is per isolate**, shared by concurrent requests,
 JavaScript and Wasm. **Wasm linear memory only grows** within an instance.
@@ -21,6 +24,13 @@ A rerun on the combined 2026-11-15 repairs (Wasm SHA-256
 `ecfbb26e4056caa8b65a55a359665cb4d85b1f042aed544ad5f07d0de9bfeee7`, after the pattern and evaluator repairs) reproduced every
 linear-memory figure within 0.063 MiB; the default 49,000-link chain varies by
 0.5 MiB between runs (73.625 or 74.125 MiB of growth) on either build.
+On 2026-12-02 the runner was rerun on the build in which no limit selects an
+evaluation lane (Wasm SHA-256
+`0b7472500715b503226b53afe0f3f44ee35aaff72d3442424bad7d9efc5744c7`). The
+document, default-preparation, completing-allowance and capacity tables
+reproduced within 0.063 MiB, and the 49,000-link chain within that 0.5 MiB. The
+preparation sweep, the complete recipe and the timings the limits table cites
+are from that rerun.
 Timings are single cold observations, separate from the repeated registration
 performance comparison. The instrument is the SDK Wasm instance's `memory.buffer.byteLength`, with a
 fresh process per row and per preparation-allowance search trial.
@@ -46,15 +56,16 @@ stream, before buffering it all; an SDK byte limit cannot bound the host's copy.
 | JSON `maxNodes` | 250,000 | Reserve about 16 MiB for node-dense admission: the roughly 250,000-node shapes reached 14.688-15.438 MiB, and refusal at this cap reached 16.125 MiB. Scale from measured node-dense shapes, not document bytes alone. |
 | JSON `maxDepth` | 10,000 (default) | Keep the existing qualified depth ceiling: 9,990 array levels grew memory by 1.125 MiB. This is not a stack-byte guarantee. |
 | `preparationLimits.maxSdkReservationBytes` | 16 MiB for up to 3,000 supplied records or 16,000 links | Registration includes the supplied source arena: 3,000 records need 9.632 MiB, so 8 MiB refuses. Contained records need 6.312 MiB to prepare. Use 64 MiB for 49,000 links and also raise evaluation storage to 8 MiB. Measure total capacity plus body bytes against the host budget. Reservation bytes are not memory growth. |
-| `preparationLimits.maxSdkWorkUnits` | 100,000,000 | Smallest tested decade completing both large preparations when memory permits: 1,000,000 completed the records, but 10,000,000 still refused the chain. The complete qualified chain recipe took 287.359-303.201 ms, including 116.793-130.887 ms preparing. Lower and remeasure for a smaller CPU budget. |
-| `limits.patternSearchWorkUnits` | 250,000,000 (default) | Bounds one Original pattern search; insufficient work returns `pattern-search-work-limit`. Raise it or use `null` to remove the ceiling; either change selects Original. This is not a deadline. |
-| `limits.evaluationSdkWorkUnits` | 100,000,000 | Smallest tested decade deciding both large values: 1,000,000 returned no-verdict for the records, as did 10,000,000 for the chain. The hostile pattern returned no-verdict in 3.526 ms with `evaluation-work-limit`, versus 1.858 s before the default search ceiling. Default limits now refuse that search with `pattern-search-work-limit`. Use this for hostile work, not memory sizing. Units are not a deadline. |
-| `limits.evaluationSdkReservationBytes` | 4 MiB | Completes the 3,000-record value and 16,000-link chain; 1 MiB refuses the records. The 49,000-link chain needs 8 MiB in the complete recipe; at 4 MiB it returns `semantic-analysis-memory-limit`. This is SDK accounting, not all allocation. |
+| `preparationLimits.maxSdkWorkUnits` | 100,000,000 | Smallest tested decade completing both large preparations when memory permits: 1,000,000 completed the records, but 10,000,000 still refused the chain. The complete qualified chain recipe took 283.408-289.198 ms, including 128.787-131.579 ms preparing. Lower and remeasure for a smaller CPU budget. |
+| `limits.patternSearchWorkUnits` | 250,000,000 (default) | Bounds one uncancellable pattern search, on either lane; insufficient work returns `pattern-search-work-limit`. Raise it or use `null` to remove the ceiling; neither selects a lane. This is not a deadline. |
+| `limits.evaluationSdkWorkUnits` | 100,000,000 | Smallest tested decade deciding both large values: 1,000,000 returned no-verdict for the records, as did 10,000,000 for the chain. The hostile pattern returned no-verdict in 3.468 ms with `evaluation-work-limit`, versus 1.858 s before the default search ceiling. Default limits now refuse that search with `pattern-search-work-limit`. Use this for hostile work, not memory sizing. Units are not a deadline. |
+| `limits.evaluationSdkReservationBytes` | 4 MiB | Completes the 3,000-record value and 16,000-link chain. With 16 MiB to prepare, the records stay on Original, where 1 MiB returns `semantic-analysis-memory-limit`; with the default 512 MiB the compiled lane decides them within 1 MiB. The 49,000-link chain needs 8 MiB in the complete recipe; at 4 MiB it returns `semantic-analysis-memory-limit`. This is SDK accounting, not all allocation. |
 | Validation `maxFindings` | 100 | Smallest nonzero retention tested. On 100,000 invalid operations it saved 2.813 MiB versus 4,096 findings; it is secondary to admission limits. Truncation does not change rule conclusions. |
 
-These nondefault evaluation limits select the SDK's own Original lane instead
-of the compiled dependency lane. The work and reservation accounting belongs to
-that SDK lane; it is not a deadline or a cap on all isolate allocation.
+Setting these limits selects no lane: each is enforced on whichever lane decides
+a value, so an eligible schema keeps the faster compiled lane. The work and
+reservation accounting is the SDK's; it is not a deadline or a cap on all
+isolate allocation.
 
 At a request boundary, distinguish `no-verdict` from `fails`. A Worker must not
 accept an undecided value or label it schema-invalid. For example, return 503
@@ -218,8 +229,8 @@ the chain has 49,000 links. Each cell starts from a fresh process.
 | 8 | prepare ready / register refused, 0 / 0 MiB | prepare refused, 0 MiB |
 | 16 | ready / ready, 0 / 0 MiB | refused, 0 MiB |
 | 32 | ready / ready, 0 / 0 MiB | refused, 2.938 MiB |
-| 64 | ready / ready, 0 / 0 MiB | ready, 2.938 MiB |
-| 512 (default) | ready / ready, 41.500 / 41.750 MiB | ready, 73.625 MiB |
+| 64 | ready / ready, 0 / 0 MiB | ready, 6.813 MiB |
+| 512 (default) | ready / ready, 41.500 / 41.813 MiB | ready, 74.125 MiB |
 
 Preparation refusals have `failure.kind: "limit"` and
 `failure.details.resource: "preparation-sdk-reservation-bytes"`. Registration
@@ -230,12 +241,15 @@ reservations omit allocator overhead, prior admission/registration, and some
 dependency allocation. They can also refuse well before that much memory is
 allocated. The 512 MiB default exceeds the isolate ceiling.
 
-Current policy selects Original for nondefault preparation allowances. Repeating
-the sweep with `evaluationSdkWorkUnits: 100_000_000` produced the same admission outcomes;
-including the supplied registration refusal at 8 MiB. At the default preparation
-allowance it selected Original and grew 0 / 0 MiB
-for records and 2.938 MiB for the chain. This cheaper lane is an observation of
-current policy, not a memory guarantee from the work cap. Use preparation
+No limit selects a lane. Preparation builds the compiled lane within what the
+allowance leaves and keeps it only where it fits; below 512 MiB these three
+workloads do not fit it and stay on Original. A compiled construction whose
+charge cannot fit is abandoned before its schema walk, but finding a schema's
+reach comes first: for the chain at 64 MiB it raised growth from 2.938 MiB,
+measured when nondefault allowances skipped the compiled lane, to 6.813 MiB.
+Repeating the sweep with `evaluationSdkWorkUnits: 100_000_000` produced the same
+outcomes, including the supplied registration refusal at 8 MiB, and the same
+growth, but for the chain's 0.5 MiB variation at 512 MiB. Use preparation
 reservations for preparation storage and evaluation work units for work.
 
 ## Registration memory
@@ -289,53 +303,53 @@ not promise a completed request.
 
 | Workload | Outcome / stopping stage | Linear high-water MiB | Complete recipe ms |
 | --- | --- | ---: | ---: |
-| many, 1 MiB | satisfies | 4.750 | 78.839 / 70.456 |
-| nested, 1 MiB | prepare: schema-depth-limit | 4.750 | 72.695 / 70.615 |
-| many, 2 MiB | satisfies | 7.500 | 102.927 / 99.158 |
-| nested, 2 MiB | prepare: schema-depth-limit | 7.500 | 85.313 / 81.714 |
-| many, 8 MiB | parse document: byte-limit | 5.938 | 31.504 / 29.657 |
-| nested, 8 MiB | parse document: byte-limit | 5.938 | 26.908 / 27.605 |
-| many, 16 MiB | parse document: byte-limit | 5.938 | 30.118 / 31.241 |
-| nested, 16 MiB | parse document: byte-limit | 5.938 | 27.942 / 29.026 |
-| many, 24 MiB | parse document: byte-limit | 5.938 | 33.001 / 32.391 |
-| nested, 24 MiB | parse document: byte-limit | 5.938 | 29.403 / 29.070 |
-| many, 32 MiB | parse document: byte-limit | 5.938 | 34.075 / 36.101 |
-| nested, 32 MiB | parse document: byte-limit | 5.938 | 30.171 / 30.593 |
-| array, 999,000 | parse document: node-limit | 16.125 | 19.911 / 26.118 |
-| object, 499,000 | parse document: byte-limit | 5.938 | 29.895 / 27.208 |
-| 333,320 copied IDs, about 32 MiB | parse document: byte-limit | 5.938 | 37.432 / 32.158 |
-| 40,000 copied IDs, about 4 MiB | prepare: preparation-sdk-reservation-bytes | 30.312 | 223.590 / 215.276 |
-| 80,000 copied IDs, about 4 MiB, with fragments | validate: schema-mismatch | 45.875 | 306.425 / 336.509 |
-| 80,000 copied IDs, about 8 MiB, with fragments | parse document: byte-limit | 5.938 | 29.550 / 28.404 |
-| array, 250,000 | parse document: node-limit | 14.688 | 12.608 / 12.548 |
-| object, 125,000 | parse document: node-limit | 15.438 | 22.324 / 17.829 |
-| deep, 9,990 | satisfies | 3.250 | 50.361 / 55.791 |
-| findings, 100,000 | parse document: node-limit | 16.188 | 21.514 / 21.670 |
-| 10 records, contained | satisfies | 2.750 | 84.413 / 52.867 |
-| 100 records, contained | satisfies | 2.938 | 59.789 / 71.099 |
-| 300 records, contained | satisfies | 3.938 / 4.062 | 70.635 / 71.381 |
-| 1,000 records, contained | satisfies | 7.562 | 110.050 / 103.105 |
-| 3,000 records, contained | satisfies | 17.938 | 176.638 / 204.031 |
-| 3,000 records, contained, distinct | satisfies | 18.062 | 194.913 / 210.845 |
-| 10 records, supplied | satisfies | 2.688 | 53.261 / 58.291 |
-| 100 records, supplied | satisfies | 2.688 | 61.669 / 64.214 |
-| 300 records, supplied | satisfies | 4.000 / 3.875 | 73.962 / 79.957 |
-| 1,000 records, supplied | satisfies | 7.000 | 110.132 / 112.704 |
-| 3,000 records, supplied | satisfies | 17.625 | 220.149 / 210.401 |
-| 3,000 records, supplied, distinct | satisfies | 17.750 | 245.184 / 228.045 |
-| 1,000 links | satisfies | 2.875 | 59.397 / 62.397 |
-| 4,000 links | satisfies | 3.750 | 77.846 / 85.646 |
-| 16,000 links | satisfies | 8.312 | 137.411 / 149.242 |
-| 32,000 links | prepare: preparation-sdk-reservation-bytes | 12.375 | 157.573 / 149.419 |
-| 49,000 links | prepare: preparation-sdk-reservation-bytes | 18.188 | 190.571 / 189.511 |
-| hostile pattern | evaluate: evaluation-work-limit | 10.250 | 59.259 / 56.930 |
-| 49,000 links, 64 MiB preparation, 4 MiB evaluation | evaluate: semantic-analysis-memory-limit | 21.125 | 284.772 / 287.593 |
-| 32,000 links, 64 MiB preparation, 8 MiB evaluation | satisfies | 14.375 | 216.934 / 218.320 |
-| 49,000 links, 64 MiB preparation, 8 MiB evaluation | satisfies | 22.000 / 22.938 | 287.359 / 303.201 |
+| many, 1 MiB | satisfies | 5.000 | 71.043 / 70.894 |
+| nested, 1 MiB | prepare: schema-depth-limit | 4.750 | 65.728 / 66.860 |
+| many, 2 MiB | satisfies | 7.500 | 83.541 / 84.350 |
+| nested, 2 MiB | prepare: schema-depth-limit | 7.500 | 79.362 / 78.587 |
+| many, 8 MiB | parse document: byte-limit | 5.938 | 26.958 / 27.041 |
+| nested, 8 MiB | parse document: byte-limit | 5.938 | 26.453 / 26.401 |
+| many, 16 MiB | parse document: byte-limit | 5.938 | 29.398 / 30.245 |
+| nested, 16 MiB | parse document: byte-limit | 5.938 | 27.846 / 27.320 |
+| many, 24 MiB | parse document: byte-limit | 5.938 | 33.854 / 33.180 |
+| nested, 24 MiB | parse document: byte-limit | 5.938 | 28.910 / 28.635 |
+| many, 32 MiB | parse document: byte-limit | 5.938 | 33.969 / 31.313 |
+| nested, 32 MiB | parse document: byte-limit | 5.938 | 29.895 / 29.819 |
+| array, 999,000 | parse document: node-limit | 16.125 | 18.574 / 18.534 |
+| object, 499,000 | parse document: byte-limit | 5.938 | 25.870 / 25.856 |
+| 333,320 copied IDs, about 32 MiB | parse document: byte-limit | 5.938 | 115.602 / 101.214 |
+| 40,000 copied IDs, about 4 MiB | prepare: preparation-sdk-reservation-bytes | 30.313 | 207.632 / 215.377 |
+| 80,000 copied IDs, about 4 MiB, with fragments | validate: schema-mismatch | 45.875 | 293.028 / 292.837 |
+| 80,000 copied IDs, about 8 MiB, with fragments | parse document: byte-limit | 5.938 | 27.311 / 28.118 |
+| array, 250,000 | parse document: node-limit | 14.688 | 12.119 / 12.359 |
+| object, 125,000 | parse document: node-limit | 15.438 | 17.428 / 17.328 |
+| deep, 9,990 | satisfies | 3.250 | 48.712 / 49.388 |
+| findings, 100,000 | parse document: node-limit | 16.188 | 20.879 / 21.108 |
+| 10 records, contained | satisfies | 2.750 | 57.444 / 57.674 |
+| 100 records, contained | satisfies | 4.188 | 72.576 / 69.993 |
+| 300 records, contained | satisfies | 8.000 | 91.806 / 94.274 |
+| 1,000 records, contained | satisfies | 7.188 / 7.563 | 99.208 / 98.838 |
+| 3,000 records, contained | satisfies | 17.938 | 170.537 / 170.537 |
+| 3,000 records, contained, distinct | satisfies | 18.063 | 185.576 / 187.399 |
+| 10 records, supplied | satisfies | 2.688 | 57.510 / 59.094 |
+| 100 records, supplied | satisfies | 4.125 | 72.848 / 71.949 |
+| 300 records, supplied | satisfies | 7.938 | 95.131 / 95.731 |
+| 1,000 records, supplied | satisfies | 6.625 / 7.000 | 105.809 / 106.231 |
+| 3,000 records, supplied | satisfies | 16.813 | 191.566 / 191.527 |
+| 3,000 records, supplied, distinct | satisfies | 17.750 | 225.282 / 222.238 |
+| 1,000 links | satisfies | 4.000 | 74.246 / 74.015 |
+| 4,000 links | satisfies | 9.688 | 126.391 / 126.807 |
+| 16,000 links | satisfies | 8.313 | 127.732 / 127.319 |
+| 32,000 links | prepare: preparation-sdk-reservation-bytes | 12.375 | 141.759 / 140.812 |
+| 49,000 links | prepare: preparation-sdk-reservation-bytes | 18.188 | 167.188 / 166.440 |
+| hostile pattern | evaluate: evaluation-work-limit | 10.250 | 56.507 / 56.963 |
+| 49,000 links, 64 MiB preparation, 4 MiB evaluation | evaluate: semantic-analysis-memory-limit | 24.313 / 23.750 | 273.126 / 272.623 |
+| 32,000 links, 64 MiB preparation, 8 MiB evaluation | satisfies | 17.938 | 210.841 / 207.854 |
+| 49,000 links, 64 MiB preparation, 8 MiB evaluation | satisfies | 23.750 | 283.408 / 289.198 |
 
-The 3,000-record supplied recipe reaches 17.625 MiB linear capacity, or
+The 3,000-record supplied recipe reaches 16.813 MiB linear capacity, or
 17.750 MiB with distinct names, with both registration APIs. The qualified
-49,000-link recipe reaches 22.000-22.938 MiB and completes in 287.359-303.201 ms.
+49,000-link recipe reaches 23.750 MiB and completes in 283.408-289.198 ms.
 Its document is 1,790,902 UTF-8 bytes; retain room for the host body, supplied
 resource/value texts, JavaScript objects and concurrent requests as well.
 These complete-recipe observations support the starting settings only for the
@@ -358,9 +372,13 @@ listed completing shapes; they are not a blanket schema admission guarantee.
   further I/O. Concurrent retained owners add to the same isolate's high-water mark.
 - A timer-driven `AbortSignal` cannot interrupt synchronous SDK work: the timer
   cannot run until the call returns. The default per-search ceiling now refuses
-  the measured hostile pattern before its uncancellable search runs. It does
-  not bound an entire request or let timers interrupt admitted searches. Keep
-  a cumulative work cap for aggregate work. A pre-aborted signal works.
+  the measured hostile pattern before its uncancellable search runs. A search
+  for lookaround or a backreference instead runs until it reaches the ceiling:
+  72 to 131 ms in Node's Wasm for the
+  [shapes measured](../crates/openbindings-json-schema-evaluator/PATTERN-WORK.md#backtracking-matcher).
+  The ceiling does not bound an entire request or let timers interrupt admitted
+  searches. Keep a cumulative work cap for aggregate work. A pre-aborted signal
+  works.
   Before the ceiling, local workerd on 2026-11-14 measured a hostile evaluation stalling a ping
   to the same isolate for 1,671-1,947 ms; this is not deployed-platform timing.
 
