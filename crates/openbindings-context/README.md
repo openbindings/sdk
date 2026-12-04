@@ -2,7 +2,7 @@
 
 Exact context objects and `{message, schema}` challenges shared by the optional
 interface companions. This applies the [context document at the pinned interface
-revision](https://github.com/openbindings/interfaces/blob/008375ee7666ad35176f92994b556c1713838b9f/context/README.md).
+revision](https://github.com/openbindings/interfaces/blob/7ddca5aee480a31ae814a3f6a3425081f3bf46c3/context/README.md).
 
 ```rust
 use openbindings::JsonValue;
@@ -27,7 +27,7 @@ field names and indices.
 Context admission is SDK policy: every object in context, including objects
 inside arrays, must have unique decoded member names. The pinned context
 document is silent on duplicates. This follows the parser-differential reason
-in [OBI-01](https://github.com/openbindings/spec/blob/c1419c9fc3ae5a00c2b83da710c11bf67dab7934/openbindings.md#10-conformance):
+in [OBI-01](https://github.com/openbindings/spec/blob/e045514233b6c7ae33ef48f4fa8203b583168f23/openbindings.md#10-conformance):
 the same bytes can yield different values across parsers, and context carries
 credentials and endpoints. The SDK refuses ambiguity without interpreting
 members, using the exact JSON's existing duplicate index. Every request decoder

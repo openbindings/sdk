@@ -735,7 +735,7 @@ TypeScript facade carries no context, so it has no context admission path.
 Context admission is SDK policy: every object in context, including objects
 inside arrays, must have unique decoded member names. The pinned context
 document is silent on duplicates. This follows the parser-differential reason
-in [OBI-01](https://github.com/openbindings/spec/blob/c1419c9fc3ae5a00c2b83da710c11bf67dab7934/openbindings.md#10-conformance):
+in [OBI-01](https://github.com/openbindings/spec/blob/e045514233b6c7ae33ef48f4fa8203b583168f23/openbindings.md#10-conformance):
 the same bytes can yield different values across parsers. The SDK refuses
 ambiguity without interpreting members, using the exact JSON's existing index.
 

@@ -8,6 +8,10 @@
   The corpus records the SDK's existing version refusal as `not-assessed` for a document declaring
   `0.3.0`. A repeated `openbindings` member declares no version and still violates OBI-01.
 
+- Apply interfaces revision `7ddca5aee480a31ae814a3f6a3425081f3bf46c3`. Its schema sync now names the
+  same OpenBindings 0.2 revision as the SDK. The schema, contracts and copied
+  fixtures are byte-identical.
+
 - Document the HTTP Discovery 0.1.0 rules at the new revision. A 304 response is an HTTP status.
   Discovery retains the final retrieval URI after redirects, including for a 0.1 document whose
   relative references use that URI.
