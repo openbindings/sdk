@@ -261,16 +261,16 @@ pub enum ReferenceResolution {
     },
 }
 #[derive(Clone, PartialEq, Eq, Serialize)]
-/// One `$ref` or `$dynamicRef` encountered in supported schema positions; opaque JSON content is not traversed as schema.
-/// Drafts with a missing or malformed `openbindings` declaration use the 0.2
-/// schema positions and resolution rules, just as document validation does.
+/// One `$ref` or `$dynamicRef` in a schema the document contains or in a reached resource.
+/// Drafts with a missing or malformed `openbindings` declaration use OpenBindings 0.2 §7
+/// to identify the schemas the document contains and resolve their references.
 /// Later versions may add fields: read them by name and match with `..`.
 #[non_exhaustive]
 pub struct Reference {
     /// Original location of the reference keyword.
     pub location: SchemaOrigin,
     /// Original location of the schema beginning the resource containing this site.
-    /// `None` exactly for the document resource. A supplied source's top resource
+    /// `None` exactly for the document resource (OpenBindings §7.2). A supplied source's top resource
     /// uses that source's URI and an empty pointer, even without an `$id`.
     /// This is a location, not the resolved base. A conformant caller can use
     /// [`SchemaNode::resource_base`] for the base.
@@ -448,7 +448,8 @@ pub enum ReferenceDefect {
     MalformedReference,
     /// No JSON value exists at the requested pointer.
     MissingTarget,
-    /// The selected value is not a schema position.
+    /// The reference selects a value outside the schemas the document contains
+    /// (OpenBindings §7), or outside the schemas in the selected external resource.
     NonSchemaTarget,
     /// No plain-name declaration exists in the selected resource.
     MissingAnchor,

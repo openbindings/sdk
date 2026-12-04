@@ -101,7 +101,8 @@ What it shows:
   is an `Err`; anything else wrong with the document is a finding in the report.
 - Only a conformant document gives a `ConformantDocument`, whose reads cannot fail.
 - `prepare` turns an operation's input schema into a validator once. `evaluate`
-  answers whether a value satisfies it; `explain` also says why not.
+  reports satisfies, fails, undefined, or no verdict. `explain` also gives
+  available diagnostics when the value fails.
 
 Next:
 

@@ -36,6 +36,13 @@ The missing-root case explicitly requires a preparation refusal and contributes
 one to `Report::refusal_count` in a successful report. An established undefined
 result is a semantic answer, distinct from declining to establish it.
 
+Alongside `run`, the [value-dependence qualification test](https://github.com/openbindings/sdk/blob/main/crates/openbindings-json-schema-evaluator/tests/qualification.rs)
+checks the two values from OpenBindings corpus case `VALUES-70` against an evaluator.
+The string's result is `undefined` whatever the absent resource holds. The number's
+result is `external` because the document alone does not settle it. The corpus
+accepts a decline for either value, regardless of reason. Reporting satisfies or
+fails for either value fails the case.
+
 Diagnostics may be incomplete, but every reported location must exist in the
 original instance or schema resource, including those of problems nested in a
 failed `anyOf` or `oneOf`'s alternatives. Instance pointers start at the value passed.

@@ -88,7 +88,8 @@ are non-exhaustive. Handle unknown failures by refusal or propagation.
 
 `InterfaceIssueKind` and `OperationPreparationFailure` are
 non-exhaustive. Downstream matches need a fallback that refuses or propagates
-unknown categories. `ReferenceResolution` and limit structs remain exhaustive.
+unknown categories. `ReferenceResolution` is exhaustive. `PreparationLimits`, `ReferenceLimits`
+and the default evaluator's `Limits` are non-exhaustive.
 
 The role crates export the pinned operation keys for authoring aliases and
 `supports` claims:
@@ -455,7 +456,7 @@ in two environments still gives distinct map or set keys.
 `references_with_resources` inspects document references and transitively reached
 supplied resources within its existing traversal limits. A complete report can
 contain unresolved entries. Missing or malformed `openbindings` declarations use
-0.2's schema positions and resolution rules, matching validation of a text that
+OpenBindings 0.2 §7 to identify the schemas the document contains and resolve references, matching validation of a text that
 declares no version. This assumption adds no limitation; a complete traversal is
 complete. Well-formed unsupported versions and duplicate member names still
 produce empty, incomplete reports. Each `Reference` retains the original keyword
@@ -795,7 +796,7 @@ constructor(entries?: Iterable<readonly [uri: string, document: ExactJson]>, opt
 with(uri: string, document: ExactJson, options?: ResourceRegistrationOptions): ExternalSchemas;
 ```
 
-Defaults remain 100,000 schema positions, 256 schema levels, 8,388,608 identity
+Defaults remain 100,000 inventoried schemas, 256 schema levels, 8,388,608 identity
 bytes, `null` work and 536,870,912 reservation bytes. A schema nested deeper than
 `maxSchemaDepth` (Rust `PreparationLimits::max_schema_depth`) refuses preparation
 with the limit resource `schema-depth-limit`. Partial overrides keep the remaining defaults;

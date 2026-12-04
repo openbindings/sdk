@@ -10,10 +10,10 @@ use std::{fmt, sync::Arc};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PreparationLimits {
-    /// Maximum inventoried schema positions, including supplied and packaged schemas.
+    /// Maximum number of inventoried schemas, including supplied and packaged schemas.
     pub max_schema_nodes: usize,
     /// Deepest schema the evaluator prepares, counted in schemas below the
-    /// schema position or supplied resource root that holds it; default 256.
+    /// operation's input or output, named schema, or supplied resource root that holds it. Default 256.
     /// A `properties` level is one schema but two JSON containers. A deeper
     /// reached schema refuses with the `schema-depth-limit` limit. JSON
     /// nesting is bounded separately by [`JsonLimits::max_depth`].
@@ -345,9 +345,9 @@ impl fmt::Display for NoVerdict {
 impl std::error::Error for NoVerdict {}
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
-/// An established undefined result under the schema evaluation rules. Custom
-/// evaluators build one with [`Self::new`] and [`Self::with_location`] when
-/// semantic provenance and disagreeing completions are proved. Later versions
+/// An undefined result under OpenBindings §5.5. Build one with [`Self::new`]
+/// and [`Self::with_location`] when validity differs between two ways the
+/// undefined result could come out. Later versions
 /// may add fields: read them by name and match with `..`.
 #[non_exhaustive]
 pub struct UndefinedResult {
@@ -568,7 +568,8 @@ impl ValueProblem {
 }
 #[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
-/// Closed result partition for the selected schema and instance: satisfies, fails, undefined, or no verdict. No value outcome proves that the surrounding OpenBindings document conforms.
+/// Closed result partition for the selected schema and instance: satisfies, fails, undefined, or no verdict. OpenBindings §5.5 defines when a value satisfies or fails its schema and when validity depends on an undefined result.
+/// Document conformance is assessed separately.
 ///
 /// Serializes its variant in `status`. Pointer fields are ordinary JSON strings, replacing unpaired UTF-16 units with U+FFFD; stored pointers stay exact.
 #[must_use = "inspect the outcome before continuing"]
@@ -642,7 +643,7 @@ impl ConformantDocument {
 /// The original context from which schema preparation starts.
 #[derive(Clone, Copy)]
 pub enum SchemaRoot<'a> {
-    /// A schema retained from its conformant OpenBindings document.
+    /// A schema the conformant document contains under OpenBindings §7.
     Contained(&'a Schema),
     /// The retrieval URI of a resource in [`EvaluationRequest::external_schemas`].
     /// [`ExternalSchemas::prepare`] passes the set's normalized stored identity.
@@ -681,8 +682,12 @@ pub(crate) fn original_location(at: openbindings_internal_schema::Location) -> S
 /// Optional evaluator implementation. Its validator type is concrete and may
 /// contain local state such as `Rc`; neither trait imposes thread-safety bounds.
 /// An evaluator owns compilation strategy, value evaluation and dynamic scope.
-/// The SDK supplies original schemas and reference interpretation through
-/// [`EvaluationRequest::environment`], without a vendor projection API.
+/// For an operation's input or output schema, apply the four OpenBindings §5.5
+/// provisions wherever evaluation reaches. Treat `format` as an annotation where
+/// assertion is optional. Read `pattern` and `patternProperties` names as ECMA-262
+/// regular expressions with Unicode semantics. Resolve references under §7 through
+/// [`EvaluationRequest::environment`]. Read a schema document whose root omits
+/// `$schema` as JSON Schema 2020-12.
 ///
 /// ```
 /// use openbindings::*;
@@ -753,7 +758,7 @@ pub enum Detail {
     /// The verdict with problems and available schema facts that explain a failure.
     Explain,
 }
-/// Owned validator returned by a [`SchemaEvaluator`]. Repeated calls must preserve caller input and retain no accidental borrow of a completed request. Only claim established semantic verdicts; bound diagnostic work separately and report incompleteness.
+/// Owned validator returned by a [`SchemaEvaluator`]. Apply its OpenBindings §5.5 provisions to each value separately. Repeated calls must preserve caller input and retain no accidental borrow of a completed request. Only claim established semantic verdicts; bound diagnostic work separately and report incompleteness.
 pub trait SchemaValidator {
     /// Estimate heap bytes this validator keeps alive, or `None` if it does not say.
     ///
