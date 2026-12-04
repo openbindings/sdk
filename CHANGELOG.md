@@ -11,6 +11,9 @@
   Identical mode accepts those cycles. A changed recursive target remains indeterminate
   at its closing reference. Unguarded cycles and merges through cycles still fail
   normalization in identical mode and remain unresolved in directional comparison.
+- Reuse normalized recursive targets when their cycle closes inside the target.
+  A depth-16 binary graph of shared references to a recursive type now compares
+  within the default limits.
 
 ## 2026-12-03 specification update (unreleased)
 

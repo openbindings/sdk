@@ -9,7 +9,7 @@ use crate::{
 use openbindings::{JsonKind, JsonRef, JsonValue};
 use openbindings_internal_json::backend;
 use openbindings_internal_schema::uri;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 pub(crate) fn is(name: &[u16], text: &str) -> bool {
     name.iter().copied().eq(text.encode_utf16())
@@ -196,12 +196,11 @@ pub(crate) fn normalize(
         active,
         guarded_prefix: 0,
         marks: Vec::new(),
-        next_target: 0,
+        expansion: None,
         leaves: None,
         accounted_for: None,
         path: Vec::new(),
         scope: Vec::new(),
-        path_dependent: false,
         directional,
     }
     .schema(input.schema.view(), 0, 0, attempt)
@@ -220,12 +219,11 @@ pub(crate) fn normalize_with_references(
         active,
         guarded_prefix: 0,
         marks: Vec::new(),
-        next_target: 0,
+        expansion: None,
         leaves: Some(leaves),
         accounted_for: Some(accounted_for),
         path: Vec::new(),
         scope: Vec::new(),
-        path_dependent: false,
         directional: false,
     }
     .schema(input.schema.view(), 0, 0, attempt)
@@ -235,20 +233,96 @@ struct Engine<'a, const REFERENCES: bool> {
     leaves: Option<&'a BTreeMap<crate::reference_identity::ReferenceKey, ()>>,
     accounted_for: Option<&'a dyn Fn(crate::ReferenceContext<'_>) -> bool>,
     resources: Resources,
-    active: Vec<((usize, usize), usize)>,
+    active: Vec<Frame>,
     /// Ancestors already on the path at the last structural step.
     guarded_prefix: usize,
     /// Allocated only on the first guarded closure, indexed by active position.
     marks: Vec<Option<usize>>,
-    next_target: usize,
+    expansion: Option<Expansion>,
     /// The dynamic scope of the schema being normalized: the resources entered
     /// on the path from the compared schema, outermost first, each once, with the active path length upon entry.
     scope: Vec<(usize, usize)>,
-    /// Whether this target used dynamic scope or closed a cycle, making its
-    /// normalized form depend on the path to it.
-    path_dependent: bool,
     directional: bool,
 }
+type Frame = ((usize, usize), usize);
+
+// Combine child dependencies by keeping the outermost frame a closure
+// reached. A dynamic override or an unresolved cycle always wins.
+#[derive(Clone, Copy, Default, Eq, Ord, PartialEq, PartialOrd)]
+enum Dependency {
+    Path,
+    Closure(usize),
+    #[default]
+    None,
+}
+
+#[derive(Default)]
+struct Expansion {
+    dependency: Dependency,
+    followed: Vec<Frame>,
+}
+
+impl Expansion {
+    fn record(&mut self, frames: &[Frame], attempt: &mut Attempt<'_>) -> Result<(), Failure> {
+        attempt.work(frames.len())?;
+        let len = self.followed.len().saturating_add(frames.len());
+        if len > self.followed.capacity() {
+            let capacity = len.max(self.followed.capacity().saturating_mul(2));
+            attempt.allocate(capacity.saturating_mul(size_of::<Frame>()))?;
+            self.followed.reserve_exact(capacity - self.followed.len());
+        }
+        self.followed.extend_from_slice(frames);
+        Ok(())
+    }
+
+    fn finish(&mut self, attempt: &mut Attempt<'_>) -> Result<(), Failure> {
+        if self.followed.len() > 1 {
+            attempt.work(
+                self.followed
+                    .len()
+                    .saturating_mul(self.followed.len().ilog2() as usize + 1),
+            )?;
+            self.followed.sort_unstable();
+            self.followed.dedup();
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct CachedTarget {
+    value: Arc<Value>,
+    paths: Option<Arc<RecursivePaths>>,
+}
+
+struct RecursivePaths {
+    followed: Vec<Frame>,
+    // Entering a new resource changes the active suffix in which a reference
+    // is allowed to close a cycle.
+    scope: Vec<usize>,
+}
+
+impl RecursivePaths {
+    fn reusable(
+        &self,
+        active: &[Frame],
+        scope: &[(usize, usize)],
+        attempt: &mut Attempt<'_>,
+    ) -> Result<bool, Failure> {
+        attempt.work(scope.len() + active.len() * (self.followed.len().ilog2() as usize + 1))?;
+        // A closed form from a different entry path might now hit an
+        // ancestor before it reaches its own binder (e.g. enter A via B
+        // after caching A -> B -> A). Replay that path normally.
+        Ok(self
+            .scope
+            .iter()
+            .copied()
+            .eq(scope.iter().map(|entry| entry.0))
+            && !active
+                .iter()
+                .any(|frame| self.followed.binary_search(frame).is_ok()))
+    }
+}
+
 impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
     /// Record entering `scope`'s resource; true when the caller must leave it.
     fn enter_scope(&mut self, scope: usize, attempt: &mut Attempt<'_>) -> Result<bool, Failure> {
@@ -341,7 +415,6 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
         let active = &self.active[start..];
         attempt.work(active.len().saturating_add(1))?;
         if let Some(offset) = active.iter().rposition(|frame| *frame == identity) {
-            self.path_dependent = true;
             let position = start + offset;
             let mut guarded = position < self.guarded_prefix;
             let referring_schema = backend::parent(reference).expect("reference keyword");
@@ -361,11 +434,13 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
                     self.marks = attempt.vector(self.active.capacity())?;
                     self.marks.resize(self.active.capacity(), None);
                 }
-                Some(*self.marks[position].get_or_insert_with(|| {
-                    self.next_target += 1;
-                    self.next_target
-                }))
+                self.depend_on(Dependency::Closure(position));
+                if let Some(expansion) = &mut self.expansion {
+                    expansion.record(&[identity], attempt)?;
+                }
+                Some(*self.marks[position].get_or_insert_with(|| attempt.new_cycle_mark()))
             } else if self.directional {
+                self.depend_on(Dependency::Path);
                 None
             } else {
                 return Err(self.resources.locate_failure(
@@ -380,38 +455,79 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
                 authored: reference.to_owned(),
             });
         }
-        let key = (
-            self.resources.identity(),
-            backend::occurrence(schema),
-            scope,
-            depth,
-        );
-        // Cache targets whose normalized form is independent of the path.
-        if !REFERENCES {
-            attempt.work(attempt.normalized.len().saturating_add(1).ilog2() as usize + 1)?;
-            if let Some(value) = attempt.normalized.get(&key).cloned() {
-                return Ok(Value::Shared(value));
+        if REFERENCES {
+            return self.schema(schema, scope, depth, attempt);
+        }
+        let key = (self.resources.identity(), identity.0, scope, depth);
+        attempt.work(attempt.normalized.len().saturating_add(1).ilog2() as usize + 1)?;
+        if let Some(entry) = attempt.normalized.get(&key) {
+            let value = entry.value.clone();
+            let paths = entry.paths.clone();
+            match paths {
+                None => return Ok(Value::Shared(value)),
+                Some(paths) if paths.reusable(&self.active[start..], &self.scope, attempt)? => {
+                    self.depend_on(Dependency::Closure(self.active.len()));
+                    if let Some(parent) = &mut self.expansion {
+                        parent.record(&paths.followed, attempt)?;
+                    }
+                    return Ok(Value::Shared(value));
+                }
+                _ => {}
             }
         }
-        let outer = std::mem::replace(&mut self.path_dependent, false);
+
+        let parent = self.expansion.replace(Expansion::default());
         let mark = attempt.allocation_mark();
-        let result = self.schema(schema, scope, depth, attempt);
-        let path_dependent = self.path_dependent;
-        self.path_dependent = outer || path_dependent;
-        let result = result?;
-        if !REFERENCES && !path_dependent {
-            attempt.allocate(2048)?;
-            let cached = match result {
-                Value::Shared(value) => value,
-                value => std::sync::Arc::new(value),
-            };
-            attempt.normalized.insert(key, cached.clone());
-            // The target and its conservative construction estimate remain
-            // owned by the shared cache for the rest of this comparison.
-            attempt.retain_since(mark);
-            return Ok(Value::Shared(cached));
+        let blocked = attempt.blocked_merges;
+        let result = self.schema(schema, scope, depth, attempt)?;
+        let mut expansion =
+            std::mem::replace(&mut self.expansion, parent).expect("target expansion");
+        if blocked != attempt.blocked_merges {
+            expansion.dependency = Dependency::Path;
         }
-        Ok(result)
+        self.depend_on(expansion.dependency);
+        let paths = match expansion.dependency {
+            Dependency::Path => return Ok(result),
+            // An acyclic target cannot intercept another entry path: if it
+            // were an active ancestor, the path from it to this target and
+            // back to it would itself be a cycle.
+            Dependency::None => None,
+            Dependency::Closure(position) => {
+                expansion.record(&[identity], attempt)?;
+                expansion.finish(attempt)?;
+                if let Some(parent) = &mut self.expansion {
+                    parent.record(&expansion.followed, attempt)?;
+                }
+                if position < self.active.len() {
+                    return Ok(result);
+                }
+                let mut scope = attempt.vector(self.scope.len())?;
+                scope.extend(self.scope.iter().map(|entry| entry.0));
+                Some(Arc::new(RecursivePaths {
+                    followed: expansion.followed,
+                    scope,
+                }))
+            }
+        };
+        attempt.allocate(2048)?;
+        let value = match result {
+            Value::Shared(value) => value,
+            value => Arc::new(value),
+        };
+        attempt.normalized.insert(
+            key,
+            CachedTarget {
+                value: value.clone(),
+                paths,
+            },
+        );
+        attempt.retain_since(mark);
+        Ok(Value::Shared(value))
+    }
+    fn depend_on(&mut self, dependency: Dependency) {
+        if let Some(expansion) = &mut self.expansion {
+            expansion.dependency = expansion.dependency.min(dependency);
+        }
     }
     fn keep_reference(
         &self,
@@ -480,7 +596,7 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
         {
             return Ok((initial, initial_scope));
         }
-        self.path_dependent = true;
+        self.depend_on(Dependency::Path);
         for position in 0..self.scope.len() {
             let scope = self.scope[position].0;
             if let Some(found) = self
