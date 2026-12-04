@@ -5,7 +5,7 @@ unknown issue as a refusal or propagate it rather than infer compatibility.
 
 Compare schemas by normalized identity or directional compatibility under profile
 `OB-2020-12` version `0.1`, pinned at interfaces revision
-`7ddca5aee480a31ae814a3f6a3425081f3bf46c3`. This unpublished companion is independent
+`df5b01031a61403837b3ca157459292ab87d798a`. This unpublished companion is independent
 of OpenBindings document conformance and the value evaluator. It implements the profile's
 directional rules and interface-level fold, plus the source puller's reference
 rule for reuse and existing-entry identity.
@@ -114,10 +114,14 @@ with `with_resource`. Nothing is fetched. At 2020-12 positions, a `$ref` target 
 conjoined with its siblings using the profile's `allOf` rules, except beside
 `unevaluatedProperties` or `unevaluatedItems`: those keywords see the target's
 annotations, so the reference stays beside them. Missing content and malformed
-references fail normalization. Directional comparison keeps a reference that
-closes a cycle as authored and makes that position indeterminate, with finding
-keyword `reference-cycle`. A failure at an independent position can still
-decide incompatible. Identity reports a normalization error for followed cycles. Duplicate supplied URI identities are refused.
+references fail normalization. Guarded cycles compare by normalized structure. Each closing
+reference names its enclosing target. Renaming a referenced definition preserves
+identity. A non-identical position at a closing reference is indeterminate with
+finding keyword `reference-cycle`. A failure at an independent position can still
+decide incompatible. Unguarded cycles, closing references with constraining
+siblings, and `allOf` merges through a cycle remain unresolved directionally and
+fail normalization in identical mode. A guard is a descent through `properties`,
+`additionalProperties` or `items`. Duplicate supplied URI identities are refused.
 Resource IDs, supplied names, initial bases and references share the evaluator's
 URI canonicalization, including scheme/host case, unreserved percent encodings,
 hexadecimal encoding case, dot segments and HTTPS's default port. An empty path
@@ -143,7 +147,7 @@ target was created by `$dynamicAnchor` is compared at the target its dynamic sco
 selects, as evaluation selects it: that name in the outermost resource entered on
 the path from the compared schema, or the initial target where none declares it.
 A normalized reference target that depends on that path is not shared between paths.
-For identity, missing targets and followed cycles fail even when the authored content is equal.
+Missing targets fail normalization even when the authored content is equal.
 A `$ref` inside a non-applicator keyword is data.
 An allOf with an outside-profile sibling or branch, a union, or an additionalProperties
 constraint that merging would loosen remains ordered. `nullable` stays outside the
@@ -200,8 +204,8 @@ values. Each fourfold increase may use at most eight times the work: fixed-width
 cancellation polls by four, independently of input width. These are deterministic
 SDK work and poll checks, not duration guarantees.
 
-The fixture harness passes all 70 ordinary and 12 exact identity groups, and all
-219 ordinary and 32 exact directional groups. Every corpus document is a conformant OBI. The nine supplied-resource and
+The fixture harness passes all 72 ordinary and 15 JSON-text identity groups, and all
+226 ordinary and 32 exact directional groups. Every corpus document is a conformant OBI. The nine supplied-resource and
 non-OBI prose vectors also pass. No groups are skipped. All copied inputs are byte-identical to the pin,
 with hashes in `tests/fixtures/README.md`.
 

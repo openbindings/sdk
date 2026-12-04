@@ -269,8 +269,9 @@ pub fn pattern(data: &[u8]) -> bool {
 /// Arbitrary schema pairs in one exact document exercise identity, directional
 /// comparison, reusable context and the source-puller reference rule. Failure
 /// is an admitted outcome, never an inequality. A schema compared with itself
-/// is compatible unless a followed reference closes a cycle: the profile does
-/// not judge recursive schemas, so that position is indeterminate.
+/// is compatible except where identity fails on an unguarded cycle (no step
+/// through properties, additionalProperties or items), a closing reference
+/// with a constraining sibling, or an allOf merge through the cycle.
 pub fn comparison(data: &[u8]) -> bool {
     use openbindings_schema_comparison::{
         ComparisonContext, ComparisonFailureKind, ComparisonLimits, Direction, Verdict, compare,
@@ -333,8 +334,8 @@ pub fn comparison(data: &[u8]) -> bool {
     let a = reused.schema(left.to_owned());
     let b = reused.schema(right.to_owned());
     // Exercise both selection histories before asking the pair question.
-    // Identity refuses a followed cycle, which is how a cyclic schema shows.
-    let cyclic = matches!(
+    // ReferenceCycle identifies precisely the unguarded and merging cases above.
+    let unresolved_cycle = matches!(
         identical(Some(&a), Some(&a), &limits),
         Err(failure) if failure.kind() == ComparisonFailureKind::ReferenceCycle
     );
@@ -403,11 +404,12 @@ pub fn comparison(data: &[u8]) -> bool {
                 assert_eq!(result.verdict(), Verdict::Compatible);
             }
         }
-        if let Ok(result) = compare(direction, &a, &a, &limits)
-            && result.verdict() != Verdict::Compatible
-        {
-            assert!(cyclic, "{:?} against itself", result.verdict());
-            assert_eq!(result.verdict(), Verdict::Indeterminate);
+        if let Ok(result) = compare(direction, &a, &a, &limits) {
+            if unresolved_cycle {
+                assert_ne!(result.verdict(), Verdict::Incompatible);
+            } else {
+                assert_eq!(result.verdict(), Verdict::Compatible);
+            }
         }
     }
     success |= identical_with_references(Some(&a), Some(&b), &|_| true, &limits).is_ok();

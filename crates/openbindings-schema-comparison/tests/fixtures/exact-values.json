@@ -1059,6 +1059,51 @@
         ],
         "right": []
       }
+    },
+    {
+      "id": "reference-cycle-constraining-sibling-identity",
+      "rule": "A closing reference beside type is indeterminate in directional mode and fails normalization in identical mode.",
+      "mode": "identical",
+      "direction": "input",
+      "leftJSON": "{\"openbindings\":\"0.2.0\",\"schemas\":{\"A\":{\"items\":{\"$ref\":\"#/schemas/A\",\"type\":\"array\"}}},\"operations\":{\"test\":{\"input\":{\"$ref\":\"#/schemas/A\"}}}}",
+      "rightJSON": "{\"openbindings\":\"0.2.0\",\"schemas\":{\"A\":{\"items\":{\"$ref\":\"#/schemas/A\",\"type\":\"array\"}}},\"operations\":{\"test\":{\"input\":{\"$ref\":\"#/schemas/A\"}}}}",
+      "expected": {
+        "error": "schema"
+      },
+      "numberTokens": {
+        "left": [],
+        "right": []
+      }
+    },
+    {
+      "id": "reference-cycle-unguarded-identity",
+      "rule": "A chain of references without a structural step is indeterminate in directional mode and fails normalization in identical mode.",
+      "mode": "identical",
+      "direction": "input",
+      "leftJSON": "{\"openbindings\":\"0.2.0\",\"schemas\":{\"A\":{\"$ref\":\"#/schemas/B\"},\"B\":{\"$ref\":\"#/schemas/A\"}},\"operations\":{\"test\":{\"input\":{\"$ref\":\"#/schemas/A\"}}}}",
+      "rightJSON": "{\"openbindings\":\"0.2.0\",\"schemas\":{\"A\":{\"$ref\":\"#/schemas/B\"},\"B\":{\"$ref\":\"#/schemas/A\"}},\"operations\":{\"test\":{\"input\":{\"$ref\":\"#/schemas/A\"}}}}",
+      "expected": {
+        "error": "schema"
+      },
+      "numberTokens": {
+        "left": [],
+        "right": []
+      }
+    },
+    {
+      "id": "reference-cycle-allof-merge-identity",
+      "rule": "An allOf conjoins a closing reference with another constraint. The conjunction is unresolved in directional mode and fails normalization in identical mode.",
+      "mode": "identical",
+      "direction": "input",
+      "leftJSON": "{\"openbindings\":\"0.2.0\",\"schemas\":{\"A\":{\"properties\":{\"next\":{\"allOf\":[{\"$ref\":\"#/schemas/A\"},{\"type\":\"object\"}]}}}},\"operations\":{\"test\":{\"input\":{\"$ref\":\"#/schemas/A\"}}}}",
+      "rightJSON": "{\"openbindings\":\"0.2.0\",\"schemas\":{\"A\":{\"properties\":{\"next\":{\"allOf\":[{\"$ref\":\"#/schemas/A\"},{\"type\":\"object\"}]}}}},\"operations\":{\"test\":{\"input\":{\"$ref\":\"#/schemas/A\"}}}}",
+      "expected": {
+        "error": "schema"
+      },
+      "numberTokens": {
+        "left": [],
+        "right": []
+      }
     }
   ]
 }

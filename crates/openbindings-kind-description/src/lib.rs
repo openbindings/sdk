@@ -28,7 +28,7 @@ pub use queries::{
 pub const INTERFACE_VERSION: &str = "0.1";
 /// Exact interface publication used by this companion.
 #[allow(dead_code)] // Read by tools/verify-authority-pins.py.
-const APPLIED_INTERFACE_REVISION: &str = "7ddca5aee480a31ae814a3f6a3425081f3bf46c3";
+const APPLIED_INTERFACE_REVISION: &str = "df5b01031a61403837b3ca157459292ab87d798a";
 
 /// Operation key for `listKinds` in the pinned kind-descriptor interface.
 pub const LIST_KINDS: &str = "openbindings.kind-descriptor.listKinds";

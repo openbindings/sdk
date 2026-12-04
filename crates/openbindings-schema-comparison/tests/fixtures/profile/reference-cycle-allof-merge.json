@@ -1,0 +1,65 @@
+{
+  "version": "1.0",
+  "description": "An allOf conjoins a closing reference with another constraint. The conjunction is unresolved in directional mode and fails normalization in identical mode.",
+  "mode": "subsume",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "A": {
+        "properties": {
+          "next": {
+            "allOf": [
+              {
+                "$ref": "#/schemas/A"
+              },
+              {
+                "type": "object"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "operations": {
+      "test": {
+        "input": {
+          "$ref": "#/schemas/A"
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "A": {
+        "properties": {
+          "next": {
+            "allOf": [
+              {
+                "$ref": "#/schemas/A"
+              },
+              {
+                "type": "object"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "operations": {
+      "test": {
+        "input": {
+          "$ref": "#/schemas/A"
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "indeterminate"
+    }
+  }
+}

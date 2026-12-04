@@ -34,7 +34,7 @@ Both implement `BindingInvoker` and `InvocationSupport`, so checked calls and
 `DefaultOperationInvoker` work over them; each call allocates its future once.
 
 This implementation targets the binding-invoker and operation-invoker **0.1**
-interfaces at revision `7ddca5aee480a31ae814a3f6a3425081f3bf46c3`, independently of
+interfaces at revision `df5b01031a61403837b3ca157459292ab87d798a`, independently of
 OpenBindings **0.2** and the package version.
 
 ```rust

@@ -135,3 +135,35 @@ fn a_dynamic_reference_compares_the_target_its_dynamic_scope_selects() {
     };
     assert_separated(&paths("w"), &paths("x"), r#"{"p":"a"}"#);
 }
+
+#[test]
+fn a_recursive_target_keeps_the_dynamic_scope_of_each_visit() {
+    let contract = |override_type| {
+        serde_json::json!({
+            "openbindings": "0.2.0",
+            "schemas": {
+                "Node": {
+                    "$id": "urn:example:node",
+                    "properties": {
+                        "value": {"$dynamicRef": "urn:example:base#v"},
+                        "next": {"$ref": "urn:example:wrapper#/$defs/back"}
+                    }
+                },
+                "Base": {"$id": "urn:example:base", "$dynamicAnchor": "v", "type": "boolean"},
+                "Wrapper": {"$id": "urn:example:wrapper", "$defs": {
+                    "back": {"$ref": "urn:example:node"},
+                    "override": {"$dynamicAnchor": "v", "type": override_type}
+                }}
+            },
+            "operations": {"op": {"input": {"$ref": "urn:example:node"}}}
+        })
+        .to_string()
+    };
+    // Only the child has entered Wrapper. Closing at the first visit to
+    // Node would conceal the different overrides for its value property.
+    assert_separated(
+        &contract("string"),
+        &contract("integer"),
+        r#"{"next":{"value":"ok"}}"#,
+    );
+}

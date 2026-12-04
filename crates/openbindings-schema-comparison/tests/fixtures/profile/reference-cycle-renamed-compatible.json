@@ -1,0 +1,53 @@
+{
+  "version": "1.0",
+  "description": "Renaming a recursive definition and updating its references preserves the finite normalized form.",
+  "mode": "subsume",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "A": {
+        "type": "object",
+        "properties": {
+          "next": {
+            "$ref": "#/schemas/A"
+          }
+        }
+      }
+    },
+    "operations": {
+      "test": {
+        "input": {
+          "$ref": "#/schemas/A"
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Node": {
+        "type": "object",
+        "properties": {
+          "next": {
+            "$ref": "#/schemas/Node"
+          }
+        }
+      }
+    },
+    "operations": {
+      "test": {
+        "input": {
+          "$ref": "#/schemas/Node"
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "compatible"
+    }
+  }
+}

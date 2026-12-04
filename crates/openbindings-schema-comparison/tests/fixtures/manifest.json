@@ -2328,7 +2328,30 @@
       ]
     },
     {
-      "path": "profile/reference-cycle-indeterminate.json",
+      "path": "profile/reference-cycle-sibling-failure-incompatible.json",
+      "mode": "subsume",
+      "direction": "input",
+      "verdict": "incompatible",
+      "findings": [
+        "type"
+      ]
+    },
+    {
+      "path": "profile/reference-cycle-unchanged-compatible.json",
+      "mode": "subsume",
+      "direction": "input",
+      "verdict": "compatible",
+      "findings": []
+    },
+    {
+      "path": "profile/reference-cycle-renamed-compatible.json",
+      "mode": "subsume",
+      "direction": "input",
+      "verdict": "compatible",
+      "findings": []
+    },
+    {
+      "path": "profile/reference-cycle-changed-indeterminate.json",
       "mode": "subsume",
       "direction": "input",
       "verdict": "indeterminate",
@@ -2337,12 +2360,60 @@
       ]
     },
     {
-      "path": "profile/reference-cycle-sibling-failure-incompatible.json",
+      "path": "profile/reference-cycle-guarded-identical.json",
+      "mode": "identical",
+      "direction": "input",
+      "verdict": "compatible",
+      "findings": []
+    },
+    {
+      "path": "profile/reference-cycle-mutual-compatible.json",
       "mode": "subsume",
+      "direction": "input",
+      "verdict": "compatible",
+      "findings": []
+    },
+    {
+      "path": "profile/reference-cycle-mutual-renamed-compatible.json",
+      "mode": "subsume",
+      "direction": "input",
+      "verdict": "compatible",
+      "findings": []
+    },
+    {
+      "path": "profile/reference-cycle-constraining-sibling.json",
+      "mode": "subsume",
+      "direction": "input",
+      "verdict": "indeterminate",
+      "findings": [
+        "reference-cycle"
+      ]
+    },
+    {
+      "path": "profile/reference-cycle-unguarded.json",
+      "mode": "subsume",
+      "direction": "input",
+      "verdict": "indeterminate",
+      "findings": [
+        "reference-cycle"
+      ]
+    },
+    {
+      "path": "profile/reference-cycle-allof-merge.json",
+      "mode": "subsume",
+      "direction": "input",
+      "verdict": "indeterminate",
+      "findings": [
+        "outside-profile"
+      ]
+    },
+    {
+      "path": "profile/reference-cycle-different-targets.json",
+      "mode": "identical",
       "direction": "input",
       "verdict": "incompatible",
       "findings": [
-        "type"
+        "identity"
       ]
     }
   ]

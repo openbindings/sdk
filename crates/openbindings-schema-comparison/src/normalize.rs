@@ -69,6 +69,12 @@ pub(crate) fn stripped(name: &[u16]) -> bool {
         .iter()
         .any(|key| is(name, key))
 }
+pub(crate) fn constraining(key: &[u16]) -> bool {
+    !stripped(key)
+        && !["$defs", "$id", "$anchor", "$dynamicAnchor", "$vocabulary"]
+            .iter()
+            .any(|k| is(key, k))
+}
 pub(crate) fn outside(
     object: &Object,
     depth: usize,
@@ -81,7 +87,7 @@ pub(crate) fn outside(
     }
     if let Some(Value::Array(branches)) = get(object, "allOf") {
         for branch in branches {
-            if let Value::Object(object) = branch.view()
+            if let Value::Object(object) = branch.body()
                 && outside(object, depth + 1, attempt)?
             {
                 return Ok(true);
@@ -180,7 +186,7 @@ fn retained_applicator(key: &[u16]) -> bool {
 pub(crate) fn normalize(
     input: &SchemaInput,
     side: crate::ComparisonSide,
-    retain_cycles: bool,
+    directional: bool,
     attempt: &mut Attempt<'_>,
 ) -> Result<Value, Failure> {
     let resources = Resources::new(input, side, attempt)?;
@@ -188,12 +194,15 @@ pub(crate) fn normalize(
     Engine::<false> {
         resources,
         active,
+        guarded_prefix: 0,
+        marks: Vec::new(),
+        next_target: 0,
         leaves: None,
         accounted_for: None,
         path: Vec::new(),
         scope: Vec::new(),
         path_dependent: false,
-        retain_cycles,
+        directional,
     }
     .schema(input.schema.view(), 0, 0, attempt)
 }
@@ -209,12 +218,15 @@ pub(crate) fn normalize_with_references(
     Engine::<true> {
         resources,
         active,
+        guarded_prefix: 0,
+        marks: Vec::new(),
+        next_target: 0,
         leaves: Some(leaves),
         accounted_for: Some(accounted_for),
         path: Vec::new(),
         scope: Vec::new(),
         path_dependent: false,
-        retain_cycles: false,
+        directional: false,
     }
     .schema(input.schema.view(), 0, 0, attempt)
 }
@@ -224,23 +236,28 @@ struct Engine<'a, const REFERENCES: bool> {
     accounted_for: Option<&'a dyn Fn(crate::ReferenceContext<'_>) -> bool>,
     resources: Resources,
     active: Vec<((usize, usize), usize)>,
+    /// Ancestors already on the path at the last structural step.
+    guarded_prefix: usize,
+    /// Allocated only on the first guarded closure, indexed by active position.
+    marks: Vec<Option<usize>>,
+    next_target: usize,
     /// The dynamic scope of the schema being normalized: the resources entered
-    /// on the path from the compared schema, outermost first, each once.
-    scope: Vec<usize>,
+    /// on the path from the compared schema, outermost first, each once, with the active path length upon entry.
+    scope: Vec<(usize, usize)>,
     /// Whether this target used dynamic scope or closed a cycle, making its
     /// normalized form depend on the path to it.
     path_dependent: bool,
-    retain_cycles: bool,
+    directional: bool,
 }
 impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
     /// Record entering `scope`'s resource; true when the caller must leave it.
     fn enter_scope(&mut self, scope: usize, attempt: &mut Attempt<'_>) -> Result<bool, Failure> {
         attempt.work(self.scope.len().saturating_add(1))?;
-        if self.scope.contains(&scope) {
+        if self.scope.iter().any(|&(resource, _)| resource == scope) {
             return Ok(false);
         }
-        attempt.allocate(std::mem::size_of::<usize>())?;
-        self.scope.push(scope);
+        attempt.allocate(size_of::<(usize, usize)>())?;
+        self.scope.push((scope, self.active.len()));
         Ok(true)
     }
     fn child(
@@ -252,24 +269,31 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
         retained: bool,
         attempt: &mut Attempt<'_>,
     ) -> Result<Value, Failure> {
-        if !REFERENCES {
-            return if retained {
-                self.retained_schema(schema, scope, depth, attempt)
-            } else {
-                self.schema(schema, scope, depth, attempt)
-            };
+        let previous = if REFERENCES {
+            let mut path = crate::reference_identity::segment(&self.path, position.0, attempt)?;
+            if let Some(name) = position.1 {
+                path = crate::reference_identity::segment(&path, name, attempt)?;
+            }
+            Some(std::mem::replace(&mut self.path, path))
+        } else {
+            None
+        };
+        let previous_guard = self.guarded_prefix;
+        if ["properties", "additionalProperties", "items"]
+            .iter()
+            .any(|k| is(position.0, k))
+        {
+            self.guarded_prefix = self.active.len();
         }
-        let mut path = crate::reference_identity::segment(&self.path, position.0, attempt)?;
-        if let Some(name) = position.1 {
-            path = crate::reference_identity::segment(&path, name, attempt)?;
-        }
-        let previous = std::mem::replace(&mut self.path, path);
         let result = if retained {
             self.retained_schema(schema, scope, depth, attempt)
         } else {
             self.schema(schema, scope, depth, attempt)
         };
-        self.path = previous;
+        self.guarded_prefix = previous_guard;
+        if let Some(previous) = previous {
+            self.path = previous;
+        }
         result
     }
     fn schema(
@@ -281,20 +305,18 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
     ) -> Result<Value, Failure> {
         attempt.depth(depth)?;
         let scope = self.resources.enter(schema, scope, attempt)?;
-        let identity = (backend::occurrence(schema), scope);
-        attempt.work(self.active.len().saturating_add(1))?;
-        if self.active.contains(&identity) {
-            return Err(self.resources.locate_failure(
-                Failure::from(FailureKind::ReferenceCycle),
-                schema,
-                scope,
-                attempt,
-            ));
-        }
         let entered = self.enter_scope(scope, attempt)?;
-        self.active.push(identity);
+        self.active.push((backend::occurrence(schema), scope));
         let result = self.inner(schema, scope, depth, attempt);
         self.active.pop();
+        let mark = self.marks.get_mut(self.active.len()).and_then(Option::take);
+        let result = match (result, mark) {
+            (Ok(body), Some(id)) if body.refers_to(id, 0, attempt)? => {
+                attempt.allocate(size_of::<Value>())?;
+                Ok(Value::Recursive(id, Box::new(body)))
+            }
+            (result, _) => result,
+        };
         if entered {
             self.scope.pop();
         }
@@ -305,18 +327,58 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
     }
     fn target_schema(
         &mut self,
+        reference: JsonRef<'_>,
         schema: JsonRef<'_>,
         scope: usize,
         depth: usize,
         attempt: &mut Attempt<'_>,
-    ) -> Result<Option<Value>, Failure> {
+    ) -> Result<Value, Failure> {
         let scope = self.resources.enter(schema, scope, attempt)?;
-        if self.retain_cycles {
-            attempt.work(self.active.len().saturating_add(1))?;
-            if self.active.contains(&(backend::occurrence(schema), scope)) {
-                self.path_dependent = true;
-                return Ok(None);
+        let identity = (backend::occurrence(schema), scope);
+        // Dynamic scope grows by appending distinct resources. Only frames
+        // entered since the newest resource have the current dynamic scope.
+        let start = self.scope.last().expect("referring resource").1;
+        let active = &self.active[start..];
+        attempt.work(active.len().saturating_add(1))?;
+        if let Some(offset) = active.iter().rposition(|frame| *frame == identity) {
+            self.path_dependent = true;
+            let position = start + offset;
+            let mut guarded = position < self.guarded_prefix;
+            let referring_schema = backend::parent(reference).expect("reference keyword");
+            for sibling in referring_schema
+                .members()
+                .ok_or(FailureKind::InvalidSchema)?
+            {
+                if backend::occurrence(sibling.value) != backend::occurrence(reference)
+                    && constraining(&value::name(sibling.name, attempt)?)
+                {
+                    guarded = false;
+                    break;
+                }
             }
+            let target = if guarded {
+                if self.marks.is_empty() {
+                    self.marks = attempt.vector(self.active.capacity())?;
+                    self.marks.resize(self.active.capacity(), None);
+                }
+                Some(*self.marks[position].get_or_insert_with(|| {
+                    self.next_target += 1;
+                    self.next_target
+                }))
+            } else if self.directional {
+                None
+            } else {
+                return Err(self.resources.locate_failure(
+                    FailureKind::ReferenceCycle.into(),
+                    schema,
+                    scope,
+                    attempt,
+                ));
+            };
+            return Ok(Value::Cycle {
+                target,
+                authored: reference.to_owned(),
+            });
         }
         let key = (
             self.resources.identity(),
@@ -328,7 +390,7 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
         if !REFERENCES {
             attempt.work(attempt.normalized.len().saturating_add(1).ilog2() as usize + 1)?;
             if let Some(value) = attempt.normalized.get(&key).cloned() {
-                return Ok(Some(Value::Shared(value)));
+                return Ok(Value::Shared(value));
             }
         }
         let outer = std::mem::replace(&mut self.path_dependent, false);
@@ -347,9 +409,9 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
             // The target and its conservative construction estimate remain
             // owned by the shared cache for the rest of this comparison.
             attempt.retain_since(mark);
-            return Ok(Some(Value::Shared(cached)));
+            return Ok(Value::Shared(cached));
         }
-        Ok(Some(result))
+        Ok(result)
     }
     fn keep_reference(
         &self,
@@ -388,10 +450,11 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
             (target, target_scope) =
                 self.dynamic_target(reference, target, target_scope, attempt)?;
         }
-        let Some(target) = self.target_schema(target.view(), target_scope, depth + 1, attempt)?
-        else {
-            return Ok(Value::Cycle(reference.to_owned()));
-        };
+        let target =
+            self.target_schema(reference, target.view(), target_scope, depth + 1, attempt)?;
+        if matches!(target, Value::Cycle { .. }) {
+            return Ok(target);
+        }
         let authored = value::import(reference, depth, attempt)?;
         attempt.allocate(2 * std::mem::size_of::<Value>())?;
         Ok(Value::Reference(Box::new(authored), Box::new(target)))
@@ -419,7 +482,7 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
         }
         self.path_dependent = true;
         for position in 0..self.scope.len() {
-            let scope = self.scope[position];
+            let scope = self.scope[position].0;
             if let Some(found) = self
                 .resources
                 .dynamic_anchor(scope, fragment, &name, attempt)?
@@ -474,20 +537,10 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
     ) -> Result<Value, Failure> {
         attempt.depth(depth)?;
         let scope = self.resources.enter(schema, scope, attempt)?;
-        let identity = (backend::occurrence(schema), scope);
-        attempt.work(self.active.len().saturating_add(1))?;
-        if self.active.contains(&identity) {
-            return Err(self.resources.locate_failure(
-                Failure::from(FailureKind::ReferenceCycle),
-                schema,
-                scope,
-                attempt,
-            ));
-        }
         let entered = self.enter_scope(scope, attempt)?;
-        self.active.push(identity);
+        // A reference always follows a fully normalized target. A retained
+        // subschema on the path has different normalization rules.
         let result = self.retained_inner(schema, scope, depth, attempt);
-        self.active.pop();
         if entered {
             self.scope.pop();
         }
@@ -579,14 +632,20 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
             && (get(&raw, "unevaluatedProperties").is_some()
                 || get(&raw, "unevaluatedItems").is_some());
         let inline = get(&raw, "$ref").filter(|_| !keep && !adjacent);
-        let target = if let Some(reference) = inline {
+        let mut target = if let Some(reference) = inline {
             let (target, target_scope) =
                 self.resources.resolve(scope, reference.view(), attempt)?;
-            self.target_schema(target.view(), target_scope, depth + 1, attempt)?
+            Some(self.target_schema(
+                reference.view(),
+                target.view(),
+                target_scope,
+                depth + 1,
+                attempt,
+            )?)
         } else {
             None
         };
-        let cycle = inline.is_some() && target.is_none();
+        let cycle = matches!(target, Some(Value::Cycle { .. }));
         let mut object = Object::new();
         let mut branches = None;
         for (key, raw) in raw {
@@ -598,7 +657,12 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
             }
             let raw = raw.view();
             if cycle && is(&key, "$ref") {
-                value::insert(&mut object, key, Value::Cycle(raw.to_owned()), attempt)?;
+                value::insert(
+                    &mut object,
+                    key,
+                    target.take().expect("closing reference"),
+                    attempt,
+                )?;
                 continue;
             }
             if is(&key, "$ref") && adjacent {
@@ -614,7 +678,7 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
             value::insert(&mut object, key, normalized, attempt)?;
         }
         let siblings = match branches {
-            Some(branches) => merge::all_of(object, branches, depth, attempt)?,
+            Some(branches) => merge::all_of(object, branches, depth, self.directional, attempt)?,
             None => Value::Object(object),
         };
         if let Some(target) = target {
@@ -623,7 +687,7 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
             }
             let mut conjunction = attempt.vector(2)?;
             conjunction.extend([target, siblings]);
-            merge::all_of(Object::new(), conjunction, depth, attempt)
+            merge::all_of(Object::new(), conjunction, depth, self.directional, attempt)
         } else {
             Ok(siblings)
         }
@@ -788,7 +852,7 @@ pub(crate) fn boolean_schema(boolean: bool, attempt: &mut Attempt<'_>) -> Result
 // including recursively at effective members, without rewriting identity.
 pub(crate) fn top(value: &Value, depth: usize, attempt: &mut Attempt<'_>) -> Result<bool, Failure> {
     attempt.depth(depth)?;
-    let Value::Object(map) = value.view() else {
+    let Value::Object(map) = value.body() else {
         return Ok(false);
     };
     for (key, value) in map {
@@ -832,5 +896,5 @@ pub(crate) fn top_keyword(
     Ok(false)
 }
 pub(crate) fn empty_member(value: &Value) -> bool {
-    matches!(value.view(), Value::Object(m) if m.keys().all(|k| is(k,"not") || is(k,"$defs")) && matches!(get_value(m,"not"),Some(Value::Object(n)) if n.is_empty()))
+    matches!(value.body(), Value::Object(m) if m.keys().all(|k| is(k,"not") || is(k,"$defs")) && matches!(get_value(m,"not"),Some(Value::Object(n)) if n.is_empty()))
 }

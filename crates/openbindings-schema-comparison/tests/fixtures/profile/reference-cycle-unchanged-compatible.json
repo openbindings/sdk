@@ -1,0 +1,71 @@
+{
+  "version": "1.0",
+  "description": "A comment whose replies are comments is compatible with an unchanged copy by structural identity.",
+  "mode": "subsume",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Comment": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "replies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/schemas/Comment"
+            }
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    "operations": {
+      "postComment": {
+        "input": {
+          "$ref": "#/schemas/Comment"
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Comment": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "replies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/schemas/Comment"
+            }
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    "operations": {
+      "postComment": {
+        "input": {
+          "$ref": "#/schemas/Comment"
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "compatible"
+    }
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "version": "1.0",
+  "description": "A guarded cycle through two named schemas is compatible with an unchanged copy.",
+  "mode": "subsume",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "A": {
+        "properties": {
+          "child": {
+            "$ref": "#/schemas/B"
+          }
+        }
+      },
+      "B": {
+        "properties": {
+          "parent": {
+            "$ref": "#/schemas/A"
+          }
+        }
+      }
+    },
+    "operations": {
+      "test": {
+        "input": {
+          "$ref": "#/schemas/A"
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "A": {
+        "properties": {
+          "child": {
+            "$ref": "#/schemas/B"
+          }
+        }
+      },
+      "B": {
+        "properties": {
+          "parent": {
+            "$ref": "#/schemas/A"
+          }
+        }
+      }
+    },
+    "operations": {
+      "test": {
+        "input": {
+          "$ref": "#/schemas/A"
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "compatible"
+    }
+  }
+}

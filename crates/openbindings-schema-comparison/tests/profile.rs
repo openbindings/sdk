@@ -42,7 +42,20 @@ fn document_identity(left: &JsonValue, right: &JsonValue) -> Result<bool, Compar
     Ok(answer)
 }
 #[test]
-fn all_70_identity_and_219_directional_groups_preserve_the_published_verdicts() {
+fn an_empty_intersection_discards_the_cycle_in_its_properties() {
+    let root = json(
+        r##"{"allOf":[{"type":"array","properties":{"child":{"$ref":"#"}}},{"type":"string"}]}"##,
+    );
+    let recursive = SchemaInput::new(root.clone(), root);
+    let empty = json("false");
+    let empty = SchemaInput::new(empty.clone(), empty);
+    assert_eq!(
+        identical(Some(&recursive), Some(&empty), &ComparisonLimits::default()),
+        Ok(true)
+    );
+}
+#[test]
+fn ordinary_groups_preserve_the_published_verdicts() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let manifest: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/manifest.json")).unwrap();
@@ -95,7 +108,7 @@ fn all_70_identity_and_219_directional_groups_preserve_the_published_verdicts() 
                 "{}",
                 record["path"]
             );
-            if record["path"] == "profile/reference-cycle-indeterminate.json" {
+            if record["path"] == "profile/reference-cycle-changed-indeterminate.json" {
                 let finding = report.operations()[0].input().unwrap().as_ref().unwrap();
                 let decision = finding.decision().unwrap();
                 assert_eq!(decision.keyword(), "reference-cycle");
@@ -123,7 +136,7 @@ fn all_70_identity_and_219_directional_groups_preserve_the_published_verdicts() 
     }
     assert_eq!(
         (identity, directional),
-        (70, 219),
+        (72, 226),
         "every identity and directional group ran"
     );
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
@@ -132,7 +145,7 @@ fn all_70_identity_and_219_directional_groups_preserve_the_published_verdicts() 
     );
 }
 #[test]
-fn all_12_identity_and_32_directional_exact_groups_preserve_the_published_verdicts() {
+fn json_text_groups_preserve_the_published_verdicts_and_errors() {
     let pack: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/exact-values.json")).unwrap();
     let mut identity = 0;
@@ -168,16 +181,26 @@ fn all_12_identity_and_32_directional_exact_groups_preserve_the_published_verdic
             continue;
         }
         identity += 1;
-        let result = document_identity(
-            &json(case["leftJSON"].as_str().unwrap()),
-            &json(case["rightJSON"].as_str().unwrap()),
-        );
+        let left = json(case["leftJSON"].as_str().unwrap());
+        let right = json(case["rightJSON"].as_str().unwrap());
+        let result = document_identity(&left, &right);
+        if case["expected"]["error"] == "schema" {
+            conformant(&left);
+            conformant(&right);
+            assert_eq!(
+                result.unwrap_err().kind(),
+                ComparisonFailureKind::ReferenceCycle,
+                "{}",
+                case["id"]
+            );
+            continue;
+        }
         let expected = case["expected"]["verdict"] == "compatible";
         assert_eq!(result, Ok(expected), "{}", case["id"]);
     }
     assert_eq!(
         (identity, directional),
-        (12, 32),
+        (15, 32),
         "every identity and directional group ran"
     );
     println!(

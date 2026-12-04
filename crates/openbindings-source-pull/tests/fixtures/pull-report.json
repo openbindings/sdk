@@ -1494,7 +1494,7 @@
           {
             "status": "implementation-unsupported",
             "reasonCode": "example.cycle",
-            "message": "The operation's schemas refer to themselves.",
+            "message": "The operation's schema has an unguarded reference cycle.",
             "item": "operations/remote",
             "existing": "operations/local"
           }
@@ -1952,7 +1952,7 @@
       "completePull": true
     },
     {
-      "description": "In this illustrative example, source data carries the offered operations and schemas. The offered input is the same reference to the same recursive schemas entry, but the source does not offer that entry and neither the offered additions nor the report account for it. Following it reaches a cycle, so the operation is omitted as implementation-unsupported.",
+      "description": "In this illustrative example, source data carries the offered operations and schemas. The offered input is the same reference to the same recursive schemas entry, but the source does not offer that entry and neither the offered additions nor the report account for it. Following it reaches a closing reference beside a type constraint. Identity fails normalization, so the operation is omitted as implementation-unsupported.",
       "interface": {
         "openbindings": "0.2.0",
         "schemas": {
@@ -1963,7 +1963,8 @@
                 "type": "string"
               },
               "next": {
-                "$ref": "#/schemas/Node"
+                "$ref": "#/schemas/Node",
+                "type": "object"
               }
             }
           }
@@ -2008,7 +2009,7 @@
           {
             "status": "implementation-unsupported",
             "reasonCode": "example.reference-cycle",
-            "message": "The schema comparison cannot finish because it reaches an unaccounted reference cycle.",
+            "message": "The schema comparison cannot finish because the closing reference has a constraining sibling.",
             "item": "operations/walk",
             "existing": "operations/walk"
           }

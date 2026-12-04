@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-04 recursive schema identity (unreleased)
+
+### Changed
+
+- Apply interfaces revision `df5b01031a61403837b3ca157459292ab87d798a`. Guarded recursive schemas
+  compare compatible with themselves and with copies that rename their definitions.
+  Identical mode accepts those cycles. A changed recursive target remains indeterminate
+  at its closing reference. Unguarded cycles and merges through cycles still fail
+  normalization in identical mode and remain unresolved in directional comparison.
+
 ## 2026-12-03 specification update (unreleased)
 
 ### Changed
