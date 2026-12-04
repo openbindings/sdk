@@ -93,7 +93,7 @@ The Rust interface APIs are provisional. TypeScript does not expose these APIs.
 - [Evaluator integration](docs/schema-evaluators.md)
 
 This SDK applies the OpenBindings `release/0.2` working draft.
-Applied specification revision: `e045514233b6c7ae33ef48f4fa8203b583168f23`.
+Applied specification revision: `58b009c6503543e6e9529aa64a9f9580d684046a`.
 Package and specification versions are independent.
 
 Repository build and verification instructions are in

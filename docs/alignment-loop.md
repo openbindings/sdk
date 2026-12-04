@@ -5,7 +5,7 @@ reviewed, qualified changes; existing APIs have no compatibility protection.
 Package publication remains a separate step.
 
 The normative target is specification
-`e045514233b6c7ae33ef48f4fa8203b583168f23` and adopted interfaces
+`58b009c6503543e6e9529aa64a9f9580d684046a` and adopted interfaces
 `fccce0c9e245c1d38b79b09070d03f0aaa699a91`. A newer remote revision does not silently
 change the target. Any deliberate re-pin needs its own delta and qualification.
 

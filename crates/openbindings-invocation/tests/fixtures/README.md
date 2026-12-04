@@ -2,7 +2,7 @@
 
 These byte-exact sources target interfaces revision
 `fccce0c9e245c1d38b79b09070d03f0aaa699a91` and OpenBindings specification revision
-`e045514233b6c7ae33ef48f4fa8203b583168f23`.
+`58b009c6503543e6e9529aa64a9f9580d684046a`.
 
 | Fixture | SHA-256 |
 | --- | --- |
