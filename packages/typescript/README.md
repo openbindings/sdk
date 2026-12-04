@@ -6,7 +6,7 @@ WebAssembly. Applications need no Rust toolchain.
 
 Kind description, source pulling and binding/operation invocation are Rust
 companion APIs. Their coverage claims and provider streams are not exported by
-this TypeScript facade; the facade exposes document operations, value evaluation and HTTP discovery.
+this TypeScript facade for document reading, editing and validation, value evaluation and HTTP discovery.
 
 **Untrusted input.** Every SDK call is synchronous WebAssembly: no timer fires and no `AbortSignal` is aborted while
 one runs, so nothing stops a call in progress. The SDK sets no default work limit, because no default can know your
@@ -71,7 +71,7 @@ function checkInput(input: JsonInput) {
   if (checked.status !== "conformant") return checked;
   using proof = checked.document;
   const operations = proof.operations(); // detached frozen records, safe to return
-  const operation = proof.resolveOperation("find"); // primary name or alias
+  const operation = proof.resolveOperation("find"); // operation key or alias
   if (!operation) return { status: "operation-missing" } as const;
   using schema = proof.inputSchema(operation.key);
   if (!schema) return { status: "no-input-schema" } as const;
@@ -160,11 +160,11 @@ proofs, `Schema`, `ExactJson` (including traversal cursors and yielded owners),
 resource sets and prepared schemas retain storage. `retain()` acquires another
 owner when work must outlive a scope.
 
-Canonical `Operation`, `Binding`, `Source`, `Dependency` and `Example` reads return
+`Operation`, `Binding`, `Source`, `Dependency` and `Example` reads return
 detached, runtime-frozen records and frozen string arrays. They contain only declared
 fields, have no handle, methods or document reference, survive proof disposal and
 need no disposal. Each call makes fresh records, with no cache or lazy fields.
-Navigation and exact payload queries require a live proof and primary keys. A key
+Navigation and exact payload queries require a live proof and map keys. A key
 used with another proof selects that proof's revision.
 
 A forgotten `Schema` or `ExactJson` acquired from a document keeps its **whole

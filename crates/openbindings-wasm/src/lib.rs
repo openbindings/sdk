@@ -1360,8 +1360,9 @@ impl WasmPrepared {
         }
     }
 }
-/// Without limits, as `validate_document` admits: the default bytes and nodes, any
-/// nesting. With them, as `validate_document_with_limits` does. The bindings copy
+/// Without caller-supplied limits, use the byte, node and nesting limits of
+/// `validate_document`, including its 10,000-level nesting cap. With limits,
+/// use `validate_document_with_limits`. The bindings copy
 /// the bytes into module memory once; a document the validation keeps holds that
 /// copy as its text.
 #[wasm_bindgen(js_name=validateBytes)]

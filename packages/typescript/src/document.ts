@@ -1,4 +1,4 @@
-/** Documents, conformance proofs, canonical entries and atomic edits. */
+/** Documents, conformance proofs, typed entries and atomic edits. */
 import * as wasm from "./wasm/openbindings_wasm.js";
 import {
   EditError,
@@ -165,9 +165,9 @@ export type DocumentReport =
       };
     };
 
-/** Detached, runtime-frozen metadata for a canonical operation. Contains only declared scalar fields and string arrays, no methods or document reference. Survives proof disposal and needs no disposal. A key used with another proof selects that proof's revision. */
+/** Detached, runtime-frozen metadata for an operation. Contains only declared scalar fields and string arrays, no methods or document reference. Survives proof disposal and needs no disposal. A key used with another proof selects that proof's revision. */
 export interface Operation {
-  /** Exact primary key in this declaration's namespace. */
+  /** Exact key in the map that holds this declaration. */
   readonly key: string;
   /** Optional description; undefined preserves absence. */
   readonly description?: string;
@@ -179,27 +179,27 @@ export interface Operation {
   readonly tags?: readonly string[];
 }
 
-/** Detached, runtime-frozen metadata for a canonical binding. Contains only declared scalar fields and string arrays, no methods or document reference. Survives proof disposal and needs no disposal. A key used with another proof selects that proof's revision. */
+/** Detached, runtime-frozen metadata for a binding. Contains only declared scalar fields and string arrays, no methods or document reference. Survives proof disposal and needs no disposal. A key used with another proof selects that proof's revision. */
 export interface Binding {
-  /** Exact primary key in this declaration's namespace. */
+  /** Exact key in the map that holds this declaration. */
   readonly key: string;
   /** Optional description; undefined preserves absence. */
   readonly description?: string;
-  /** Declared primary operation key; never an alias. */
+  /** Declared operation key; never an alias. */
   readonly operationKey: string;
-  /** Declared primary source key in the same document. */
+  /** Declared source key in the same document. */
   readonly sourceKey: string;
   /** Optional interoperable integer preference; reading performs no ranking or binding selection. */
   readonly preference?: number;
-  /** Optional declared idempotence flag; undefined preserves absence, distinct from false. */
+  /** Optional author claim about idempotence. Absence is undefined and differs from false. */
   readonly idempotent?: boolean;
   /** Optional declared deprecation flag; undefined preserves absence, distinct from false. */
   readonly deprecated?: boolean;
 }
 
-/** Detached, runtime-frozen metadata for a canonical source. Contains only declared scalar fields and string arrays, no methods or document reference. Survives proof disposal and needs no disposal. A key used with another proof selects that proof's revision. */
+/** Detached, runtime-frozen metadata for a source. Contains only declared scalar fields and string arrays, no methods or document reference. Survives proof disposal and needs no disposal. A key used with another proof selects that proof's revision. */
 export interface Source {
-  /** Exact primary key in this declaration's namespace. */
+  /** Exact key in the map that holds this declaration. */
   readonly key: string;
   /** Optional description; undefined preserves absence. */
   readonly description?: string;
@@ -207,19 +207,19 @@ export interface Source {
   readonly kind: string;
 }
 
-/** Detached, runtime-frozen metadata for a canonical dependency. Contains only declared scalar fields and string arrays, no methods or document reference. Survives proof disposal and needs no disposal. A key used with another proof selects that proof's revision. */
+/** Detached, runtime-frozen metadata for a dependency. Contains only declared scalar fields and string arrays, no methods or document reference. Survives proof disposal and needs no disposal. A key used with another proof selects that proof's revision. */
 export interface Dependency {
-  /** Exact primary key in this declaration's namespace. */
+  /** Exact key in the map that holds this declaration. */
   readonly key: string;
   /** Optional description; undefined preserves absence. */
   readonly description?: string;
-  /** Declared primary operation key; never an alias. */
+  /** Declared operation key; never an alias. */
   readonly operationKey: string;
-  /** Optional frozen kind-name filter; absent accepts every kind. Present filters are nonempty. */
+  /** Optional any-of constraint on kind. A present array is frozen and contains one or more unique kinds in no meaningful order. Absence accepts every kind. */
   readonly kinds?: readonly string[];
 }
 
-/** Detached, runtime-frozen metadata for a canonical example. Contains only declared scalar fields and string arrays, no methods or document reference. Survives proof disposal and needs no disposal. A key used with another proof selects that proof's revision. */
+/** Detached, runtime-frozen metadata for an example. Contains only declared scalar fields and string arrays, no methods or document reference. Survives proof disposal and needs no disposal. A key used with another proof selects that proof's revision. */
 export interface Example {
   /** Exact example key, local to its declaring operation. */
   readonly key: string;
@@ -227,7 +227,7 @@ export interface Example {
   readonly description?: string;
 }
 
-/** Compare a detached dependency's kind filter exactly. An absent filter accepts every string, including unpaired UTF-16; no live proof or initialization is required. */
+/** Check a detached dependency's any-of constraint by exact kind equality. Without `kinds` it accepts every string, including unpaired UTF-16. No live proof or initialization is required. */
 export function acceptsKind(dependency: Dependency, kind: string): boolean {
   if (typeof kind !== "string")
     throw new TypeError("Expected a kind name string.");
@@ -607,11 +607,11 @@ export class ConformantDocument extends DocumentSnapshot {
     finalizer?.unregister(this);
     return adoptDocument(raw);
   }
-  /** The supported specification version, distinct from the interface version label. */
+  /** The declared specification version, distinct from the interface version label. */
   get openbindings(): string {
     return decode(sdkCall(() => conformantRaw(this).openbindings()));
   }
-  /** Optional document name; undefined preserves absence. */
+  /** Optional human-friendly label. It does not identify the interface. Absence is undefined. */
   get name(): string | undefined {
     return (
       decode<string | null>(sdkCall(() => conformantRaw(this).name())) ??
@@ -632,75 +632,75 @@ export class ConformantDocument extends DocumentSnapshot {
       undefined
     );
   }
-  /** Read detached frozen operations in lexical primary-key order. */
+  /** Read detached frozen operations in lexical key order. */
   operations(): readonly Operation[] {
     return metadataList<Operation>(
       sdkCall(() => conformantRaw(this).operations()),
     )!;
   }
-  /** Read detached frozen metadata by exact primary key; undefined when absent. Aliases do not match. */
+  /** Read detached frozen metadata by exact key; undefined when absent. Aliases do not match. */
   operation(key: string): Operation | undefined {
     return sdkCall(() => conformantRaw(this).operation(scalar(key), key));
   }
-  /** Retain the exact operation declaration, including extension fields and exact tokens. Undefined for a missing primary key. Dispose the returned owner independently. */
+  /** Retain the exact operation declaration, including extension fields and exact tokens. Undefined for a missing key. Dispose the returned owner independently. */
   operationValue(key: string): ExactJson | undefined {
     const raw = sdkCall(() => conformantRaw(this).operationValue(scalar(key)));
     return raw ? new ExactJson(raw) : undefined;
   }
-  /** Read detached frozen bindings in lexical primary-key order. Undefined means absent; an empty array means present-empty. */
+  /** Read detached frozen bindings in lexical key order. Undefined means absent; an empty array means present-empty. */
   bindings(): readonly Binding[] | undefined {
     return metadataList<Binding>(sdkCall(() => conformantRaw(this).bindings()));
   }
-  /** Read detached frozen metadata by exact primary key; undefined when absent. Aliases do not match. */
+  /** Read detached frozen metadata by exact key; undefined when absent. Aliases do not match. */
   binding(key: string): Binding | undefined {
     return metadata<Binding>(
       sdkCall(() => conformantRaw(this).binding(scalar(key))),
     );
   }
-  /** Retain the exact binding declaration, including extension fields and exact tokens. Undefined for a missing primary key. Dispose the returned owner independently. */
+  /** Retain the exact binding declaration, including extension fields and exact tokens. Undefined for a missing key. Dispose the returned owner independently. */
   bindingValue(key: string): ExactJson | undefined {
     const raw = sdkCall(() => conformantRaw(this).bindingValue(scalar(key)));
     return raw ? new ExactJson(raw) : undefined;
   }
-  /** Read detached frozen sources in lexical primary-key order. Undefined means absent; an empty array means present-empty. */
+  /** Read detached frozen sources in lexical key order. Undefined means absent; an empty array means present-empty. */
   sources(): readonly Source[] | undefined {
     return metadataList<Source>(sdkCall(() => conformantRaw(this).sources()));
   }
-  /** Read detached frozen metadata by exact primary key; undefined when absent. Aliases do not match. */
+  /** Read detached frozen metadata by exact key; undefined when absent. Aliases do not match. */
   source(key: string): Source | undefined {
     return metadata<Source>(
       sdkCall(() => conformantRaw(this).source(scalar(key))),
     );
   }
-  /** Retain the exact source declaration, including extension fields and exact tokens. Undefined for a missing primary key. Dispose the returned owner independently. */
+  /** Retain the exact source declaration, including extension fields and exact tokens. Undefined for a missing key. Dispose the returned owner independently. */
   sourceValue(key: string): ExactJson | undefined {
     const raw = sdkCall(() => conformantRaw(this).sourceValue(scalar(key)));
     return raw ? new ExactJson(raw) : undefined;
   }
-  /** Read detached frozen dependencies in lexical primary-key order. Undefined means absent; an empty array means present-empty. */
+  /** Read detached frozen dependencies in lexical key order. Undefined means absent; an empty array means present-empty. */
   dependencies(): readonly Dependency[] | undefined {
     return metadataList<Dependency>(
       sdkCall(() => conformantRaw(this).dependencies()),
     );
   }
-  /** Read detached frozen metadata by exact primary key; undefined when absent. Aliases do not match. */
+  /** Read detached frozen metadata by exact key; undefined when absent. Aliases do not match. */
   dependency(key: string): Dependency | undefined {
     return metadata<Dependency>(
       sdkCall(() => conformantRaw(this).dependency(scalar(key))),
     );
   }
-  /** Retain the exact dependency declaration, including extension fields and exact tokens. Undefined for a missing primary key. Dispose the returned owner independently. */
+  /** Retain the exact dependency declaration, including extension fields and exact tokens. Undefined for a missing key. Dispose the returned owner independently. */
   dependencyValue(key: string): ExactJson | undefined {
     const raw = sdkCall(() => conformantRaw(this).dependencyValue(scalar(key)));
     return raw ? new ExactJson(raw) : undefined;
   }
-  /** Read detached frozen operation metadata by primary key or alias in the proved shared namespace. */
+  /** Read detached frozen operation metadata by operation key or alias in the proved shared namespace. */
   resolveOperation(name: string): Operation | undefined {
     return metadata<Operation>(
       sdkCall(() => conformantRaw(this).resolveOperation(scalar(name))),
     );
   }
-  /** Read detached frozen bindings for a primary operation key, in lexical order without ranking. Undefined for a missing operation; an empty array when it has no bindings. */
+  /** Read detached frozen bindings for an operation key, in lexical order without ranking. Undefined for a missing operation; an empty array when it has no bindings. */
   operationBindings(operationKey: string): readonly Binding[] | undefined {
     return metadataList<Binding>(
       sdkCall(() =>
@@ -714,7 +714,7 @@ export class ConformantDocument extends DocumentSnapshot {
       sdkCall(() => conformantRaw(this).examples(scalar(operationKey))),
     );
   }
-  /** Read detached frozen metadata by primary operation key and operation-local example key. Undefined when either is absent. */
+  /** Read detached frozen metadata by operation key and operation-local example key. Undefined when either is absent. */
   example(operationKey: string, exampleKey: string): Example | undefined {
     return metadata<Example>(
       sdkCall(() =>
@@ -722,7 +722,7 @@ export class ConformantDocument extends DocumentSnapshot {
       ),
     );
   }
-  /** Retain the exact example declaration by primary operation key and local example key, including extensions. Undefined when either entry is missing. Dispose the owner independently. */
+  /** Retain the exact example declaration by operation key and local example key, including extensions. Undefined when either entry is missing. Dispose the owner independently. */
   exampleValue(
     operationKey: string,
     exampleKey: string,
@@ -735,14 +735,14 @@ export class ConformantDocument extends DocumentSnapshot {
     );
     return raw ? new ExactJson(raw) : undefined;
   }
-  /** Retain the input schema in its original context by primary operation key, without preparation or evaluation. Undefined for a missing operation or absent input; false remains a schema. Dispose the owner independently. */
+  /** Retain the input schema in its original context by operation key, without preparation or evaluation. Undefined for a missing operation or absent input; false remains a schema. Dispose the owner independently. */
   inputSchema(operationKey: string): Schema | undefined {
     const raw = sdkCall(() =>
       conformantRaw(this).inputSchema(scalar(operationKey)),
     );
     return raw ? adopt(raw, Schema.fromRaw) : undefined;
   }
-  /** Retain exact example input by primary operation key and local example key, without instance validation. Undefined for missing entries or absent input; JSON null remains an owner. Dispose it independently. */
+  /** Retain exact example input by operation key and local example key, without instance validation. Undefined for missing entries or absent input; JSON null remains an owner. Dispose it independently. */
   exampleInput(
     operationKey: string,
     exampleKey: string,
@@ -755,14 +755,14 @@ export class ConformantDocument extends DocumentSnapshot {
     );
     return raw ? new ExactJson(raw) : undefined;
   }
-  /** Retain the output schema in its original context by primary operation key, without preparation or evaluation. Undefined for a missing operation or absent output; false remains a schema. Dispose the owner independently. */
+  /** Retain the output schema in its original context by operation key, without preparation or evaluation. Undefined for a missing operation or absent output; false remains a schema. Dispose the owner independently. */
   outputSchema(operationKey: string): Schema | undefined {
     const raw = sdkCall(() =>
       conformantRaw(this).outputSchema(scalar(operationKey)),
     );
     return raw ? adopt(raw, Schema.fromRaw) : undefined;
   }
-  /** Retain exact example output by primary operation key and local example key, without instance validation. Undefined for missing entries or absent output; JSON null remains an owner. Dispose it independently. */
+  /** Retain exact example output by operation key and local example key, without instance validation. Undefined for missing entries or absent output; JSON null remains an owner. Dispose it independently. */
   exampleOutput(
     operationKey: string,
     exampleKey: string,
@@ -775,12 +775,12 @@ export class ConformantDocument extends DocumentSnapshot {
     );
     return raw ? new ExactJson(raw) : undefined;
   }
-  /** Retain exact opaque source data by primary key. Undefined for a missing entry or absent data; explicit JSON null remains an owner. Dispose it independently. */
+  /** Retain exact opaque source data by key. Undefined for a missing entry or absent data; explicit JSON null remains an owner. Dispose it independently. */
   sourceData(key: string): ExactJson | undefined {
     const raw = sdkCall(() => conformantRaw(this).sourceData(scalar(key)));
     return raw ? new ExactJson(raw) : undefined;
   }
-  /** Retain exact opaque binding data by primary key. Undefined for a missing entry or absent data; explicit JSON null remains an owner. Dispose it independently. */
+  /** Retain exact opaque binding data by key. Undefined for a missing entry or absent data; explicit JSON null remains an owner. Dispose it independently. */
   bindingData(key: string): ExactJson | undefined {
     const raw = sdkCall(() => conformantRaw(this).bindingData(scalar(key)));
     return raw ? new ExactJson(raw) : undefined;
