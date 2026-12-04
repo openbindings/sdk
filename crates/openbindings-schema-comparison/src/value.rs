@@ -77,6 +77,35 @@ impl Value {
             _ => Ok(false),
         }
     }
+    // A merge that removes a binder must leave its closures unresolved. Two
+    // copies of a cached target can have the same ID; a later merge must not
+    // accidentally bind one copy's escaped reference inside the other copy.
+    pub(crate) fn unbind(
+        &mut self,
+        id: usize,
+        depth: usize,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<(), Failure> {
+        attempt.depth(depth)?;
+        match self {
+            Self::Cycle { target, .. } if *target == Some(id) => *target = None,
+            Self::Recursive(inner, body) if *inner != id => body.unbind(id, depth + 1, attempt)?,
+            Self::Reference(_, body) => body.unbind(id, depth + 1, attempt)?,
+            Self::Array(values) | Self::Union(values) => {
+                for child in values {
+                    child.unbind(id, depth + 1, attempt)?;
+                }
+            }
+            Self::Object(object) => {
+                for child in object.values_mut() {
+                    child.unbind(id, depth + 1, attempt)?;
+                }
+            }
+            // A nested shared target binds its own closures.
+            _ => {}
+        }
+        Ok(())
+    }
     pub(crate) fn owned(self, depth: usize, attempt: &mut Attempt<'_>) -> Result<Self, Failure> {
         match self {
             Self::Shared(value) => std::sync::Arc::try_unwrap(value)
@@ -260,7 +289,9 @@ pub(crate) fn equal(
 }
 
 // Only paired targets inside the current identity comparison can discharge a
-// back-reference. A fresh directional comparison of two children starts empty.
+// back-reference. Each sibling starts from its parent's stack, so sharing a
+// marked target across siblings cannot pair their binders. Even if a mark is
+// encountered again, the nearest frame on either side decides the pairing.
 struct Targets<'a> {
     pair: (usize, usize),
     outer: Option<&'a Targets<'a>>,
@@ -283,6 +314,8 @@ fn equal_scratch(
     attempt: &mut Attempt<'_>,
 ) -> Result<bool, Failure> {
     attempt.depth(depth)?;
+    // A shared target has no free back-reference or unresolved cycle. The
+    // same allocation denotes the same closed form even across input sides.
     if let (Value::Shared(a), Value::Shared(b)) = (left, right)
         && std::sync::Arc::ptr_eq(a, b)
     {

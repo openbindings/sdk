@@ -210,6 +210,7 @@ fn block_merged_closures(
         if !directional {
             return Err(FailureKind::ReferenceCycle.into());
         }
+        attempt.blocked_merges += 1;
         block_closure(siblings);
         for branch in branches {
             if let Value::Object(map) = body_mut(branch) {
@@ -260,26 +261,31 @@ fn pair(
     }
     // Changing an already marked target would bind its references to a
     // different schema. Its directional projection keeps those leaves open.
-    let merge_target = |id, body, other: Value, marked_left, attempt: &mut Attempt<'_>| {
-        let Value::Object(map) = other.body() else {
-            unreachable!()
+    let merge_target =
+        |id, mut body: Value, other: Value, marked_left, attempt: &mut Attempt<'_>| {
+            let Value::Object(map) = other.body() else {
+                unreachable!()
+            };
+            let crosses = has_constraints(map, attempt)?;
+            if crosses && !directional {
+                return Err(FailureKind::ReferenceCycle.into());
+            }
+            if crosses {
+                body.unbind(id, 0, attempt)?;
+            }
+            let merged = if marked_left {
+                pair(body, other, depth + 1, directional, attempt)?
+            } else {
+                pair(other, body, depth + 1, directional, attempt)?
+            };
+            if crosses {
+                attempt.blocked_merges += 1;
+                Ok(merged)
+            } else {
+                attempt.allocate(size_of::<Value>())?;
+                Ok(Value::Recursive(id, Box::new(merged)))
+            }
         };
-        let crosses = has_constraints(map, attempt)?;
-        if crosses && !directional {
-            return Err(FailureKind::ReferenceCycle.into());
-        }
-        let merged = if marked_left {
-            pair(body, other, depth + 1, directional, attempt)?
-        } else {
-            pair(other, body, depth + 1, directional, attempt)?
-        };
-        if crosses {
-            Ok(merged)
-        } else {
-            attempt.allocate(size_of::<Value>())?;
-            Ok(Value::Recursive(id, Box::new(merged)))
-        }
-    };
     let (left, right) = match (left.owned(depth, attempt)?, right.owned(depth, attempt)?) {
         (Value::Recursive(id, body), other) => {
             return merge_target(id, *body, other, true, attempt);

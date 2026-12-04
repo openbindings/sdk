@@ -33,7 +33,11 @@ type LocalResource = (usize, (usize, usize), crate::reference::Resources);
 pub(crate) struct Attempt<'a> {
     pub(crate) contexts: Vec<crate::ComparisonContext>,
     pub(crate) normalized:
-        std::collections::BTreeMap<NormalizedKey, std::sync::Arc<crate::value::Value>>,
+        std::collections::BTreeMap<NormalizedKey, crate::normalize::CachedTarget>,
+    // Both sides can share cached binders in one attempt.
+    next_cycle_mark: usize,
+    // A merge that invalidated a binder prevents publishing its enclosing targets.
+    pub(crate) blocked_merges: usize,
     pub(crate) local_resources: Vec<LocalResource>,
     limits: ComparisonLimits,
     work: usize,
@@ -47,6 +51,8 @@ impl<'a> Attempt<'a> {
         Self {
             contexts: Vec::new(),
             normalized: Default::default(),
+            next_cycle_mark: 0,
+            blocked_merges: 0,
             local_resources: Vec::new(),
             limits,
             work: 0,
@@ -55,6 +61,10 @@ impl<'a> Attempt<'a> {
             failure: None,
             control,
         }
+    }
+    pub(crate) fn new_cycle_mark(&mut self) -> usize {
+        self.next_cycle_mark += 1;
+        self.next_cycle_mark
     }
     pub(crate) fn check(&self) -> Result<(), ComparisonFailure> {
         if self.control.is_cancelled() {
