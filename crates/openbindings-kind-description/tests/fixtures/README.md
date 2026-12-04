@@ -1,7 +1,7 @@
 # Pinned kind-description test inputs
 
 Interface-derived inputs target revision
-`df5b01031a61403837b3ca157459292ab87d798a`. The crate's tests and guide state the
+`fccce0c9e245c1d38b79b09070d03f0aaa699a91`. The crate's tests and guide state the
 supported interface/profile scope. Additional SDK controls are identified below;
 they are test evidence, not replacements for the pinned publication.
 

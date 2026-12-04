@@ -4,8 +4,10 @@
 
 ### Changed
 
-- Apply interfaces revision `df5b01031a61403837b3ca157459292ab87d798a`. Guarded recursive schemas
-  compare compatible with themselves and with copies that rename their definitions.
+- Pin the SDK to the squash merge of interfaces#68 at
+  `fccce0c9e245c1d38b79b09070d03f0aaa699a91`. The vendored inputs are byte-identical
+  to those in the reviewed branch. Guarded recursive schemas compare compatible with
+  themselves and with copies that rename their definitions.
   Identical mode accepts those cycles. A changed recursive target remains indeterminate
   at its closing reference. Unguarded cycles and merges through cycles still fail
   normalization in identical mode and remain unresolved in directional comparison.
