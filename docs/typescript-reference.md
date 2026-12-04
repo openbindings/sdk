@@ -378,7 +378,7 @@ ordinary Rust Serde instead replaces unpaired units with U+FFFD and can select
 a different draft member. Render
 pointers as text and convert byte offsets before selecting text in a JavaScript
 editor. OBI-02 findings carry `keyword`, `schema: SchemaOrigin` and optional
-`details: ValueProblemDetails` from the published fixed schema. Its `retrievalUri` is
+`details: ValueProblemDetails` from the derived schema. Its `retrievalUri` is
 `https://openbindings.com/schema/openbindings-0.2.0.json`; the pointer identifies
 the failing keyword. Required details name one missing member per finding in
 schema-array order, and type details list all expected types. Disallowed members

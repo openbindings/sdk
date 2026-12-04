@@ -10,7 +10,7 @@ It builds a complete adapter and explains the checked calls and kind-owned rules
 
 | Responsibility | Definition source | Reference command |
 | --- | --- | --- |
-| Exact documents, canonical entries, conformance and schemas | [openbindings](../crates/openbindings/src/lib.rs) | `cargo doc --locked --no-deps -p openbindings` |
+| Exact documents, typed entries, conformance and schemas | [openbindings](../crates/openbindings/src/lib.rs) | `cargo doc --locked --no-deps -p openbindings` |
 | Optional schema evaluator | [openbindings-json-schema-evaluator](../crates/openbindings-json-schema-evaluator/src/lib.rs) | `cargo doc --locked --no-deps -p openbindings-json-schema-evaluator` |
 | Evaluator qualification | [openbindings-schema-evaluator-test-support](../crates/openbindings-schema-evaluator-test-support/src/lib.rs) | `cargo doc --locked --no-deps -p openbindings-schema-evaluator-test-support` |
 | Shared context | [openbindings-context](../crates/openbindings-context/src/lib.rs) | `cargo doc --locked --no-deps -p openbindings-context` |
@@ -33,7 +33,7 @@ additions needed by binding data. `SchemaProposal` exposes the replacement
 `schema`; an additional `uses` member is retained as unknown metadata. The
 checked pull validates labels and all additions together. Binding `references`
 and omitted `existing`, `alsoIdentifies` and `through` labels must name input
-entries by primary key, with operation slots required to exist. A caller keeping part
+entries by key, with operation slots required to exist. A caller keeping part
 of a pull follows schema references and each reached added binding's operation
 and `uses`, as the [adapter guide](writing-a-kind.md#what-goes-in-uses) explains.
 
@@ -137,7 +137,7 @@ object member names. Token spelling is preserved independently of value equality
 
 | Operation | Contract |
 | --- | --- |
-| Rust `Document::parse`, TypeScript `Document.parse` | Admit exact JSON and retain an immutable snapshot, including nonconformant drafts. Syntax, encoding and admission failures are separate from document findings. |
+| Rust `Document::parse`, TypeScript `Document.parse` | Admit exact JSON and retain an immutable snapshot, including non-conformant drafts. Syntax, encoding and admission failures are separate from document findings. |
 | Rust `Document::new`, TypeScript `Document.create` | Create a draft declaring the supported specification version and an empty operations map. |
 | `Document::retained_bytes` / `Document.retainedBytes()` | Estimate current shared snapshot heap storage, including source, nodes and built caches. Charge clones and proofs once; excludes allocator overhead and Wasm memory growth. Later lookups can grow the estimate; see definition-level docs for cache growth. |
 | `Document::value` / `Document.value()` | Inspect original JSON, including extension members, original number tokens and duplicate occurrences. TypeScript acquires a disposable owner. |
@@ -149,7 +149,7 @@ object member names. Token spelling is preserved independently of value equality
 
 `ConformantDocument` is privately constructed and has no editing methods. Its domain
 reads need no repeated OBI assessment. Raw document inspection provides evidence for
-repair without exposing partly interpreted canonical entries. Diagnostic
+repair without exposing partly interpreted typed entries. Diagnostic
 `Document::references()` inspects a draft; use `proof.document().references()`
 from a proof. It acquires no resources and proves neither document conformance
 nor value decidability. Supplied resources use `references_with_resources` on
@@ -164,7 +164,7 @@ with `retained` and `limitation`. An incomplete inventory has no `references` fi
 uses `references({ limits: { maxReportBytes } })`. The default stays 8 MiB.
 
 `Evidence` is `Met`, `Violated`, `Inconclusive` or `NotApplicable`. A document's
-`Conformance` is conformant, nonconformant or undetermined. Findings explain rule
+`Conformance` is conformant, non-conformant or undetermined. Findings explain rule
 evidence. A single well-formed unsupported declaration yields the corpus outcome
 `not-assessed`, represented by Rust's `Err(VersionRefusal)` and TypeScript's
 `version-refused` status. A repeated `openbindings` member declares no version
@@ -198,7 +198,7 @@ Messages describe the reached limit without API advice. To admit more, use
 or `max_nodes`, or `validateDocument` with `limits.maxBytes`, `maxDepth` or `maxNodes`.
 
 OBI-02 findings add optional `keyword`, `schema: SchemaOrigin` and
-`details: ValueProblemDetails`. The origin points into the published fixed schema
+`details: ValueProblemDetails`. The origin points into the derived schema
 at `https://openbindings.com/schema/openbindings-0.2.0.json`. For example, a binding
 missing `source` has keyword `required`, schema pointer `/$defs/BindingEntry/required`
 and details `{ "kind": "required", "member": "source" }`. Each missing member gets
@@ -223,27 +223,27 @@ test guards this fixed property; there is no runtime fact-size cap. Count and
 source-pointer omissions set `findings_truncated` (`findingsTruncated`), leaving
 rule evidence intact.
 
-## Canonical entries
+## Typed entries
 
 Rust `Operation`, `Source`, `Binding`, `Dependency` and `Example` retain their
 exact original declaration and the conformant document that proves it. Rust clones
 share immutable storage; dropping a parent does not invalidate acquired children.
 
-In TypeScript these names are readonly record types. Every canonical entry read
+In TypeScript these names are readonly record types. Every typed entry read
 returns fresh, detached, runtime-frozen records containing only declared scalar
 fields and frozen string arrays. They have no methods, handle, document reference,
 cache or lazy fields, remain readable after proof disposal and need no disposal.
-Navigation and exact payload queries use a live `ConformantDocument` and primary keys.
+Navigation and exact payload queries use a live `ConformantDocument` and map keys.
 Reusing a key with another proof selects that proof's revision; records confer no
 authority to query a disposed proof.
 
 | Read | Meaning |
 | --- | --- |
-| `operations()` | Operations in lexical primary-key order. |
-| `operation(key)` | Exact primary-key lookup. |
-| `resolve_operation(name)` / `resolveOperation(name)` | Primary key or declared alias in the proved shared namespace. |
-| `bindings()`, `sources()`, `dependencies()` | Optional canonical collections in lexical key order. Absence differs from present-empty. |
-| `binding(key)`, `source(key)`, `dependency(key)` | Exact namespace lookup. |
+| `operations()` | Operations in lexical key order. |
+| `operation(key)` | Exact operation key lookup. |
+| `resolve_operation(name)` / `resolveOperation(name)` | Operation key or declared alias in the proved shared namespace. |
+| `bindings()`, `sources()`, `dependencies()` | Optional collections in lexical key order. Absence differs from present-empty. |
+| `binding(key)`, `source(key)`, `dependency(key)` | Exact map key lookup. |
 | `schemas()`, `schema(key)` | Contextual named schema owners; reading performs no preparation. |
 | Rust `Operation::input`, `output`; TypeScript `proof.inputSchema(key)`, `outputSchema(key)` | Optional contextual `Schema`; missing operations and absent fields yield `undefined` in TypeScript; false stays a schema. |
 | Rust `Operation::bindings`; TypeScript `proof.operationBindings(key)` | Bindings in lexical order, without preference ranking. TypeScript returns `undefined` for a missing operation, an empty array for no bindings. |
@@ -289,13 +289,11 @@ export interface Example {
 export declare function acceptsKind(dependency: Dependency, kind: string): boolean;
 ```
 
-`acceptsKind` is pure and needs neither initialization nor a live proof. An absent
-filter accepts any string, including an unpaired UTF-16 unit; a present filter uses
-exact string equality. Non-string kinds throw `TypeError`.
+`acceptsKind` is pure and needs neither initialization nor a live proof. Without `kinds`, it accepts any string, including an unpaired UTF-16 unit.
+With `kinds`, it compares the string to each listed kind using exact equality. Non-string kinds throw `TypeError`.
 
-The emitted `ConformantDocument` class includes these signatures. Every key is
-primary except the argument to `resolveOperation`; example keys are local to the
-named operation. All queries require a live proof and reject invalid scalar strings.
+The emitted `ConformantDocument` class includes these signatures. `resolveOperation` takes an operation key or alias.
+Other lookups take map keys. Example keys are local to the named operation. All queries require a live proof and reject invalid scalar strings.
 
 ```ts
 operations(): readonly Operation[];
@@ -326,8 +324,10 @@ exampleOutput(operationKey: string, exampleKey: string): ExactJson | undefined;
 Optional scalar fields remain optional: `None` in Rust, `undefined` in TypeScript.
 Absent boolean flags do not become false. Declared preference is an optional
 interoperable integer, not an SDK preference type. Kind names compare exactly;
-an absent dependency kind filter accepts every kind, while a present filter is
-nonempty. Alias and tag arrays preserve declaration order; TypeScript freezes them.
+a dependency without `kinds` accepts every kind. A present `kinds` array is an
+any-of constraint with one or more unique kinds. The SDK preserves the declared
+order of kinds, aliases and tags. Their order carries no meaning and a repeated
+tag adds nothing. TypeScript freezes these arrays.
 OBI-01 proves scalar strings throughout a conformant document. Unpaired UTF-16
 remains representable in raw JSON, findings and external instances, not in a proof
 that would violate that rule.
@@ -482,7 +482,7 @@ content, with the original reference location when known.
 
 ## Editing, admission and diagnostics
 
-Author with exact JSON and path edits. Set a whole namespace if its parent does not
+Author with exact JSON and path edits. Set a whole map if its parent does not
 exist; editing does not fabricate containers. Rust `Edit::set(&["sources", key], value)`
 owns decoded path segments and the value; `set_at` accepts an RFC 6901 pointer.
 TypeScript rows contain only `op`, `pointer` and, for set, `value`. No detached

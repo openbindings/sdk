@@ -66,7 +66,7 @@ export interface UndefinedResult {
   location: SchemaOrigin | null;
 }
 
-/** Facts about a failed keyword included by explain() and OBI-02 findings from the published fixed schema, never copied from rejected instance data. Bounds and enum choices are exact JSON token strings: do not coerce them to Number. Serializing whole problems into a public response sends schema facts; an app with a private contract should forward only instance and code. Render facts as text. Each variant contains complete facts; the problem lists of "alternatives" follow the explanation's own bounds instead, and problemsComplete covers them. Findings never carry "alternatives" or "matched". */
+/** Facts about a failed keyword included by explain() and OBI-02 findings from the derived schema, never copied from rejected instance data. Bounds and enum choices are exact JSON token strings: do not coerce them to Number. Serializing whole problems into a public response sends schema facts; an app with a private contract should forward only instance and code. Render facts as text. Each variant contains complete facts; the problem lists of "alternatives" follow the explanation's own bounds instead, and problemsComplete covers them. Findings never carry "alternatives" or "matched". */
 export type ValueProblemDetails =
   | {
       /** Complete expected JSON type names, drawn from the fixed JSON type vocabulary. */

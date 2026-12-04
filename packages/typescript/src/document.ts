@@ -66,9 +66,9 @@ export interface Finding {
   location: SourceLocation | null;
   /** Human-readable explanation; render as text rather than HTML. */
   message: string;
-  /** Failed OBI-02 keyword from the published fixed schema; failed unions name the applicator. */
+  /** Failed OBI-02 keyword from the derived schema; failed unions name the applicator. */
   keyword?: string;
-  /** Keyword location in the published fixed schema, identified by retrievalUri. */
+  /** Keyword location in the derived schema, identified by retrievalUri. */
   schema?: SchemaOrigin;
   /** Complete published-schema facts; never rejected document values. One required fact per missing member. Disallowed members use location alone; anyOf/oneOf, pattern and uniqueItems have no details. The pinned 0.2 schema's largest keyword/schema/details tuple is 201 serialized JSON bytes (202 in Rust JSON), guarded by an exhaustive schema test without a runtime fact-size cap. */
   details?: ValueProblemDetails;

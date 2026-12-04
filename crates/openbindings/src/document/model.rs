@@ -50,7 +50,7 @@ macro_rules! entry {
             }
         }
         impl $name {
-            /// The exact decoded key in this entry's namespace.
+            /// The exact decoded key in its map.
             pub fn key(&self) -> &str {
                 &self.entry.key
             }
@@ -83,7 +83,7 @@ entry!(
 );
 entry!(
     Dependency,
-    "A dependency declared by a conformant document. Its optional kind filter compares exact names; it is not an unresolved binding."
+    "A dependency declared by a conformant document. Its optional any-of constraint accepts a binding when its source's kind equals a listed kind."
 );
 entry!(
     Example,
@@ -128,7 +128,7 @@ impl ConformantDocument {
     pub fn openbindings(&self) -> &str {
         text(self.value(), "openbindings").expect("conformant version")
     }
-    /// Optional human-facing interface name; it is not a portable resource identity.
+    /// Optional human-friendly label. The label does not identify the interface.
     pub fn name(&self) -> Option<&str> {
         text(self.value(), "name")
     }
@@ -140,7 +140,7 @@ impl ConformantDocument {
     pub fn description(&self) -> Option<&str> {
         text(self.value(), "description")
     }
-    /// Retain all operations in lexical primary-key order.
+    /// Retain all operations in lexical key order.
     pub fn operations(&self) -> Vec<Operation> {
         self.operations_index()
             .entries
@@ -150,7 +150,7 @@ impl ConformantDocument {
             })
             .collect()
     }
-    /// Select by exact primary key. An alias is not a key for this lookup.
+    /// Select by exact key. An alias is not a key for this lookup.
     pub fn operation(&self, key: &str) -> Option<Operation> {
         self.operations_index()
             .entries
@@ -164,7 +164,7 @@ impl ConformantDocument {
         let key = self.operations_index().names.get(name)?;
         self.operation(key)
     }
-    /// Retain named schemas in lexical key order. None means the namespace is absent.
+    /// Retain named schemas in lexical key order. None means the map is absent.
     /// A present empty map is Some(empty); no schema evaluation occurs.
     pub fn schemas(&self) -> Option<Vec<(String, Schema)>> {
         namespace(self.value(), "schemas").map(|entries| {
@@ -174,7 +174,7 @@ impl ConformantDocument {
                 .collect()
         })
     }
-    /// Select one named schema by its exact primary key, without evaluating it.
+    /// Select one named schema by its exact key, without evaluating it.
     pub fn schema(&self, key: &str) -> Option<Schema> {
         self.value()
             .get("schemas")?
@@ -189,7 +189,7 @@ macro_rules! namespace_access {
             pub fn $many(&self) -> Option<Vec<$ty>> {
                 $index(self).map(|entries| entries.iter().map(|(key, value)| $ty { entry: Entry::new(self, key, value) }).collect())
             }
-            #[doc = concat!("Retain one ", stringify!($one), " by its exact primary key; None means absent.")]
+            #[doc = concat!("Retain one ", stringify!($one), " by its exact key; None means absent.")]
             pub fn $one(&self, key: &str) -> Option<$ty> {
                 $index(self)?.get_key_value(key).map(|(key, value)| $ty { entry: Entry::new(self, key, value) })
             }
@@ -206,15 +206,15 @@ namespace_access!(
 namespace_access!(bindings, binding, Binding, Self::bindings_namespace);
 
 impl Operation {
-    /// Optional deprecation annotation; absence is distinct from false.
+    /// When true, the author recommends migration away from this operation. Absence is distinct from false.
     pub fn deprecated(&self) -> Option<bool> {
         flag(self.value(), "deprecated")
     }
-    /// Optional descriptive tags, retaining their authored order and presence.
+    /// Optional descriptive tags in authored order. Order carries no meaning and a repeated tag adds nothing.
     pub fn tags(&self) -> Option<impl ExactSizeIterator<Item = &str>> {
         texts(self.value(), "tags")
     }
-    /// Optional alternate names in the document's shared operation namespace.
+    /// Optional aliases in authored order. They share the operation identifier namespace and their order carries no meaning.
     pub fn aliases(&self) -> Option<impl ExactSizeIterator<Item = &str>> {
         texts(self.value(), "aliases")
     }
@@ -268,7 +268,7 @@ impl Operation {
                 .collect()
         })
     }
-    /// Select an example in this operation's local namespace.
+    /// Select an example in this operation's examples map.
     pub fn example(&self, key: &str) -> Option<Example> {
         self.examples_index()?
             .get_key_value(key)
@@ -278,7 +278,7 @@ impl Operation {
     }
 }
 impl Binding {
-    /// The declared primary operation key, never an alias.
+    /// The referenced operation's key, never an alias.
     pub fn operation_key(&self) -> &str {
         text(self.value(), "operation").expect("conformant operation key")
     }
@@ -288,7 +288,7 @@ impl Binding {
             .operation(self.operation_key())
             .expect("conformant operation relation")
     }
-    /// The declared primary source key.
+    /// The referenced source's key.
     pub fn source_key(&self) -> &str {
         text(self.value(), "source").expect("conformant source key")
     }
@@ -298,7 +298,8 @@ impl Binding {
             .source(self.source_key())
             .expect("conformant source relation")
     }
-    /// Optional exact interoperable integer. Absence does not assign a default rank.
+    /// Among bindings of this operation, a higher integer expresses stronger author preference.
+    /// Equal values express no order. Absence states no preference.
     pub fn preference(&self) -> Option<i64> {
         // Conformance proves an integer in ±(2^53-1), so binary64 conversion is
         // exact even when the original token uses a decimal point or exponent.
@@ -314,7 +315,8 @@ impl Binding {
     pub fn idempotent(&self) -> Option<bool> {
         flag(self.value(), "idempotent")
     }
-    /// Optional deprecation annotation; absence is distinct from false.
+    /// When true, the author recommends migration away from this binding and against new use.
+    /// This signal is independent of preference. Absence is distinct from false.
     pub fn deprecated(&self) -> Option<bool> {
         flag(self.value(), "deprecated")
     }
@@ -334,7 +336,7 @@ impl Source {
     }
 }
 impl Dependency {
-    /// The declared primary operation key, never an alias.
+    /// The referenced operation's key, never an alias.
     pub fn operation_key(&self) -> &str {
         text(self.value(), "operation").expect("conformant operation key")
     }
@@ -344,7 +346,8 @@ impl Dependency {
             .operation(self.operation_key())
             .expect("conformant operation relation")
     }
-    /// Optional exact kind names. Absence accepts every kind; a present list is nonempty.
+    /// Optional any-of constraint on kind. A present list contains one or more unique kinds
+    /// in authored order. Order carries no meaning. Absence accepts every kind.
     pub fn kinds(&self) -> Option<impl ExactSizeIterator<Item = &str>> {
         texts(self.value(), "kinds")
     }

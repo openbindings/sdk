@@ -255,7 +255,7 @@ pub enum NoVerdictReason {
 /// Later versions may add fields: read them by name and match with `..`.
 #[non_exhaustive]
 pub struct SchemaOrigin {
-    /// Original source's supplied retrieval URI, or the published fixed-schema URI
+    /// Original source's supplied retrieval URI, or the URI of the derived schema
     /// for an OBI-02 [`Finding`]. `None` denotes the OpenBindings
     /// document. This is not the resource base established by a nested `$id`.
     pub retrieval_uri: Option<String>,
@@ -392,7 +392,7 @@ impl fmt::Debug for UndefinedResult {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[non_exhaustive]
 /// Optional facts about a failed keyword, also used by OBI-02 [`Finding`] details from the
-/// published fixed schema. Treat application-schema source operands as sensitive; none contain a
+/// derived schema. Treat application-schema source operands as sensitive; none contain a
 /// rejected instance value. Numeric bounds and enum choices are exact JSON token
 /// strings. Every variant contains complete facts; the problem lists in
 /// [`Self::Alternatives`] follow the explanation's own bounds instead, and
