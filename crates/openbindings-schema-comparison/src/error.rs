@@ -18,7 +18,7 @@ pub enum ComparisonFailureKind {
     UnsupportedReference,
     /// The pinned profile does not specify this normalization edge sufficiently.
     UnsupportedNormalization,
-    /// An active original reference target is reached again.
+    /// A cycle is unguarded or normalization would merge constraints through it.
     ReferenceCycle,
     /// An explicit per-attempt resource allowance was exhausted. Formatting omits the label; match to read it.
     LimitExceeded(&'static str),

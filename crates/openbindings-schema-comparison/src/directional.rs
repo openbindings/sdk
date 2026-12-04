@@ -233,7 +233,7 @@ fn nested(
     Ok(result)
 }
 fn object(value: &Value) -> Result<&Object, Failure> {
-    if let Value::Object(object) = value.view() {
+    if let Value::Object(object) = value.body() {
         Ok(object)
     } else {
         Err(Failure::from(FailureKind::InvalidSchema))
@@ -365,7 +365,7 @@ fn walk_position(
     if [t, c].iter().any(|schema| {
         ["$ref", "$dynamicRef"]
             .iter()
-            .any(|keyword| matches!(get(schema, keyword), Some(Value::Cycle(_))))
+            .any(|keyword| matches!(get(schema, keyword), Some(Value::Cycle { .. })))
     }) {
         return answer(
             Verdict::Indeterminate,
@@ -1170,7 +1170,7 @@ fn conjoined(
     let mut branches = attempt.vector(2)?;
     branches.push(value::copy(siblings, depth + 1, attempt)?);
     branches.push(value::copy(variant, depth + 1, attempt)?);
-    match crate::merge::all_of(Object::new(), branches, depth + 1, attempt) {
+    match crate::merge::all_of(Object::new(), branches, depth + 1, true, attempt) {
         Ok(value) => Ok(Some(value)),
         // An unsupported evidence conjunction supplies no counterexample.
         Err(e) if e.kind() == FailureKind::UnsupportedNormalization => Ok(None),
@@ -1183,7 +1183,7 @@ fn common_type_failure(
     depth: usize,
     attempt: &mut Attempt<'_>,
 ) -> Result<bool, Failure> {
-    let Value::Object(flow) = flow.view() else {
+    let Value::Object(flow) = flow.body() else {
         return Ok(false);
     };
     if finite(flow)
@@ -1201,7 +1201,7 @@ fn common_type_failure(
         let name = value::literal(ty, attempt)?;
         let mut excluded = true;
         for choice in choices {
-            let Value::Object(receiver) = choice.view() else {
+            let Value::Object(receiver) = choice.body() else {
                 excluded = false;
                 break;
             };
@@ -1367,13 +1367,15 @@ fn render(v: &Value, depth: usize, attempt: &mut Attempt<'_>) -> Result<String, 
     attempt.depth(depth)?;
     attempt.allocate(16)?;
     let mut out = String::new();
-    match v.view() {
-        Value::Shared(_) => unreachable!("shared values contain an owned tree"),
+    match v.body() {
+        Value::Recursive(..) | Value::Shared(_) => {
+            unreachable!("shared values contain an owned tree")
+        }
         Value::Reference(authored, _) => return render(authored, depth + 1, attempt),
         Value::Foreign(value) => return render(value, depth + 1, attempt),
         Value::Null => out.push_str("null"),
         Value::Boolean(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) | Value::Cycle(n) => {
+        Value::Number(n) | Value::Cycle { authored: n, .. } => {
             attempt.allocate(n.text().len())?;
             attempt.work(n.text().len())?;
             out.push_str(n.text());

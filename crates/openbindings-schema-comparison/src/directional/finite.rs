@@ -44,7 +44,7 @@ impl<'a> Literal<'a> {
         attempt: &mut Attempt<'_>,
     ) -> Result<Self, Failure> {
         attempt.depth(depth)?;
-        let map = match schema.view() {
+        let map = match schema.body() {
             Value::Object(map)
                 if get(map, "oneOf").is_none()
                     && get(map, "allOf").is_none()

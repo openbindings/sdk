@@ -2,7 +2,7 @@ use crate::ComparisonFailureKind as FailureKind;
 use crate::{
     ComparisonFailure as Failure,
     budget::Attempt,
-    normalize::{get_value as get, is, outside},
+    normalize::{constraining, get_value as get, is, outside},
     value::{self, Name, Object, Value},
 };
 use std::{cmp::Ordering, collections::BTreeMap};
@@ -11,9 +11,13 @@ pub(crate) fn all_of(
     siblings: Object,
     branches: Vec<Value>,
     depth: usize,
+    directional: bool,
     attempt: &mut Attempt<'_>,
 ) -> Result<Value, Failure> {
-    empty_on_conflict(all_of_inner(siblings, branches, depth, attempt), attempt)
+    empty_on_conflict(
+        all_of_inner(siblings, branches, depth, directional, attempt),
+        attempt,
+    )
 }
 // A merge either completes its position, finds the position empty (an empty
 // type or enum intersection, or conflicting const values), or fails.
@@ -46,15 +50,18 @@ fn all_of_inner(
     mut siblings: Object,
     mut branches: Vec<Value>,
     depth: usize,
+    directional: bool,
     attempt: &mut Attempt<'_>,
 ) -> Result<Value, Stop> {
     attempt.depth(depth)?;
+    // A singleton can carry its mark through the unwrap. Enum reduction
+    // still applies inside its body.
     if siblings.is_empty() && branches.len() == 1 {
         let mut branch = branches
             .pop()
             .expect("sole branch")
             .owned(depth + 1, attempt)?;
-        if let Value::Object(map) = &mut branch {
+        if let Value::Object(map) = body_mut(&mut branch) {
             deduplicate_enum(map, depth + 1, attempt)?;
         }
         return Ok(branch);
@@ -63,7 +70,7 @@ fn all_of_inner(
     let mut closed_count = usize::from(constrains_additional(&siblings));
     let mut properties_count = usize::from(has_properties(&siblings));
     for branch in &branches {
-        let Value::Object(object) = branch.view() else {
+        let Value::Object(object) = branch.body() else {
             retain = true;
             break;
         };
@@ -78,7 +85,7 @@ fn all_of_inner(
         let mut closed = attempt.vector(closed_count)?;
         let mut properties = attempt.vector(properties_count)?;
         for object in std::iter::once(&siblings).chain(branches.iter().map(|branch| {
-            let Value::Object(object) = branch.view() else {
+            let Value::Object(object) = branch.body() else {
                 unreachable!("normalized branches are objects")
             };
             object
@@ -105,6 +112,7 @@ fn all_of_inner(
         }
     }
     if retain {
+        block_merged_closures(&mut siblings, &mut branches, directional, attempt)?;
         let key = value::literal("allOf", attempt)?;
         value::insert(&mut siblings, key, Value::Array(branches), attempt)?;
         return Ok(Value::Object(siblings));
@@ -112,12 +120,12 @@ fn all_of_inner(
     // A singleton still performs the enum intersection step, before unwrapping.
     deduplicate_enum(&mut siblings, depth, attempt)?;
     for branch in &mut branches {
-        if let Value::Object(map) = branch.view()
+        if let Value::Object(map) = branch.body()
             && get(map, "enum").is_some()
         {
             let mut owned = std::mem::replace(branch, Value::Object(Object::new()))
                 .owned(depth + 1, attempt)?;
-            if let Value::Object(map) = &mut owned {
+            if let Value::Object(map) = body_mut(&mut owned) {
                 deduplicate_enum(map, depth + 1, attempt)?;
             }
             *branch = owned;
@@ -125,7 +133,7 @@ fn all_of_inner(
     }
     let mut result = Value::Object(siblings);
     for branch in branches {
-        result = pair(result, branch, depth + 1, attempt)?;
+        result = pair(result, branch, depth + 1, directional, attempt)?;
         if crate::normalize::empty_member(&result) {
             break;
         }
@@ -133,7 +141,7 @@ fn all_of_inner(
     Ok(result)
 }
 fn constrains_additional(object: &Object) -> bool {
-    matches!(get(object, "additionalProperties"), Some(Value::Object(map)) if !map.is_empty())
+    matches!(get(object, "additionalProperties").map(Value::body), Some(Value::Object(map)) if !map.is_empty())
 }
 fn has_properties(object: &Object) -> bool {
     matches!(get(object, "properties"), Some(Value::Object(properties)) if !properties.is_empty())
@@ -175,31 +183,115 @@ fn unmergeable(object: &Object) -> bool {
         || get(object, "anyOf").is_some()
         || get(object, "allOf").is_some()
 }
+// Step 4 retains a conjunction at a closing reference. Mark that leaf
+// unresolved if it would have to take another operand's constraints. A
+// recursive child carried intact in one of the operands keeps its identity.
+fn block_merged_closures(
+    siblings: &mut Object,
+    branches: &mut [Value],
+    directional: bool,
+    attempt: &mut Attempt<'_>,
+) -> Result<(), Failure> {
+    let mut operands = 0;
+    let mut closure = false;
+    for map in std::iter::once(&*siblings).chain(branches.iter().filter_map(|branch| {
+        if let Value::Object(map) = branch.body() {
+            Some(map)
+        } else {
+            None
+        }
+    })) {
+        operands += usize::from(has_constraints(map, attempt)?);
+        closure |= ["$ref", "$dynamicRef"]
+            .iter()
+            .any(|key| matches!(get(map, key), Some(Value::Cycle { .. })));
+    }
+    if closure && operands > 1 {
+        if !directional {
+            return Err(FailureKind::ReferenceCycle.into());
+        }
+        block_closure(siblings);
+        for branch in branches {
+            if let Value::Object(map) = body_mut(branch) {
+                block_closure(map);
+            }
+        }
+    }
+    Ok(())
+}
+fn has_constraints(map: &Object, attempt: &mut Attempt<'_>) -> Result<bool, Failure> {
+    attempt.work(map.len().saturating_mul(512).saturating_add(1))?;
+    Ok(map.keys().any(|key| constraining(key)))
+}
+fn body_mut(value: &mut Value) -> &mut Value {
+    match value {
+        Value::Recursive(_, body) => body_mut(body),
+        value => value,
+    }
+}
+fn block_closure(map: &mut Object) {
+    for value in map.values_mut() {
+        if let Value::Cycle { target, .. } = value {
+            *target = None;
+        }
+    }
+}
 fn pair(
     left: Value,
     right: Value,
     depth: usize,
+    directional: bool,
     attempt: &mut Attempt<'_>,
 ) -> Result<Value, Failure> {
     attempt.depth(depth)?;
-    let (Value::Object(left), Value::Object(right)) =
-        (left.owned(depth, attempt)?, right.owned(depth, attempt)?)
-    else {
-        return Err(Failure::from(FailureKind::InvalidSchema));
+    let (Value::Object(l), Value::Object(r)) = (left.body(), right.body()) else {
+        return Err(FailureKind::InvalidSchema.into());
     };
-    if outside(&left, depth, attempt)?
-        || outside(&right, depth, attempt)?
-        || unmergeable(&left)
-        || unmergeable(&right)
-        || closed_across(&left, &right, attempt)?
-        || closed_across(&right, &left, attempt)?
+    if outside(l, depth, attempt)?
+        || outside(r, depth, attempt)?
+        || unmergeable(l)
+        || unmergeable(r)
+        || closed_across(l, r, attempt)?
+        || closed_across(r, l, attempt)?
     {
         let mut branches = attempt.vector(2)?;
-        branches.extend([Value::Object(left), Value::Object(right)]);
-        return all_of(Object::new(), branches, depth, attempt);
+        branches.extend([left, right]);
+        return all_of(Object::new(), branches, depth, directional, attempt);
     }
+    // Changing an already marked target would bind its references to a
+    // different schema. Its directional projection keeps those leaves open.
+    let merge_target = |id, body, other: Value, marked_left, attempt: &mut Attempt<'_>| {
+        let Value::Object(map) = other.body() else {
+            unreachable!()
+        };
+        let crosses = has_constraints(map, attempt)?;
+        if crosses && !directional {
+            return Err(FailureKind::ReferenceCycle.into());
+        }
+        let merged = if marked_left {
+            pair(body, other, depth + 1, directional, attempt)?
+        } else {
+            pair(other, body, depth + 1, directional, attempt)?
+        };
+        if crosses {
+            Ok(merged)
+        } else {
+            attempt.allocate(size_of::<Value>())?;
+            Ok(Value::Recursive(id, Box::new(merged)))
+        }
+    };
+    let (left, right) = match (left.owned(depth, attempt)?, right.owned(depth, attempt)?) {
+        (Value::Recursive(id, body), other) => {
+            return merge_target(id, *body, other, true, attempt);
+        }
+        (other, Value::Recursive(id, body)) => {
+            return merge_target(id, *body, other, false, attempt);
+        }
+        (Value::Object(left), Value::Object(right)) => (left, right),
+        _ => unreachable!("normalized schema operands"),
+    };
     empty_on_conflict(
-        merge_maps(left, right, depth, attempt, false).map(Value::Object),
+        merge_maps(left, right, depth, directional, attempt, false).map(Value::Object),
         attempt,
     )
 }
@@ -207,6 +299,7 @@ fn merge_maps(
     left: Object,
     right: Object,
     depth: usize,
+    directional: bool,
     attempt: &mut Attempt<'_>,
     properties: bool,
 ) -> Result<Object, Stop> {
@@ -232,9 +325,9 @@ fn merge_maps(
                 let (key, a) = left.next().expect("left");
                 let (_, b) = right.next().expect("right");
                 let merged = if properties {
-                    pair(a, b, depth + 1, attempt)?
+                    pair(a, b, depth + 1, directional, attempt)?
                 } else {
-                    keyword(&key, a, b, depth + 1, attempt)?
+                    keyword(&key, a, b, depth + 1, directional, attempt)?
                 };
                 (key, merged)
             }
@@ -248,6 +341,7 @@ fn keyword(
     left: Value,
     right: Value,
     depth: usize,
+    directional: bool,
     attempt: &mut Attempt<'_>,
 ) -> Result<Value, Stop> {
     attempt.depth(depth)?;
@@ -257,10 +351,10 @@ fn keyword(
         else {
             return Err(FailureKind::InvalidSchema.into());
         };
-        return merge_maps(left, right, depth, attempt, true).map(Value::Object);
+        return merge_maps(left, right, depth, directional, attempt, true).map(Value::Object);
     }
     if is(key, "items") {
-        return Ok(pair(left, right, depth, attempt)?);
+        return Ok(pair(left, right, depth, directional, attempt)?);
     }
     if is(key, "additionalProperties") {
         if crate::normalize::empty_member(&left) {
@@ -269,7 +363,7 @@ fn keyword(
         if crate::normalize::empty_member(&right) {
             return Ok(right);
         }
-        return Ok(pair(left, right, depth, attempt)?);
+        return Ok(pair(left, right, depth, directional, attempt)?);
     }
     if is(key, "const") {
         return if value::equal(&left, &right, depth, attempt)? {

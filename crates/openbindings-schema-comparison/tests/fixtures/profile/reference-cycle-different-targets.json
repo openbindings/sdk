@@ -1,0 +1,71 @@
+{
+  "version": "1.0",
+  "description": "The next member closes to a different enclosing target. Equal property names alone cannot establish identity.",
+  "mode": "identical",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "A": {
+        "properties": {
+          "b": {
+            "$ref": "#/schemas/B"
+          }
+        }
+      },
+      "B": {
+        "properties": {
+          "next": {
+            "$ref": "#/schemas/A"
+          },
+          "root": {
+            "$ref": "#/schemas/A"
+          }
+        }
+      }
+    },
+    "operations": {
+      "test": {
+        "input": {
+          "$ref": "#/schemas/A"
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "A": {
+        "properties": {
+          "b": {
+            "$ref": "#/schemas/B"
+          }
+        }
+      },
+      "B": {
+        "properties": {
+          "next": {
+            "$ref": "#/schemas/B"
+          },
+          "root": {
+            "$ref": "#/schemas/A"
+          }
+        }
+      }
+    },
+    "operations": {
+      "test": {
+        "input": {
+          "$ref": "#/schemas/A"
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "incompatible"
+    }
+  }
+}

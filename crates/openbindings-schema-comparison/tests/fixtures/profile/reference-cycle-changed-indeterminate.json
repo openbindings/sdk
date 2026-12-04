@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "description": "A recursive schema, a comment whose replies are comments, compared with an unchanged copy of itself. The reference that closes the cycle is kept as authored, no identity is found through it, and the position carrying it is indeterminate; directional comparison reports no error.",
+  "description": "The candidate makes text optional. That change passes the required rule, but the replies refer back to different comment schemas. At /properties/replies/items the reason is reference-cycle.",
   "mode": "subsume",
   "options": {
     "profile": "OB-2020-12"
@@ -49,10 +49,7 @@
               "$ref": "#/schemas/Comment"
             }
           }
-        },
-        "required": [
-          "text"
-        ]
+        }
       }
     },
     "operations": {

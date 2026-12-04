@@ -131,7 +131,7 @@ async fn schemas_and_reference_conflict_pass_the_checked_pull() {
 }
 
 #[test]
-fn recursive_operation_reuse_requires_accounting_and_independent_target_shape() {
+fn recursive_operation_reuse_compares_the_shape_behind_unaccounted_references() {
     let root = |ty: &str| {
         json(&format!(
             r##"{{"openbindings":"0.2.0","operations":{{"walk":{{"input":{{"$ref":"#/schemas/Node"}}}}}},"schemas":{{"Node":{{"type":"object","properties":{{"value":{{"type":"{ty}"}},"next":{{"$ref":"#/schemas/Node"}}}}}}}}}}"##
@@ -153,10 +153,8 @@ fn recursive_operation_reuse_requires_accounting_and_independent_target_shape() 
         Ok(true)
     );
     assert_eq!(
-        identical_with_references(Some(&left), Some(&right), &|_| false, &limits)
-            .unwrap_err()
-            .kind(),
-        openbindings_schema_comparison::ComparisonFailureKind::ReferenceCycle
+        identical_with_references(Some(&left), Some(&right), &|_| false, &limits),
+        Ok(false)
     );
     let left = select(&before, "/schemas/Node");
     let right = select(&offered, "/schemas/Node");

@@ -14,8 +14,13 @@ pub(crate) enum Value {
     // Opaque schema plus assigned dialect and complete supplied context.
     Foreign(Box<Value>),
     Reference(Box<Value>, Box<Value>),
-    // The authored reference at a directional cycle closure. It never proves identity.
-    Cycle(JsonValue),
+    // A marked target and a reference to its enclosing occurrence. The local
+    // identifier matters only within a form. Spelling is for diagnostics.
+    Recursive(usize, Box<Value>),
+    Cycle {
+        target: Option<usize>,
+        authored: JsonValue,
+    },
     Null,
     Boolean(bool),
     Number(JsonValue),
@@ -29,6 +34,47 @@ impl Value {
         match self {
             Self::Shared(value) => value,
             value => value,
+        }
+    }
+    pub(crate) fn body(&self) -> &Self {
+        match self.view() {
+            Self::Recursive(_, body) => body.body(),
+            value => value,
+        }
+    }
+    // An intersection may discard a whole branch. Its erased references
+    // cannot leave a target mark on (for example) the exact empty schema.
+    pub(crate) fn refers_to(
+        &self,
+        id: usize,
+        depth: usize,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<bool, Failure> {
+        attempt.depth(depth)?;
+        match self {
+            Self::Cycle { target, .. } => Ok(*target == Some(id)),
+            Self::Recursive(_, body) | Self::Reference(_, body) => {
+                body.refers_to(id, depth + 1, attempt)
+            }
+            Self::Array(values) | Self::Union(values) => {
+                for child in values {
+                    if child.refers_to(id, depth + 1, attempt)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            Self::Object(map) => {
+                for child in map.values() {
+                    if child.refers_to(id, depth + 1, attempt)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            // Shared targets have path-independent forms. Foreign context and
+            // literal values cannot contain a normalized back-reference.
+            _ => Ok(false),
         }
     }
     pub(crate) fn owned(self, depth: usize, attempt: &mut Attempt<'_>) -> Result<Self, Failure> {
@@ -61,7 +107,14 @@ pub(crate) fn copy(
             attempt.allocate(std::mem::size_of::<Value>())?;
             Value::Foreign(Box::new(copy(value, depth + 1, attempt)?))
         }
-        Value::Cycle(value) => Value::Cycle(value.clone()),
+        Value::Recursive(id, body) => {
+            attempt.allocate(size_of::<Value>())?;
+            Value::Recursive(*id, Box::new(copy(body, depth, attempt)?))
+        }
+        Value::Cycle { target, authored } => Value::Cycle {
+            target: *target,
+            authored: authored.clone(),
+        },
         Value::Null => Value::Null,
         Value::Boolean(b) => Value::Boolean(*b),
         Value::Number(n) => Value::Number(n.clone()),
@@ -203,12 +256,30 @@ pub(crate) fn equal(
     depth: usize,
     attempt: &mut Attempt<'_>,
 ) -> Result<bool, Failure> {
-    attempt.scratch(|attempt| equal_scratch(left, right, depth, attempt))
+    equal_in(left, right, depth, None, attempt)
+}
+
+// Only paired targets inside the current identity comparison can discharge a
+// back-reference. A fresh directional comparison of two children starts empty.
+struct Targets<'a> {
+    pair: (usize, usize),
+    outer: Option<&'a Targets<'a>>,
+}
+
+fn equal_in(
+    left: &Value,
+    right: &Value,
+    depth: usize,
+    targets: Option<&Targets<'_>>,
+    attempt: &mut Attempt<'_>,
+) -> Result<bool, Failure> {
+    attempt.scratch(|attempt| equal_scratch(left, right, depth, targets, attempt))
 }
 fn equal_scratch(
     left: &Value,
     right: &Value,
     depth: usize,
+    targets: Option<&Targets<'_>>,
     attempt: &mut Attempt<'_>,
 ) -> Result<bool, Failure> {
     attempt.depth(depth)?;
@@ -218,10 +289,36 @@ fn equal_scratch(
         return Ok(true);
     }
     Ok(match (left.view(), right.view()) {
-        (Value::Reference(a, at), Value::Reference(b, bt)) => {
-            equal(a, b, depth + 1, attempt)? && equal(at, bt, depth + 1, attempt)?
+        (Value::Recursive(a, av), Value::Recursive(b, bv)) => {
+            let frame = Targets {
+                pair: (*a, *b),
+                outer: targets,
+            };
+            equal_in(av, bv, depth, Some(&frame), attempt)?
         }
-        (Value::Foreign(a), Value::Foreign(b)) => equal(a, b, depth + 1, attempt)?,
+        (
+            Value::Cycle {
+                target: Some(a), ..
+            },
+            Value::Cycle {
+                target: Some(b), ..
+            },
+        ) => {
+            let mut current = targets;
+            while let Some(frame) = current {
+                attempt.work(1)?;
+                if frame.pair.0 == *a || frame.pair.1 == *b {
+                    return Ok(frame.pair == (*a, *b));
+                }
+                current = frame.outer;
+            }
+            false
+        }
+        (Value::Reference(a, at), Value::Reference(b, bt)) => {
+            equal_in(a, b, depth + 1, targets, attempt)?
+                && equal_in(at, bt, depth + 1, targets, attempt)?
+        }
+        (Value::Foreign(a), Value::Foreign(b)) => equal_in(a, b, depth + 1, targets, attempt)?,
         (Value::Null, Value::Null) => true,
         (Value::Boolean(a), Value::Boolean(b)) => a == b,
         (Value::Number(a), Value::Number(b)) => numbers(a, b, attempt)? == Ordering::Equal,
@@ -234,7 +331,7 @@ fn equal_scratch(
                 return Ok(false);
             }
             for (a, b) in a.iter().zip(b) {
-                if !equal(a, b, depth + 1, attempt)? {
+                if !equal_in(a, b, depth + 1, targets, attempt)? {
                     return Ok(false);
                 }
             }
@@ -246,7 +343,7 @@ fn equal_scratch(
             }
             for ((a_key, a), (b_key, b)) in a.iter().zip(b) {
                 attempt.work(a_key.len().min(b_key.len()).saturating_add(1))?;
-                if a_key != b_key || !equal(a, b, depth + 1, attempt)? {
+                if a_key != b_key || !equal_in(a, b, depth + 1, targets, attempt)? {
                     return Ok(false);
                 }
             }
@@ -262,7 +359,7 @@ fn equal_scratch(
                 let mut found = false;
                 for (index, right) in b.iter().enumerate() {
                     attempt.work(1)?;
-                    if !used[index] && equal(left, right, depth + 1, attempt)? {
+                    if !used[index] && equal_in(left, right, depth + 1, targets, attempt)? {
                         used[index] = true;
                         found = true;
                         break;

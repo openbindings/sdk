@@ -1,0 +1,48 @@
+{
+  "version": "1.0",
+  "description": "Identity compares a guarded cycle through an additionalProperties schema. A stripped annotation at the closing reference has no effect.",
+  "mode": "identical",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "A": {
+        "additionalProperties": {
+          "$ref": "#/schemas/A"
+        }
+      }
+    },
+    "operations": {
+      "test": {
+        "input": {
+          "$ref": "#/schemas/A"
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "B": {
+        "additionalProperties": {
+          "$ref": "#/schemas/B",
+          "title": "child"
+        }
+      }
+    },
+    "operations": {
+      "test": {
+        "input": {
+          "$ref": "#/schemas/B"
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "compatible"
+    }
+  }
+}

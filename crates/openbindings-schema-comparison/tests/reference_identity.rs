@@ -8,6 +8,58 @@ fn input(schema: &str, target: &str) -> SchemaInput {
     )
 }
 #[test]
+fn recursive_self_comparison_needs_a_guard_and_no_merge_through_the_cycle() {
+    let limits = ComparisonLimits::default();
+    for (text, compatible) in [
+        (r#"{"properties":{"a":{"$ref":""}}}"#, true),
+        (r##"{"items":{"$ref":"#","title":"next"}}"##, true),
+        // The member moves intact through the allOf merge.
+        (
+            r##"{"allOf":[{"properties":{"child":{"$ref":"#"}}},{"required":["child"]}]}"##,
+            true,
+        ),
+        // A merge at a recursive target would change what its marked references mean.
+        (
+            r##"{"$defs":{"node":{"items":{"$ref":"#/$defs/node"}}},"$ref":"#/$defs/node","type":"array"}"##,
+            false,
+        ),
+        (r##"{"$ref":"#"}"##, false),
+        (r##"{"properties":{"a":{"$ref":"#/properties/a"}}}"##, false),
+        (r##"{"items":{"$ref":"#","type":"array"}}"##, false),
+        (
+            r##"{"items":{"allOf":[{"$ref":"#"},{"type":"array"}]}}"##,
+            false,
+        ),
+    ] {
+        let root = JsonValue::parse(text).unwrap();
+        let schema = SchemaInput::new(root.clone(), root);
+        let expected = if compatible {
+            Ok(true)
+        } else {
+            Err(ComparisonFailureKind::ReferenceCycle)
+        };
+        for answer in [
+            identical(Some(&schema), Some(&schema), &limits),
+            identical_with_references(Some(&schema), Some(&schema), &|_| false, &limits),
+        ] {
+            assert_eq!(answer.map_err(|failure| failure.kind()), expected, "{text}");
+        }
+        for direction in [Direction::Input, Direction::Output] {
+            assert_eq!(
+                compare(direction, &schema, &schema, &limits)
+                    .unwrap()
+                    .verdict(),
+                if compatible {
+                    Verdict::Compatible
+                } else {
+                    Verdict::Indeterminate
+                },
+                "{text}"
+            );
+        }
+    }
+}
+#[test]
 fn accounted_leaves_keep_siblings_and_containing_conjunctions_unmerged() {
     let a = input(
         r##"{"allOf":[{"$ref":"#/$defs/S","minLength":1},{"type":"string"}]}"##,

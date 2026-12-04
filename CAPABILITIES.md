@@ -132,14 +132,14 @@ qualification scopes are recorded in [performance boundaries](docs/performance-b
 The optional [comparison companion](crates/openbindings-schema-comparison/README.md)
 implements normalized identity, directional compatibility and interface checking
 from `OB-2020-12` profile 0.1 at interfaces revision
-`7ddca5aee480a31ae814a3f6a3425081f3bf46c3`. It preserves optional
+`fccce0c9e245c1d38b79b09070d03f0aaa699a91`. It preserves optional
 slots, exact numbers/strings, opaque keyword values and union multiplicity. Explicit
 caller roots, bases and resource records govern references; it performs no fetching
 and does not reuse OpenBindings `$id` interpretation or value evaluation. Its identity answer
 is profile identity, not general schema equivalence or a verified reuse claim.
 
-The comparison fixture harness passes 70 ordinary and 12 exact identity groups,
-plus all 219 ordinary and 32 exact directional groups, with no skipped groups. Directional verdicts distinguish compatible,
+The comparison fixture harness passes 72 ordinary and 15 JSON-text identity groups,
+plus all 226 ordinary and 32 exact directional groups, with no skipped groups. Directional verdicts distinguish compatible,
 incompatible and indeterminate; interface checking retains every operation,
 every distinct alias match, realization/consumption selected by a callback on
 each required/provided pair (or a missing match), skipped slots
@@ -160,9 +160,10 @@ exact literal checks, with const/enum intersections and the profile boundaries. 
 keep same-spelled accounted references as leaves and ask whether remaining drift
 lies only behind unaccounted targets. The caller supplies accounting.
 Enum intersections deduplicate exact values in first-occurrence order.
-Directional comparison keeps cycle-closing references as authored and answers
-indeterminate at those positions. An independent failure can still decide
-incompatible. Identity reports a normalization error for followed cycles.
+Identity covers guarded reference cycles, including renamed definitions. A
+changed recursive target leaves its closing reference indeterminate. A definite
+failure elsewhere still decides incompatible. Unguarded cycles and merges
+through cycles remain unresolved and fail normalization in identical mode.
 Missing references, resource exhaustion and cancellation are failures. Defaults are
 no work cap (`max_work: None`), 64 MiB conservative reservations for storage held
 at once and depth 128. The caller chooses a time bound through cancellation or

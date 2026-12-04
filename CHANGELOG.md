@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-04 recursive schema identity (unreleased)
+
+### Changed
+
+- Pin the SDK to the squash merge of interfaces#68 at
+  `fccce0c9e245c1d38b79b09070d03f0aaa699a91`. The vendored inputs are byte-identical
+  to those in the reviewed branch. Guarded recursive schemas compare compatible with
+  themselves and with copies that rename their definitions.
+  Identical mode accepts those cycles. A changed recursive target remains indeterminate
+  at its closing reference. Unguarded cycles and merges through cycles still fail
+  normalization in identical mode and remain unresolved in directional comparison.
+
 ## 2026-12-03 specification update (unreleased)
 
 ### Changed

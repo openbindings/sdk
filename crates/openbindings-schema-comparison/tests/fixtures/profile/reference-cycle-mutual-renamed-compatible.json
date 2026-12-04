@@ -1,0 +1,65 @@
+{
+  "version": "1.0",
+  "description": "Renaming both targets in a mutually recursive pair leaves the cycle-closing position unchanged.",
+  "mode": "subsume",
+  "options": {
+    "profile": "OB-2020-12"
+  },
+  "left": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "A": {
+        "properties": {
+          "child": {
+            "$ref": "#/schemas/B"
+          }
+        }
+      },
+      "B": {
+        "properties": {
+          "parent": {
+            "$ref": "#/schemas/A"
+          }
+        }
+      }
+    },
+    "operations": {
+      "test": {
+        "input": {
+          "$ref": "#/schemas/A"
+        }
+      }
+    }
+  },
+  "right": {
+    "openbindings": "0.2.0",
+    "schemas": {
+      "Outer": {
+        "properties": {
+          "child": {
+            "$ref": "#/schemas/Inner"
+          }
+        }
+      },
+      "Inner": {
+        "properties": {
+          "parent": {
+            "$ref": "#/schemas/Outer"
+          }
+        }
+      }
+    },
+    "operations": {
+      "test": {
+        "input": {
+          "$ref": "#/schemas/Outer"
+        }
+      }
+    }
+  },
+  "expected": {
+    "summary": {
+      "verdict": "compatible"
+    }
+  }
+}

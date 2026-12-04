@@ -58,7 +58,8 @@ impl<'a> ReferenceContext<'a> {
 /// Compare identity under the source puller's reference rule. The caller decides
 /// which reference targets its report accounts for. Same-spelled references on
 /// both sides satisfying `accounted_for` remain leaves; siblings and containing
-/// allOf stay unmerged. Every other reference is followed, with no I/O.
+/// allOf stay unmerged. Every other reference follows the profile, including
+/// structural identity through guarded cycles, with no I/O.
 ///
 /// To ask whether a difference lies only behind unaccounted targets, compare
 /// again with `&|_| true`. If that comparison is identical but this one differs,
