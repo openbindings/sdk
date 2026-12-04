@@ -39,10 +39,10 @@ and `uses`, as the [adapter guide](writing-a-kind.md#what-goes-in-uses) explains
 
 Both `SourcePullerExt::pull_source` and `pull_source_with_limits` return
 `Result<PullOutcome<(PullResult, ConformantDocument)>, PullError<Self::Error>>`
-through their futures. A `Pulled` answer holds the result and prospective snapshot.
+through their futures. A `Pulled` answer holds the result and pulled document.
 A `ContextRequired` answer holds the source's `ContextChallengeResult` envelope.
 `PullRequest::with_key_prefix` sets the optional, nonempty `keyPrefix` the puller
-applies. The prospective document contains all additions, retains the original
+applies. The pulled document contains all additions, retains the original
 JSON admission limits and leaves stale proposals unapplied. Adopting a selected
 subset or applying a proposal still requires validation of that edited document.
 Every interface carrier with the wrong shape fails with one struct,

@@ -9,18 +9,17 @@ For a complete protocol implementation walkthrough, read
 
 This unpublished companion implements source-puller version
 0.1 at interfaces revision `fccce0c9e245c1d38b79b09070d03f0aaa699a91`.
-It carries additions to one original document and the report of pulling one
-selected source. Kind implementations own source interpretation and projection.
+It carries additions to one original document and the report for the
+pulled source. Kind implementations own source interpretation and projection.
 A report is a producer claim, not proof of live availability or fidelity.
 
 The carriers preserve exact JSON, allowed output metadata and absence versus null.
 `OmittedEntry` borrows `item`, `existing`, `also_identifies`, `offered`, `through`
 and `identifier` through accessors using the pinned
 [Report contract's label forms](https://github.com/openbindings/interfaces/blob/fccce0c9e245c1d38b79b09070d03f0aaa699a91/source-puller/README.md#report); absent
-members stay `None`. Proposals carry restricted edit authority; retaining unknown metadata does not
-authorize copying it into a document. No TypeScript interface API is implied.
+members stay `None`. A proposal carries only fields the kind owns. Unknown metadata does not propose an edit. No TypeScript interface API is implied.
 
-`PullRequest` retains a complete `ConformantDocument`, selected source key and
+`PullRequest` retains a complete `ConformantDocument`, the pulled source's key and
 optional shared `Context` and optional `keyPrefix`. Use
 `PullRequest::with_key_prefix` to supply a nonempty prefix from Rust. The puller
 reads the exact string with `key_prefix()`, checks that it can begin a key, and
@@ -33,12 +32,12 @@ name as `RequestError::Shape` holding a `CarrierError` of kind
 `SourcePuller` supplies borrowed finite work and its
 own native operational error through `handle_pull_source`. Import `SourcePullerExt`
 to call the SDK-owned `pull_source` method directly on the implementation. It checks source existence before dispatch,
-then checks key/alias collisions, selected-source attribution, report coverage,
-canonical operation keys, uses labels and input-document labels in binding
+then checks that each added binding names the pulled source, key/alias collisions,
+report coverage, operation keys, uses labels and input-document labels in binding
 `references` and omitted `existing`, `alsoIdentifies` and `through` fields.
-Input-document labels use primary keys, with operation slots required to exist. It validates a prospective document
+Input-document labels use map keys, with operation slots required to exist. It validates the pulled document
 with all additions before returning
-`PullOutcome::Pulled((result, prospective))`. The prospective snapshot retains
+`PullOutcome::Pulled((result, pulled))`. The pulled document retains
 the original JSON limits. `PullOutcome::ContextRequired` carries the source's
 `ContextChallengeResult` as an answer, before any addition or report checks. The original remains
 unchanged and stale proposals are never applied.
@@ -111,7 +110,7 @@ labels from formatting; read the label through `CarrierError::kind()` or by
 matching the variant.
 
 `PullResult::validate_for` also checks an already supplied result and returns the
-prospective document and establishes its OpenBindings conformance. Offered
+pulled document after establishing its OpenBindings conformance. Offered
 schema identity behind a reuse claim, faithful execution, live availability,
 change judgments and needs hidden in binding data remain the responsibility of
 the kind or caller. To keep part of a pull, a
@@ -131,7 +130,7 @@ check releases its scratch, and relationship indexes drop before edit metadata
 is built. A time bound is the caller's choice through `WorkControl` cancellation
 or `Some(work_units)`; units are not a portable duration. See the dated
 [measurements](https://github.com/openbindings/sdk/blob/main/docs/performance-boundaries.md#limits-principle-november-2026). They exclude provider work and
-already admitted carriers. Rebuilding and validating the prospective document
+already admitted carriers. Rebuilding and validating the pulled document
 uses the original document's JSON and finding limits. The SDK checks
 cancellation before and after those synchronous calls.
 Requests read through `from_json` are admitted before caller limits, so byte
@@ -175,5 +174,5 @@ The source-puller reference rule applies to reuse and existing entries alike.
 The offered item's additions or the puller's report account for reference targets.
 Corresponding references with the same spelling can then remain leaves, including in recursive schemas. Use the
 comparison companion's `identical_with_references` for that identity question.
-This crate validates carriers, report relationships and the prospective document;
+This crate validates carriers, report relationships and the pulled document;
 it does not reconcile offered schemas or assess a reuse claim's identity.

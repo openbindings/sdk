@@ -130,7 +130,7 @@ an object anywhere in it that repeats a decoded member name is refused as
 `DuplicateMember` at `/context`. Malformed requests return local
 `BoundaryFailure`; well-shaped missing names or keys, including empty operation-invoker
 `operation` and `binding` names, produce the appropriate invocation terminal.
-The name grammar in OpenBindings OBI-02 excludes empty keys and aliases.
+The name grammar in OpenBindings OBI-04 excludes empty keys and aliases.
 The binding-invoker carrier requires a nonempty binding name. Exact data preserves absence, null and original
 number spelling. A document's opaque data still must satisfy the OpenBindings document rules.
 

@@ -146,7 +146,7 @@ pub(crate) fn binding(value: JsonValue) -> Result<(), CarrierError> {
             )));
         }
     }
-    // Relationships among OpenBindings fields and names are checked on the prospective
+    // Relationships among OpenBindings fields and names are checked on the pulled
     // document; this is the published open Binding carrier's structural check.
     Ok(())
 }

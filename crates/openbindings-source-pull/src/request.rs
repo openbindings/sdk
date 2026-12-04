@@ -9,7 +9,7 @@ fn shape(kind: CarrierErrorKind, location: &'static str) -> RequestError {
 }
 
 /// One explicit source of an original, immutable conformant document.
-/// Clones retain the document, selected key and opaque context without copying them.
+/// Clones retain the document, pulled source's key and opaque context without copying them.
 #[derive(Clone)]
 pub struct PullRequest {
     interface: ConformantDocument,
@@ -61,7 +61,7 @@ impl PullRequest {
     pub fn interface(&self) -> &ConformantDocument {
         &self.interface
     }
-    /// Borrow the selected source key, never an alias or a URI.
+    /// Borrow the pulled source's key, never an alias or a URI.
     pub fn source(&self) -> &str {
         &self.source
     }
@@ -72,7 +72,7 @@ impl PullRequest {
     /// Read the closed published request and require OpenBindings document conformance.
     /// Parsing and this admission precede the caller's handoff limits; callers
     /// accepting bytes should first use explicit exact-JSON admission limits.
-    /// A missing selected source is refused by the checked caller before dispatch.
+    /// Before dispatch the checked caller verifies that the document contains the source to pull.
     ///
     /// # Errors
     /// Returns [`RequestError::Shape`] for a malformed closed carrier, located at

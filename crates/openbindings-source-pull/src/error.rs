@@ -65,11 +65,11 @@ pub enum RelationshipErrorKind {
     Identifier,
     /// An addition replaces an original key or an operation key collides with an alias.
     KeyCollision,
-    /// An added binding does not name the selected source.
+    /// An added binding does not name the pulled source.
     BindingSource,
     /// Added reports do not cover added bindings exactly once.
     AddedCoverage,
-    /// A report's operation differs from its binding's canonical operation key.
+    /// A report's operation differs from the operation key its binding names.
     BindingOperation,
     /// Reused does not identify an original operation, or ordinary does not identify a new one.
     Reuse,
@@ -142,7 +142,7 @@ impl std::error::Error for RelationshipError {}
 /// ```
 #[non_exhaustive]
 pub enum PullValidationError {
-    /// The selected source is absent from the original document.
+    /// The source to pull is absent from the original document.
     MissingSource,
     /// A report/document relationship was contradicted. The cause is available through `Error::source()`.
     Relationship(RelationshipError),
@@ -150,11 +150,11 @@ pub enum PullValidationError {
     LimitExceeded(&'static str),
     /// The caller cancelled local work.
     Cancelled,
-    /// The SDK could not build the prospective document under the original JSON limits.
+    /// The SDK could not build the pulled document under the original JSON limits.
     Edit(EditError),
     /// Adding all declared additions did not conform to OpenBindings.
     Prospective(DocumentValidation),
-    /// The SDK refused the prospective document's specification version.
+    /// The SDK refused the pulled document's specification version.
     Version(VersionRefusal),
 }
 impl PullValidationError {
