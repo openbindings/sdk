@@ -20,8 +20,9 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     # Fresh macOS and Windows builds reached release-test linking at the former
-    # 30-minute cap. Preserve the complete verifier and its runtime limits.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 30 || 45 }}
+    # 30-minute cap, and Windows later needed about 48 minutes against a
+    # 45-minute cap. Preserve the complete verifier and its runtime limits.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 30 || matrix.os == 'windows-latest' && 60 || 45 }}
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
