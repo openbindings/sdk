@@ -10,10 +10,13 @@ use std::fmt;
 /// has no role. Both emits realization then consumption for a present match.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OperationRole {
-    /// Provided operation accepts required inputs and produces required outputs.
+    /// Compare inputs from required to provided and outputs from provided to required.
+    /// Check that each receiving schema admits the values the flowing schema admits
+    /// (the values in the realization claim, OpenBindings §5.3).
     Realized,
-    /// Provided operation supplies inputs accepted by the required operation and
-    /// accepts outputs allowed by the required operation.
+    /// Compare inputs from provided to required and outputs from required to provided.
+    /// Check that each receiving schema admits the values the flowing schema admits
+    /// (the values in the consumption claim, OpenBindings §5.4).
     Consumed,
     /// Check realization then consumption for a present match. A missing match
     /// still produces one correspondence with no checked role.
@@ -39,11 +42,11 @@ impl fmt::Debug for OperationComparison {
     }
 }
 impl OperationComparison {
-    /// Required operation's primary key, even when matched through an alias.
+    /// Required operation's key, even when matched through an alias.
     pub fn required(&self) -> &str {
         &self.required
     }
-    /// Provided operation's primary key; absent means missing.
+    /// Provided operation's key; absent means missing.
     pub fn provided(&self) -> Option<&str> {
         self.provided.as_deref()
     }
@@ -89,11 +92,11 @@ impl OperationComparison {
 pub enum InterfaceIssueKind {
     /// Included required operation is absent from the provided namespace, regardless of selected role.
     Missing,
-    /// Realized: provided output does not satisfy required output.
-    /// Consumed: provided operation does not accept every output the required operation allows.
+    /// The profile finds the output schemas incompatible. For realization, the provided
+    /// schema flows to the required schema. For consumption, the direction reverses.
     OutputIncompatible,
-    /// Realized: provided operation does not accept every required input.
-    /// Consumed: provided input is not acceptable to the required operation.
+    /// The profile finds the input schemas incompatible. For realization, the required
+    /// schema flows to the provided schema. For consumption, the direction reverses.
     InputIncompatible,
     /// Output comparison in the selected value-flow direction left inclusion unresolved.
     OutputIndeterminate,
@@ -123,7 +126,7 @@ impl<'a> InterfaceIssue<'a> {
     pub fn correspondence(&self) -> &'a OperationComparison {
         self.operation
     }
-    /// Required operation's primary key.
+    /// Required operation's key.
     pub fn operation(&self) -> &'a str {
         self.operation.required()
     }
@@ -161,7 +164,7 @@ impl InterfaceComparison {
     pub fn operations(&self) -> &[OperationComparison] {
         &self.operations
     }
-    /// Findings in required primary-key order, output before input.
+    /// Issues ordered by required operation key, output before input.
     pub fn issues(&self) -> impl Iterator<Item = InterfaceIssue<'_>> {
         self.operations.iter().flat_map(|operation| {
             let missing = operation.is_missing().then_some(InterfaceIssue {

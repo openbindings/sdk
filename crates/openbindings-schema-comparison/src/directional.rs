@@ -69,7 +69,9 @@ pub enum Verdict {
 }
 impl Verdict {
     /// Collapse outcomes using incompatible > indeterminate > compatible.
-    /// An empty collection is compatible. Normalization failures are not verdicts.
+    /// An empty collection is compatible. For an interface summary the profile counts
+    /// a removed operation as incompatible and an added operation as compatible.
+    /// Callers supply these verdicts and choose how to handle normalization failures.
     pub fn collapse(verdicts: impl IntoIterator<Item = Self>) -> Self {
         verdicts.into_iter().max().unwrap_or(Self::Compatible)
     }

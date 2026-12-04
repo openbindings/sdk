@@ -172,8 +172,8 @@ when an owned object is needed. On interface carriers, `to_json` means bounded
 encoding, as on invocation errors and requests.
 
 The source-puller reference rule applies to reuse and existing entries alike.
-The kind accounts for targets through its report; corresponding same-spelled
-accounted references can remain leaves, including recursive schemas. Use the
+The offered item's additions or the puller's report account for reference targets.
+Corresponding references with the same spelling can then remain leaves, including in recursive schemas. Use the
 comparison companion's `identical_with_references` for that identity question.
 This crate validates carriers, report relationships and the prospective document;
 it does not reconcile offered schemas or assess a reuse claim's identity.

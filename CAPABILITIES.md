@@ -134,9 +134,9 @@ The optional [comparison companion](crates/openbindings-schema-comparison/README
 implements normalized identity, directional compatibility and interface checking
 from `OB-2020-12` profile 0.1 at interfaces revision
 `fccce0c9e245c1d38b79b09070d03f0aaa699a91`. It preserves optional
-slots, exact numbers/strings, opaque keyword values and union multiplicity. Explicit
-caller roots, bases and resource records govern references; it performs no fetching
-and does not reuse OpenBindings `$id` interpretation or value evaluation. Its identity answer
+slots, exact numbers/strings, opaque keyword values and union multiplicity. Comparison resolves references under OpenBindings §7 with caller-supplied roots,
+bases and resources. The comparison code handles `$id` independently of the
+document validator and performs neither fetching nor value evaluation. Its identity answer
 is profile identity, not general schema equivalence or a verified reuse claim.
 
 The comparison fixture harness passes 72 ordinary and 15 JSON-text identity groups,
