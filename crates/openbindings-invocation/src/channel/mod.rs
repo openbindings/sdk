@@ -18,6 +18,7 @@ use futures_core::Stream;
 use openbindings::{JsonLimits, JsonValue};
 use std::{
     collections::VecDeque,
+    error::Error,
     fmt,
     future::{Future, poll_fn},
     pin::Pin,
@@ -142,6 +143,7 @@ struct State {
     provider_closed: bool,
     input_closed_event: bool,
     terminal: Option<Outcome>,
+    diagnostic: Option<Arc<dyn Error + Send + Sync + 'static>>,
     finding: Option<BoundaryFailure>,
     validation_failure: Option<Arc<ValidationFailure>>,
     emitted: bool,
@@ -180,6 +182,7 @@ impl Shared {
                 provider_closed: false,
                 input_closed_event: false,
                 terminal: None,
+                diagnostic: None,
                 finding: None,
                 validation_failure: None,
                 emitted: false,
@@ -200,6 +203,17 @@ impl Shared {
     }
     pub(crate) fn outcome(&self) -> Option<Outcome> {
         self.state.lock().unwrap().terminal.clone()
+    }
+    fn report_diagnostic(&self, diagnostic: Arc<dyn Error + Send + Sync + 'static>) {
+        let previous = {
+            let mut state = self.state.lock().unwrap();
+            if state.terminal.is_some() {
+                return;
+            }
+            state.diagnostic.replace(diagnostic)
+        };
+        // The provider's destructor may call back into this attempt.
+        drop(previous);
     }
     pub(crate) fn record_finding(&self, finding: BoundaryFailure) {
         let mut state = self.state.lock().unwrap();
@@ -527,6 +541,12 @@ impl InvocationControl {
     pub fn validation_failure(&self) -> Option<Arc<ValidationFailure>> {
         self.shared.state.lock().unwrap().validation_failure.clone()
     }
+    /// The latest diagnostic the provider reported for this attempt, or `None`.
+    /// It is available as soon as reported and stays readable after the terminal.
+    /// Use `downcast_ref` to read the kind's type and [`Error::source`] for its cause.
+    pub fn diagnostic(&self) -> Option<Arc<dyn Error + Send + Sync + 'static>> {
+        self.shared.state.lock().unwrap().diagnostic.clone()
+    }
 }
 
 /// Sole caller input owner. This type carries no provider or evaluator future.
@@ -752,6 +772,12 @@ impl ProviderIo {
     pub fn split(self) -> (ProviderInput, ProviderOutput) {
         (self.input, self.output)
     }
+    /// Report a diagnostic to this attempt's host through [`InvocationControl::diagnostic`].
+    /// A report replaces the previous one until settlement. Later reports are ignored.
+    /// Diagnostics stay local to the attempt and never enter a frame or outcome.
+    pub fn report_diagnostic(&self, diagnostic: Arc<dyn Error + Send + Sync + 'static>) {
+        self.output.report_diagnostic(diagnostic);
+    }
     /// Receive one value or graceful end-of-input. Rejection is never clean EOF.
     pub async fn next(&mut self) -> Option<JsonValue> {
         self.input.next().await
@@ -783,6 +809,10 @@ impl fmt::Debug for ProviderInput {
     }
 }
 impl ProviderInput {
+    /// Report a host diagnostic with the same semantics as [`ProviderIo::report_diagnostic`].
+    pub fn report_diagnostic(&self, diagnostic: Arc<dyn Error + Send + Sync + 'static>) {
+        self.shared.report_diagnostic(diagnostic);
+    }
     /// Receive one validated input, or None after genuine graceful closure.
     #[allow(clippy::should_implement_trait)]
     pub async fn next(&mut self) -> Option<JsonValue> {
@@ -934,6 +964,10 @@ impl Drop for OutputOffer {
     }
 }
 impl ProviderOutput {
+    /// Report a host diagnostic with the same semantics as [`ProviderIo::report_diagnostic`].
+    pub fn report_diagnostic(&self, diagnostic: Arc<dyn Error + Send + Sync + 'static>) {
+        self.shared.report_diagnostic(diagnostic);
+    }
     /// Commit one output. Dropping the future before Ready withdraws its offer;
     /// no value from that send can later be committed by the validation driver.
     ///

@@ -2,8 +2,8 @@
 use openbindings::{ConformantDocument, Document, ExternalSchemas, JsonValue};
 use openbindings_invocation::{
     BindingInvoker, BindingInvokerExt, BindingRequest, CanActOnKind, CancellationToken,
-    ContextChallenge, DefaultOperationInvoker, InvocationError, OperationRequest, OutputEvent,
-    ProviderIo, ProviderOutput,
+    ContextChallenge, DefaultOperationInvoker, Invocation, InvocationError, OperationRequest,
+    OutputEvent, OutputFrame, ProviderIo, ProviderOutput,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use std::{
@@ -33,6 +33,7 @@ fn terminal(event: Option<OutputEvent>) -> InvocationError {
 struct Provider<'a> {
     code: Option<&'a str>,
     data: Option<JsonValue>,
+    diagnostic: Option<Arc<Refusal>>,
     output: Arc<Mutex<Option<ProviderOutput>>>,
     hooks: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -41,6 +42,7 @@ impl<'a> Provider<'a> {
         Self {
             code,
             data: None,
+            diagnostic: None,
             output: Arc::default(),
             hooks: Arc::default(),
         }
@@ -62,6 +64,9 @@ impl BindingInvoker for Provider<'_> {
         _: CancellationToken,
     ) -> Self::Invoke<'a> {
         self.hooks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(diagnostic) = &self.diagnostic {
+            io.report_diagnostic(diagnostic.clone());
+        }
         let (_, output) = io.split();
         *self.output.lock().unwrap() = Some(output);
         ready(self.code.map_or(Ok(()), |code| {
@@ -214,6 +219,115 @@ async fn independent_provider_output_after_settlement_reports_the_terminal() {
         sender.send(json("1")).await.unwrap_err().code(),
         "ERR_REFUSED"
     );
+}
+
+#[derive(Debug)]
+struct Refusal {
+    cause: std::io::Error,
+}
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The connection was refused.")
+    }
+}
+impl std::error::Error for Refusal {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
+#[tokio::test]
+async fn refusal_diagnostic_is_local_to_the_binding_or_operation_attempt() {
+    async fn check<F: Future<Output = Result<(), InvocationError>>>(
+        call: Invocation<F>,
+        selected: Option<&str>,
+        reported: bool,
+    ) {
+        let control = call.control();
+        let (_, mut output) = call.split();
+        let OutputFrame { binding, event } = output.next_frame().await.unwrap();
+        assert_eq!(binding.as_deref(), selected);
+        let OutputEvent::Error(error) = event else {
+            panic!("expected refusal");
+        };
+        assert_eq!(
+            error.to_json().unwrap().bytes(),
+            br#"{"code":"ERR_REFUSED"}"#
+        );
+        assert!(output.next_frame().await.is_none());
+        drop(output);
+
+        let diagnostic = control.diagnostic();
+        if reported {
+            let diagnostic = diagnostic.unwrap();
+            let refusal = diagnostic.downcast_ref::<Refusal>().unwrap();
+            assert_eq!(refusal.cause.kind(), std::io::ErrorKind::ConnectionRefused);
+            assert_eq!(diagnostic.to_string(), "The connection was refused.");
+            assert!(diagnostic.source().unwrap().is::<std::io::Error>());
+        } else {
+            assert!(diagnostic.is_none());
+        }
+    }
+
+    for reported in [false, true] {
+        let mut provider = Provider::new(Some("ERR_REFUSED"));
+        provider.diagnostic = reported.then(|| {
+            Arc::new(Refusal {
+                cause: std::io::ErrorKind::ConnectionRefused.into(),
+            })
+        });
+        check(
+            provider.invoke(request(), cancel()).unwrap(),
+            None,
+            reported,
+        )
+        .await;
+        let operation = DefaultOperationInvoker::new(
+            provider,
+            DefaultEvaluator::default(),
+            ExternalSchemas::default(),
+        );
+        check(
+            operation
+                .invoke(OperationRequest::binding(doc("{}"), "b"), cancel())
+                .unwrap(),
+            Some("b"),
+            reported,
+        )
+        .await;
+    }
+}
+
+#[test]
+fn split_provider_handles_replace_the_diagnostic_until_cancellation() {
+    use std::{
+        cell::Cell,
+        future::pending,
+        pin::pin,
+        task::{Context, Waker},
+    };
+
+    let halves = Cell::new(None);
+    let call = Invocation::new(Default::default(), cancel(), |io, _| {
+        halves.set(Some(io.split()));
+        pending()
+    })
+    .unwrap();
+    let (_, mut output) = call.split();
+    let control = output.control();
+    assert!(
+        pin!(output.next())
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+    let (reader, writer) = halves.take().unwrap();
+    reader.report_diagnostic(Arc::new(std::io::Error::other("first")));
+    assert_eq!(control.diagnostic().unwrap().to_string(), "first");
+    writer.report_diagnostic(Arc::new(std::io::Error::other("second")));
+    assert_eq!(control.diagnostic().unwrap().to_string(), "second");
+    control.cancel();
+    reader.report_diagnostic(Arc::new(std::io::Error::other("late")));
+    assert_eq!(control.diagnostic().unwrap().to_string(), "second");
 }
 #[tokio::test]
 async fn refused_reason_data_is_preserved_through_checked_invoke_and_preflight() {
