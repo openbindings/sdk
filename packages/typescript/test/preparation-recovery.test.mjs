@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as sdk from "../dist/index.js";
@@ -17,13 +18,13 @@ test("a 49000-link preparation refusal leaves the same instance usable", () => {
       ],
       [{ maxSdkWorkUnits: 1_000_000 }, "preparation-sdk-work-units"],
     ]) {
-      const refused = schema.prepare({ preparationLimits });
+      const refused = schema.prepare(defaultEvaluator, { preparationLimits });
       assert.equal(refused.status, "refused");
       assert.equal(refused.failure.details.resource, code);
       const small = sdk.parseJson('{"type":"integer"}').value;
       const resources = new sdk.ExternalSchemas([["urn:small", small]]);
       try {
-        const ready = resources.prepare("urn:small");
+        const ready = resources.prepare("urn:small", defaultEvaluator);
         assert.equal(ready.status, "ready");
         try {
           assert.equal(ready.schema.evaluate(7).status, "satisfies");

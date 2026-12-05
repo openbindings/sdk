@@ -16,14 +16,14 @@ function conformant(document) {
 }
 // Prepare one operation's input schema; release the unprepared owner.
 // The detached operation record needs no disposal.
-function prepareInput(proof, name, options) {
+function prepareInput(sdk, proof, name, options) {
   const operation = proof.operationIdentifiedBy(name);
   check(operation, "missing operation " + name);
   let contract;
   try {
     contract = proof.inputSchema(operation.key);
     check(contract, "absent input schema " + name);
-    const result = contract.prepare(options);
+    const result = contract.prepare(sdk.defaultEvaluator, options);
     check(result.status === "ready", JSON.stringify(result));
     return result.schema;
   } finally {
@@ -35,7 +35,7 @@ export function prepare(sdk, source) {
   let proof;
   try {
     proof = conformant(document);
-    return prepareInput(proof, "check");
+    return prepareInput(sdk, proof, "check");
   } finally {
     proof?.dispose();
     document.dispose();
@@ -137,7 +137,7 @@ export function runTier(sdk, testing, fixture, timed = true) {
       contract = take("contextAndPrepare", () => {
         operation = proof.operationIdentifiedBy("check");
         input = proof.inputSchema(operation.key);
-        const result = input.prepare();
+        const result = input.prepare(sdk.defaultEvaluator);
         check(result.status === "ready", JSON.stringify(result));
         return result.schema;
       });
@@ -298,9 +298,9 @@ export function lifetime(sdk, testing, fixture, timed = true) {
     let proof;
     try {
       proof = conformant(document);
-      const contract = prepareInput(proof, "run", { resources: externalSchemas });
+      const contract = prepareInput(sdk, proof, "run", { resources: externalSchemas });
       for (let n = 0; n < 6; n++)
-        prepareInput(proof, `op${n}`, { resources: externalSchemas }).dispose();
+        prepareInput(sdk, proof, `op${n}`, { resources: externalSchemas }).dispose();
       return contract; // survives later preparations and all parent disposal
     } finally {
       proof?.dispose();

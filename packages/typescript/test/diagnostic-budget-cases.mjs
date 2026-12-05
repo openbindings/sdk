@@ -1,3 +1,4 @@
+import { evaluatorLimits } from "../dist/json-schema-evaluator.js";
 import { prepareInput } from "./conformant-contracts.mjs";
 /** Per-call detail parity, including removal of the old bounded-detail and mode options. */
 export function diagnosticBudgetCases(sdk) {
@@ -43,12 +44,9 @@ export function diagnosticBudgetCases(sdk) {
     } finally {
       setup.schema.dispose();
     }
+    check(evaluatorLimits().evaluationSdkWorkUnits === null, "work default");
     check(
-      sdk.evaluatorLimits().evaluationSdkWorkUnits === null,
-      "work default",
-    );
-    check(
-      sdk.evaluatorLimits().evaluationSdkReservationBytes === 48 * 1024 * 1024,
+      evaluatorLimits().evaluationSdkReservationBytes === 48 * 1024 * 1024,
       "reservation default",
     );
     for (const field of [
@@ -57,7 +55,7 @@ export function diagnosticBudgetCases(sdk) {
       "evaluationSteps",
       "programBytes",
     ]) {
-      check(!(field in sdk.evaluatorLimits()), "retired default");
+      check(!(field in evaluatorLimits()), "retired default");
       let rejected = false;
       try {
         prepareInput(parsed.value, "op", { limits: { [field]: 1 } });

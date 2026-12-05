@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as sdk from "../dist/index.js";
@@ -8,7 +9,7 @@ test("inherited options use the same SDK error category as malformed own options
   const document = sdk.Document.parse(text).value;
   const proof = document.validate().document;
   const schema = proof.inputSchema("op");
-  const prepared = schema.prepare().schema;
+  const prepared = schema.prepare(defaultEvaluator).schema;
   const value = sdk.parseJson("true").value;
   const resources = new sdk.ExternalSchemas([["urn:options", value]]);
   try {
@@ -62,11 +63,14 @@ test("inherited options use the same SDK error category as malformed own options
         0,
         -1,
         [
-          (preparationLimits) => schema.prepare({ preparationLimits }),
           (preparationLimits) =>
-            schema.prepare({ preparationLimits, resources }),
+            schema.prepare(defaultEvaluator, { preparationLimits }),
           (preparationLimits) =>
-            resources.prepare("urn:options", { preparationLimits }),
+            schema.prepare(defaultEvaluator, { preparationLimits, resources }),
+          (preparationLimits) =>
+            resources.prepare("urn:options", defaultEvaluator, {
+              preparationLimits,
+            }),
           (limits) => new sdk.ExternalSchemas([], { limits }),
           (limits) => resources.with("urn:extra", value, { limits }),
         ],
@@ -77,8 +81,9 @@ test("inherited options use the same SDK error category as malformed own options
         0,
         -1,
         [
-          (limits) => schema.prepare({ limits }),
-          (limits) => resources.prepare("urn:options", { limits }),
+          (limits) => schema.prepare(defaultEvaluator, { limits }),
+          (limits) =>
+            resources.prepare("urn:options", defaultEvaluator, { limits }),
         ],
       ],
       [
@@ -87,8 +92,9 @@ test("inherited options use the same SDK error category as malformed own options
         AbortSignal.abort(),
         7,
         [
-          (options) => schema.prepare(options),
-          (options) => resources.prepare("urn:options", options),
+          (options) => schema.prepare(defaultEvaluator, options),
+          (options) =>
+            resources.prepare("urn:options", defaultEvaluator, options),
           (options) => new sdk.ExternalSchemas([], options),
           (options) => resources.with("urn:extra", value, options),
           (options) => document.references(options),
@@ -110,7 +116,7 @@ test("inherited options use the same SDK error category as malformed own options
             assert.equal(error.code, code);
             return true;
           });
-    const ready = schema.prepare({
+    const ready = schema.prepare(defaultEvaluator, {
       preparationLimits: Object.assign(Object.create(null), {
         maxSchemaNodes: 1000,
       }),

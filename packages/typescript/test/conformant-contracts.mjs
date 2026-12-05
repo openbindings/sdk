@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 // Exercise public proof acquisition and operation selection, then release the
 // temporary owners after setup. A plain Document is validated; a
 // ConformantDocument is used as given and stays caller-owned. Only the
@@ -19,7 +20,7 @@ function prepare(document, operation, field, options) {
         : (proof ?? document).outputSchema(view.key);
     if (!contract)
       throw new Error(`Fixture operation ${operation} declares no ${field}`);
-    return contract.prepare(options);
+    return contract.prepare(defaultEvaluator, options);
   } finally {
     contract?.dispose();
     proof?.dispose();

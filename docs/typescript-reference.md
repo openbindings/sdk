@@ -31,8 +31,7 @@ records in lexical key order. Fields such as `key`, `aliases` and `tags` are dir
 optional fields preserve absence as `undefined`. `operation(key)` selects an exact
 operation key; `operationIdentifiedBy(name)` also accepts aliases. Both return `undefined`
 when absent. `proof.inputSchema(operation.key)` and `proof.outputSchema(operation.key)`
-acquire contextual `Schema` owners when declared. `prepare()` returns an owned `PreparedSchema` or a structured preparation
-refusal. Handle each result before
+acquire contextual `Schema` owners when declared. Pass an evaluator to `prepare(evaluator)` to obtain an owned validator or a structured preparation refusal. Handle each result before
 validating a value. Every result narrows on `status`. A value result's is
 `satisfies`, `fails`, `undefined` (the specification gives the value no defined
 validity), `no-verdict` (the SDK could not answer) or `input-error` when ordinary
@@ -52,8 +51,9 @@ as a complete body.
 Call and await `initialize()` before using the SDK. In Node ESM it reads the
 installed package's Wasm asset independently of the working directory. Browser
 modules load the asset relative to the package module. Hosts with compiled Wasm
-imports pass a `WebAssembly.Module` to `initialize(module)`; the asset export is
-`@openbindings/sdk/openbindings.wasm`.
+imports pass a `WebAssembly.Module` to `initialize(module)`. Choose
+`@openbindings/sdk/core.wasm` for document operations and custom evaluation, or
+`@openbindings/sdk/openbindings.wasm` for the default evaluator. Each SDK instance uses one asset.
 
 Preserve the generated JavaScript module layout under `dist/wasm`, including
 nested `snippets` modules. The build's `dist/wasm/build-info.json` records every
@@ -196,6 +196,68 @@ value use the defaults. To evaluate a value beyond those defaults, admit it with
 
 ## Evaluate values
 
+Import the default evaluator before `initialize()` for synchronous Rust/Wasm checks.
+
+```ts
+import { initialize } from "@openbindings/sdk";
+import { defaultEvaluator } from "@openbindings/sdk/json-schema-evaluator";
+
+await initialize();
+const result = schema.prepare(defaultEvaluator);
+if (result.status === "ready") {
+  using validator = result.schema;
+  console.log(validator.explainJson("7"));
+}
+```
+
+For an application evaluator, export `prepare` from an ES module. This example
+implements the Boolean `true` schema. Preparation declines other schemas.
+
+```ts
+import type { SchemaEvaluator } from "@openbindings/sdk";
+
+export const prepare: SchemaEvaluator["prepare"] = async (root) => {
+  if ((await root.value()) === "true")
+    return { evaluate: () => ({ status: "satisfies" }) };
+  return { kind: "unsupported-capability", details: { capability: "true-only" }, origin: root.origin };
+};
+```
+
+Compile the module as `true-only.js`. In the application, choose it at preparation.
+
+```ts
+import { workerEvaluator } from "@openbindings/sdk";
+
+const evaluator = workerEvaluator(new URL("./true-only.js", import.meta.url), { timeoutMs: 1000 });
+const setup = await resources.prepare("urn:example:input", evaluator);
+if (setup.status === "ready") {
+  using validator = setup.schema;
+  console.log(await validator.evaluateJson("9007199254740993"));
+}
+```
+
+Each successful preparation owns one dedicated browser Worker or Node worker thread.
+The application supplies the executable module URL. Schema references only consult
+immutable registered resources and packaged schemas. The worker's `root` exposes original
+text, dialect, base, origin, and asynchronous `subschema`, `resolve` and `dynamicAnchor`
+queries backed by the Rust environment. Use the returned static target and dynamic-anchor
+name to apply dynamic scope. Apply OpenBindings §5.5 wherever evaluation reaches, including
+optional `format` as annotation and ECMA-262 patterns with Unicode semantics. A resource
+whose root omits `$schema` uses JSON Schema 2020-12.
+
+`evaluate(value, detail)` on the application's validator receives exact JSON token text.
+The SDK checks admission, cancellation and duplicate members first. Return one of the four
+`ValueOutcome` variants. For `"outcome"`, a failure carries an empty problem list and
+`problemsComplete: false`. For `"explain"`, report established problems in original coordinates.
+Incomplete diagnostics preserve an established failure.
+
+A thrown exception or malformed reply yields an `implementation` preparation failure or an
+`evaluator-failure` no-verdict. `timeoutMs` bounds each worker call, including startup and
+time waiting behind an earlier call. A deadline returns `limit-exceeded` with resource or
+code `evaluator-timeout`. An in-flight abort returns `cancelled`. Both terminate that worker.
+Prepare again for a fresh validator. Dispose the prepared owner to release the worker and
+its schema environment. The synchronous default path runs within Wasm and accepts its own work budgets.
+
 Named schemas live in the document's top-level `schemas` map. A document-local
 reference starts at that document root:
 
@@ -236,7 +298,7 @@ function explainText(prepared: PreparedSchema, text: string) {
 ```
 
 External schemas are explicit and immutable. Pass `ExternalSchemas` to
-`schema.prepare({ resources })`; no reference causes a fetch. A prepared schema
+`schema.prepare(evaluator, { resources })`; no reference causes a fetch. A prepared schema
 retains the meaning of that resource snapshot, so replacing resources requires a
 new preparation. Retain the prepared owner for repeated evaluation. It survives
 disposal of the handles used to create it and may retain immutable original sources.
@@ -252,8 +314,8 @@ is evaluated. See the
 [evaluator guide](../crates/openbindings-json-schema-evaluator/README.md)
 for supported semantics and remaining limitations.
 
-`prepare({ limits })` accepts these evaluator budgets; omitted fields use
-`evaluatorLimits()`:
+The optional entry exports `EvaluatorLimits` and `evaluatorLimits()`.
+Pass partial overrides to `schema.prepare(defaultEvaluator, { limits })`.
 
 | Setting | Default | Scope |
 | --- | --- | --- |
@@ -451,7 +513,7 @@ the worker and are disposed there.
 
 The [service lifecycle example](../packages/typescript/examples/service-lifecycle.mjs) selects the active
 schema after request body I/O, including replacements installed while reading. Public TypeScript invocation, kind-description and
-source-pull providers and custom evaluator callbacks are not provided.
+source-pull providers are Rust companion APIs.
 
 ## Retained size and error coordinates
 

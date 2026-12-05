@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -29,7 +30,7 @@ for (const fixture of cases) {
           ]),
         ),
       );
-      const preparation = resources.prepare(fixture.uri);
+      const preparation = resources.prepare(fixture.uri, defaultEvaluator);
       assert.equal(preparation.status, "ready");
       const prepared = own(preparation.schema);
       for (const row of fixture.values) {
@@ -77,7 +78,7 @@ test("supplied preparation distinguishes missing roots, invalid schemas, limits 
       "https://private.example/missing",
       "https://private.example/declared",
     ]) {
-      const result = resources.prepare(missing);
+      const result = resources.prepare(missing, defaultEvaluator);
       assert.equal(result.status, "refused");
       assert.equal(result.failure.kind, "resolution");
       assert.deepEqual(result.failure.details.cause, {
@@ -85,29 +86,34 @@ test("supplied preparation distinguishes missing roots, invalid schemas, limits 
         details: { uri: missing },
       });
     }
-    const invalid = resources.prepare(uri);
+    const invalid = resources.prepare(uri, defaultEvaluator);
     assert.equal(invalid.status, "refused");
     assert.equal(invalid.failure.kind, "invalid-external-schema");
     assert.equal(invalid.failure.origin.retrievalUri, uri);
     const signal = AbortSignal.abort();
     assert.equal(
-      resources.prepare(validUri, { signal }).failure.kind,
+      resources.prepare(validUri, defaultEvaluator, { signal }).failure.kind,
       "cancelled",
     );
-    assert.equal(empty.prepare(uri).failure.kind, "resolution");
+    assert.equal(
+      empty.prepare(uri, defaultEvaluator).failure.kind,
+      "resolution",
+    );
     assert.throws(
-      () => resources.prepare(uri, { unknown: true }),
+      () => resources.prepare(uri, defaultEvaluator, { unknown: true }),
       /Unknown work option/,
     );
     assert.throws(() =>
-      resources.prepare(uri, { limits: { patternBytes: -1 } }),
+      resources.prepare(uri, defaultEvaluator, {
+        limits: { patternBytes: -1 },
+      }),
     );
-    const limited = resources.prepare(validUri, {
+    const limited = resources.prepare(validUri, defaultEvaluator, {
       limits: { schemaResources: 0 },
     });
     assert.equal(limited.status, "refused");
     assert.equal(limited.failure.kind, "limit-exceeded");
-    const retried = resources.prepare(validUri);
+    const retried = resources.prepare(validUri, defaultEvaluator);
     assert.equal(retried.status, "ready");
     retried.schema.dispose();
   } finally {

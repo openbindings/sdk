@@ -1,3 +1,4 @@
+import { evaluatorLimits } from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -33,7 +34,7 @@ const assertRefused = (prepared) => {
   assert.equal(prepared.failure.origin, null);
 };
 test("the default sets no resource cap", () => {
-  assert.equal(sdk.evaluatorLimits().schemaResources, null);
+  assert.equal(evaluatorLimits().schemaResources, null);
 });
 
 test("a resource cap precedes a demanded local pattern limit", () => {
@@ -69,7 +70,7 @@ test("a contract's patterns are bounded together", () => {
   assert.equal(over.status, "refused");
   assert.equal(over.failure.kind, "limit-exceeded");
   assert.equal(over.failure.details.resource, "pattern-total-byte-limit");
-  assert.equal(sdk.evaluatorLimits().totalPatternBytes, 4 * 1024 * 1024);
+  assert.equal(evaluatorLimits().totalPatternBytes, 4 * 1024 * 1024);
   // The total counts forms, which spell every set out: a two-byte `\S` passes
   // a 64-byte total.
   const spelled = document({}, { pattern: "\\S" });
@@ -88,7 +89,7 @@ test("a contract's patterns are bounded together", () => {
 // Immutable programs share a defined representation footprint. Construction
 // has a separate aggregate allowance; caches belong to value calls.
 test("pattern preparation bounds construction and unique program storage", () => {
-  assert.equal(sdk.evaluatorLimits().totalPatternMemory, 64 * 1024 * 1024);
+  assert.equal(evaluatorLimits().totalPatternMemory, 64 * 1024 * 1024);
   const refusal = (state, code) => {
     assert.equal(state.status, "refused");
     assert.equal(state.failure.kind, "limit-exceeded");

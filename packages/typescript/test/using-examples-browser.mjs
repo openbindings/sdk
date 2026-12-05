@@ -51,7 +51,7 @@ export async function usingExampleFiles(packageRoot, files) {
   files.set(
     "/using/index.html",
     Buffer.from(`<!doctype html><title>Compiled using examples</title>
-<script type="importmap">{"imports":{"@openbindings/sdk":"/dist/index.js"}}</script>
+<script type="importmap">{"imports":{"@openbindings/sdk/json-schema-evaluator":"/dist/json-schema-evaluator.js","@openbindings/sdk":"/dist/index.js"}}</script>
 <script type="module">
 globalThis.originalDispose = Symbol.dispose;
 try { await import("./bootstrap.mjs"); }

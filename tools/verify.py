@@ -27,7 +27,7 @@ run(['cargo', 'fmt', '--manifest-path', 'fuzz/Cargo.toml', '--all', '--check'])
 run(['cargo', 'fmt', '--manifest-path', 'fuzz/seeds/Cargo.toml', '--all', '--check'])
 run(['cargo', 'fmt', '--manifest-path', 'examples/rust-worker/Cargo.toml', '--check'])
 run(['cargo', 'run', '--locked', '--manifest-path', 'tools/identifier-ranges/Cargo.toml', '--', '--check'])
-run(['cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--features', 'openbindings-http-discovery/native', '--', '-D', 'warnings'])
+run(['cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--features', 'openbindings-http-discovery/native,openbindings-wasm/json-schema-evaluator', '--', '-D', 'warnings'])
 qualification = root / Path(env['CARGO_TARGET_DIR']) / 'qualification'
 qualification.mkdir(parents=True, exist_ok=True)
 native_reference = qualification / 'reference-native.json'

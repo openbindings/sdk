@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as sdk from "../dist/index.js";
-import * as bridge from "../dist/wasm/openbindings_wasm.js";
+import * as bridge from "../dist/wasm/core/openbindings_wasm.js";
 await sdk.initialize();
 const text = '{"openbindings":"0.2.0","name":"certified","operations":{}}';
 

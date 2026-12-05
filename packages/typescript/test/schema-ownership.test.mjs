@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -25,7 +26,7 @@ test("named and operation schemas retain the original document after disposal an
   proof.dispose();
   original.dispose();
   for (const schema of [named, input]) {
-    const prepared = schema.prepare();
+    const prepared = schema.prepare(defaultEvaluator);
     assert.equal(prepared.status, "ready");
     schema.dispose();
     try {
@@ -40,7 +41,7 @@ test("named and operation schemas retain the original document after disposal an
   const newSchema = newAssessment.document.schema("value");
   newAssessment.document.dispose();
   changed.dispose();
-  const prepared = newSchema.prepare();
+  const prepared = newSchema.prepare(defaultEvaluator);
   newSchema.dispose();
   assert.equal(prepared.status, "ready");
   try {

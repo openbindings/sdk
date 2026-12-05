@@ -98,8 +98,9 @@ const prepareOptions = {
 // parseJson(resourceText, { limits: jsonLimits })
 // new ExternalSchemas(entries, { limits: preparationLimits })
 // resources.with(uri, exactValue, { limits: preparationLimits })
-// schema.prepare({ ...prepareOptions, resources })
-// resources.prepare(uri, prepareOptions)
+// Import defaultEvaluator from "@openbindings/sdk/json-schema-evaluator".
+// schema.prepare(defaultEvaluator, { ...prepareOptions, resources })
+// resources.prepare(uri, defaultEvaluator, prepareOptions)
 // parseJson(valueText, { limits: jsonLimits })
 // prepared.evaluate(exactValue)
 ```

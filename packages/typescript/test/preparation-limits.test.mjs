@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -49,9 +50,16 @@ for (const { field, value, code } of fixture.cases) {
     try {
       const preparationLimits = { [field]: value };
       for (const prepare of [
-        () => f.schema.prepare({ preparationLimits }),
-        () => f.schema.prepare({ preparationLimits, resources: f.resources }),
-        () => f.resources.prepare(fixture.uri, { preparationLimits }),
+        () => f.schema.prepare(defaultEvaluator, { preparationLimits }),
+        () =>
+          f.schema.prepare(defaultEvaluator, {
+            preparationLimits,
+            resources: f.resources,
+          }),
+        () =>
+          f.resources.prepare(fixture.uri, defaultEvaluator, {
+            preparationLimits,
+          }),
       ]) {
         const result = prepare();
         assert.equal(result.status, "refused");
@@ -77,7 +85,7 @@ for (const { field, value, code } of fixture.cases) {
           );
           return true;
         });
-      const retry = f.schema.prepare();
+      const retry = f.schema.prepare(defaultEvaluator);
       assert.equal(retry.status, "ready");
       try {
         assert.equal(retry.schema.evaluate(7).status, "satisfies");
@@ -99,11 +107,11 @@ test("schema nesting past maxSchemaDepth refuses until it is raised", () => {
   const proof = document.validate().document;
   const schema = proof.inputSchema("run");
   try {
-    const refused = schema.prepare();
+    const refused = schema.prepare(defaultEvaluator);
     assert.equal(refused.status, "refused");
     assert.equal(refused.failure.kind, "limit-exceeded");
     assert.equal(refused.failure.details.resource, "schema-depth-limit");
-    const ready = schema.prepare({
+    const ready = schema.prepare(defaultEvaluator, {
       preparationLimits: { maxSchemaDepth: 257 },
     });
     assert.equal(ready.status, "ready");
@@ -129,8 +137,12 @@ test("every preparation number is validated on all routes and only work accepts 
       ]) {
         const limits = { [field]: value };
         for (const call of [
-          () => f.schema.prepare({ preparationLimits: limits }),
-          () => f.resources.prepare(fixture.uri, { preparationLimits: limits }),
+          () =>
+            f.schema.prepare(defaultEvaluator, { preparationLimits: limits }),
+          () =>
+            f.resources.prepare(fixture.uri, defaultEvaluator, {
+              preparationLimits: limits,
+            }),
           () => new sdk.ExternalSchemas([], { limits }),
           () => f.resources.with("urn:extra", f.value, { limits }),
         ])
@@ -138,10 +150,13 @@ test("every preparation number is validated on all routes and only work accepts 
       }
     }
     for (const limits of [null, [], 7, { unknown: 1 }])
-      assert.throws(() => f.schema.prepare({ preparationLimits: limits }), {
-        code: "invalid-preparation-limits",
-      });
-    const ready = f.schema.prepare({
+      assert.throws(
+        () => f.schema.prepare(defaultEvaluator, { preparationLimits: limits }),
+        {
+          code: "invalid-preparation-limits",
+        },
+      );
+    const ready = f.schema.prepare(defaultEvaluator, {
       preparationLimits: { maxSdkWorkUnits: null, maxSchemaNodes: 0xffffffff },
     });
     assert.equal(ready.status, "ready");
@@ -173,7 +188,7 @@ test("registration budgets apply to the whole set and stay separate from prepara
         limits: { maxSchemaNodes: 2 },
       });
       extended.dispose();
-      const prepared = set.prepare(fixture.uri);
+      const prepared = set.prepare(fixture.uri, defaultEvaluator);
       assert.equal(prepared.status, "ready");
       prepared.schema.dispose();
     } finally {
@@ -224,7 +239,7 @@ test("preparation options do not leave stale handles after caller reentry", () =
   try {
     assert.throws(
       () =>
-        f.schema.prepare({
+        f.schema.prepare(defaultEvaluator, {
           get preparationLimits() {
             f.schema.dispose();
             return {};

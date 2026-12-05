@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "@openbindings/sdk/json-schema-evaluator";
 // The Worker owns every Wasm handle. Only input bytes and plain results cross realms.
 import {
   initialize,
@@ -72,7 +73,7 @@ self.onmessage = async ({ data }) => {
       });
       return;
     }
-    const setup = schema.prepare();
+    const setup = schema.prepare(defaultEvaluator);
     if (setup.status !== "ready") {
       self.postMessage({ id, status: "preparation", preparation: setup });
       return;

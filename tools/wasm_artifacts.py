@@ -10,6 +10,7 @@ def checked_artifacts(directory):
     discovered = sorted(path.relative_to(directory).as_posix() for path in directory.rglob("*")
                         if path.is_file() and path.suffix in {".js", ".wasm"})
     required = {"openbindings_wasm.js", "openbindings_wasm_bg.wasm", "openbindings_wasm_signature.js"}
+    required |= {"core/" + name for name in required}
     if not required <= set(recorded) or set(discovered) != set(recorded):
         raise SystemExit("Incomplete Wasm artifact inventory.")
     actual = {}

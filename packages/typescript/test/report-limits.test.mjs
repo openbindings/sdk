@@ -208,7 +208,7 @@ test("validation pointer allowance can exceed the default", () => {
 });
 
 test("custom report transfer cannot retain proof after a raw receiver edit", async () => {
-  const bridge = await import("../dist/wasm/openbindings_wasm.js");
+  const bridge = await import("../dist/wasm/core/openbindings_wasm.js");
   const raw = bridge.WasmDocument.parseBytes(
     new TextEncoder().encode('{"openbindings":"0.2.0","operations":{}}'),
   );
@@ -258,7 +258,7 @@ test("validation options reject unknown names and malformed option objects", () 
 });
 
 test("omitted validation limits keep the cached default bridge route", async () => {
-  const bridge = await import("../dist/wasm/openbindings_wasm.js");
+  const bridge = await import("../dist/wasm/core/openbindings_wasm.js");
   const document = open({ operations: {} });
   const prototype = bridge.WasmDocument.prototype;
   const originalDefault = prototype.validate;

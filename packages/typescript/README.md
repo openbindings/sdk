@@ -8,9 +8,9 @@ Kind description, source pulling and binding/operation invocation are Rust
 companion APIs. Their coverage claims and provider streams are not exported by
 this TypeScript facade for document reading, editing and validation, value evaluation and HTTP discovery.
 
-**Untrusted input.** Every SDK call is synchronous WebAssembly: no timer fires and no `AbortSignal` is aborted while
+**Untrusted input.** Document operations and default evaluator calls use synchronous WebAssembly: no timer fires and no `AbortSignal` is aborted while
 one runs, so nothing stops a call in progress. The SDK sets no default work limit, because no default can know your
-inputs. Wherever documents or values come from outside, set `evaluationSdkWorkUnits` when you prepare a schema, and
+inputs. Wherever documents or values come from outside, set `evaluationSdkWorkUnits` when you prepare with the default evaluator, and
 JSON admission limits when you parse, as the first-use examples below do. Every evaluation lane enforces a work
 limit, so setting one costs no lane change. The [Workers guide](https://github.com/openbindings/sdk/blob/main/docs/workers.md) gives measured
 settings.
@@ -49,6 +49,7 @@ Save it as `first-use.mts` and compile it with the TypeScript command below.
 ```ts
 import { Document, type JsonInput } from "@openbindings/sdk";
 import { initialize } from "@openbindings/sdk";
+import { defaultEvaluator } from "@openbindings/sdk/json-schema-evaluator";
 
 await initialize();
 
@@ -75,7 +76,7 @@ function checkInput(input: JsonInput) {
   if (!operation) return { status: "operation-missing" } as const;
   using schema = proof.inputSchema(operation.key);
   if (!schema) return { status: "no-input-schema" } as const;
-  const setup = schema.prepare(prepareOptions);
+  const setup = schema.prepare(defaultEvaluator, prepareOptions);
   if (setup.status !== "ready") return setup;
   using prepared = setup.schema;
   const result = prepared.explain(input); // narrow on result.status
@@ -102,6 +103,7 @@ the shipped `.mjs` examples do. This complete example needs no compile step:
 
 ```js
 import { Document, initialize } from "@openbindings/sdk";
+import { defaultEvaluator } from "@openbindings/sdk/json-schema-evaluator";
 
 await initialize();
 
@@ -124,7 +126,7 @@ function checkInput(input) {
     if (!operation) return { status: "operation-missing" };
     schema = proof.inputSchema(operation.key);
     if (!schema) return { status: "no-input-schema" };
-    const setup = schema.prepare(prepareOptions);
+    const setup = schema.prepare(defaultEvaluator, prepareOptions);
     if (setup.status !== "ready") return setup;
     prepared = setup.schema;
     return { result: prepared.explain(input) };
@@ -197,6 +199,34 @@ After an `SdkError` with code `wasm-trap`, return from the failed operation and
 call `initialize()` again on the next request. The
 [TypeScript reference](https://github.com/openbindings/sdk/blob/main/docs/typescript-reference.md#initialization)
 covers asset loading, retries and recovery.
+
+## Use an application evaluator
+
+Import the default evaluator before initialization to select the evaluator-enabled Wasm asset.
+A custom evaluator uses the smaller core asset. In Node or a browser with dedicated workers,
+put the application's `prepare` function in an ES module. The shipped
+[true-only example](examples/true-only.mjs) prepares a validator for the Boolean schema
+`true` and declines every other schema. Copy it beside the application module to run this example.
+
+```js
+import { initialize, workerEvaluator } from "@openbindings/sdk";
+
+await initialize();
+const evaluator = workerEvaluator(new URL("./true-only.mjs", import.meta.url), {
+  timeoutMs: 1000,
+});
+const setup = await schema.prepare(evaluator);
+if (setup.status === "ready") {
+  try {
+    console.log(await setup.schema.evaluateJson("9007199254740993"));
+  } finally {
+    setup.schema.dispose();
+  }
+}
+```
+
+Use `resources.prepare(uri, evaluator)` for a supplied schema. A worker that exceeds
+the deadline returns a preparation limit or a value no-verdict.
 
 ## HTTP discovery and reference
 

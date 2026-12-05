@@ -17,6 +17,10 @@
 - Both TypeScript document validation entry points return the same result,
   including a disposable proof when conformant. Registration errors carry their
   kind. Discovery exports the Rust names and constants.
+- TypeScript schema preparation requires an evaluator. Import the synchronous
+  default and its budgets from `@openbindings/sdk/json-schema-evaluator`, or
+  pass an application module with `workerEvaluator` and a deadline. Core-only
+  initialization loads the smaller Wasm asset.
 
 ## 2026-12-04 recursive schema identity (unreleased)
 

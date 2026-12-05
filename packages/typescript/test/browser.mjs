@@ -45,6 +45,7 @@ for (const name of await runtimeFiles(packageRoot)) {
   files.set("/dist/" + name, bytes); // match the installed package layout
 }
 for (const name of [
+  "true-only.mjs",
   "first-use.html",
   "first-use.mjs",
   "editor.html",
@@ -168,6 +169,9 @@ try {
         { diagnosticBudgetCases } = await import(
           "/diagnostic-budget-cases.mjs"
         );
+      const { defaultEvaluator } = await import(
+        "/dist/json-schema-evaluator.js"
+      );
       const { executionFrameCases } = await import("/execution-frames.mjs");
       const { compiledDepthCases } = await import("/compiled-depth.mjs");
       const { referencePreparationCases } = await import(
@@ -211,7 +215,7 @@ try {
       const run = (list) =>
         list.map((request) => {
           try {
-            return observe(sdk, request);
+            return observe(sdk, request, defaultEvaluator);
           } catch (error) {
             return { id: request.id, executed: false, error: String(error) };
           }
@@ -242,6 +246,32 @@ try {
     },
     { requests },
   );
+  await page.evaluate(async () => {
+    const sdk = await import("/dist/index.js");
+    const value = sdk.ExactJson.from(true);
+    const resources = new sdk.ExternalSchemas([["urn:app:schema", value]]);
+    try {
+      const evaluator = sdk.workerEvaluator(
+        new URL("/examples/true-only.mjs", location.href),
+        { timeoutMs: 5000 },
+      );
+      const ready = await resources.prepare("urn:app:schema", evaluator);
+      if (ready.status !== "ready")
+        throw Error("Application evaluator refused true.");
+      try {
+        if (
+          (await ready.schema.evaluateJson("9007199254740993")).status !==
+          "satisfies"
+        )
+          throw Error("Application evaluator returned the wrong verdict.");
+      } finally {
+        ready.schema.dispose();
+      }
+    } finally {
+      resources.dispose();
+      value.dispose();
+    }
+  });
   result.diagnosticBudgetWorker = await page.evaluate(
     () =>
       new Promise((resolve, reject) => {

@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "@openbindings/sdk/json-schema-evaluator";
 import { Document } from "@openbindings/sdk";
 
 export const exampleDocument = `{
@@ -40,7 +41,7 @@ export function firstUse(
     if (!selected) return { status: "operation-missing" };
     schema = proof.inputSchema(selected.key);
     if (!schema) return { status: "no-schema" };
-    const setup = schema.prepare(prepareOptions);
+    const setup = schema.prepare(defaultEvaluator, prepareOptions);
     if (setup.status !== "ready") return setup;
     prepared = setup.schema;
     return { status: "checked", operations, result: prepared.explain(input) };

@@ -1,3 +1,7 @@
+import {
+  defaultEvaluator,
+  evaluatorLimits,
+} from "../dist/json-schema-evaluator.js";
 import { constructDocument } from "./construct-document.mjs";
 import * as testing from "../dist/testing.js";
 import { prepareInput } from "./conformant-contracts.mjs";
@@ -203,7 +207,7 @@ test("retained contracts and metadata support repeated native-feeling caller use
     assert.deepEqual(checked.document.operationBindings(op.key), []);
     const run = checked.document.operationIdentifiedBy("run");
     const contract = checked.document.inputSchema(run.key);
-    const input = ready(contract.prepare());
+    const input = ready(contract.prepare(defaultEvaluator));
     const output = checked.document.outputSchema(run.key);
     contract.dispose();
     checked.document.dispose();
@@ -416,11 +420,14 @@ test("explicit resources, evaluator limits and pre-cancellation keep their disti
   const operation = checked.document.operationIdentifiedBy("run");
   const contract = checked.document.inputSchema(operation.key);
   checked.document.dispose();
-  const cancelled = contract.prepare({ resources, signal: control.signal });
+  const cancelled = contract.prepare(defaultEvaluator, {
+    resources,
+    signal: control.signal,
+  });
   const value = sdk.ExactJson.from(7);
   assert.equal(cancelled.status, "refused");
   assert.equal(cancelled.failure.kind, "cancelled");
-  const healthy = ready(contract.prepare({ resources }));
+  const healthy = ready(contract.prepare(defaultEvaluator, { resources }));
   assert.equal(healthy.evaluate(value).status, "satisfies");
   assert.equal(
     healthy.evaluate(value, { signal: control.signal }).detail.reason,
@@ -428,22 +435,29 @@ test("explicit resources, evaluator limits and pre-cancellation keep their disti
   );
   assert.equal(healthy.evaluate(value).status, "satisfies");
   const input = ready(
-    contract.prepare({ resources, limits: { evaluationSdkWorkUnits: 0 } }),
+    contract.prepare(defaultEvaluator, {
+      resources,
+      limits: { evaluationSdkWorkUnits: 0 },
+    }),
   );
   assert.equal(input.evaluate(value).status, "no-verdict");
   assert.equal(input.evaluate(value).detail.reason, "limit-exceeded");
   input.dispose();
   // By default no work cap applies; null selects that, and a number caps
   // every pass.
-  assert.equal(sdk.evaluatorLimits().evaluationSdkWorkUnits, null);
+  assert.equal(evaluatorLimits().evaluationSdkWorkUnits, null);
   const grown = ready(
-    contract.prepare({ resources, limits: { evaluationSdkWorkUnits: null } }),
+    contract.prepare(defaultEvaluator, {
+      resources,
+      limits: { evaluationSdkWorkUnits: null },
+    }),
   );
   assert.equal(grown.evaluate(value).status, "satisfies");
   grown.dispose();
   // The refusal identifies the optional work and resource caps.
   assert.throws(
-    () => contract.prepare({ limits: { patternDepth: null } }),
+    () =>
+      contract.prepare(defaultEvaluator, { limits: { patternDepth: null } }),
     (e) =>
       e.code === "invalid-evaluator-limits" &&
       e.message.includes("4294967295") &&
@@ -455,11 +469,14 @@ test("explicit resources, evaluator limits and pre-cancellation keep their disti
   assert.equal(partial.complete, false);
   assert.equal(partial.limitation.reason.kind, "cancelled");
   assert.throws(
-    () => contract.prepare({ limits: { evaluationSdkWorkUnits: -1 } }),
+    () =>
+      contract.prepare(defaultEvaluator, {
+        limits: { evaluationSdkWorkUnits: -1 },
+      }),
     (e) => e.code === "invalid-evaluator-limits",
   );
   assert.throws(
-    () => contract.prepare({ limits: { unknown: 1 } }),
+    () => contract.prepare(defaultEvaluator, { limits: { unknown: 1 } }),
     (e) => e.code === "invalid-evaluator-limits",
   );
   assert.equal("raw" in document, false);
@@ -563,7 +580,7 @@ test("canonical records outlive proofs while contracts retain their context inde
   const json = contract.json();
   assert.equal(json.text, '{"type":"integer"}');
   json.dispose();
-  const prepared = ready(contract.prepare());
+  const prepared = ready(contract.prepare(defaultEvaluator));
   contract.dispose();
   assert.equal(prepared.evaluate(7).status, "satisfies");
   prepared.dispose();

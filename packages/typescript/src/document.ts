@@ -1,5 +1,6 @@
 /** Documents, conformance proofs, typed entries and atomic edits. */
-import * as wasm from "./wasm/openbindings_wasm.js";
+import type * as wasm from "./wasm/core/openbindings_wasm.js";
+import { wasm as bridge } from "./runtime.js";
 import {
   EditError,
   SdkError,
@@ -121,7 +122,7 @@ function validationOptions(
 export function validationLimits(): Readonly<ValidationLimits> {
   requireReady();
   const [maxFindings, maxPointerBytes] = wasmCall(() =>
-    wasm.validationLimits(),
+    bridge.validationLimits(),
   );
   return Object.freeze({
     maxFindings: maxFindings!,
@@ -253,7 +254,7 @@ const documentRaw = (owner: DocumentSnapshot) =>
 
 function editableRaw(owner: DocumentSnapshot): wasm.WasmDocument {
   const raw = handle<wasm.WasmDocument>(owner);
-  if (!(raw instanceof wasm.WasmDocument))
+  if (!(raw instanceof bridge.WasmDocument))
     throw new SdkError(
       "immutable-document",
       "A conformant document cannot be edited.",
@@ -267,7 +268,7 @@ export function conformantRaw(
   code = "document-conformance",
 ): wasm.WasmConformantDocument {
   const raw = handle<wasm.WasmConformantDocument>(owner);
-  if (!(raw instanceof wasm.WasmConformantDocument))
+  if (!(raw instanceof bridge.WasmConformantDocument))
     throw new SdkError(code, "A conformant document is required.");
   return raw;
 }
@@ -285,8 +286,8 @@ export function validateDocument(
   const data = exact(input, limits);
   const [report, proof] = sdkCall(() =>
     typeof data === "string"
-      ? wasm.validateText(data, limits)
-      : wasm.validateBytes(data, limits),
+      ? bridge.validateText(data, limits)
+      : bridge.validateBytes(data, limits),
   );
   return validationResult(report, proof);
 }
@@ -301,14 +302,14 @@ export function versionPolicy(): {
   appliedSpecRevision: string;
 } {
   requireReady();
-  return decode(wasmCall(() => wasm.versionPolicy()));
+  return decode(wasmCall(() => bridge.versionPolicy()));
 }
 
 /** Classify a release of the 0.2 line as supported and another line or a prerelease as unsupported. Malformed SemVer declares no version. Build metadata does not affect support and numeric components have no machine-integer ceiling. */
 export function checkVersion(version: string): VersionDecision {
   requireReady();
   scalar(version);
-  return wasmCall(() => wasm.checkVersion(version)) as ReturnType<
+  return wasmCall(() => bridge.checkVersion(version)) as ReturnType<
     typeof checkVersion
   >;
 }
@@ -406,8 +407,8 @@ export class Document extends DocumentSnapshot {
         status: "parsed",
         value: adoptDocument(
           typeof data === "string"
-            ? wasm.WasmDocument.parseText(data, limits)
-            : wasm.WasmDocument.parseBytes(data, limits),
+            ? bridge.WasmDocument.parseText(data, limits)
+            : bridge.WasmDocument.parseBytes(data, limits),
         ),
       };
     } catch (error) {
@@ -417,7 +418,7 @@ export class Document extends DocumentSnapshot {
   /** Create an empty OBI declaring the supported authoring version. Validate separately to obtain proof. */
   static create(): Document {
     requireReady();
-    return adoptDocument(wasmCall(() => wasm.WasmDocument.create()));
+    return adoptDocument(wasmCall(() => bridge.WasmDocument.create()));
   }
   /** Retain a separate owner sharing this immutable revision. */
   retain(): Document {

@@ -374,7 +374,7 @@ cancellation and returns
 `Result<PreparedSchema<E::Validator>, PreparationFailure>`. Use
 `prepare_with_control(&evaluator, &external, &limits, control)` for explicit limits
 or cancellation; `&NeverCancelled` is the control that never cancels. TypeScript
-`schema.prepare({ resources, limits, signal })` returns a `ready` branch owning a
+`schema.prepare(defaultEvaluator, { resources, limits, signal })` returns a `ready` branch owning a
 `PreparedSchema`, or a `refused` branch with a `PreparationFailure`. Preparation
 failure judges no instance. A missing operation or absent schema is found before
 preparation and is not a preparation failure.
@@ -398,7 +398,7 @@ roots. Supply the exact schema as an `ExternalSchema { uri, document }` under a
 URI the caller chooses, build `ExternalSchemas`, then use Rust
 `resources.prepare(uri, &evaluator)` or
 `resources.prepare_with_control(uri, &evaluator, &limits, control)`. TypeScript
-uses `resources.prepare(uri, { limits, signal })`; this set supplies all resources
+uses `resources.prepare(uri, defaultEvaluator, { limits, signal })`; this set supplies all resources
 for the attempt. These entry points have the same preparation refusals,
 cancellation behavior and prepared-owner lifetime as `Schema.prepare`. A URI
 absent from the set returns a preparation `Resolution` failure with
@@ -747,8 +747,8 @@ ambiguity without interpreting members, using the exact JSON's existing index.
 
 Rust evaluator `Limits::pattern_search_work_units: Option<usize>` and TypeScript
 `EvaluatorLimits.patternSearchWorkUnits: number | null` bound the SDK work charged
-to one uncancellable pattern search. The default is 250,000,000;
-TypeScript reads it from Wasm through `evaluatorLimits()`. Numeric TypeScript
+to one uncancellable pattern search. The default is 250,000,000.
+The optional `@openbindings/sdk/json-schema-evaluator` entry reads it from Wasm through `evaluatorLimits()`. Numeric TypeScript
 values use the same nonnegative integer range as other evaluator limits,
 0 through 4,294,967,295. `None` / `null` removes the ceiling.
 
@@ -785,9 +785,9 @@ export interface ResourceRegistrationOptions extends WorkOptions {
   limits?: Partial<PreparationLimits>;
 }
 export declare function preparationLimits(): Readonly<PreparationLimits>;
-export interface PrepareOptions extends WorkOptions {
+export interface PrepareOptions<L = never> extends WorkOptions {
   resources?: ExternalSchemas;
-  limits?: Partial<EvaluatorLimits>;
+  limits?: L;
   preparationLimits?: Partial<PreparationLimits>;
 }
 ```

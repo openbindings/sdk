@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as sdk from "../dist/index.js";
@@ -67,7 +68,7 @@ function prepared() {
   const proof = document.validate().document;
   const operation = proof.operation("run");
   const original = proof.inputSchema(operation.key);
-  const schema = original.prepare().schema;
+  const schema = original.prepare(defaultEvaluator).schema;
   for (const owner of [original, proof, document]) owner.dispose();
   return schema;
 }

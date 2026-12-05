@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import * as testing from "../dist/testing.js";
 import { prepareInput } from "./conformant-contracts.mjs";
 // Internal fault injection complements the installed public-consumer checks.
@@ -24,13 +25,13 @@ test("owned preparation wrappers release untaken children on decode/take failure
   try {
     // The first preparation initializes instance-lifetime evaluator arenas;
     // warm them so every fault compares against a settled baseline.
-    const warm = contract.prepare();
+    const warm = contract.prepare(defaultEvaluator);
     assert.equal(warm.status, "ready");
     warm.schema.dispose();
     for (const [prototype, invoke, take] of [
       [
         bridge.WasmPreparation.prototype,
-        () => contract.prepare(),
+        () => contract.prepare(defaultEvaluator),
         "takeSchema",
       ],
     ]) {
@@ -75,7 +76,7 @@ test("owned preparation wrappers release untaken children on decode/take failure
     assert.equal(selected.key, "run");
     assert.ok(Object.isFrozen(selected));
     proof.dispose();
-    const prepared = contract.prepare();
+    const prepared = contract.prepare(defaultEvaluator);
     assert.equal(prepared.status, "ready");
     assert.equal(prepared.schema.evaluate(7).status, "satisfies");
     prepared.schema.dispose();

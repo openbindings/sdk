@@ -31,6 +31,14 @@
     "./testing": {
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.js"
+    },
+    "./json-schema-evaluator": {
+      "types": "./dist/json-schema-evaluator.d.ts",
+      "import": "./dist/json-schema-evaluator.js"
+    },
+    "./core.wasm": {
+      "types": "./dist/wasm-module.d.ts",
+      "default": "./dist/wasm/core/openbindings_wasm_bg.wasm"
     }
   },
   "scripts": {

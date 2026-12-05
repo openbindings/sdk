@@ -52,7 +52,7 @@ test("browser default initialization still fetches the module-relative asset", a
       `
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-const asset = new URL("../dist/wasm/openbindings_wasm_bg.wasm", ${JSON.stringify(import.meta.url)});
+const asset = new URL("../dist/wasm/core/openbindings_wasm_bg.wasm", ${JSON.stringify(import.meta.url)});
 const bytes = await readFile(asset);
 // Initialize Node's own Fetch implementation before emulating this host.
 const response = new Response(bytes, { headers: { "Content-Type": "application/wasm" } });
@@ -69,7 +69,7 @@ await sdk.initialize();
 assert.equal(fetches, 1);
 const parsed = sdk.parseJson("7");
 assert.equal(parsed.value.text, "7");
-const bridge = await import(new URL("../dist/wasm/openbindings_wasm.js", ${JSON.stringify(import.meta.url)}));
+const bridge = await import(new URL("../dist/wasm/core/openbindings_wasm.js", ${JSON.stringify(import.meta.url)}));
 const create = bridge.WasmDocument.create;
 bridge.WasmDocument.create = () => { throw new WebAssembly.RuntimeError("fixture"); };
 assert.throws(() => sdk.Document.create(), { code: "wasm-trap" });

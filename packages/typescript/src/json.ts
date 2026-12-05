@@ -1,5 +1,6 @@
 /** Exact JSON owners, admission and checked host-value encoding. */
-import * as wasm from "./wasm/openbindings_wasm.js";
+import type * as wasm from "./wasm/core/openbindings_wasm.js";
+import { wasm as bridge } from "./runtime.js";
 import {
   EditError,
   JsonEncodingError,
@@ -39,7 +40,7 @@ let defaultLimits: Uint32Array | undefined;
 let defaultMaxBytes: number | undefined;
 
 function jsonDefaults(): Uint32Array {
-  return (defaultLimits ??= wasmCall(() => wasm.jsonLimits()));
+  return (defaultLimits ??= wasmCall(() => bridge.jsonLimits()));
 }
 
 function invalidLimits(message: string): never {
@@ -330,7 +331,7 @@ export class ExactJson extends Managed {
     requireReady();
     const text = encodeOrdinary(value);
     try {
-      return new ExactJson(wasm.WasmJson.parseText(text));
+      return new ExactJson(bridge.WasmJson.parseText(text));
     } catch (error) {
       // The checked encoder leaves only a JSON admission limit to refuse it.
       const code = ordinaryLimitCode(error);
@@ -450,7 +451,7 @@ export class ExactJson extends Managed {
     let roundtrip: ExactJson | undefined;
     try {
       roundtrip = new ExactJson(
-        wasm.WasmJson.parseText(encodeOrdinary(value, {})),
+        bridge.WasmJson.parseText(encodeOrdinary(value, {})),
       );
       if (this.equals(roundtrip) !== true)
         return {
@@ -492,8 +493,8 @@ export function parseJson(
       status: "parsed",
       value: new ExactJson(
         typeof data === "string"
-          ? wasm.WasmJson.parseText(data, limits)
-          : wasm.WasmJson.parseBytes(data, limits),
+          ? bridge.WasmJson.parseText(data, limits)
+          : bridge.WasmJson.parseBytes(data, limits),
       ),
     };
   } catch (e) {

@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 // Compile the reference's ownership and proof boundaries through public entrypoints.
 import {
   initialize,
@@ -67,7 +68,7 @@ export async function referenceExample(wasmBytes: Uint8Array, source: string) {
   if (!operation) return { status: "operation-missing" as const };
   using input = validated.inputSchema(operation.key);
   if (!input) return { status: "no-schema" as const };
-  const setup: SchemaPreparation = input.prepare({
+  const setup: SchemaPreparation = input.prepare(defaultEvaluator, {
     limits: { evaluationSdkWorkUnits: 2000000 },
   });
   if (setup.status !== "ready") return setup;
@@ -145,8 +146,8 @@ export function preparationControlTypes(
   using resources = new ExternalSchemas([["urn:input", value]], registration);
   using extended = resources.with("urn:extra", value, registration);
   for (const result of [
-    schema.prepare(options),
-    extended.prepare("urn:input", options),
+    schema.prepare(defaultEvaluator, options),
+    extended.prepare("urn:input", defaultEvaluator, options),
   ]) {
     if (result.status === "ready") result.schema.dispose();
   }
@@ -154,3 +155,33 @@ export function preparationControlTypes(
   const invalid: PreparationLimits = { ...defaults, maxSchemaNodes: null };
   return invalid;
 }
+
+// An application worker module and its caller use the shipped declaration graph.
+import { workerEvaluator, type SchemaEvaluator } from "../dist/index.js";
+export const prepare: SchemaEvaluator["prepare"] = async (root) => {
+  if ((await root.value()) === "true")
+    return { evaluate: () => ({ status: "satisfies" }) };
+  return {
+    kind: "unsupported-capability",
+    details: { capability: "true-only" },
+    origin: root.origin,
+  };
+};
+
+async function workerCheck(
+  input: import("../dist/index.js").Schema,
+  value: import("../dist/index.js").ExactJson,
+) {
+  const evaluator = workerEvaluator(
+    new URL("./true-only.js", import.meta.url),
+    { timeoutMs: 1000 },
+  );
+  const result = await input.prepare(evaluator);
+  if (result.status === "refused") return result.failure;
+  using validator = result.schema;
+  (await validator.evaluate(value)) satisfies ValueOutcome;
+  (await validator.explain({ nested: value })) satisfies ValueCheck;
+  // @ts-expect-error Evaluator-specific budgets belong to the default evaluator.
+  await input.prepare(evaluator, { limits: { patternBytes: 1 } });
+}
+void workerCheck;

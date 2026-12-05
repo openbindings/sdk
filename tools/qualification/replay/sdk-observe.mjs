@@ -1,5 +1,5 @@
 /** Host-neutral observer using only the shipped TypeScript SDK surface. */
-export function observe(sdk, request) {
+export function observe(sdk, request, evaluator) {
   const owned = [];
   const own = (value) => {
     if (value) owned.push(value);
@@ -73,7 +73,7 @@ export function observe(sdk, request) {
       if (!operation) return { status: "operation-missing" };
       const contract = own(side === "input" ? conformant.inputSchema(operation.key) : conformant.outputSchema(operation.key));
       if (!contract) return { status: "no-contract" };
-      return contract.prepare({ resources });
+      return contract.prepare(evaluator, { resources });
     };
     if (request.action === "validate-operation-values") {
       const preparation = prepare(given.operation, given.side);

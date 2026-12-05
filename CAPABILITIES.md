@@ -99,6 +99,30 @@ validator. The seam requires neither `Send` nor `Sync` and performs no resource
 acquisition. The document crate supplies no value verdict, even for a Boolean schema.
 See the [evaluator integration guide](docs/schema-evaluators.md).
 
+TypeScript applications also choose their evaluator at preparation. Import the optional
+default before initialization to run the complete value check inside Wasm.
+
+```ts
+import { defaultEvaluator } from "@openbindings/sdk/json-schema-evaluator";
+
+const prepared = schema.prepare(defaultEvaluator);
+```
+
+A Node or browser application can supply a worker module exporting `prepare`.
+The [example module](packages/typescript/examples/true-only.mjs) returns a local
+validator or a structured capability refusal. Use the core Wasm asset for this path.
+
+```ts
+import { workerEvaluator } from "@openbindings/sdk";
+
+const evaluator = workerEvaluator(new URL("./true-only.mjs", import.meta.url), { timeoutMs: 1000 });
+const prepared = await resources.prepare("urn:example:input", evaluator);
+```
+
+Both paths preserve original schema resolution, exact instance values and the four
+value outcomes. See the [TypeScript reference](docs/typescript-reference.md#evaluate-values)
+for ownership, failure handling and deadlines.
+
 The optional [default evaluator](crates/openbindings-json-schema-evaluator/README.md)
 retains an Original semantic plan and, for an admitted subset, a compiled
 jsonschema validator. Outcome checks may use the compiled lane; Explain always
