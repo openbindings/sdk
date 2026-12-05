@@ -169,7 +169,7 @@ impl InvocationError {
     ///
     /// The [Binding Invoker](https://github.com/openbindings/interfaces/blob/c86799a3994aea2dd6bb722816f9573a41d37d20/binding-invoker/README.md#unsuccessful-completion)
     /// defines this code as "The caller or peer violated this interface's frame protocol."
-    /// A kind that loses its own connection uses [`Self::execution_failed`]
+    /// A kind whose own service answers with malformed data uses [`Self::execution_failed`]
     /// (`ERR_EXECUTION_FAILED`) when no more specific governed meaning applies.
     pub fn frame_protocol() -> Self {
         Self::without_data("ERR_FRAME_PROTOCOL")

@@ -14,10 +14,12 @@ replacing an existing dependency.
 
 The optional `./http-discovery` entry sets the package's Node range
 (`^22.23.0 || ^24.17.0 || >=26.2.0`). Its client needs the bundled undici to
-reject a truncated chunked response so that `discover` cannot accept a partial
-document as complete. npm applies one `engines` range to every entry. Outside
-HTTP discovery, only the shared Wasm initializer calls `fetch`. It fetches URL,
-string and Request inputs, and the default browser asset. [nodejs/undici#5273](https://github.com/nodejs/undici/pull/5273)
+reject a truncated chunked response
+([nodejs/undici#5273](https://github.com/nodejs/undici/pull/5273)) so that
+`discover` cannot accept a partial document as complete. npm applies one
+`engines` range to every entry. Outside HTTP discovery, only the shared Wasm
+initializer calls `fetch`. It fetches URL, string and Request inputs, and the
+default browser asset.
 
 The current evaluator has Original and compiled execution paths. All Explain
 calls use Original; eligible Outcome checks may use the compiled backend, under
