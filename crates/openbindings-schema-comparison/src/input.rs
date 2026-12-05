@@ -62,10 +62,11 @@ impl ComparisonContext {
     /// Membership is by node identity, not JSON equality: a separately parsed
     /// copy of the document or one of its schemas is a detached input.
     /// A non-OBI selection inherits its enclosing resource's dialect through
-    /// JSON ancestry, including members that are not schema keywords. Every OBI
-    /// position uses 2020-12. Detached schemas keep their own root's dialect.
-    /// Detached schemas and selections outside configured schema positions have
-    /// private call-local declarations; selecting a value never adds it to the
+    /// JSON ancestry, including members that are not schema keywords. In an OBI,
+    /// only schemas the document contains may be selected. They use 2020-12.
+    /// A detached schema keeps its own root's dialect. Its declarations, like
+    /// those of a selection outside a non-OBI carrier's configured schema
+    /// positions, are private to the call. Selection never adds declarations to the
     /// persistent document index.
     /// Call-local declarations do not override configured declarations. A reached
     /// URI or anchor declared by distinct occurrences is ambiguous and fails with
@@ -128,27 +129,6 @@ impl fmt::Debug for SchemaInput {
     }
 }
 impl SchemaInput {
-    /// Retain a selected schema and its containing document root. For repeated
-    /// comparisons, create inputs through one ComparisonContext instead.
-    /// A schema equal to but not the same node as the document is detached,
-    /// as described by [`ComparisonContext::schema`]. Clone the same `JsonValue`
-    /// for both arguments when selecting a standalone root as its own document.
-    pub fn new(schema: JsonValue, document: JsonValue) -> Self {
-        ComparisonContext::new(document).schema(schema)
-    }
-    /// Set the absolute starting base for a standalone schema root. Ignored for
-    /// an OpenBindings document root, as in [`ComparisonContext::with_base`].
-    #[must_use]
-    pub fn with_base(mut self, base: impl Into<String>) -> Self {
-        self.context = self.context.with_base(base);
-        self
-    }
-    /// Supply exact external content without fetching it.
-    #[must_use]
-    pub fn with_resource(mut self, uri: impl Into<String>, document: JsonValue) -> Self {
-        self.context = self.context.with_resource(uri, document);
-        self
-    }
     /// Borrow the selected exact schema without normalizing it.
     pub fn schema(&self) -> &JsonValue {
         &self.schema
@@ -164,6 +144,6 @@ impl SchemaInput {
 }
 impl From<&Schema> for SchemaInput {
     fn from(schema: &Schema) -> Self {
-        Self::new(schema.json(), schema.document().document().value().clone())
+        ComparisonContext::new(schema.document().document().value().clone()).schema(schema.json())
     }
 }

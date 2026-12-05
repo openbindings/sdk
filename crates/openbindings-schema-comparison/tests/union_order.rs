@@ -1,12 +1,14 @@
 use openbindings::JsonValue;
-use openbindings_schema_comparison::{ComparisonLimits, Direction, SchemaInput, Verdict, compare};
+use openbindings_schema_comparison::{
+    ComparisonContext, ComparisonLimits, Direction, SchemaInput, Verdict, compare,
+};
 use serde_json::{Value, json};
 #[allow(dead_code)]
 #[path = "support/property_generator.rs"]
 mod generator;
 fn schema(value: &Value) -> SchemaInput {
     let value = JsonValue::parse(value.to_string()).unwrap();
-    SchemaInput::new(value.clone(), value)
+    ComparisonContext::new(value.clone()).schema(value)
 }
 fn verdict(
     direction: Direction,

@@ -39,15 +39,25 @@ fn interface_uses_each_callers_base_resources_and_relative_references_in_both_en
             "https://schema.test/row",
             JsonValue::parse(r#"{"$ref":"https://provided.test/root#/schemas/Wide"}"#).unwrap(),
         );
-    let role = |_: &_, _: Option<&_>| Some(OperationRole::Both);
+    let role = |_: &_, _: &_| Some(OperationRole::Both);
     let limits = ComparisonLimits::default();
     for report in [
-        check_interface(&document, &document, &required, &provided, &role, &limits).unwrap(),
+        check_interface(
+            &document,
+            &document,
+            &required,
+            &provided,
+            &|_| true,
+            &role,
+            &limits,
+        )
+        .unwrap(),
         check_interface_with_control(
             &document,
             &document,
             &required,
             &provided,
+            &|_| true,
             &role,
             &limits,
             &AtomicBool::new(false),
@@ -102,15 +112,25 @@ fn interface_uses_each_callers_supplied_resources_and_relative_references_in_bot
             "https://schema.test/row",
             JsonValue::parse(r#"{"type":"number"}"#).unwrap(),
         );
-    let role = |_: &_, _: Option<&_>| Some(OperationRole::Both);
+    let role = |_: &_, _: &_| Some(OperationRole::Both);
     let limits = ComparisonLimits::default();
     for report in [
-        check_interface(&document, &document, &required, &provided, &role, &limits).unwrap(),
+        check_interface(
+            &document,
+            &document,
+            &required,
+            &provided,
+            &|_| true,
+            &role,
+            &limits,
+        )
+        .unwrap(),
         check_interface_with_control(
             &document,
             &document,
             &required,
             &provided,
+            &|_| true,
             &role,
             &limits,
             &AtomicBool::new(false),
@@ -146,19 +166,29 @@ fn root_guard_rejects_equal_but_unproved_roots_on_either_side_before_callbacks()
     let document = doc(text);
     let correct = context(&document);
     let other = ComparisonContext::new(JsonValue::parse(text).unwrap());
-    let role = |_: &_, _: Option<&_>| panic!("mismatched roots must not invoke the callback");
+    let role = |_: &_, _: &_| panic!("mismatched roots must not invoke the callback");
     let limits = ComparisonLimits::default();
     for (required, provided, side) in [
         (&other, &correct, ComparisonSide::Required),
         (&correct, &other, ComparisonSide::Provided),
     ] {
         for error in [
-            check_interface(&document, &document, required, provided, &role, &limits).unwrap_err(),
+            check_interface(
+                &document,
+                &document,
+                required,
+                provided,
+                &|_| true,
+                &role,
+                &limits,
+            )
+            .unwrap_err(),
             check_interface_with_control(
                 &document,
                 &document,
                 required,
                 provided,
+                &|_| true,
                 &role,
                 &limits,
                 &AtomicBool::new(false),
@@ -175,6 +205,7 @@ fn root_guard_rejects_equal_but_unproved_roots_on_either_side_before_callbacks()
         &document,
         &other,
         &other,
+        &|_| true,
         &role,
         &limits,
         &AtomicBool::new(true),
@@ -197,13 +228,14 @@ fn supplied_context_fold_keeps_one_sticky_work_allowance() {
         "https://fetch.test/schema",
         JsonValue::parse(r#"{"type":"string"}"#).unwrap(),
     );
-    let role = |_: &_, _: Option<&_>| Some(OperationRole::Realized);
+    let role = |_: &_, _: &_| Some(OperationRole::Realized);
     // Warm the caller-owned index so this tests the fold's allowance alone.
     check_interface(
         &document,
         &document,
         &configured,
         &configured,
+        &|_| true,
         &role,
         &ComparisonLimits::default(),
     )
@@ -217,6 +249,7 @@ fn supplied_context_fold_keeps_one_sticky_work_allowance() {
             &document,
             &configured,
             &configured,
+            &|_| true,
             &role,
             &limits,
         ) else {
@@ -270,6 +303,7 @@ fn retained_failure_locations_remain_charged_after_each_slot() {
         &document,
         &configured,
         &configured,
+        &|_| true,
         &|_, _| Some(OperationRole::Realized),
         &limits,
     )
@@ -318,6 +352,7 @@ fn interface_issues_preserve_failed_output_with_its_cause() {
         &provided,
         &context(&required),
         &context(&provided),
+        &|_| true,
         &|_, _| Some(OperationRole::Realized),
         &ComparisonLimits::default(),
     )
@@ -356,6 +391,7 @@ fn interface_issues_keep_incompatible_output_and_indeterminate_input() {
         &provided,
         &context(&required),
         &context(&provided),
+        &|_| true,
         &|_, _| Some(OperationRole::Realized),
         &ComparisonLimits::default(),
     )
@@ -399,11 +435,19 @@ fn interface_matching_and_row_ordering_draw_on_the_work_allowance() {
     let document = doc(r#"{"openbindings":"0.2.0","operations":{"op":{}}}"#);
     let context = context(&document);
     let check = |role: Option<OperationRole>, max_work| {
-        check_interface(&document, &document, &context, &context, &|_, _| role, &{
-            let mut limits = ComparisonLimits::default();
-            limits.max_work = Some(max_work);
-            limits
-        })
+        check_interface(
+            &document,
+            &document,
+            &context,
+            &context,
+            &|_| true,
+            &|_, _| role,
+            &{
+                let mut limits = ComparisonLimits::default();
+                limits.max_work = Some(max_work);
+                limits
+            },
+        )
         .map(|report| report.operations().len())
         .map_err(|error| {
             assert_eq!(error.kind(), ComparisonFailureKind::LimitExceeded("work"));
@@ -411,10 +455,10 @@ fn interface_matching_and_row_ordering_draw_on_the_work_allowance() {
     };
     let minimum = |role: Option<OperationRole>| {
         let completes = smallest_allowance(|max_work| check(role, max_work).is_ok());
-        assert_eq!(check(role, completes), Ok(usize::from(role.is_some())));
+        assert_eq!(check(role, completes), Ok(1));
         completes
     };
-    // Matching alone draws on the allowance, and ordering a selected
+    // Reporting a missing match draws on the allowance, and ordering a matched
     // operation draws more.
     let matched = minimum(None);
     assert!(minimum(Some(OperationRole::Realized)) > matched);
@@ -431,6 +475,7 @@ fn both_correspondences_stay_charged_as_retained_report_storage() {
             &document,
             &context,
             &context,
+            &|_| true,
             &|_, _| Some(role),
             &{
                 let mut limits = ComparisonLimits::default();

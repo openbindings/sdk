@@ -14,10 +14,10 @@ pub enum ComparisonFailureKind {
     /// Explicitly supplied content does not provide the requested schema target,
     /// including when a pointer reaches a non-schema position.
     MissingReference,
-    /// The reference form is valid but this profile resolver does not implement it.
-    UnsupportedReference,
-    /// The pinned profile does not specify this normalization edge sufficiently.
-    UnsupportedNormalization,
+    /// The selected value is outside the schemas the OBI document contains.
+    NotContainedSchema,
+    /// The implementation cannot normalize this input exactly.
+    UnsupportedCapability,
     /// A cycle is unguarded or normalization would merge constraints through it.
     ReferenceCycle,
     /// An explicit per-attempt resource allowance was exhausted. Formatting omits the label; match to read it.
@@ -34,8 +34,8 @@ impl fmt::Debug for ComparisonFailureKind {
             Self::DuplicateMember => "DuplicateMember",
             Self::InvalidReference => "InvalidReference",
             Self::MissingReference => "MissingReference",
-            Self::UnsupportedReference => "UnsupportedReference",
-            Self::UnsupportedNormalization => "UnsupportedNormalization",
+            Self::NotContainedSchema => "NotContainedSchema",
+            Self::UnsupportedCapability => "UnsupportedCapability",
             Self::ReferenceCycle => "ReferenceCycle",
             Self::LimitExceeded(_) => "LimitExceeded { .. }",
             Self::ContextMismatch => "ContextMismatch",
@@ -149,8 +149,10 @@ impl fmt::Display for ComparisonFailure {
                 "a reference or its supplied context is invalid"
             }
             ComparisonFailureKind::MissingReference => "a reference target was not supplied",
-            ComparisonFailureKind::UnsupportedReference => "this reference form is not implemented",
-            ComparisonFailureKind::UnsupportedNormalization => {
+            ComparisonFailureKind::NotContainedSchema => {
+                "the selected value is not a schema the document contains"
+            }
+            ComparisonFailureKind::UnsupportedCapability => {
                 "this normalization edge is not implemented"
             }
             ComparisonFailureKind::ReferenceCycle => {

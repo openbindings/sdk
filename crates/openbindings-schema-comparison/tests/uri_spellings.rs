@@ -15,7 +15,7 @@ fn comparison(context: ComparisonContext) -> Result<Verdict, ComparisonFailureKi
     compare(
         Direction::Input,
         &context.schema(schema),
-        &SchemaInput::new(value.clone(), value),
+        &ComparisonContext::new(value.clone()).schema(value),
         &ComparisonLimits::default(),
     )
     .map(|report| report.verdict())
@@ -346,7 +346,7 @@ fn duplicate_registration_and_reached_ambiguity_agree_with_external_schemas() {
 #[test]
 fn initial_bases_and_declared_ids_use_the_same_identity_as_references() {
     let integer = JsonValue::parse(INTEGER).unwrap();
-    let candidate = SchemaInput::new(integer.clone(), integer);
+    let candidate = ComparisonContext::new(integer.clone()).schema(integer);
     for base in ["HTTPS://E.TEST/%6e?q=%6E", "https://e.test:443/n?q=n#"] {
         let reference = "https://e.test/n?q=n#/$defs/x";
         let value = JsonValue::parse(format!(
@@ -436,7 +436,7 @@ fn canonical_identity_preserves_the_authored_base_for_relative_resolution() {
             compare(
                 Direction::Input,
                 &target,
-                &SchemaInput::new(integer.clone(), integer),
+                &ComparisonContext::new(integer.clone()).schema(integer),
                 &ComparisonLimits::default()
             )
             .unwrap()

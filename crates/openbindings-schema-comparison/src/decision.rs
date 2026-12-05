@@ -13,10 +13,10 @@ use std::fmt;
 ///
 /// ```
 /// use openbindings::JsonValue;
-/// use openbindings_schema_comparison::{ComparisonLimits, Direction, SchemaInput, Verdict, compare};
+/// use openbindings_schema_comparison::{ComparisonLimits, Direction, ComparisonContext, SchemaInput, Verdict, compare};
 /// let schema = |text: &str| {
 ///     let value = JsonValue::parse(text).unwrap();
-///     SchemaInput::new(value.clone(), value)
+///     ComparisonContext::new(value.clone()).schema(value)
 /// };
 /// let target = schema(r#"{"properties":{"count":{"type":"number"}}}"#);
 /// let candidate = schema(r#"{"properties":{"count":{"type":"integer"}}}"#);

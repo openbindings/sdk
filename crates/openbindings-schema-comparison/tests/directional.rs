@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 fn schema(text: &str) -> SchemaInput {
     let value = JsonValue::parse(text).unwrap();
-    SchemaInput::new(value.clone(), value)
+    ComparisonContext::new(value.clone()).schema(value)
 }
 fn doc(text: &str) -> ConformantDocument {
     Document::parse(text)
@@ -244,6 +244,7 @@ fn decisions_carry_the_reasons_path_keyword_and_exact_values() {
         &provided,
         &ComparisonContext::new(required.document().value().clone()),
         &ComparisonContext::new(provided.document().value().clone()),
+        &|_| true,
         &|_, _| Some(OperationRole::Consumed),
         &ComparisonLimits::default(),
     )
@@ -294,6 +295,7 @@ fn interface_reports_sorted_slots_missing_and_verdicts_without_discarding_operat
         &provided,
         &ComparisonContext::new(required.document().value().clone()),
         &ComparisonContext::new(provided.document().value().clone()),
+        &|_| true,
         &|_, _| Some(OperationRole::Realized),
         &ComparisonLimits::default(),
     )
@@ -333,6 +335,7 @@ fn interface_reports_sorted_slots_missing_and_verdicts_without_discarding_operat
         &required,
         &ComparisonContext::new(provided.document().value().clone()),
         &ComparisonContext::new(required.document().value().clone()),
+        &|_| true,
         &|_, _| Some(OperationRole::Realized),
         &ComparisonLimits::default(),
     )
@@ -381,6 +384,7 @@ fn public_diagnostic_formatting_does_not_disclose_report_data() {
         &provided,
         &ComparisonContext::new(required.document().value().clone()),
         &ComparisonContext::new(provided.document().value().clone()),
+        &|_| true,
         &|_, _| Some(OperationRole::Realized),
         &ComparisonLimits::default(),
     )
@@ -428,6 +432,7 @@ fn wide_enum_search_and_later_interface_slots_share_the_finite_allowance() {
         &provided,
         &ComparisonContext::new(required.document().value().clone()),
         &ComparisonContext::new(provided.document().value().clone()),
+        &|_| true,
         &|_, _| Some(OperationRole::Realized),
         &limits,
     )
@@ -557,6 +562,7 @@ fn interface_memory_allows_sequential_slots_but_refuses_one_large_slot() {
         &document,
         &ComparisonContext::new(document.document().value().clone()),
         &ComparisonContext::new(document.document().value().clone()),
+        &|_| true,
         &|_, _| Some(OperationRole::Realized),
         &limits,
     )
@@ -590,6 +596,7 @@ fn interface_memory_keeps_retained_report_reasons_charged() {
         &provided,
         &ComparisonContext::new(required.document().value().clone()),
         &ComparisonContext::new(provided.document().value().clone()),
+        &|_| true,
         &|_, _| Some(OperationRole::Realized),
         &{
             let mut limits = ComparisonLimits::default();
@@ -646,6 +653,7 @@ fn every_alias_match_is_checked_in_each_selected_role() {
             &provided,
             &ComparisonContext::new(required.document().value().clone()),
             &ComparisonContext::new(provided.document().value().clone()),
+            &|operation| operation.key() != "skip",
             &|operation, _| match operation.key() {
                 "contract" => Some(OperationRole::Both),
                 "z" => Some(OperationRole::Consumed),
@@ -697,6 +705,7 @@ fn every_alias_match_is_checked_in_each_selected_role() {
             &provided,
             &ComparisonContext::new(required.document().value().clone()),
             &ComparisonContext::new(provided.document().value().clone()),
+            &|_| true,
             &|_, _| Some(OperationRole::Realized),
             &ComparisonLimits::default()
         )
@@ -708,7 +717,7 @@ fn every_alias_match_is_checked_in_each_selected_role() {
 }
 
 #[test]
-fn roles_are_selected_once_per_distinct_match_and_once_when_missing() {
+fn scope_and_accepted_matches_determine_missing_operations() {
     let required = doc(
         r#"{"openbindings":"0.2.0","operations":{"wide":{"aliases":["narrow"],"input":{"type":"integer"}},"gone":{}}}"#,
     );
@@ -721,21 +730,21 @@ fn roles_are_selected_once_per_distinct_match_and_once_when_missing() {
         &provided,
         &ComparisonContext::new(required.document().value().clone()),
         &ComparisonContext::new(provided.document().value().clone()),
+        &|_| true,
         &|required, provided| {
-            calls.borrow_mut().push((
-                required.key().to_owned(),
-                provided.map(|p| p.key().to_owned()),
-            ));
-            Some(match provided.map(|p| p.key()) {
-                Some("wide") => OperationRole::Realized,
-                Some("narrow") => OperationRole::Consumed,
+            calls
+                .borrow_mut()
+                .push((required.key().to_owned(), provided.key().to_owned()));
+            Some(match provided.key() {
+                "wide" => OperationRole::Realized,
+                "narrow" => OperationRole::Consumed,
                 _ => OperationRole::Both,
             })
         },
         &ComparisonLimits::default(),
     )
     .unwrap();
-    assert_eq!(calls.borrow().len(), 3);
+    assert_eq!(calls.borrow().len(), 2);
     assert_eq!(
         report
             .operations()
@@ -763,11 +772,14 @@ fn roles_are_selected_once_per_distinct_match_and_once_when_missing() {
         &provided,
         &ComparisonContext::new(required.document().value().clone()),
         &ComparisonContext::new(provided.document().value().clone()),
-        &|_, matched| matched.map(|_| OperationRole::Realized),
+        &|required| required.key() == "wide",
+        &|_, _| None,
         &ComparisonLimits::default(),
     )
     .unwrap();
-    assert!(excluded.operations().iter().all(|o| !o.is_missing()));
+    assert_eq!(excluded.operations().len(), 1);
+    assert_eq!(excluded.operations()[0].required(), "wide");
+    assert!(excluded.operations()[0].is_missing());
 }
 
 #[test]
@@ -790,6 +802,7 @@ fn interface_cancellation_including_the_final_slot_returns_no_report() {
             &document,
             &ComparisonContext::new(document.document().value().clone()),
             &ComparisonContext::new(document.document().value().clone()),
+            &|_| true,
             &|_, _| Some(OperationRole::Realized),
             &ComparisonLimits::default(),
             control,

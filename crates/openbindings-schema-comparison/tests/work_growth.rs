@@ -1,14 +1,14 @@
 //! Cost guarantees measured only through the public comparison work allowance.
 use openbindings::{JsonValue, WorkControl};
 use openbindings_schema_comparison::{
-    ComparisonFailureKind, ComparisonLimits, Direction, SchemaInput, Verdict, compare,
-    compare_with_control,
+    ComparisonContext, ComparisonFailureKind, ComparisonLimits, Direction, SchemaInput, Verdict,
+    compare, compare_with_control,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn schema(text: String) -> SchemaInput {
     let value = JsonValue::parse(text).unwrap();
-    SchemaInput::new(value.clone(), value)
+    ComparisonContext::new(value.clone()).schema(value)
 }
 
 fn names(n: usize) -> String {

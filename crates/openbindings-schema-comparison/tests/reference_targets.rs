@@ -29,6 +29,7 @@ fn comparison_rejects_reference_into_instance_data() {
         &provided,
         &rc,
         &pc,
+        &|_| true,
         &|_, _| Some(OperationRole::Realized),
         &ComparisonLimits::default(),
     )
@@ -61,6 +62,7 @@ fn caller_base_cannot_make_document_resource_externally_addressable() {
             &provided,
             context,
             &pc,
+            &|_| true,
             &|_, _| Some(OperationRole::Realized),
             &ComparisonLimits::default(),
         )
@@ -86,7 +88,7 @@ fn assert_missing(input: &SchemaInput) {
     let limits = ComparisonLimits::default();
     let control = AtomicBool::new(false);
     let plain = json(r#"{"type":"string"}"#);
-    let plain = SchemaInput::new(plain.clone(), plain);
+    let plain = ComparisonContext::new(plain.clone()).schema(plain);
     for direction in [Direction::Input, Direction::Output] {
         for (target, candidate) in [(input, &plain), (&plain, input)] {
             assert_eq!(
@@ -147,8 +149,9 @@ fn references_to_data_fail_in_supplied_resources_and_document_schemas() {
                         .schema(root.at("/schemas/R/$defs/Use").unwrap().to_owned())
                 } else {
                     let schema = json(r#"{"$ref":"https://schemas.test/external#/$defs/Use"}"#);
-                    SchemaInput::new(schema.clone(), schema)
+                    ComparisonContext::new(schema.clone())
                         .with_resource("https://schemas.test/external", json(&resource))
+                        .schema(schema)
                 };
                 assert_missing(&input);
             }
@@ -203,11 +206,12 @@ fn schema_targets_keep_working_in_both_resource_frames() {
                 let reference = json(&format!(
                     r#"{{"$ref":"https://schemas.test/external#{pointer}"}}"#
                 ));
-                SchemaInput::new(reference.clone(), reference)
+                ComparisonContext::new(reference.clone())
                     .with_resource("https://schemas.test/external", root)
+                    .schema(reference)
             };
             let plain = json(r#"{"type":"string"}"#);
-            let plain = SchemaInput::new(plain.clone(), plain);
+            let plain = ComparisonContext::new(plain.clone()).schema(plain);
             let expected = &plain;
             assert!(identical(Some(&input), Some(expected), &ComparisonLimits::default()).unwrap());
             for direction in [Direction::Input, Direction::Output] {
@@ -249,7 +253,9 @@ fn caller_base_is_ignored_from_document_and_identified_resources() {
     let root = json(
         r#"{"$defs":{"Private":{"type":"string"}},"$ref":"https://retrieval.test/schema#/$defs/Private"}"#,
     );
-    let input = SchemaInput::new(root.clone(), root).with_base("https://retrieval.test/schema");
+    let input = ComparisonContext::new(root.clone())
+        .with_base("https://retrieval.test/schema")
+        .schema(root);
     assert!(identical(Some(&input), Some(&input), &ComparisonLimits::default()).unwrap());
 }
 
@@ -257,7 +263,7 @@ fn caller_base_is_ignored_from_document_and_identified_resources() {
 fn relative_references_use_embedded_resource_bases_once() {
     let limits = ComparisonLimits::default();
     let plain = json(r#"{"type":"string"}"#);
-    let plain = SchemaInput::new(plain.clone(), plain);
+    let plain = ComparisonContext::new(plain.clone()).schema(plain);
     for (id, nested_id, reference, root_reference) in [
         ("sub/", "b", "b", "sub/"),
         ("https://probe.test/sub/", "b", "b", "sub/"),
@@ -305,7 +311,7 @@ fn relative_references_use_embedded_resource_bases_once() {
 fn detached_duplicate_declarations_are_ambiguous_even_with_equal_content() {
     let limits = ComparisonLimits::default();
     let plain = json(r#"{"type":"integer"}"#);
-    let plain = SchemaInput::new(plain.clone(), plain);
+    let plain = ComparisonContext::new(plain.clone()).schema(plain);
     for text in [
         r#"{"$defs":{"a":{"$id":"https://other.test/a","type":"integer","maximum":5}},"$ref":"https://other.test/a"}"#,
         r#"{"$id":"https://other.test/root","$defs":{"a":{"$id":"a","type":"integer","maximum":5}},"$ref":"a"}"#,
@@ -364,7 +370,7 @@ fn detached_duplicate_declarations_are_ambiguous_even_with_equal_content() {
 
 fn standalone(text: &str) -> SchemaInput {
     let value = json(text);
-    SchemaInput::new(value.clone(), value)
+    ComparisonContext::new(value.clone()).schema(value)
 }
 
 #[test]

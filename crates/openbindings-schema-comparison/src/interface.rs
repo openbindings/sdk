@@ -19,10 +19,10 @@ pub enum OperationRole {
     /// (the values in the consumption claim, OpenBindings §5.4).
     Consumed,
     /// Check realization then consumption for a present match. A missing match
-    /// still produces one correspondence with no checked role.
+    /// still produces one operation comparison with no checked role.
     Both,
 }
-/// One required operation, including skipped slots and any comparison failures.
+/// One accepted match and checked flow, or an in-scope required operation with no accepted match.
 #[derive(Clone)]
 pub struct OperationComparison {
     required: String,
@@ -50,7 +50,7 @@ impl OperationComparison {
     pub fn provided(&self) -> Option<&str> {
         self.provided.as_deref()
     }
-    /// Whether the provided key-and-alias namespace has no match.
+    /// Whether the provided key-and-alias namespace has no accepted match.
     pub fn is_missing(&self) -> bool {
         self.provided.is_none()
     }
@@ -63,7 +63,7 @@ impl OperationComparison {
         self.input.as_ref()
     }
     /// Checked value flow: Realized or Consumed for a present match, never Both.
-    /// Missing operations return None and have exactly one correspondence.
+    /// Missing operations return None and have exactly one operation comparison.
     pub fn role(&self) -> Option<OperationRole> {
         self.role
     }
@@ -122,8 +122,8 @@ impl fmt::Debug for InterfaceIssue<'_> {
     }
 }
 impl<'a> InterfaceIssue<'a> {
-    /// The correspondence and checked role that produced this issue.
-    pub fn correspondence(&self) -> &'a OperationComparison {
+    /// The operation comparison and checked role that produced this issue.
+    pub fn operation_comparison(&self) -> &'a OperationComparison {
         self.operation
     }
     /// Required operation's key.
@@ -210,18 +210,18 @@ impl InterfaceComparison {
 /// Each context must retain the exact document root of its paired conformance
 /// proof. A mismatch fails with [`crate::ComparisonFailureKind::ContextMismatch`]
 /// before the callback runs. Context bases and supplied resources are used as-is.
-/// The callback receives the required operation and each distinct matched
-/// provided operation, or None for a missing match. It selects the value flow,
-/// or returns None to exclude that match. Both expands a present match into two
-/// checks; an included missing match always yields one role-free correspondence.
-/// Correspondences sort by required key, provided key and role; each checks
-/// output before input. Slot failures remain results for caller summary policy.
+/// The scope predicate selects required operations. For each in-scope operation
+/// the role callback selects a flow for each distinct provided match or excludes
+/// that match. With no accepted match the SDK records one missing operation.
+/// Its per-match records and Consumed and Both flows use OpenBindings §§5.3 and 5.4.
+/// Records sort by required key, provided key and role, with output before input.
 pub fn check_interface(
     required: &ConformantDocument,
     provided: &ConformantDocument,
     required_context: &ComparisonContext,
     provided_context: &ComparisonContext,
-    role: &dyn Fn(&Operation, Option<&Operation>) -> Option<OperationRole>,
+    in_scope: &dyn Fn(&Operation) -> bool,
+    role: &dyn Fn(&Operation, &Operation) -> Option<OperationRole>,
     limits: &ComparisonLimits,
 ) -> Result<InterfaceComparison, ComparisonFailure> {
     check_interface_with_control(
@@ -229,6 +229,7 @@ pub fn check_interface(
         provided,
         required_context,
         provided_context,
+        in_scope,
         role,
         limits,
         &std::sync::atomic::AtomicBool::new(false),
@@ -239,12 +240,14 @@ pub fn check_interface(
 /// returns no report. After setup, exhausted allowances stay in slots and later
 /// slots retain the sticky failure. Observed cancellation always returns
 /// an error of kind [`crate::ComparisonFailureKind::Cancelled`], including in the final slot.
+#[allow(clippy::too_many_arguments)]
 pub fn check_interface_with_control(
     required: &ConformantDocument,
     provided: &ConformantDocument,
     required_context: &ComparisonContext,
     provided_context: &ComparisonContext,
-    role: &dyn Fn(&Operation, Option<&Operation>) -> Option<OperationRole>,
+    in_scope: &dyn Fn(&Operation) -> bool,
+    role: &dyn Fn(&Operation, &Operation) -> Option<OperationRole>,
     limits: &ComparisonLimits,
     control: &dyn openbindings::WorkControl,
 ) -> Result<InterfaceComparison, ComparisonFailure> {
@@ -279,6 +282,9 @@ pub fn check_interface_with_control(
         let key = member.name.as_str().expect("conformant key");
         attempt.work(key.len().saturating_add(1))?;
         let operation = required.operation(key).expect("required operation");
+        if !in_scope(&operation) {
+            continue;
+        }
         let mut matches = std::collections::BTreeMap::new();
         let mut match_bytes = 0usize;
         for name in std::iter::once(key).chain(
@@ -302,54 +308,53 @@ pub fn check_interface_with_control(
                 matches.insert(operation.key().to_owned(), operation.value().to_owned());
             }
         }
-        let provided_document = provided;
-        let mut add = |provided: Option<String>,
-                       value: Option<openbindings::JsonValue>|
+        let mut push = |provided: Option<&String>,
+                        value: Option<&openbindings::JsonValue>,
+                        selected|
          -> Result<(), ComparisonFailure> {
-            let matched = provided
-                .as_deref()
-                .and_then(|key| provided_document.operation(key));
-            let Some(role) = role(&operation, matched.as_ref()) else {
-                return Ok(());
-            };
-            let mut push = |selected| -> Result<(), ComparisonFailure> {
-                attempt.allocate(
-                    key.len()
-                        .saturating_add(provided.as_ref().map_or(0, String::len))
-                        .saturating_add(2 * std::mem::size_of::<OperationComparison>()),
-                )?;
-                name_bytes = name_bytes
-                    .saturating_add(key.len())
-                    .saturating_add(provided.as_ref().map_or(0, String::len));
-                pending.push((
-                    key.to_owned(),
-                    provided.clone(),
-                    selected,
-                    member.value,
-                    value.clone(),
-                ));
-                Ok(())
-            };
-            if provided.is_none() {
-                push(None)?;
-            } else {
-                match role {
-                    OperationRole::Realized => push(Some(OperationRole::Realized))?,
-                    OperationRole::Consumed => push(Some(OperationRole::Consumed))?,
-                    OperationRole::Both => {
-                        push(Some(OperationRole::Realized))?;
-                        push(Some(OperationRole::Consumed))?;
-                    }
-                }
-            }
+            attempt.allocate(
+                key.len()
+                    .saturating_add(provided.map_or(0, String::len))
+                    .saturating_add(2 * std::mem::size_of::<OperationComparison>()),
+            )?;
+            name_bytes = name_bytes
+                .saturating_add(key.len())
+                .saturating_add(provided.map_or(0, String::len));
+            pending.push((
+                key.to_owned(),
+                provided.cloned(),
+                selected,
+                member.value,
+                value.cloned(),
+            ));
             Ok(())
         };
-        if matches.is_empty() {
-            add(None, None)?;
-        } else {
-            for (key, value) in &matches {
-                add(Some(key.clone()), Some(value.clone()))?;
+        let mut accepted = false;
+        for (matched_key, value) in &matches {
+            let matched = provided
+                .operation(matched_key)
+                .expect("identified operation");
+            let Some(selected) = role(&operation, &matched) else {
+                continue;
+            };
+            accepted = true;
+            if selected == OperationRole::Both {
+                push(
+                    Some(matched_key),
+                    Some(value),
+                    Some(OperationRole::Realized),
+                )?;
+                push(
+                    Some(matched_key),
+                    Some(value),
+                    Some(OperationRole::Consumed),
+                )?;
+            } else {
+                push(Some(matched_key), Some(value), Some(selected))?;
             }
+        }
+        if !accepted {
+            push(None, None, None)?;
         }
         drop(matches);
         attempt.release(match_bytes);

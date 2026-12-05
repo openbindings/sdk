@@ -216,7 +216,13 @@ fn global_refusals_have_no_fabricated_side_or_location() {
         assert!(error.origin().is_none());
         assert!(error.side().is_none());
     }
-    let context_error = failure(&schema.clone().with_base("relative"));
+    let context_error = failure(
+        &schema
+            .context()
+            .clone()
+            .with_base("relative")
+            .schema(schema.schema().clone()),
+    );
     assert_eq!(
         context_error.kind(),
         ComparisonFailureKind::InvalidReference
@@ -245,6 +251,7 @@ fn interface_failures_keep_required_and_provided_sides_for_both_roles() {
             &document,
             required,
             provided,
+            &|_| true,
             &|_, _| Some(OperationRole::Both),
             &ComparisonLimits::default(),
         )

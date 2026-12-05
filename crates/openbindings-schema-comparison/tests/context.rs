@@ -6,7 +6,7 @@ fn json(text: &str) -> JsonValue {
 }
 fn input(text: &str) -> SchemaInput {
     let value = json(text);
-    SchemaInput::new(value.clone(), value)
+    ComparisonContext::new(value.clone()).schema(value)
 }
 fn doc(text: &str) -> ConformantDocument {
     Document::parse(text)
@@ -44,6 +44,7 @@ fn shared_record_interfaces_fit_default_limits() {
         &document,
         &ComparisonContext::new(document.document().value().clone()),
         &ComparisonContext::new(document.document().value().clone()),
+        &|_| true,
         &|_, _| Some(OperationRole::Realized),
         &ComparisonLimits::default(),
     )
@@ -495,35 +496,22 @@ fn ambiguous_identifiers_fail_after_selection_and_in_both_orders() {
 #[test]
 fn selected_source_data_never_publishes_schema_identifiers() {
     let root = r#"{"openbindings":"0.2.0","operations":{},"sources":{"x":{"kind":"k","data":{"$id":"https://example.test/leak","type":"string"}}},"schemas":{"r":{"$ref":"https://example.test/leak"}}}"#;
-    for warmed in [false, true] {
-        for reverse in [false, true] {
-            let context = ComparisonContext::new(json(root));
-            let data = at(&context, "/sources/x/data");
-            if warmed {
-                assert_eq!(
-                    identical(Some(&data), Some(&data), &ComparisonLimits::default()),
-                    Ok(true)
-                );
-            }
-            let r = at(&context, "/schemas/r");
-            let (a, b) = if reverse { (&r, &data) } else { (&data, &r) };
-            assert_eq!(
-                (identical(Some(a), Some(b), &ComparisonLimits::default()))
-                    .map_err(|failure| failure.kind()),
-                Err(ComparisonFailureKind::MissingReference)
-            );
-            assert_eq!(
-                (identical_with_references(
-                    Some(a),
-                    Some(b),
-                    &|_| false,
-                    &ComparisonLimits::default()
-                ))
-                .map_err(|failure| failure.kind()),
-                Err(ComparisonFailureKind::MissingReference)
-            );
-        }
-    }
+    let context = ComparisonContext::new(json(root));
+    let data = at(&context, "/sources/x/data");
+    let limits = ComparisonLimits::default();
+    assert_eq!(
+        identical(Some(&data), Some(&data), &limits)
+            .unwrap_err()
+            .kind(),
+        ComparisonFailureKind::NotContainedSchema
+    );
+    let reference = at(&context, "/schemas/r");
+    assert_eq!(
+        identical(Some(&reference), None, &limits)
+            .unwrap_err()
+            .kind(),
+        ComparisonFailureKind::MissingReference
+    );
 }
 
 #[test]
@@ -593,7 +581,12 @@ fn selecting_other_operation_fields_does_not_register_their_schema_declarations(
     let context = ComparisonContext::new(document.clone());
     let local = context.schema(document.at("/operations/op/x-private").unwrap().to_owned());
     let limits = ComparisonLimits::default();
-    assert!(identical(Some(&local), Some(&local), &limits).unwrap());
+    assert_eq!(
+        identical(Some(&local), Some(&local), &limits)
+            .unwrap_err()
+            .kind(),
+        ComparisonFailureKind::NotContainedSchema
+    );
 
     let other = context.schema(document.at("/schemas/ReadsLocal").unwrap().to_owned());
     let error = identical(Some(&other), Some(&input(r#"{"type":"string"}"#)), &limits).unwrap_err();

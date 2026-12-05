@@ -80,6 +80,7 @@ fn context(source: &str, warm: bool) -> ComparisonContext {
                 &proof,
                 &context,
                 &context,
+                &|_| true,
                 &|_, _| Some(OperationRole::Realized),
                 &ComparisonLimits::default(),
             )
