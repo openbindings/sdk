@@ -206,7 +206,7 @@ jobs:
       matrix:
         node: ['24.17.0', '26.2.0']
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -217,12 +217,28 @@ jobs:
           name: typescript-dist
           path: packages/typescript/dist
       - run: |
+          set +e
           npm ci --ignore-scripts
-          node -p '[typeof globalThis.addEventListener, typeof Worker, typeof self, process.version]'
-          node -e 'const {Worker}=require("node:worker_threads"); const w=new Worker("console.log(\"in worker\", typeof globalThis.addEventListener, typeof self); require(\"node:worker_threads\").parentPort.postMessage(1)", {eval:true}); w.on("message", m => { console.log("from worker", m); w.terminate(); });'
-          NODE_DEBUG=worker node --test --test-timeout=20000 --test-force-exit --test-reporter=spec test/worker-evaluator.test.mjs || true
+          for f in test/*.test.mjs; do
+            s=$(date +%s)
+            node --test "$f" > /tmp/probe-out.txt 2>&1 &
+            p=$!
+            for i in $(seq 1 90); do kill -0 $p 2>/dev/null || break; sleep 1; done
+            if kill -0 $p 2>/dev/null; then
+              echo "HANG $f after 90s"
+              ps -eo pid,ppid,etimes,args --forest | grep -E "node|PID" | grep -v grep
+              grep -E "^(✔|✖)|not ok|timed out|Error" /tmp/probe-out.txt | head -30
+              pkill -TERM -P $p; kill $p; sleep 2; pkill -KILL -f "node --test" || true
+            else
+              wait $p
+              c=$?
+              echo "$f exit=$c $(( $(date +%s)-s ))s"
+              [ $c -ne 0 ] && tail -30 /tmp/probe-out.txt
+            fi
+          done
+          echo PROBE-DONE
         working-directory: packages/typescript
-        timeout-minutes: 4
+        timeout-minutes: 25
 
   wasm-reproducibility:
     runs-on: ubuntu-latest
