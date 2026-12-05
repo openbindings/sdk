@@ -91,7 +91,7 @@ impl Service {
             .conformant()
             .ok_or("the contract is not a conformant OpenBindings document")?;
         let input = proof
-            .resolve_operation(OPERATION)
+            .operation_identified_by(OPERATION)
             .and_then(|operation| operation.input())
             .ok_or("the contract's operation has no input schema")?;
         let input = input

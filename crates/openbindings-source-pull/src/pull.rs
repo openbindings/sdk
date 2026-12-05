@@ -70,14 +70,14 @@ pub enum PullOutcome<T = PullResult> {
     /// The kind projected additions and assessed the original document.
     Pulled(T),
     /// The kind needs context to reach the source.
-    ContextRequired(ContextChallengeResult),
+    Challenge(ContextChallengeResult),
 }
 impl<T> PullOutcome<T> {
     /// Take the projected result when the source was pulled.
     pub fn into_pulled(self) -> Option<T> {
         match self {
             Self::Pulled(result) => Some(result),
-            Self::ContextRequired(_) => None,
+            Self::Challenge(_) => None,
         }
     }
 }
@@ -88,7 +88,7 @@ impl PullOutcome {
             if value.get("additions").is_some() && value.get("report").is_some() {
                 return Err(crate::CarrierErrorKind::UnexpectedMember.into());
             }
-            ContextChallengeResult::from_json(value).map(Self::ContextRequired)
+            ContextChallengeResult::from_json(value).map(Self::Challenge)
         } else {
             PullResult::from_json(value).map(Self::Pulled)
         }
@@ -96,7 +96,7 @@ impl PullOutcome {
 }
 
 /// Explicit kind-owned source observation and projection; no source operation is invoked.
-/// See [writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md)
+/// See [writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md)
 /// for implementation, report obligations and checked calls.
 pub trait SourcePuller {
     /// Native operational error, including inability to produce a truthful report.
@@ -222,9 +222,9 @@ async fn checked_pull<E, F: Future<Output = Result<PullOutcome, PullFailure<E>>>
     attempt.check()?;
     let result = match response {
         Ok(PullOutcome::Pulled(result)) => result,
-        Ok(PullOutcome::ContextRequired(challenge)) => {
+        Ok(PullOutcome::Challenge(challenge)) => {
             attempt.response(challenge.value().value().text().len())?;
-            return Ok(PullOutcome::ContextRequired(challenge));
+            return Ok(PullOutcome::Challenge(challenge));
         }
         Err(PullFailure::Cancelled) => return Err(PullError::Cancelled),
         Err(error) => return Err(PullError::Provider(error)),

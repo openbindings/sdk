@@ -2,10 +2,8 @@ use openbindings::JsonValue;
 use openbindings_schema_comparison::*;
 use std::sync::atomic::AtomicBool;
 fn input(schema: &str, target: &str) -> SchemaInput {
-    SchemaInput::new(
-        JsonValue::parse(schema).unwrap(),
-        JsonValue::parse(format!(r#"{{"$defs":{{"S":{target}}}}}"#)).unwrap(),
-    )
+    ComparisonContext::new(JsonValue::parse(format!(r#"{{"$defs":{{"S":{target}}}}}"#)).unwrap())
+        .schema(JsonValue::parse(schema).unwrap())
 }
 #[test]
 fn recursive_self_comparison_needs_a_guard_and_no_merge_through_the_cycle() {
@@ -32,7 +30,7 @@ fn recursive_self_comparison_needs_a_guard_and_no_merge_through_the_cycle() {
         ),
     ] {
         let root = JsonValue::parse(text).unwrap();
-        let schema = SchemaInput::new(root.clone(), root);
+        let schema = ComparisonContext::new(root.clone()).schema(root);
         let expected = if compatible {
             Ok(true)
         } else {
@@ -277,10 +275,16 @@ fn reference_rule_variants_apply_limits_and_cooperative_control() {
 
 #[test]
 fn accounting_receives_the_original_resource_context_without_disclosing_it() {
-    let a = input(r##"{"$ref":"#/$defs/S"}"##, r#"{"type":"string"}"#)
-        .with_base("https://sentinel.test/root");
-    let b = input(r##"{"$ref":"#/$defs/S"}"##, r#"{"type":"number"}"#)
-        .with_base("https://sentinel.test/root");
+    let reference = JsonValue::parse(r##"{"$ref":"#/$defs/S"}"##).unwrap();
+    let with_target = |target: &str| {
+        let root =
+            JsonValue::parse(format!(r#"{{"$defs":{{"S":{{"type":"{target}"}}}}}}"#)).unwrap();
+        ComparisonContext::new(root)
+            .with_base("https://sentinel.test/root")
+            .schema(reference.clone())
+    };
+    let a = with_target("string");
+    let b = with_target("number");
     let accounted = |context: ReferenceContext<'_>| {
         assert_eq!(context.spelling(), "#/$defs/S");
         assert!(context.resource().get("$defs").is_some());
@@ -296,7 +300,11 @@ fn accounting_receives_the_original_resource_context_without_disclosing_it() {
         identical_with_references(Some(&a), Some(&b), &accounted, &ComparisonLimits::default()),
         Ok(true)
     );
-    let other = b.with_base("https://other.test/root");
+    let other = b
+        .context()
+        .clone()
+        .with_base("https://other.test/root")
+        .schema(b.schema().clone());
     assert_eq!(
         identical_with_references(
             Some(&a),
@@ -355,12 +363,14 @@ fn shared_targets_match_reference_leaves_at_each_schema_position() {
 fn same_spelled_references_stay_leaves_only_when_both_are_accounted_for() {
     let integer = JsonValue::parse(r#"{"type":"integer"}"#).unwrap();
     let root = JsonValue::parse(r#"{"$ref":"answer"}"#).unwrap();
-    let left = SchemaInput::new(root.clone(), root.clone())
+    let left = ComparisonContext::new(root.clone())
         .with_base("https://schema.test/left/")
-        .with_resource("https://schema.test/left/answer", integer.clone());
-    let right = SchemaInput::new(root.clone(), root)
+        .with_resource("https://schema.test/left/answer", integer.clone())
+        .schema(root.clone());
+    let right = ComparisonContext::new(root.clone())
         .with_base("https://schema.test/right/")
-        .with_resource("https://schema.test/right/answer", integer);
+        .with_resource("https://schema.test/right/answer", integer)
+        .schema(root);
     for approved in ["https://schema.test/left/", "https://schema.test/right/"] {
         assert!(
             identical_with_references(

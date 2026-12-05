@@ -47,7 +47,7 @@ fn prepare_op(
 ) -> Result<PreparedSchema<openbindings_json_schema_evaluator::DefaultValidator>, PreparationFailure>
 {
     document
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .expect("declared operation")
         .input()
         .expect("declared input")
@@ -176,7 +176,7 @@ fn explicit_preparation_and_retained_validation_have_caller_owned_lifetimes() {
     let proof = conformant(&document);
     let prepare_input = |name: &str| {
         proof
-            .resolve_operation(name)
+            .operation_identified_by(name)
             .expect("declared operation")
             .input()
             .expect("declared input")
@@ -223,11 +223,11 @@ fn retained_contracts_outlive_documents_and_distinguish_absent_sides() {
     ));
     let document = conformant(&doc("true"));
     let operation = document
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .expect("declared operation");
     assert!(operation.input().is_some());
     assert!(operation.output().is_none());
-    assert!(document.resolve_operation("missing").is_none());
+    assert!(document.operation_identified_by("missing").is_none());
 }
 #[test]
 fn document_resource_dynamic_anchor_is_an_obi14_admission_violation() {
@@ -240,7 +240,9 @@ fn document_resource_dynamic_anchor_is_an_obi14_admission_violation() {
 #[test]
 fn same_uri_resources_are_isolated_and_precancellation_does_not_poison() {
     let proof = conformant(&doc(r#"{"$ref":"https://review.invalid/shared"}"#));
-    let operation = proof.resolve_operation("op").expect("declared operation");
+    let operation = proof
+        .operation_identified_by("op")
+        .expect("declared operation");
     let contract = operation.input().expect("declared input");
     let evaluator = DefaultEvaluator::new();
     // Two resource sets supply different snapshots for the same retrieval URI.
@@ -320,7 +322,9 @@ fn cancellation_during_preparation_allows_independent_retries() {
         calls: AtomicUsize::new(0),
     };
     let proof = conformant(&doc("true"));
-    let operation = proof.resolve_operation("op").expect("declared operation");
+    let operation = proof
+        .operation_identified_by("op")
+        .expect("declared operation");
     let contract = operation.input().expect("declared input");
     let cancelled = contract.prepare_with_control(
         &evaluator,
@@ -614,14 +618,14 @@ fn preparation_separates_setup_from_value_and_keeps_ready_healthy() {
     let c = conformant(&d);
     let evaluator = DefaultEvaluator::new();
     assert!(
-        c.resolve_operation("absent")
+        c.operation_identified_by("absent")
             .expect("declared operation")
             .input()
             .is_none()
     );
-    assert!(c.resolve_operation("missing").is_none());
+    assert!(c.operation_identified_by("missing").is_none());
     let prepare_input = |name: &str| {
-        c.resolve_operation(name)
+        c.operation_identified_by(name)
             .expect("declared operation")
             .input()
             .expect("declared input")

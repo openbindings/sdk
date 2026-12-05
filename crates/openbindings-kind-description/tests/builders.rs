@@ -22,7 +22,7 @@ fn built_carriers_equal_the_carriers_their_json_decodes_to() {
         .binding_data(exact("true"))
         .build()
         .unwrap();
-    let checked = CheckedSource::new("example.k@1", Some(exact("null"))).unwrap();
+    let checked = SourceEntry::new("example.k@1", Some(exact("null"))).unwrap();
     let rejected = CheckRejection::new("bad-entry", "No such entry.", Some(exact("1.0"))).unwrap();
     let pairs = [
         (
@@ -47,7 +47,7 @@ fn built_carriers_equal_the_carriers_their_json_decodes_to() {
         ),
         (
             checked.value().value().clone(),
-            CheckedSource::from_json(exact(r#"{"kind":"example.k@1","data":null}"#))
+            SourceEntry::from_json(exact(r#"{"kind":"example.k@1","data":null}"#))
                 .unwrap()
                 .value()
                 .value()

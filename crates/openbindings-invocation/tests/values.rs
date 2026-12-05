@@ -1,7 +1,8 @@
 //! Current document/key requests and shared context replace legacy copied carriers.
 use openbindings::{Document, JsonLimits, JsonValue};
 use openbindings_invocation::{
-    BindingRequest, BoundaryFailureKind, ContextChallenge, InvocationError, OperationRequest,
+    BindingRequest, BoundaryFailureKind, CarrierErrorKind, ContextChallenge, InvocationError,
+    OperationRequest,
 };
 fn json(text: &str) -> JsonValue {
     JsonValue::parse(text).unwrap()
@@ -195,11 +196,14 @@ fn portable_errors_preserve_unknown_codes_and_absent_null_exact_data() {
 #[test]
 fn malformed_error_codes_distinguish_type_errors_from_unpaired_strings() {
     for (encoded, expected) in [
-        (r#"{"code":false}"#, BoundaryFailureKind::ExpectedString),
-        (r#"{"code":"\ud800"}"#, BoundaryFailureKind::UnpairedString),
+        (r#"{"code":false}"#, CarrierErrorKind::FieldType("code")),
+        (r#"{"code":"\ud800"}"#, CarrierErrorKind::UnpairedString),
     ] {
         let error = InvocationError::from_json(&json(encoded)).unwrap_err();
-        assert_eq!(error.kind(), expected, "{encoded}");
+        assert!(
+            matches!(error.kind(), BoundaryFailureKind::Carrier(cause) if cause.kind() == expected),
+            "{encoded}"
+        );
         assert!(!error.to_string().trim().is_empty());
     }
 }
@@ -291,7 +295,9 @@ fn request_decoding_refuses_repeated_context_names_at_every_depth() {
             BindingRequest::from_json(&value).unwrap_err(),
             OperationRequest::from_json(&value).unwrap_err(),
         ] {
-            assert_eq!(error.kind(), BoundaryFailureKind::DuplicateMember);
+            assert!(
+                matches!(error.kind(), BoundaryFailureKind::Carrier(cause) if cause.kind() == CarrierErrorKind::DuplicateMember && cause.pointer().unwrap() == "/context")
+            );
             assert_eq!(error.path(), "/context");
             assert!(!format!("{error} {error:?}").contains("PRIVATE"));
         }

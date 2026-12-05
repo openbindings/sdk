@@ -12,7 +12,7 @@ let validation = validate_document(
 )?;
 assert_eq!(validation.report().conclusion, Conformance::Conformant);
 let conformant = validation.conformant().ok_or("document is not conformant")?;
-let operation = conformant.resolve_operation("find").ok_or("operation is missing")?;
+let operation = conformant.operation_identified_by("find").ok_or("operation is missing")?;
 assert_eq!(operation.key(), "lookup");
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
@@ -194,11 +194,11 @@ refusals, not finding codes.
 | `value` | OBI-01 | A JSON value is required at this position. |
 | `duplicate-member` | OBI-01 | An object repeats a decoded member name. |
 | `unpaired-surrogate` | OBI-01 | A member name or string contains an unpaired UTF-16 surrogate. |
-| `byte-limit` | OBI-01 through OBI-14 | The byte admission limit prevents assessment, at the parser offset. |
-| `depth-limit` | OBI-01 through OBI-14 | The container nesting admission limit prevents assessment, at the parser offset. |
-| `node-limit` | OBI-01 through OBI-14 | The JSON node admission limit prevents assessment, at the parser offset. |
+| `byte-limit` | OBI-01 through OBI-14 | The byte admission limit leaves rule evidence inconclusive, at the parser offset. |
+| `depth-limit` | OBI-01 through OBI-14 | The container nesting admission limit leaves rule evidence inconclusive, at the parser offset. |
+| `node-limit` | OBI-01 through OBI-14 | The JSON node admission limit leaves rule evidence inconclusive, at the parser offset. |
 | `schema-mismatch` | OBI-02, OBI-10 | The document violates the derived schema (OBI-02), or a contained schema violates the meta-schemas (OBI-10). |
-| `fixed-schema-limit-or-failure` | OBI-02, OBI-10 | The check against the derived schema (OBI-02) or the meta-schemas (OBI-10) cannot establish a result. |
+| `schema-check-inconclusive` | OBI-02, OBI-10 | The check against the derived schema (OBI-02) or the meta-schemas (OBI-10) cannot establish a result. |
 | `semver` | OBI-03 | The `openbindings` member is not a SemVer 2.0.0 string. |
 | `missing-version` | OBI-03 | The required `openbindings` member is absent. |
 | `name-grammar` | OBI-04 | An entry key, operation alias or example key violates the name grammar. |

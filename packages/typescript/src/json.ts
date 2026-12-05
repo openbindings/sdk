@@ -536,7 +536,7 @@ export function ordinaryLimitCode(
   if (typeof error !== "string") return undefined;
   try {
     const info = JSON.parse(error) as { kind?: string; code?: string };
-    if (info.kind !== "Limit") return undefined;
+    if (info.kind !== "limit") return undefined;
     switch (info.code) {
       case "byte-limit":
       case "node-limit":

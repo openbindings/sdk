@@ -74,7 +74,7 @@ fn candidate(
     }
     // Retain the distinct missing-operation, no-schema and no-verdict states.
     let operation = proof
-        .resolve_operation("find")
+        .operation_identified_by("find")
         .ok_or(LoadFailure::MissingOperation)?;
     let contract = operation.input().ok_or(LoadFailure::NoInputSchema)?;
     match contract.prepare_with_control(
@@ -126,7 +126,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let evaluator = DefaultEvaluator::new();
         let resources = resources(r#"{"const":9007199254740993}"#)?;
         let find = proof
-            .resolve_operation("find")
+            .operation_identified_by("find")
             .expect("fixture declares find");
         let retained = find
             .input()
@@ -134,7 +134,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .prepare(&evaluator, &resources)
             .expect("fixture must have a prepared input");
         let lookup = proof
-            .resolve_operation("lookup")
+            .operation_identified_by("lookup")
             .expect("fixture declares lookup");
         assert!(
             lookup
@@ -207,7 +207,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             assert!(references.iter().any(|r| matches!(
                 &r.resolution,
                 ReferenceResolution::Unresolved { detail }
-                    if detail.reason == ReferenceRefusalReason::ResourceUnavailable
+                    if matches!(detail.reason, ResolutionFailureKind::ResourceUnavailable { .. })
             )))
         }
         other => panic!("expected missing-resource rejection: {other:?}"),
@@ -221,7 +221,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let ReferenceReport::Incomplete { limitation, .. } = &*report else {
                 panic!("incomplete inventory required")
             };
-            assert_eq!(limitation.reason, ReferenceRefusalReason::Cancelled);
+            assert_eq!(limitation.reason, ResolutionFailureKind::Cancelled);
         }
         other => panic!("expected cancelled loading: {other:?}"),
     }

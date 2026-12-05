@@ -558,7 +558,9 @@ fn preparation_inability(failure: PreparationFailure) -> NoVerdict {
         PreparationFailureKind::Cancelled => {
             (NoVerdictReason::Cancelled, "caller-cancelled".into())
         }
-        PreparationFailureKind::Limit { resource } => (NoVerdictReason::LimitExceeded, resource),
+        PreparationFailureKind::LimitExceeded { resource } => {
+            (NoVerdictReason::LimitExceeded, resource)
+        }
         PreparationFailureKind::UnsupportedCapability { capability } => {
             (NoVerdictReason::UnsupportedCapability, capability)
         }

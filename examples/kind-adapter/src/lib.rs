@@ -3,8 +3,8 @@
 // guide:setup:start
 use openbindings::JsonValue;
 use openbindings_invocation::{
-    BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, InvocationError,
-    InvocationSupport, ProviderIo,
+    BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, ContextChallenge,
+    InvocationError, ProviderIo,
 };
 use std::{
     collections::BTreeMap,
@@ -26,7 +26,7 @@ impl fmt::Debug for AdapterError {
 }
 impl fmt::Display for AdapterError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("kind adapter could not complete")
+        f.write_str("kind implementation could not complete")
     }
 }
 impl std::error::Error for AdapterError {}
@@ -92,8 +92,8 @@ impl BindingInvoker for Memory {
         ready(admit(&request).map(|()| None))
     }
 }
-impl InvocationSupport for Memory {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Memory {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == KIND
     }
 }
@@ -164,7 +164,7 @@ impl SourcePuller for Memory {
 
 fn comparable(operation: &openbindings::Operation) -> bool {
     // Full profile normalization can fail even when the offered slot is absent.
-    // This small adapter compares only absent or Boolean schemas.
+    // This kind implementation compares only absent or Boolean schemas.
     operation
         .input()
         .into_iter()
@@ -203,7 +203,7 @@ fn pull(request: &PullRequest) -> Result<PullResult, AdapterError> {
             entry.insert("reasonCode", string("example.memory.object-schema"));
             entry.insert(
                 "message",
-                string("This adapter does not compare object schemas."),
+                string("This kind implementation does not compare object schemas."),
             );
             "unassessed"
         } else if remove.is_empty() {
@@ -224,7 +224,7 @@ fn pull(request: &PullRequest) -> Result<PullResult, AdapterError> {
     let mut added = Vec::new();
     let mut omitted = Vec::new();
     if !bound {
-        let operation = interface.resolve_operation("echo");
+        let operation = interface.operation_identified_by("echo");
         if let Some(operation) = &operation
             && !comparable(operation)
         {
@@ -233,7 +233,7 @@ fn pull(request: &PullRequest) -> Result<PullResult, AdapterError> {
                 ("reasonCode", string("example.memory.object-schema")),
                 (
                     "message",
-                    string("This adapter does not compare object schemas."),
+                    string("This kind implementation does not compare object schemas."),
                 ),
                 ("item", string("operations/echo")),
                 (

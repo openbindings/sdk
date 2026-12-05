@@ -595,14 +595,18 @@ fn contextual_schemas_and_prepared_validators_own_their_inputs() {
             Document::parse(r#"{"openbindings":"0.2.0","operations":{"read":{"input":false}}}"#)
                 .unwrap();
         let proof = document.validate().unwrap().conformant().unwrap();
-        proof.resolve_operation("read").unwrap().input().unwrap()
+        proof
+            .operation_identified_by("read")
+            .unwrap()
+            .input()
+            .unwrap()
     };
     assert_eq!(schema.json().text(), "false");
     assert_eq!(
         schema.location().pointer.as_str(),
         Some("/operations/read/input")
     );
-    assert!(schema.document().resolve_operation("read").is_some());
+    assert!(schema.document().operation_identified_by("read").is_some());
 }
 
 #[test]
@@ -614,8 +618,8 @@ fn version_refusals_are_built_only_for_unsupported_declarations() {
         .unwrap_err();
     assert_eq!(parsed, validated);
     assert_eq!(
-        (parsed.declared.as_str(), parsed.supported),
-        ("0.3.0", "0.2.x")
+        (parsed.declared.as_str(), parsed.supported_line),
+        ("0.3.0", "0.2")
     );
     assert_eq!(parsed.to_string(), validated.to_string());
     assert!(validate_document(r#"{"openbindings":"0.2.0-rc.1","operations":{}}"#).is_err());
@@ -854,7 +858,7 @@ fn preparation_display_names_causes_without_changing_debug_redaction() {
         format!("{invalid:?}"),
         r#"PreparationFailure { kind: "InvalidExternalSchema", has_origin: true, .. }"#
     );
-    let limit = PreparationFailure::new(PreparationFailureKind::Limit {
+    let limit = PreparationFailure::new(PreparationFailureKind::LimitExceeded {
         resource: "schema-nodes".into(),
     });
     assert!(

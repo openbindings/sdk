@@ -423,7 +423,7 @@ fn keyword(
             },
         );
     }
-    Err(FailureKind::UnsupportedNormalization.into())
+    Err(FailureKind::UnsupportedCapability.into())
 }
 fn strings(
     left: Value,

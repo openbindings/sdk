@@ -82,7 +82,7 @@ fn prepare(source: &str, resource: &str) -> PreparedSchema<DefaultValidator> {
     ])
     .unwrap();
     proof
-        .resolve_operation("op0")
+        .operation_identified_by("op0")
         .unwrap()
         .input()
         .unwrap()

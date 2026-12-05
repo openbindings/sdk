@@ -235,7 +235,7 @@ fn reconcile(request: &PullRequest, observed: Observation) -> Result<PullResult,
         );
         let mut identified = Vec::new();
         for identifier in identifiers {
-            if let Some(operation) = request.interface().resolve_operation(identifier)
+            if let Some(operation) = request.interface().operation_identified_by(identifier)
                 && !identified.contains(&operation.key().to_owned())
             {
                 identified.push(operation.key().to_owned());
@@ -446,7 +446,7 @@ pub async fn pull_catalog(text: String) -> Result<String, wasm_bindgen::JsValue>
         .map_err(|e| report(&e))?;
     let value = match &outcome {
         PullOutcome::Pulled((result, _)) => result.value(),
-        PullOutcome::ContextRequired(challenge) => challenge.value(),
+        PullOutcome::Challenge(challenge) => challenge.value(),
         _ => return Err(wasm_bindgen::JsValue::from_str("unsupported pull answer")),
     };
     Ok(value.value().text().to_owned())

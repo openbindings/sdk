@@ -5,8 +5,8 @@ are unpublished; the migration does not preserve superseded SDK interfaces.
 Start with the [Rust guide](rust-first-use.md) or [TypeScript guide](../packages/typescript/README.md).
 Definition-level Rustdoc and JSDoc specify each method's ownership, result and limits.
 
-For protocol implementations, read [writing a binding kind adapter](writing-a-kind.md).
-It builds a complete adapter and explains the checked calls and kind-owned rules.
+For protocol implementations, read [writing a kind implementation](writing-a-kind.md).
+It builds a complete kind implementation and explains the checked calls and kind-owned rules.
 
 | Responsibility | Definition source | Reference command |
 | --- | --- | --- |
@@ -35,12 +35,12 @@ checked pull validates labels and all additions together. Binding `references`
 and omitted `existing`, `alsoIdentifies` and `through` labels must name input
 entries by key, with operation slots required to exist. A caller keeping part
 of a pull follows schema references and each reached added binding's operation
-and `uses`, as the [adapter guide](writing-a-kind.md#what-goes-in-uses) explains.
+and `uses`, as the [kind implementation guide](writing-a-kind.md#what-goes-in-uses) explains.
 
 Both `SourcePullerExt::pull_source` and `pull_source_with_limits` return
 `Result<PullOutcome<(PullResult, ConformantDocument)>, PullError<Self::Error>>`
 through their futures. A `Pulled` answer holds the result and pulled document.
-A `ContextRequired` answer holds the source's `ContextChallengeResult` envelope.
+A `Challenge` answer holds the source's `ContextChallengeResult` envelope.
 `PullRequest::with_key_prefix` sets the optional, nonempty `keyPrefix` the puller
 applies. The pulled document contains all additions, retains the original
 JSON admission limits and leaves stale proposals unapplied. Adopting a selected
@@ -60,7 +60,7 @@ error as `RequestError::Shape(CarrierError)`.
 The kind-description carriers a kind writes have typed builders:
 `KindSummary::builder(kind)`, `KindDescription::builder(kind, description)`,
 `CheckDescription::new`, `PullDescription::new` and `InvokeDescription::new`
-(each `(description, executes)`), `CheckedSource::new(kind, data)` and
+(each `(description, executes)`), `SourceEntry::new(kind, data)` and
 `CheckRejection::new(code, message, data)`. `CheckResult` carries the checked
 entry, a `{rejection: {code, message}}` answer, or a `{challenge}` answer.
 Each builder assembles the published JSON
@@ -144,7 +144,7 @@ object member names. Token spelling is preserved independently of value equality
 | `Document::value` / `Document.value()` | Inspect original JSON, including extension members, original number tokens and duplicate occurrences. TypeScript acquires a disposable owner. |
 | `set`, `remove`, `edit` | Return a new immutable snapshot. An atomic batch addresses the original revision and preserves untouched bytes. Failure leaves all earlier owners unchanged. |
 | `Document::validate` / `Document.validate()` | Assess all applicable OBI rules. Only established conformance creates a `ConformantDocument`. Unsupported declared versions have a separate refusal. |
-| `validate_document` / `validateDocument` | Assess exact source directly, including syntax failures. Rust can return a proved document; TypeScript returns only a detached report. |
+| `validate_document` / `validateDocument` | Assess exact source directly, including syntax failures. Both return a proof for a conformant document. Dispose the TypeScript proof owner. |
 | `ConformantDocument::document`, `into_inner` | Borrow the retained draft snapshot, or consume the proof and recover it. |
 | `ConformantDocument.asDocument()`, `intoDocument()` | Acquire a separate editable snapshot owner, or consume this proof. Consuming revokes aliases of this handle; independently retained owners survive. |
 
@@ -166,9 +166,10 @@ uses `references({ limits: { maxReportBytes } })`. The default stays 8 MiB.
 
 `Evidence` is `Met`, `Violated`, `Inconclusive` or `NotApplicable`. A document's
 `Conformance` is conformant, non-conformant or undetermined. Findings explain rule
-evidence. A single well-formed unsupported declaration yields the corpus outcome
-`not-assessed`, represented by Rust's `Err(VersionRefusal)` and TypeScript's
-`version-refused` status. A repeated `openbindings` member declares no version
+evidence. `Inconclusive` and `Undetermined` record the SDK's declines for a rule
+and a document. OpenBindings §10 gives two conclusions. A version refusal is
+represented by Rust's `Err(VersionRefusal)` and TypeScript's
+`version-refused` status. Only a version no published text governs yields the corpus outcome `not-assessed`. A refusal of another published line means a line this build does not implement. A repeated `openbindings` member declares no version
 and violates OBI-01. The keys of `ValidationReport::evidence` list every assessed rule,
 including those marked `NotApplicable`, even when findings are omitted. Use rule IDs,
 codes and evidence for logic, and treat explanatory messages as display text.
@@ -177,7 +178,7 @@ codes and evidence for logic, and treat explanatory messages as display text.
 remain 4,096 findings and 8 MiB of generated source-pointer text. TypeScript uses
 `document.validate({ limits: { maxFindings, maxPointerBytes } })` and exposes
 `validationLimits()` for the defaults. Its signature is
-`Document.validate(options?: ValidationOptions): DocumentValidation`, with
+`Document.validate(options?: ValidationOptions): DocumentValidationResult`, with
 `ValidationOptions { limits?: Partial<ValidationLimits> }`. Omitted options or
 limits use the cached default assessment; unknown option names are rejected.
 Zero allowances still assess every rule. Custom reports do not replace the
@@ -242,7 +243,7 @@ authority to query a disposed proof.
 | --- | --- |
 | `operations()` | Operations in lexical key order. |
 | `operation(key)` | Exact operation key lookup. |
-| `resolve_operation(name)` / `resolveOperation(name)` | Operation key or declared alias in the proved shared namespace. |
+| `operation_identified_by(name)` / `operationIdentifiedBy(name)` | Operation key or declared alias in the proved shared namespace. |
 | `bindings()`, `sources()`, `dependencies()` | Optional collections in lexical key order. Absence differs from present-empty. |
 | `binding(key)`, `source(key)`, `dependency(key)` | Exact map key lookup. |
 | `schemas()`, `schema(key)` | Contextual named schema owners; reading performs no preparation. |
@@ -293,13 +294,13 @@ export declare function acceptsKind(dependency: Dependency, kind: string): boole
 `acceptsKind` is pure and needs neither initialization nor a live proof. Without `kinds`, it accepts any string, including an unpaired UTF-16 unit.
 With `kinds`, it compares the string to each listed kind using exact equality. Non-string kinds throw `TypeError`.
 
-The emitted `ConformantDocument` class includes these signatures. `resolveOperation` takes an operation key or alias.
+The emitted `ConformantDocument` class includes these signatures. `operationIdentifiedBy` takes an operation key or alias.
 Other lookups take map keys. Example keys are local to the named operation. All queries require a live proof and reject invalid scalar strings.
 
 ```ts
 operations(): readonly Operation[];
 operation(key: string): Operation | undefined;
-resolveOperation(name: string): Operation | undefined;
+operationIdentifiedBy(name: string): Operation | undefined;
 bindings(): readonly Binding[] | undefined;
 binding(key: string): Binding | undefined;
 sources(): readonly Source[] | undefined;
@@ -470,16 +471,17 @@ This is a location, not the resolved base; conformant Rust callers can use
 Inspection has no separate schema nesting bound beyond document admission. The
 caller-selected allowance, 8 MiB by default, covers all generated and source text retained in reference
 entries: location, resource-root, target and refusal pointers, every origin's
-retrieval URI, keywords, spellings, refusal codes/messages and unavailable-resource
-URIs. Text uses UTF-8 bytes; pointers through an unpaired name use two bytes per
+retrieval URI, keywords, spellings, refusal codes and messages, and each
+resolution cause's URI or capability. Text uses UTF-8 bytes; pointers through an unpaired name use two bytes per
 UTF-16 unit. This bounds text, not total heap usage. Each whole entry is charged
 before its text is materialized or cloned. The first entry that does not fit
 stops traversal with `ReferenceReport::Incomplete` and a `LimitExceeded` limitation (TypeScript
 `limit-exceeded`) with code `reference-report-bytes` and no omitted location. For
-unavailable resources, the refusal's `resource_uri` (TypeScript `resourceUri`)
+unavailable resources, the refusal's `resource_uri()` (TypeScript `reason.details.uri`)
 gives the resolved missing identity. Preparation can still succeed; evaluation
 reports `NoVerdict(ResourceUnavailable)` when it cannot decide without that
-content, with the original reference location when known.
+content or when the evaluator did not establish that the value was independent of it
+(OpenBindings §5.5). The original reference location is included when known.
 
 ## Editing, admission and diagnostics
 
@@ -657,7 +659,9 @@ present candidate, and return `Comparison` with `verdict()`, `reason()` and
 separately parsed schema gives a detached input with its own root's assigned
 dialect and private call-local declarations. Non-OBI selections inherit their
 enclosing resource's dialect through JSON ancestry, including members that are
-not schema keywords; the default is 2020-12. Every OBI position uses 2020-12.
+not schema keywords; the default is 2020-12. Only schemas the OBI document
+contains can be selected. They use 2020-12. Other selections within the OBI
+fail with `NotContainedSchema`. Pass such a schema as its own document.
 Call-local declarations do not override configured
 declarations: a reached URI or anchor claimed by distinct occurrences fails with
 `InvalidReference`, even when their JSON content is identical.
@@ -665,7 +669,6 @@ Pointer references still start at
 the configured document unless a local `$id` changes scope.
 As SDK policy, roots with both `openbindings` and `operations` members are
 recognized as OBI documents without validating those values.
-`SchemaInput::new` remains a convenience for single comparisons;
 `with_base` sets the initial base of a standalone schema root and is ignored for
 an OBI root. Its document resource cannot be named by a caller URI. Followed
 references must reach schema positions; pointers into instance or carrier data
@@ -678,21 +681,21 @@ summing owners overcounts shared allocations. Later lookups can grow it. This
 excludes allocator overhead and Wasm memory growth and is neither resident memory
 nor the bytes dropping one handle frees.
 `check_interface` and `check_interface_with_control` take required/provided
-conformant documents, their respective `&ComparisonContext`s, and a callback
-`&dyn Fn(&Operation, Option<&Operation>) -> Option<OperationRole>` receiving the
-required operation and each distinct provided match, or `None` when missing.
+conformant documents, their respective `&ComparisonContext`s, and two callbacks. The first selects the required operations in scope. The second
+receives each distinct required/provided match and selects its role, or rejects
+it with `None`. Each in-scope operation with no accepted match yields one `Missing` issue.
 Each context must retain the exact root of its paired proof; an equal but
 separately parsed root fails with `ContextMismatch` before callbacks. Initial
 cancellation takes precedence. External resources come from the caller and use
 their supplied URIs as bases, including for relative references between resources.
-The callback selects realized, consumed, both, or excluded for that match. Every distinct
+The callback selects realized, consumed, both, or excluded for that match. Every accepted
 provided match is retained, independent of alias order, with output then input
 results including failures. `operations()`, `issues()` and each issue's
-`correspondence()` expose keys, role and slot results.
+`operation_comparison()` expose keys, role and slot results.
 `OperationComparison::required()` returns `&str`, and `provided()` returns
 `Option<&str>`. `role()` returns
 `Some(Realized)` or `Some(Consumed)` for present matches, never `Both`; an included
-missing operation has one correspondence with `None` role. Consumption reverses
+missing operation has one operation comparison with `None` role. Consumption reverses
 input and output flow. Allowance exhaustion remains in slots after setup;
 observed cancellation returns an error of kind `Cancelled`. Summary failure policy is
 the caller's; only `Verdict::collapse` supplies profile dominance over verdicts.
@@ -705,7 +708,7 @@ Public diagnostic formatting omits reasons and document values.
 
 `DefaultOperationInvoker::select(&interface, &address)` and
 `PreparedOperation::select(&provider, &choice)` return an `openbindings::Binding` using only
-the document, address or choice, and `InvocationSupport::can_invoke`. Read its
+the document, address or choice, and `CanActOnKind::can_act_on`. Read its
 source, load that source's context, then invoke or preflight the selected binding
 explicitly with that context. Prepared selection also checks operation membership.
 Selection does not admit the address: an empty ordered list or an empty key in
@@ -727,7 +730,7 @@ return `CarrierError` with `CarrierErrorKind::ExpectedObject` or
 `ContextChallenge::try_from` returns the same error, located at `/message`,
 `/schema` or the challenge root. Each request decoder that admits a context
 member applies the same check: `BindingRequest::from_json` and
-`OperationRequest::from_json` return `BoundaryFailureKind::DuplicateMember` at
+`OperationRequest::from_json` return a `BoundaryFailureKind::Carrier` with `CarrierErrorKind::DuplicateMember` at
 `/context`, `PullRequest::from_json` returns `RequestError::Shape` and
 `CheckSourceRequest::from_json` returns `CarrierError`, both with
 `CarrierErrorKind::DuplicateMember` at `/context`. The
@@ -736,7 +739,7 @@ TypeScript facade carries no context, so it has no context admission path.
 Context admission is SDK policy: every object in context, including objects
 inside arrays, must have unique decoded member names. The pinned context
 document is silent on duplicates. This follows the parser-differential reason
-in [OBI-01](https://github.com/openbindings/spec/blob/58b009c6503543e6e9529aa64a9f9580d684046a/openbindings.md#10-conformance):
+in [OBI-01](https://github.com/openbindings/spec/blob/d5649f2481228d53e819a565bca3863d5c16a4bd/openbindings.md#10-conformance):
 the same bytes can yield different values across parsers. The SDK refuses
 ambiguity without interpreting members, using the exact JSON's existing index.
 

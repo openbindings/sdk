@@ -2,13 +2,12 @@
 use kind_adapter::AdapterError;
 use openbindings::JsonValue;
 use openbindings_invocation::{
-    BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, InvocationError,
-    InvocationSupport, ProviderIo,
+    BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, ContextChallenge,
+    InvocationError, ProviderIo,
 };
 use openbindings_kind_description::{
-    CheckDescription, CheckFailure, CheckResult, CheckSourceRequest, CheckedSource,
-    DescribeKindRequest, InvokeDescription, KindDescription, KindDescriptor, KindSummary,
-    SourceChecker,
+    CheckDescription, CheckFailure, CheckResult, CheckSourceRequest, DescribeKindRequest,
+    InvokeDescription, KindDescription, KindDescriptor, KindSummary, SourceChecker, SourceEntry,
 };
 use std::{
     future::{Future, Ready, ready},
@@ -65,12 +64,12 @@ impl SourceChecker for Notice {
         }
         // Context never enters the returned entry.
         ready(Ok(CheckResult::Checked(
-            CheckedSource::new(KIND, None).unwrap(),
+            SourceEntry::new(KIND, None).unwrap(),
         )))
     }
 }
-impl InvocationSupport for Notice {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Notice {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == KIND
     }
 }

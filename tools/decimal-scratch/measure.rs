@@ -84,7 +84,7 @@ fn prepare_with_limits(schema: &str, limits: Limits) -> DefaultValidator {
         .unwrap();
     let document = Document::parse(r#"{"openbindings":"0.2.0","operations":{"op":{"input":{"$ref":"https://allocation.invalid/root"}}}}"#)
         .unwrap().validate().unwrap();
-    let selected = document.conformant().unwrap().resolve_operation("op").unwrap().input().unwrap();
+    let selected = document.conformant().unwrap().operation_identified_by("op").unwrap().input().unwrap();
     DefaultEvaluator::with_limits(limits).prepare(
         EvaluationRequest {
             root: openbindings::SchemaRoot::Contained(&selected),

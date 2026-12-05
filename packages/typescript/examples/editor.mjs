@@ -30,7 +30,7 @@ export class DocumentEditor {
       if (checked.status !== "conformant") return checked;
       proof = checked.document;
       const operations = proof.operations(); // safe to keep after proof disposal
-      operation = proof.resolveOperation("find");
+      operation = proof.operationIdentifiedBy("find");
       if (!operation) return { status: "operation-missing" };
       schema = proof.inputSchema(operation.key);
       if (!schema) return { status: "no-schema" };
@@ -116,7 +116,7 @@ export function formatEditorResult(result) {
     case "input-error":
       return `Document was not parsed (${result.error.code})${result.error.byteOffset === undefined ? "" : ` at UTF-8 byte offset ${result.error.byteOffset}`}: ${result.error.message}`;
     case "version-refused":
-      return `Document version ${JSON.stringify(result.refusal.declared)} is unsupported; supported: ${JSON.stringify(result.refusal.supported)}.`;
+      return `Document version ${JSON.stringify(result.refusal.declared)} is unsupported; supported: ${JSON.stringify(result.refusal.supportedLine)}.`;
     case "report":
       return [
         `Document conformance: ${result.report.conclusion}.`,

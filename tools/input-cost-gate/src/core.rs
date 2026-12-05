@@ -296,7 +296,7 @@ fn lookup(id: &str, n: usize) -> Value {
             measured(
                 text.len(),
                 None,
-                || doc.resolve_operation(&needle),
+                || doc.operation_identified_by(&needle),
                 |r| {
                     assert_eq!(r.unwrap().key(), named(n - 1));
                     Outcome::new("located")

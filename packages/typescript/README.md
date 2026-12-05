@@ -71,7 +71,7 @@ function checkInput(input: JsonInput) {
   if (checked.status !== "conformant") return checked;
   using proof = checked.document;
   const operations = proof.operations(); // detached frozen records, safe to return
-  const operation = proof.resolveOperation("find"); // operation key or alias
+  const operation = proof.operationIdentifiedBy("find"); // operation key or alias
   if (!operation) return { status: "operation-missing" } as const;
   using schema = proof.inputSchema(operation.key);
   if (!schema) return { status: "no-input-schema" } as const;
@@ -120,7 +120,7 @@ function checkInput(input) {
     const checked = parsed.value.validate();
     if (checked.status !== "conformant") return checked;
     proof = checked.document;
-    operation = proof.resolveOperation("find");
+    operation = proof.operationIdentifiedBy("find");
     if (!operation) return { status: "operation-missing" };
     schema = proof.inputSchema(operation.key);
     if (!schema) return { status: "no-input-schema" };
@@ -232,7 +232,7 @@ try {
 }
 ```
 
-Import `discover` and `DiscoveryPublication` from
+Import `discover` and `Publication` from
 `@openbindings/sdk/http-discovery`. When the document's URL is already known,
 `fetchDocument(url, options)` fetches and validates it with the same options and
 policy; its path and query address the resource, and its fragment is not sent.
@@ -250,7 +250,7 @@ authentication and credentialed CORS.
 
 HTTP is admitted only for literal IPv4 127/8 or IPv6 ::1 by default, excluding
 names such as `localhost`. Pass `{ allowHttp: true }` to `discover` or
-`discoveryEndpoint` to admit plain HTTP origins and HTTP-to-HTTP hops. Plain HTTP
+`endpoint` to admit plain HTTP origins and HTTP-to-HTTP hops. Plain HTTP
 exposes requests, credentials and documents to network observation and
 modification. HTTPS-to-HTTP redirects remain refused. With this option enabled,
 a browser or Worker that hides a redirect gets a `redirect-policy`

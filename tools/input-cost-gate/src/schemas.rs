@@ -65,10 +65,17 @@ fn reference_bytes(entry: &openbindings::Reference) -> usize {
     let resolution = match &entry.resolution {
         ReferenceResolution::Located { target, .. } => origin_bytes(target),
         ReferenceResolution::Unresolved { detail } => {
+            use openbindings::ResolutionFailureKind as Cause;
+            let cause_bytes = match &detail.reason {
+                Cause::ResourceUnavailable { uri } | Cause::UnsupportedDialect { uri } => uri.len(),
+                Cause::UnsupportedCapability { capability } => capability.len(),
+                Cause::LimitExceeded { resource } => resource.len(),
+                _ => 0,
+            };
             detail.code.len()
                 + detail.message.len()
                 + detail.location.as_ref().map_or(0, origin_bytes)
-                + detail.resource_uri.as_ref().map_or(0, String::len)
+                + cause_bytes
         }
     };
     origin_bytes(&entry.location)
@@ -219,7 +226,7 @@ fn schema_depth(id: &str, n: usize) -> Value {
     }
     let input = || {
         let tree = JsonValue::parse(&text).unwrap();
-        comparison::SchemaInput::new(tree.clone(), tree)
+        comparison::ComparisonContext::new(tree.clone()).schema(tree)
     };
     let left = input();
     let right = input();
@@ -250,7 +257,7 @@ fn prepared(r: Result<PreparedSchema<DefaultValidator>, PreparationFailure>) -> 
             out
         }
         Err(e) => match e.kind {
-            PreparationFailureKind::Limit { resource } => Outcome::new(resource),
+            PreparationFailureKind::LimitExceeded { resource } => Outcome::new(resource),
             other => Outcome::new(format!("{other:?}")),
         },
     }
@@ -454,7 +461,7 @@ fn comparison_error(e: comparison::ComparisonFailure) -> Outcome {
 
 fn schema_input(v: &Value) -> comparison::SchemaInput {
     let exact = exact(v);
-    comparison::SchemaInput::new(exact.clone(), exact)
+    comparison::ComparisonContext::new(exact.clone()).schema(exact)
 }
 
 fn compare(id: &str, n: usize) -> Value {
@@ -479,6 +486,7 @@ fn compare(id: &str, n: usize) -> Value {
                     &b,
                     &ca,
                     &cb,
+                    &|_| true,
                     &|_, _| Some(comparison::OperationRole::Realized),
                     &limits,
                     &polls,
@@ -606,7 +614,7 @@ fn qualified_heap(id: &str, n: usize) -> Value {
     opts.evaluation_sdk_work_units = (id == "heap-capped").then_some(1000);
     let bytes = serde_json::to_vec(&document(json!({"check":{"input":schema}}))).unwrap();
     let owner = proof(&bytes)
-        .resolve_operation("check")
+        .operation_identified_by("check")
         .unwrap()
         .input()
         .unwrap()
@@ -642,7 +650,7 @@ pub(crate) fn work_trial(id: &str, n: usize, cap: usize) -> bool {
                 let text = format!("{}true{}", r#"{"items":"#.repeat(n), "}".repeat(n));
                 let make = || {
                     let exact = JsonValue::parse(&text).unwrap();
-                    comparison::SchemaInput::new(exact.clone(), exact)
+                    comparison::ComparisonContext::new(exact.clone()).schema(exact)
                 };
                 (make(), make())
             } else {
@@ -687,7 +695,7 @@ pub(crate) fn work_trial(id: &str, n: usize, cap: usize) -> bool {
                 &control,
             ) {
                 Ok(_) => true,
-                Err(e) if matches!(e.kind, PreparationFailureKind::Limit { ref resource } if resource == "preparation-sdk-work-units") => {
+                Err(e) if matches!(e.kind, PreparationFailureKind::LimitExceeded { ref resource } if resource == "preparation-sdk-work-units") => {
                     false
                 }
                 Err(e) => panic!("unexpected preparation ledger refusal: {e:?}"),
@@ -753,9 +761,11 @@ fn compare_external(n: usize) -> Value {
     let reference = json!({"$ref":uri});
     let record = json!({"type":"object","properties":object(n, |_| json!({"type":"integer"}))});
     let make = || {
-        schema_input(&reference)
+        let schema = exact(&reference);
+        comparison::ComparisonContext::new(schema.clone())
             .with_base("https://example.invalid/main")
             .with_resource(uri, exact(&record))
+            .schema(schema)
     };
     let a = make();
     let b = make();

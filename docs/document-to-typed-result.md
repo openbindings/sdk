@@ -5,8 +5,8 @@ the reference behind it: the same call with every failure handled separately, th
 table of error codes, and output decoded into a Rust type.
 
 An operation describes caller-facing input and output. A binding declares one
-realization of the operation and names its source. The source's kind defines how an adapter interprets
-source and binding data. The SDK ships no kind adapters. This example defines
+realization of the operation and names its source. The source's kind defines how a kind implementation interprets
+source and binding data. The SDK ships no kind implementations. This example defines
 `example.echo@1`: absent data, local execution, every input echoed unchanged.
 
 The [external example crate](../examples/document-call/Cargo.toml) supplies all
@@ -24,8 +24,8 @@ runtime. The complete `src/main.rs` below prints `count: 7`:
 ```rust
 use openbindings::{Detail, Document, ExternalSchemas, JsonValue, ValueOutcome};
 use openbindings_invocation::{
-    BindingChoice, BindingInvoker, BindingRequest, CancellationToken, ContextChallenge,
-    DefaultOperationInvoker, InvocationError, InvocationSupport, OperationPreparationFailure,
+    BindingChoice, BindingInvoker, BindingRequest, CanActOnKind, CancellationToken,
+    ContextChallenge, DefaultOperationInvoker, InvocationError, OperationPreparationFailure,
     OutputEvent, ProviderIo, ValidationEvidence,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
@@ -83,8 +83,8 @@ impl BindingInvoker for Echo {
         ready(Ok(None)) // No invocation or input consumption.
     }
 }
-impl InvocationSupport for Echo {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Echo {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == "example.echo@1"
     }
 }
@@ -101,7 +101,7 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
         format!(
             "unsupported version {:?}; supported {}",
             e.declared(),
-            e.supported
+            e.supported_line
         )
     })?;
     for finding in &checked.report().findings {
@@ -121,7 +121,7 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
         .conformant()
         .ok_or_else(|| format!("document conformance: {:?}", checked.report().conclusion))?;
     let operation = interface
-        .resolve_operation("repeat")
+        .operation_identified_by("repeat")
         .ok_or("operation is missing")?;
     let adapter = Echo;
     let invoker = DefaultOperationInvoker::new(
@@ -135,8 +135,8 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
     let prepared = invoker
         .prepare(interface, operation.key(), &control)
         .map_err(|e| match e {
-            OperationPreparationFailure::Resolution(cause) => {
-                format!("operation resolution: {cause}")
+            OperationPreparationFailure::Identification(cause) => {
+                format!("operation identification: {cause}")
             }
             OperationPreparationFailure::Cancelled => "preparation cancelled".to_owned(),
             OperationPreparationFailure::Schema(failure) => match failure.evidence() {
@@ -229,12 +229,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
-`prepare` resolves the selected operation and prepares its declared input and
-output schemas without selecting a binding or running the adapter. Keep the
+`prepare` identifies the selected operation and prepares its declared input and
+output schemas without selecting a binding or running the kind implementation. Keep the
 prepared owner for reuse; clone it for each attempt when its validator is
 cloneable. `BindingChoice::Sole` requires exactly one supported binding.
 `BindingChoice::Binding("echo.local".into())` would address that binding directly,
-but currently still requires an adapter implementing `InvocationSupport`.
+but currently still requires a kind implementation implementing `CanActOnKind`.
 Input is checked before provider delivery and output before caller delivery.
 Only `Satisfies` passes a declared schema gate. An absent schema adds no check.
 
@@ -244,7 +244,7 @@ read the returned `Binding`'s `source()`, and load that source's context.
 Then invoke with `BindingChoice::Binding(binding.key().into())` and the loaded
 context. Prepared selection checks that even an explicit binding belongs to the
 prepared operation. Selection reads no context and performs no schema work or
-provider work beyond `InvocationSupport::can_invoke` queries.
+provider work beyond `CanActOnKind::can_act_on` queries.
 
 For lazy invocation or preflight, use
 `invoker.select(&interface, &address)` first, read the binding's source and load

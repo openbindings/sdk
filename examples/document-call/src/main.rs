@@ -1,7 +1,7 @@
 use openbindings::{Detail, Document, ExternalSchemas, JsonValue, ValueOutcome};
 use openbindings_invocation::{
-    BindingChoice, BindingInvoker, BindingRequest, CancellationToken, ContextChallenge,
-    DefaultOperationInvoker, InvocationError, InvocationSupport, OperationPreparationFailure,
+    BindingChoice, BindingInvoker, BindingRequest, CanActOnKind, CancellationToken,
+    ContextChallenge, DefaultOperationInvoker, InvocationError, OperationPreparationFailure,
     OutputEvent, ProviderIo, ValidationEvidence,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
@@ -59,8 +59,8 @@ impl BindingInvoker for Echo {
         ready(Ok(None)) // No invocation or input consumption.
     }
 }
-impl InvocationSupport for Echo {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Echo {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == "example.echo@1"
     }
 }
@@ -77,7 +77,7 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
         format!(
             "unsupported version {:?}; supported {}",
             e.declared(),
-            e.supported
+            e.supported_line
         )
     })?;
     for finding in &checked.report().findings {
@@ -97,7 +97,7 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
         .conformant()
         .ok_or_else(|| format!("document conformance: {:?}", checked.report().conclusion))?;
     let operation = interface
-        .resolve_operation("repeat")
+        .operation_identified_by("repeat")
         .ok_or("operation is missing")?;
     let adapter = Echo;
     let invoker = DefaultOperationInvoker::new(
@@ -111,8 +111,8 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
     let prepared = invoker
         .prepare(interface, operation.key(), &control)
         .map_err(|e| match e {
-            OperationPreparationFailure::Resolution(cause) => {
-                format!("operation resolution: {cause}")
+            OperationPreparationFailure::Identification(cause) => {
+                format!("operation identification: {cause}")
             }
             OperationPreparationFailure::Cancelled => "preparation cancelled".to_owned(),
             OperationPreparationFailure::Schema(failure) => match failure.evidence() {

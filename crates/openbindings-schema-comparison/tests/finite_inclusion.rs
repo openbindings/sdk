@@ -4,7 +4,7 @@ use openbindings_schema_comparison::*;
 
 fn input(text: &str) -> SchemaInput {
     let value = JsonValue::parse(text).unwrap();
-    SchemaInput::new(value.clone(), value)
+    ComparisonContext::new(value.clone()).schema(value)
 }
 fn check(flow: &str, receiver: &str, expected: Verdict) {
     for (direction, target, candidate) in [
@@ -89,7 +89,7 @@ fn finite_literal_proofs_accept_exact_nested_values_and_union_alternatives() {
         let checked = validate_document(doc.as_bytes()).unwrap();
         let proof = checked.conformant().unwrap();
         let prepared = proof
-            .resolve_operation("test")
+            .operation_identified_by("test")
             .unwrap()
             .input()
             .unwrap()

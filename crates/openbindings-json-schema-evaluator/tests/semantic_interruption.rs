@@ -15,7 +15,7 @@ impl WorkControl for CancelAfter {
 fn schema() -> Schema {
     Document::parse(r#"{"openbindings":"0.2.0","operations":{"op":{"input":{"$id":"https://example.test/semantic","type":"string","anyOf":[true,{"$ref":"%"}]}}}}"#)
         .unwrap().validate().unwrap().conformant().unwrap()
-        .resolve_operation("op").unwrap().input().unwrap()
+        .operation_identified_by("op").unwrap().input().unwrap()
 }
 #[test]
 fn interruption_does_not_poison_a_prepared_predicate() {

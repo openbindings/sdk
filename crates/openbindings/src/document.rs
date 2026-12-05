@@ -352,7 +352,7 @@ mod resolution_reuse {
     #[test]
     fn dropping_a_set_or_every_document_owner_releases_its_space() {
         let proof = proof();
-        let operation = proof.resolve_operation("op").unwrap();
+        let operation = proof.operation_identified_by("op").unwrap();
         let input = operation.input().unwrap();
         let (first, second) = (snapshot(1), snapshot(2));
         drop(input.prepare(&Inspecting, &first).unwrap());
@@ -379,7 +379,7 @@ mod resolution_reuse {
     #[test]
     fn a_prepared_schema_keeps_no_space_of_a_set_it_never_received() {
         let proof = proof();
-        let operation = proof.resolve_operation("op").unwrap();
+        let operation = proof.operation_identified_by("op").unwrap();
         // Prepared without external resources and retaining its environment, hence the document.
         let keep = operation
             .output()
@@ -434,7 +434,7 @@ mod resolution_reuse {
             for thread in 0..6 {
                 let (proof, sets) = (&proof, &sets);
                 scope.spawn(move || {
-                    let operation = proof.resolve_operation("op").unwrap();
+                    let operation = proof.operation_identified_by("op").unwrap();
                     let (input, output) = (operation.input().unwrap(), operation.output().unwrap());
                     for i in 0..60 {
                         let set = &sets[(thread + i) % sets.len()];

@@ -15,7 +15,7 @@ fn prepare_input(
         .unwrap()
         .conformant()
         .unwrap()
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .unwrap()
         .input()
         .unwrap()
@@ -166,7 +166,7 @@ fn inspection_root_never_masks_missing_references_including_suffix_candidates() 
                 panic!("complete inventory required")
             };
 
-            assert!(observations.iter().all(|r| matches!(&r.resolution, ReferenceResolution::Unresolved { detail } if detail.reason == ReferenceRefusalReason::ResourceUnavailable && detail.code == "resource-unavailable")), "{report:?}");
+            assert!(observations.iter().all(|r| matches!(&r.resolution, ReferenceResolution::Unresolved { detail } if matches!(detail.reason, ResolutionFailureKind::ResourceUnavailable { .. }) && detail.code == "resource-unavailable")), "{report:?}");
             // A dominating branch decides without the missing resource; a
             // value reaching it gives no verdict.
             let Ok(contract) = prepare_input(&doc, &ExternalSchemas::default()) else {

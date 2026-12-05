@@ -99,7 +99,7 @@ test("missing and malformed versions inspect every reference under 0.2", () => {
     });
     assert.equal(supplied.references[2].resolution.status, "unresolved");
     assert.equal(
-      supplied.references[2].resolution.detail.reason,
+      supplied.references[2].resolution.detail.reason.details,
       "missing-target",
     );
     assert.deepEqual(supplied.references[4].resolution, {
@@ -118,7 +118,7 @@ test("missing and malformed versions inspect every reference under 0.2", () => {
         assert.deepEqual(draft.references({ resources }), supplied);
         assert.equal(
           draft.references({ resources, signal: AbortSignal.abort() })
-            .limitation.reason,
+            .limitation.reason.kind,
           "cancelled",
         );
         assert.deepEqual(draft.toBytes(), new TextEncoder().encode(text));
@@ -156,7 +156,7 @@ test("unsupported versions and duplicate members still refuse inspection", () =>
       assert.equal(report.complete, false);
       assert.deepEqual(report.retained, []);
       assert.equal(report.limitation.code, code);
-      assert.equal(report.limitation.reason, reason);
+      assert.equal(report.limitation.reason.kind, reason);
       assert.equal(report.limitation.location, null);
     } finally {
       draft.dispose();

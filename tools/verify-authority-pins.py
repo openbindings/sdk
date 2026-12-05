@@ -9,12 +9,15 @@ MANIFEST = ROOT / 'crates/openbindings-schema-evaluator-test-support/fixtures/al
 DECLARATIONS = [
     ('crates/openbindings/src/version.rs', 'APPLIED_SPEC_REVISION', 'spec_revision'),
     ('crates/openbindings-http-discovery/src/lib.rs', 'APPLIED_COMPANION_REVISION', 'spec_revision'),
+    ('packages/typescript/src/http-discovery.ts', 'APPLIED_COMPANION_REVISION', 'spec_revision'),
     *[(f'crates/openbindings-{role}/src/lib.rs', 'APPLIED_INTERFACE_REVISION', 'interfaces_revision')
       for role in ['context', 'invocation', 'kind-description', 'source-pull', 'schema-comparison']],
 ]
 
 
-def declaration_pattern(name):
+def declaration_pattern(path, name):
+    if path.endswith('.ts'):
+        return rf'^export const {name} =\s*"([^"]*)";$'
     return rf'^(?:pub(?:\(crate\))? )?const {name}: &str = "([^"]*)";$'
 
 
@@ -23,7 +26,7 @@ def check(sources, pins):
         expected = pins[authority]
         assert re.fullmatch('[0-9a-f]{40}', expected), f'invalid pinned revision: {authority}'
         declarations = re.findall(
-            declaration_pattern(name), sources[path], re.MULTILINE)
+            declaration_pattern(path, name), sources[path], re.MULTILINE)
         assert declarations == [expected], f'{path}: {name} does not identify the pinned {authority}'
 
 
@@ -32,7 +35,7 @@ def controls(sources, pins):
     for path, name, authority in DECLARATIONS:
         for mutation in ['stale', 'missing', 'duplicate']:
             changed = dict(sources)
-            declaration = re.search(declaration_pattern(name), sources[path], re.MULTILINE)[0]
+            declaration = re.search(declaration_pattern(path, name), sources[path], re.MULTILINE)[0]
             replacement = {
                 'stale': declaration.replace(pins[authority], '0' * 40),
                 'missing': '',

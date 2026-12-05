@@ -28,7 +28,9 @@ WebAssembly.instantiate = async (compiled, imports) => {
   return result;
 };
 await sdk.initialize(module);
-assert.equal(sdk.validateDocument(small).report.conclusion, "conformant");
+const validation = sdk.validateDocument(small);
+assert.equal(validation.status, "conformant");
+validation.document.dispose();
 const firstOwner = sdk.Document.create();
 // Keep one owner throughout and four more in rotation. Neither unbounded
 // caller retention nor an SDK-side list of expired generations is needed.
@@ -71,7 +73,9 @@ for (let cycle = 1; cycle <= cycles; cycle++) {
     buffer: new WeakRef(instance.exports.memory.buffer),
   });
   await sdk.initialize();
-  assert.equal(sdk.validateDocument(small).report.conclusion, "conformant");
+  const validation = sdk.validateDocument(small);
+  assert.equal(validation.status, "conformant");
+  validation.document.dispose();
   assert.equal(owners[slot].disposed, true);
   if (cycle % 8 === 0) await collectRetired();
 }

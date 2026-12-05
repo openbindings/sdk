@@ -158,7 +158,7 @@ fn immutable_snapshot_is_independent_of_authoring_mutation() {
             .is_empty()
     );
     let valid = snapshot.validate().unwrap().conformant().unwrap();
-    assert!(valid.resolve_operation("first").is_some());
+    assert!(valid.operation_identified_by("first").is_some());
     fn send_sync<T: Send + Sync>() {}
     send_sync::<Document>();
     send_sync::<ConformantDocument>();
@@ -214,7 +214,7 @@ fn indexed_reference_checks_keep_primary_key_and_diagnostic_semantics() {
     );
     assert_eq!(checked.report().evidence["OBI-02"], Evidence::Violated);
     // An existing key counts even if the schema separately rejects its value;
-    // aliases never count as a primary key. Finding order/location is unchanged.
+    // aliases never count as a key. Finding order/location is unchanged.
 }
 
 #[test]

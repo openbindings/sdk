@@ -1,4 +1,4 @@
-//! The source-checker stage linked from the adapter guide.
+//! The source-checker stage linked from the kind guide.
 use openbindings::JsonValue;
 use openbindings_kind_description::{
     CancellationToken, CheckResult, CheckSourceRequest, DescribeKindRequest, KindDescriptorExt,

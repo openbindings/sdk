@@ -480,13 +480,13 @@ async fn object_schema_comparison_gaps_are_explicit() {
 #[tokio::test]
 async fn routing_agrees_with_published_invocation_support() {
     use kind_adapter::{KIND, Memory};
-    use openbindings_invocation::{CancellationToken, InvocationSupport};
+    use openbindings_invocation::{CanActOnKind, CancellationToken};
     use openbindings_kind_description::{DescribeKindRequest, KindDescriptorExt};
 
     use openbindings_invocation::INVOKE_BINDING as INVOKE;
     let adapter = Memory; // One configuration for all three queries.
     let kinds = adapter.list_kinds(CancellationToken::new()).await.unwrap();
-    // Include the adapter's known routing kind even if a broken listing omits it,
+    // Include the implementation's known routing kind even if a broken listing omits it,
     // and a negative case outside its inventory.
     for kind in kinds
         .iter()
@@ -513,8 +513,8 @@ async fn routing_agrees_with_published_invocation_support() {
                 false
             }
         };
-        assert_eq!(adapter.can_invoke(kind), listed);
-        assert_eq!(adapter.can_invoke(kind), described);
+        assert_eq!(adapter.can_act_on(kind), listed);
+        assert_eq!(adapter.can_act_on(kind), described);
     }
 }
 // guide:agreement:end

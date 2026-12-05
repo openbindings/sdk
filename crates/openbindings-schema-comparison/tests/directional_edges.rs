@@ -9,7 +9,7 @@ fn exact(value: &Value) -> JsonValue {
 }
 fn input(value: &Value) -> SchemaInput {
     let root = exact(value);
-    SchemaInput::new(root.clone(), root)
+    ComparisonContext::new(root.clone()).schema(root)
 }
 fn assert_flow(flow: &SchemaInput, receiver: &SchemaInput, expected: Verdict) {
     for direction in [Direction::Input, Direction::Output] {
@@ -23,7 +23,11 @@ fn assert_flow(flow: &SchemaInput, receiver: &SchemaInput, expected: Verdict) {
     }
 }
 fn supplied(input: SchemaInput) -> SchemaInput {
-    input.with_resource("https://r.test/s", exact(&json!({"type":"string"})))
+    input
+        .context()
+        .clone()
+        .with_resource("https://r.test/s", exact(&json!({"type":"string"})))
+        .schema(input.schema().clone())
 }
 
 #[test]
@@ -41,13 +45,16 @@ fn standalone_dialects_are_preserved_on_every_input_route() {
             }
             let direct = supplied(context.schema(context.document().clone()));
             let detached = supplied(context.schema(exact(&root)));
-            let mut separate = supplied(SchemaInput::new(exact(&root), exact(&root)));
+            let mut separate = ComparisonContext::new(exact(&root));
             if let Some(base) = base {
                 separate = separate.with_base(base);
             }
+            let separate = supplied(separate.schema(exact(&root)));
+            let reference = exact(&json!({"$ref":"https://r.test/root"}));
             let external = supplied(
-                input(&json!({"$ref":"https://r.test/root"}))
-                    .with_resource("https://r.test/root", exact(&root)),
+                ComparisonContext::new(reference.clone())
+                    .with_resource("https://r.test/root", exact(&root))
+                    .schema(reference),
             );
             for route in [&direct, &detached, &separate, &external] {
                 assert_flow(route, &receiver, Verdict::Indeterminate);
@@ -163,17 +170,48 @@ fn selected_positions_use_the_nearest_declared_resource_dialect() {
 }
 
 #[test]
-fn obi_selections_keep_2020_12_through_arbitrary_members() {
-    let receiver = input(&json!({"type":"string","maxLength":1}));
-    let schema = json!({"$schema":"http://json-schema.org/draft-07/schema#","$ref":"https://r.test/s","maxLength":1});
-    let root = json!({"openbindings":"0.2.0","operations":{},
-        "$schema":"http://json-schema.org/draft-07/schema#",
-        "schemas":{"A":schema},"carrier":{"schemas":{"A":schema}}});
+fn only_schemas_the_obi_contains_can_be_selected() {
+    let schema = json!({"$schema":"http://json-schema.org/draft-07/schema#","maxLength":1});
+    let root = json!({"openbindings":"0.2.0", "operations":{"op":{"examples":{"e":{"input":schema}}}},
+        "schemas":{"S":{"properties":{"not":schema},"const":schema}}, "sources":{"s":{"data":schema}},
+        "bindings":{"b":{"data":schema}}, "x-extension":{"schemas":{"S":schema}}});
     let context = ComparisonContext::new(exact(&root));
-    for path in ["/schemas/A", "/carrier/schemas/A"] {
-        let selected = supplied(context.schema(context.document().at(path).unwrap().to_owned()));
-        assert_flow(&selected, &receiver, Verdict::Compatible);
+    let limits = ComparisonLimits::default();
+    for path in [
+        "/sources/s/data",
+        "/bindings/b/data",
+        "/operations/op/examples/e/input",
+        "/x-extension/schemas/S",
+        "/schemas/S/const",
+    ] {
+        let value = context.document().at(path).unwrap().to_owned();
+        let selected = context.schema(value.clone());
+        let own = ComparisonContext::new(value.clone()).schema(value);
+        assert_eq!(
+            identical(Some(&selected), Some(&own), &limits)
+                .unwrap_err()
+                .kind(),
+            openbindings_schema_comparison::ComparisonFailureKind::NotContainedSchema
+        );
+        assert_eq!(
+            compare(Direction::Input, &own, &selected, &limits)
+                .unwrap_err()
+                .kind(),
+            openbindings_schema_comparison::ComparisonFailureKind::NotContainedSchema
+        );
+        assert_eq!(identical(Some(&own), Some(&own), &limits), Ok(true));
     }
+    let contained = context.schema(
+        context
+            .document()
+            .at("/schemas/S/properties/not")
+            .unwrap()
+            .to_owned(),
+    );
+    assert_eq!(
+        identical(Some(&contained), Some(&contained), &limits),
+        Ok(true)
+    );
 }
 
 #[test]

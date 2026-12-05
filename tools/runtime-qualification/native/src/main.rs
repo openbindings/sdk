@@ -26,7 +26,7 @@ fn once(
     // The stage keeps its cross-revision name; a caller now prepares from the proof.
     let (contract, ms) = measured(timed, || {
         let operation = proof
-            .resolve_operation("check")
+            .operation_identified_by("check")
             .expect("declared operation");
         let input = operation.input().expect("declared input");
         input
@@ -150,7 +150,7 @@ fn main() {
         .conformant()
         .expect("conformant document");
     let operation = proof
-        .resolve_operation("check")
+        .operation_identified_by("check")
         .expect("declared operation");
     let Ok(contract) = operation.input().expect("declared input").prepare(
         &DefaultEvaluator::new(),

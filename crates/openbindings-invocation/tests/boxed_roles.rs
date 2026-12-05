@@ -1,8 +1,8 @@
 //! Boxed twins hold invokers of different types behind one type.
 use openbindings::{ConformantDocument, Document, JsonValue};
 use openbindings_invocation::{
-    BindingInvoker, BindingInvokerExt, BindingRequest, BoxBindingInvoker, CancellationToken,
-    ContextChallenge, InvocationError, InvocationSupport, LocalBoxBindingInvoker, OutputEvent,
+    BindingInvoker, BindingInvokerExt, BindingRequest, BoxBindingInvoker, CanActOnKind,
+    CancellationToken, ContextChallenge, InvocationError, LocalBoxBindingInvoker, OutputEvent,
     ProviderIo,
 };
 use std::{
@@ -68,8 +68,8 @@ impl BindingInvoker for Echo {
         ready(Ok(None))
     }
 }
-impl InvocationSupport for Echo {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Echo {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == "example.a"
     }
 }
@@ -95,8 +95,8 @@ impl BindingInvoker for Silent {
         ready(Err(InvocationError::refused()))
     }
 }
-impl InvocationSupport for Silent {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Silent {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == "example.b"
     }
 }
@@ -107,7 +107,7 @@ fn send<T: Send>(_: &T) {}
 async fn a_send_box_forwards_hooks_and_routing_and_keeps_checked_calls_send() {
     let calls = Arc::new(AtomicUsize::new(0));
     let boxed = Arc::new(BoxBindingInvoker::new(Echo(calls.clone())));
-    assert!(boxed.can_invoke("example.a") && !boxed.can_invoke("example.b"));
+    assert!(boxed.can_act_on("example.a") && !boxed.can_act_on("example.b"));
     let call = boxed
         .invoke(request("a"), CancellationToken::new())
         .unwrap();
@@ -135,7 +135,7 @@ async fn local_boxes_hold_invokers_of_different_types_in_one_map() {
     assert!(
         invokers
             .iter()
-            .all(|(kind, invoker)| invoker.can_invoke(kind))
+            .all(|(kind, invoker)| invoker.can_act_on(kind))
     );
     assert_eq!(echo(&invokers["example.a"], "a").await, ["7", "complete"]);
     assert_eq!(echo(&invokers["example.b"], "b").await, ["complete"]);

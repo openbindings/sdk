@@ -521,7 +521,7 @@ impl InvocationControl {
     }
     /// Local value-free admission or provider boundary evidence.
     pub fn boundary_failure(&self) -> Option<BoundaryFailure> {
-        self.shared.state.lock().unwrap().finding
+        self.shared.state.lock().unwrap().finding.clone()
     }
     /// Typed local evidence retained only for a winning validation failure.
     pub fn validation_failure(&self) -> Option<Arc<ValidationFailure>> {

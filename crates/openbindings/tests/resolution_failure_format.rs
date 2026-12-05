@@ -26,7 +26,7 @@ fn lookup_failures_show_only_fixed_categories() {
             "InvalidExternalSchema",
         ),
         (
-            ResolutionFailureKind::Limit {
+            ResolutionFailureKind::LimitExceeded {
                 resource: SECRET.into(),
             },
             "reached a limit",

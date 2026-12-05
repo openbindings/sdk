@@ -12,7 +12,9 @@ fn prepare(
         .conformant()
         .expect("conformant document");
     let evaluator = DefaultEvaluator::new();
-    let operation = doc.resolve_operation("op").expect("declared operation");
+    let operation = doc
+        .operation_identified_by("op")
+        .expect("declared operation");
     let Ok(contract) = operation
         .input()
         .expect("declared input")

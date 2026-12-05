@@ -24,7 +24,7 @@ fn prepare_within(
         .conformant()
         .expect("conformant document");
     proof
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .expect("declared operation")
         .input()
         .expect("declared input")
@@ -582,7 +582,7 @@ fn prepare_admitted(
         .unwrap()
         .conformant()
         .expect("conformant document")
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .expect("declared operation")
         .input()
         .expect("declared input")
@@ -687,7 +687,7 @@ fn a_schema_nested_past_max_schema_depth_refuses_until_it_is_raised() {
         let detail = result.expect_err("refused");
         assert_eq!(
             detail.kind,
-            PreparationFailureKind::Limit {
+            PreparationFailureKind::LimitExceeded {
                 resource: "schema-depth-limit".into()
             }
         );
@@ -706,7 +706,7 @@ fn a_schema_nested_past_max_schema_depth_refuses_until_it_is_raised() {
             .unwrap()
             .conformant()
             .unwrap()
-            .resolve_operation("op")
+            .operation_identified_by("op")
             .unwrap()
             .input()
             .unwrap()

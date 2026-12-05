@@ -6,13 +6,21 @@ says what each result means and how to go further.
 
 ## Documents and results
 
-`Document.parse` retains an inspectable, immutable document. `validate()` returns a
-`DocumentValidation`, as Rust's `validate()` does: a `conformant` branch carrying a
-`ConformantDocument`, or a version refusal or conformance report.
-`validateDocument(bytes)` returns a plain `DocumentReport` union, with no proof
-and nothing to dispose: `{ status: "report", report }` or
-`{ status: "version-refused", refusal }`; narrow on `status` before reading the
-report. The `version-refused` branch represents the corpus outcome `not-assessed`.
+`Document.parse` retains an inspectable, immutable document. Both
+`document.validate()` and `validateDocument(bytes)` return `DocumentValidationResult`.
+A `DocumentValidation` carries the report and, on its `conformant` branch, a
+caller-owned `ConformantDocument`. Dispose that owner after use. The `report`
+branch has no proof. A `version-refused` result carries a `VersionRefusal`. Only a version no published text governs yields the corpus outcome `not-assessed`. A refusal of another published line means a line this build does not implement.
+
+`Conformance` names the report conclusion and `VersionDecision` the result of
+`checkVersion`. `ExactJson` and `ExactMember` distinguish exact source-backed
+values from ordinary JavaScript values. `Document.create()` is the named factory
+for a new draft behind a private handle constructor. `asDocument()` acquires an
+independent owner and `intoDocument()` transfers ownership. `InputFailure` is
+returned as data so callers can narrow a parse result by its status. Its
+`error.kind` is `invalid-utf8`, `byte-order-mark`, `syntax`, or `limit`.
+`unknown` is the fallback for a future parser category.
+
 `validateDocument`, `Document.parse`, `parseJson`, `evaluateJson` and
 `explainJson` take JSON text or UTF-8 bytes as a `Uint8Array`, including one made
 in another realm such as a worker or a vm context. Text holding a literal unpaired
@@ -21,7 +29,7 @@ instead of returning a result, as does a key, name or URL holding one; write suc
 a unit as a JSON `\u` escape or pass exact bytes. `operations()` returns detached, runtime-frozen `Operation`
 records in lexical key order. Fields such as `key`, `aliases` and `tags` are direct reads;
 optional fields preserve absence as `undefined`. `operation(key)` selects an exact
-operation key; `resolveOperation(name)` also accepts aliases. Both return `undefined`
+operation key; `operationIdentifiedBy(name)` also accepts aliases. Both return `undefined`
 when absent. `proof.inputSchema(operation.key)` and `proof.outputSchema(operation.key)`
 acquire contextual `Schema` owners when declared. `prepare()` returns an owned `PreparedSchema` or a structured preparation
 refusal. Handle each result before
@@ -108,7 +116,7 @@ Edit a `Document` through `set(pointer, value)`, `remove(pointer)` or an atomic
 RFC 6901 and address the revision before the batch. `set` at an existing path
 replaces the whole member; it does not merge fields or refuse an occupied key.
 Before adding an operation, check its proposed key and each proposed
-alias against existing keys and aliases with `proof.resolveOperation(name)`,
+alias against existing keys and aliases with `proof.operationIdentifiedBy(name)`,
 then edit that same document revision. Each edit returns a new `Document`; the original stays unchanged. Dispose each acquired owner independently. A path may hold an unpaired
 UTF-16 unit, so a finding's pointer addresses the member it reports. A batch crosses the bridge
 once, including nested exact values, splices once and reads the result once. `parseJson` values
@@ -457,3 +465,13 @@ growth. It reads existing sizes without adding parse or validation work.
 Parse failures carry `error.line` and `error.byteColumn`, one-based coordinates
 in original UTF-8 bytes. A byte column is not a JavaScript UTF-16 column. Only a
 refusal of input that has no source text (an edit batch) reports line 1, column 1.
+
+The HTTP discovery entry exports `ResponseMetadata`, `Publication`, `endpoint`
+and the Rust constants `WELL_KNOWN_PATH`, `MEDIA_TYPE`, `ACCEPT`,
+`COMPANION_VERSION`, `APPLIED_COMPANION_REVISION`, `DEFAULT_MAX_DOCUMENT_BYTES`
+and `MAX_REDIRECTS`. `DiscoveryOptions` configures a call to `discover()`.
+The TypeScript entry has no client object. The `cancelled` result carries its status.
+
+External-schema registration errors have code `resource`. Their `details.kind`
+is `invalid-identity`, `repeated-identity`, `duplicate-members`, `limit` or
+`cancelled`. A limit also gives its name in `details.resource`.

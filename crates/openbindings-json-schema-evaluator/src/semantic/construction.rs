@@ -127,7 +127,7 @@ impl<'a> Construction<'a> {
 
 fn allocation_limit(control: &dyn Control) -> PreparationFailure {
     control.allocation_limit_reached();
-    PreparationFailure::new(PreparationFailureKind::Limit {
+    PreparationFailure::new(PreparationFailureKind::LimitExceeded {
         resource: "preparation-sdk-reservation-bytes".into(),
     })
 }

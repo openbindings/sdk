@@ -12,11 +12,11 @@ import {
   type ValueOutcome,
   type ValueAdmissionFailure,
   type ValueProblemDetails,
-  type DocumentReport,
+  type DocumentValidationResult,
   type DocumentValidation,
   validateDocument,
 } from "../dist/index.js";
-import { DiscoveryPublication, discover } from "../dist/http-discovery.js";
+import { Publication, discover } from "../dist/http-discovery.js";
 
 async function caller(
   bytes: Uint8Array,
@@ -32,14 +32,13 @@ async function caller(
   });
   created.set("/sources/" + "local", { kind: "test", data: null });
   // DocumentValidation names what Rust's does: the result that can carry proof.
-  const checked: DocumentValidation = created.validate();
-  // @ts-expect-error a DocumentReport has no conformant branch to carry a proof
-  const proofless: DocumentReport = checked;
-  void proofless;
-  validateDocument(bytes) satisfies DocumentReport;
+  const checked: DocumentValidationResult = created.validate();
+  validateDocument(bytes) satisfies DocumentValidationResult;
+  if (checked.status !== "version-refused")
+    checked satisfies DocumentValidation;
   if (checked.status === "conformant") {
     using proof = checked.document;
-    using publication = new DiscoveryPublication(proof, { allowOrigin: "any" });
+    using publication = new Publication(proof, { allowOrigin: "any" });
     return publication.respond(request);
   }
   if (checked.status === "version-refused")
@@ -55,7 +54,7 @@ async function caller(
     const proof = document.validate();
     if (proof.status !== "conformant") return undefined;
     using validated = proof.document;
-    const operation = validated.resolveOperation("run");
+    const operation = validated.operationIdentifiedBy("run");
     using contract = operation
       ? validated.inputSchema(operation.key)
       : undefined;
@@ -135,7 +134,7 @@ void output;
 
 declare const parsedOnly: Document;
 // @ts-expect-error publication requires established conformance
-new DiscoveryPublication(parsedOnly);
+new Publication(parsedOnly);
 // @ts-expect-error parsed is not nominally validated
 const invalidAssignment: ConformantDocument = parsedOnly;
 void invalidAssignment;
@@ -151,7 +150,7 @@ using editableAgain = proofOnly.intoDocument();
 using independentDocument = proofOnly.asDocument();
 void [plainProof, proofAsEditable, editableAgain, independentDocument];
 
-// @ts-expect-error canonical keys are immutable fields of the proved snapshot
+// @ts-expect-error keys are immutable fields of the proved snapshot
 proofOnly.operation("run")!.key = "changed";
 // @ts-expect-error proof construction has one public method
 ConformantDocument.fromParsed(parsedOnly);
@@ -204,7 +203,7 @@ const untypedExplanation: ValueOutcome = preparedSchema.explain(untyped);
 const exactExplanation: ValueOutcome = preparedSchema.explain(exactInput);
 void [untypedOutcome, untypedExplanation, exactExplanation];
 // @ts-expect-error Raw drafts expose exact JSON, not partially interpreted operations.
-parsedOnly.resolveOperation("run");
+parsedOnly.operationIdentifiedBy("run");
 using batchResources = new ExternalSchemas([
   ["https://schema.test", exactInput] as const,
 ]);
@@ -277,7 +276,7 @@ function roundOneTypes(proof: ConformantDocument) {
     copied.sourceKey satisfies string;
   }
   if (dependency) dependency.kinds satisfies readonly string[] | undefined;
-  const operation = proof.resolveOperation("run");
+  const operation = proof.operationIdentifiedBy("run");
   const example = operation
     ? proof.example(operation.key, "example")
     : undefined;
@@ -390,7 +389,7 @@ function validatedReads(proof: ConformantDocument, parsed: Document) {
   for (const value of schemas?.values() ?? []) value.dispose();
   using editor = proof.asDocument();
   // Conformance excludes ambiguity: selection is the view or undefined.
-  const conformantOperation = proof.resolveOperation("run");
+  const conformantOperation = proof.operationIdentifiedBy("run");
   using retainedProof = proof.retain();
   const record =
     conformantOperation && retainedProof.operation(conformantOperation.key);
@@ -479,7 +478,7 @@ function namedParts(document: ConformantDocument) {
     operation.retain();
     // @ts-expect-error Detached metadata cannot acquire a document.
     operation.document();
-    // @ts-expect-error Query the live proof by primary key for schemas.
+    // @ts-expect-error Query the live proof by key for schemas.
     operation.input();
     // @ts-expect-error Detached records cannot be bound with using.
     using owned = operation;

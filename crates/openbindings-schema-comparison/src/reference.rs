@@ -128,6 +128,13 @@ impl Resources {
             .expect("comparison index")
             .setup(context, attempt)
             .map_err(|e| e.with_side(side))?;
+        match contained_selection(context.document().view(), input.schema.view(), attempt)? {
+            Some(true) => return Ok(result),
+            Some(false) => {
+                return Err(Failure::from(FailureKind::NotContainedSchema).with_side(side));
+            }
+            None => {}
+        }
         let mut top = input.schema.view();
         while !context_roots(context)
             .any(|root| backend::occurrence(root.view()) == backend::occurrence(top))
@@ -1035,6 +1042,75 @@ impl Index {
         }
     }
 }
+fn child_position(
+    root: JsonRef<'_>,
+    obi: bool,
+    position: Option<SchemaSelector>,
+    node: JsonRef<'_>,
+    child: JsonRef<'_>,
+    attempt: &mut Attempt<'_>,
+) -> Result<Option<SchemaSelector>, Failure> {
+    let next = match position {
+        Some(SchemaSelector::Direct) if node.kind() == JsonKind::Object => {
+            attempt.work(SCHEMA_SELECTORS.len())?;
+            let name = backend::member_name(child).and_then(|n| n.as_str());
+            SCHEMA_SELECTORS
+                .iter()
+                .find_map(|(key, selector)| (Some(*key) == name).then_some(*selector))
+        }
+        Some(SchemaSelector::Map | SchemaSelector::MapOrStringArray)
+            if node.kind() == JsonKind::Object =>
+        {
+            Some(SchemaSelector::Direct)
+        }
+        Some(SchemaSelector::Array) if node.kind() == JsonKind::Array => {
+            Some(SchemaSelector::Direct)
+        }
+        _ => None,
+    };
+    if next.is_none() && obi && configured_top(root, child, true) {
+        Ok(Some(SchemaSelector::Direct))
+    } else {
+        Ok(next)
+    }
+}
+
+// A selected node can share its arena with an OBI without belonging to that
+// document subtree. Check ancestry up to the configured root or a contained
+// schema root, then follow the same schema edges as a pointer reference.
+fn contained_selection(
+    root: JsonRef<'_>,
+    schema: JsonRef<'_>,
+    attempt: &mut Attempt<'_>,
+) -> Result<Option<bool>, Failure> {
+    if backend::occurrence(root).0 != backend::occurrence(schema).0 || !is_obi(root) {
+        return Ok(None);
+    }
+    let mut node = schema;
+    let mut path = Vec::new();
+    while !configured_top(root, node, true) {
+        attempt.work(1)?;
+        if backend::occurrence(root) == backend::occurrence(node) {
+            return Ok(Some(false));
+        }
+        let Some(parent) = backend::parent(node) else {
+            return Ok(None);
+        };
+        attempt.allocate(2 * size_of::<JsonRef<'_>>())?;
+        path.push(node);
+        node = parent;
+    }
+    let mut position = Some(SchemaSelector::Direct);
+    for child in path.into_iter().rev() {
+        position = child_position(root, false, position, node, child, attempt)?;
+        node = child;
+    }
+    Ok(Some(
+        position == Some(SchemaSelector::Direct)
+            && matches!(schema.kind(), JsonKind::Boolean | JsonKind::Object),
+    ))
+}
+
 fn fragment_target(
     root: &JsonValue,
     pointer: &str,
@@ -1117,27 +1193,7 @@ fn fragment_target(
         };
         // Track schema placement during the pointer walk, reusing the core and
         // evaluator's normative selectors. Map/array containers are not schemas.
-        position = match position {
-            Some(SchemaSelector::Direct) if node.kind() == JsonKind::Object => {
-                attempt.work(SCHEMA_SELECTORS.len())?;
-                let name = backend::member_name(child).and_then(|n| n.as_str());
-                SCHEMA_SELECTORS
-                    .iter()
-                    .find_map(|(key, selector)| (Some(*key) == name).then_some(*selector))
-            }
-            Some(SchemaSelector::Map | SchemaSelector::MapOrStringArray)
-                if node.kind() == JsonKind::Object =>
-            {
-                Some(SchemaSelector::Direct)
-            }
-            Some(SchemaSelector::Array) if node.kind() == JsonKind::Array => {
-                Some(SchemaSelector::Direct)
-            }
-            _ => None,
-        };
-        if position.is_none() && obi && configured_top(root.view(), child, true) {
-            position = Some(SchemaSelector::Direct);
-        }
+        position = child_position(root.view(), obi, position, node, child, attempt)?;
         node = child;
     }
     if position != Some(SchemaSelector::Direct)
@@ -1159,16 +1215,14 @@ mod tests {
     #[test]
     fn references_use_each_supplied_root_base_and_external_context() {
         let selected = json(r##"{"$ref":"#/$defs/A"}"##);
-        let input = SchemaInput::new(
-            selected.clone(),
-            json(r##"{"$defs":{"A":{"type":"string"}}}"##),
-        )
-        .with_base("https://example.test/root")
-        .with_resource(
-            "https://example.test/other/a",
-            json(r##"{"$id":"https://example.test/canonical/a","$ref":"b"}"##),
-        )
-        .with_resource("https://example.test/canonical/b", json("false"));
+        let input = ComparisonContext::new(json(r##"{"$defs":{"A":{"type":"string"}}}"##))
+            .with_base("https://example.test/root")
+            .with_resource(
+                "https://example.test/other/a",
+                json(r##"{"$id":"https://example.test/canonical/a","$ref":"b"}"##),
+            )
+            .with_resource("https://example.test/canonical/b", json("false"))
+            .schema(selected.clone());
         let control = AtomicBool::new(false);
         let mut attempt = Attempt::new(ComparisonLimits::default(), &control);
         let resources = Resources::new(&input, crate::ComparisonSide::Left, &mut attempt).unwrap();
@@ -1187,7 +1241,7 @@ mod tests {
             .resolve(scope, a.get("$ref").unwrap(), &mut attempt)
             .unwrap();
         assert_eq!(b.text(), "false");
-        let other = SchemaInput::new(selected, json(r##"{"$defs":{"A":true}}"##));
+        let other = ComparisonContext::new(json(r##"{"$defs":{"A":true}}"##)).schema(selected);
         assert_eq!(
             Resources::new(&other, crate::ComparisonSide::Left, &mut attempt)
                 .unwrap()
@@ -1206,7 +1260,7 @@ mod tests {
             let schema = json(
                 r##"{"$defs":{"a/b":{"prefixItems":[true,false]}},"duplicate":true,"duplicate":false}"##,
             );
-            SchemaInput::new(schema.clone(), schema)
+            ComparisonContext::new(schema.clone()).schema(schema)
         };
         let resources = Resources::new(&input, crate::ComparisonSide::Left, &mut attempt).unwrap();
         let reference = json(r##""#/$defs/a~1b/prefixItems/1""##);
@@ -1240,12 +1294,11 @@ mod tests {
                 matches!(resources.resolve(0,json(text).view(),&mut attempt),Err(found) if found.kind()==error.kind())
             );
         }
-        let duplicate = {
-            let schema = json("true");
-            SchemaInput::new(schema.clone(), schema)
-        }
-        .with_resource("https://x/a/../b", json("true"))
-        .with_resource("https://x/b#", json("false"));
+        let schema = json("true");
+        let duplicate = ComparisonContext::new(schema.clone())
+            .with_resource("https://x/a/../b", json("true"))
+            .with_resource("https://x/b#", json("false"))
+            .schema(schema);
         assert!(matches!(
             Resources::new(&duplicate, crate::ComparisonSide::Left, &mut attempt)
                 .map_err(|e| e.kind()),

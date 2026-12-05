@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 fn input(value: &Value) -> SchemaInput {
     let value = JsonValue::parse(value.to_string()).unwrap();
-    SchemaInput::new(value.clone(), value)
+    ComparisonContext::new(value.clone()).schema(value)
 }
 fn check(flow: &Value, receiver: &Value) -> Comparison {
     compare(
@@ -35,12 +35,14 @@ fn externally_assigned_dialects_keep_root_fragment_and_embedded_inheritance() {
             other => panic!("unknown expected verdict: {other}"),
         };
         let supplied = |schema: SchemaInput| {
-            vector["resources"].as_object().unwrap().iter().fold(
-                schema,
-                |context, (uri, resource)| {
+            vector["resources"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .fold(schema.context().clone(), |context, (uri, resource)| {
                     context.with_resource(uri, JsonValue::parse(resource.to_string()).unwrap())
-                },
-            )
+                })
+                .schema(schema.schema().clone())
         };
         let target = if let Some(document) = vector.get("document") {
             let document = JsonValue::parse(document.to_string()).unwrap();
@@ -48,7 +50,7 @@ fn externally_assigned_dialects_keep_root_fragment_and_embedded_inheritance() {
                 .at(vector["pointer"].as_str().unwrap())
                 .unwrap()
                 .to_owned();
-            supplied(SchemaInput::new(selected, document))
+            supplied(ComparisonContext::new(document).schema(selected))
         } else {
             supplied(input(&vector["target"]))
         };
@@ -68,10 +70,13 @@ fn externally_assigned_dialects_keep_root_fragment_and_embedded_inheritance() {
     assert_eq!(count, 9);
     // A foreign descendant inherits without either $id or a local declaration.
     let root = json!({"$schema":"http://json-schema.org/draft-07/schema#","properties":{"p":{"type":"string"}}});
-    let target = input(&json!({"$ref":"https://r.test/a#/properties/p"})).with_resource(
-        "https://r.test/a",
-        JsonValue::parse(root.to_string()).unwrap(),
-    );
+    let target_schema = JsonValue::parse(r#"{"$ref":"https://r.test/a#/properties/p"}"#).unwrap();
+    let target = ComparisonContext::new(target_schema.clone())
+        .with_resource(
+            "https://r.test/a",
+            JsonValue::parse(root.to_string()).unwrap(),
+        )
+        .schema(target_schema);
     assert_eq!(
         compare(
             Direction::Input,
@@ -83,7 +88,10 @@ fn externally_assigned_dialects_keep_root_fragment_and_embedded_inheritance() {
         .verdict(),
         Verdict::Indeterminate
     );
-    let standalone = input(&root).with_base("https://r.test/root");
+    let standalone_schema = JsonValue::parse(root.to_string()).unwrap();
+    let standalone = ComparisonContext::new(standalone_schema.clone())
+        .with_base("https://r.test/root")
+        .schema(standalone_schema);
     assert_eq!(
         compare(
             Direction::Input,
@@ -96,14 +104,19 @@ fn externally_assigned_dialects_keep_root_fragment_and_embedded_inheritance() {
         Verdict::Indeterminate
     );
     // Entire supplied context participates in foreign identity.
-    let other = target.clone().with_resource(
-        "https://r.test/unrelated",
-        JsonValue::parse("false").unwrap(),
-    );
+    let other = target
+        .context()
+        .clone()
+        .with_resource(
+            "https://r.test/unrelated",
+            JsonValue::parse("false").unwrap(),
+        )
+        .schema(target.schema().clone());
     assert!(!identical(Some(&target), Some(&other), &ComparisonLimits::default()).unwrap());
     // Contained schemas follow section 5.5, including an invalid declaration.
     let root = JsonValue::parse(json!({"openbindings":"0.2.0","operations":{"op":{"input":{"$schema":"http://json-schema.org/draft-07/schema#","type":"string"}}}}).to_string()).unwrap();
-    let root = SchemaInput::new(root.at("/operations/op/input").unwrap().to_owned(), root);
+    let root = ComparisonContext::new(root.clone())
+        .schema(root.at("/operations/op/input").unwrap().to_owned());
     assert!(
         identical(
             Some(&root),
@@ -351,7 +364,7 @@ fn unresolved_failures_keep_located_keywords_and_boundaries_keep_their_finding()
     for (flow, receiver, reason) in cases {
         let answer = check(&flow, &receiver);
         assert_eq!(answer.verdict(), Verdict::Indeterminate);
-        assert_eq!(answer.finding(), Some("unresolved"));
+        assert_eq!(answer.finding(), answer.decision().map(Decision::keyword));
         assert_eq!(answer.reason(), Some(reason));
     }
     let answer = check(&json!({"oneOf":[true]}), &json!({"type":"string"}));
@@ -377,6 +390,7 @@ fn empty_skipped_and_cross_slot_folds_preserve_each_outcome() {
             &doc,
             &context,
             &context,
+            &|_| true,
             &|_, _| Some(OperationRole::Realized),
             &ComparisonLimits::default(),
         )
@@ -411,6 +425,7 @@ fn empty_skipped_and_cross_slot_folds_preserve_each_outcome() {
         &docs[1],
         &ComparisonContext::new(docs[0].document().value().clone()),
         &ComparisonContext::new(docs[1].document().value().clone()),
+        &|_| true,
         &|_, _| Some(OperationRole::Realized),
         &ComparisonLimits::default(),
     )
@@ -431,7 +446,7 @@ fn empty_skipped_and_cross_slot_folds_preserve_each_outcome() {
 fn length_domains_keep_exact_symbolic_endpoints_without_constructing_instances() {
     let exact = |text: &str| {
         let v = JsonValue::parse(text).unwrap();
-        SchemaInput::new(v.clone(), v)
+        ComparisonContext::new(v.clone()).schema(v)
     };
     let empty =
         exact(r#"{"type":"string","minLength":9007199254740993,"maxLength":9007199254740992}"#);
@@ -476,12 +491,14 @@ fn length_top_and_empty_members_ignore_kept_identity_context() {
 #[test]
 fn external_descendant_declarations_without_resource_ids_do_not_override_inheritance() {
     let resource = json!({"$schema":"http://json-schema.org/draft-07/schema#","properties":{"p":{"$schema":"https://json-schema.org/draft/2020-12/schema","$ref":"https://r.test/any","type":"string"}}});
-    let target = input(&json!({"$ref":"https://r.test/a#/properties/p"}))
+    let target_schema = JsonValue::parse(r#"{"$ref":"https://r.test/a#/properties/p"}"#).unwrap();
+    let target = ComparisonContext::new(target_schema.clone())
         .with_resource(
             "https://r.test/a",
             JsonValue::parse(resource.to_string()).unwrap(),
         )
-        .with_resource("https://r.test/any", JsonValue::parse("{}").unwrap());
+        .with_resource("https://r.test/any", JsonValue::parse("{}").unwrap())
+        .schema(target_schema);
     // The assigned draft-07 dialect admits -0.5 by ignoring the type sibling.
     let result = compare(
         Direction::Input,

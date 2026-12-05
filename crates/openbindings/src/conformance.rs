@@ -65,14 +65,15 @@ pub enum Evidence {
     Met,
     /// A rule violation was established, even if other work is inconclusive.
     Violated,
-    /// The implementation could not establish whether the rule was met or violated.
+    /// The SDK declined to decide whether the rule was met or violated.
     Inconclusive,
     /// The rule does not apply after an earlier prerequisite fails.
     NotApplicable,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-/// Overall normative document conclusion. This is a closed semantic partition, not a schema-instance validation result.
+/// OpenBindings §10 gives two conclusions: conformant and non-conformant.
+/// `Undetermined` means this SDK declined to give either conclusion.
 pub enum Conformance {
     /// Every applicable document rule was established; a conformant document can be obtained.
     Conformant,
@@ -162,7 +163,7 @@ impl std::fmt::Debug for Finding {
             | "depth-limit"
             | "node-limit"
             | "schema-mismatch"
-            | "fixed-schema-limit-or-failure"
+            | "schema-check-inconclusive"
             | "duplicate-member"
             | "unpaired-surrogate"
             | "semver"
@@ -231,7 +232,7 @@ pub struct ValidationReport {
     pub release: &'static str,
     /// Exact applied specification Git revision.
     pub revision: &'static str,
-    /// Aggregate normative conclusion derived from all rule evidence.
+    /// Document conclusion or SDK decline derived from all rule evidence.
     pub conclusion: Conformance,
     /// One entry for each rule from OBI-01 through OBI-14, including inconclusive and not-applicable rules.
     pub evidence: BTreeMap<&'static str, Evidence>,
@@ -252,14 +253,15 @@ impl std::fmt::Debug for ValidationReport {
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
 /// A well-formed declared version outside this implementation's supported line.
-/// The `validate-document` corpus records this refusal as `not-assessed`.
+/// Under OpenBindings §10, `not-assessed` applies only if no published text governs the version.
+/// A refusal of another published line means a line this build does not implement.
 /// Later versions may add fields: read them by name and match with `..`.
 #[non_exhaustive]
 pub struct VersionRefusal {
     /// Original declared version string.
     pub declared: String,
     /// Supported specification line used for the refusal.
-    pub supported: &'static str,
+    pub supported_line: &'static str,
 }
 impl VersionRefusal {
     /// Borrow the original declared version deliberately; diagnostic formatting omits it.
@@ -271,15 +273,15 @@ impl VersionRefusal {
     pub(crate) fn new(declared: &str) -> Option<Self> {
         (check_version(declared) == VersionDecision::Unsupported).then(|| Self {
             declared: declared.into(),
-            supported: SUPPORTED_VERSIONS,
+            supported_line: SUPPORTED_LINE,
         })
     }
 }
 impl std::fmt::Debug for VersionRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut debug = f.debug_struct("VersionRefusal");
-        if self.supported == SUPPORTED_VERSIONS {
-            debug.field("supported", &self.supported);
+        if self.supported_line == SUPPORTED_LINE {
+            debug.field("supported_line", &self.supported_line);
         }
         debug.finish_non_exhaustive()
     }
@@ -287,7 +289,7 @@ impl std::fmt::Debug for VersionRefusal {
 
 impl fmt::Display for VersionRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "declared version is outside {SUPPORTED_VERSIONS}")
+        write!(f, "declared version is outside {SUPPORTED_LINE}")
     }
 }
 impl std::error::Error for VersionRefusal {}
@@ -794,7 +796,7 @@ impl<'a> Checks<'a> {
                 rule,
                 Evidence::Inconclusive,
                 value,
-                "fixed-schema-limit-or-failure",
+                "schema-check-inconclusive",
                 reason,
             ),
         }
@@ -997,7 +999,7 @@ impl<'a> Checks<'a> {
                             } else {
                                 "unknown-operation"
                             },
-                            "reference must name an existing primary map key",
+                            "reference must name an existing key",
                         );
                     }
                 }

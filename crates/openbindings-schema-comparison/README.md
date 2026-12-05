@@ -5,32 +5,32 @@ unknown issue as a refusal or propagate it rather than infer compatibility.
 
 Compare schemas by normalized identity or directional compatibility under profile
 `OB-2020-12` version `0.1`, pinned at interfaces revision
-`fccce0c9e245c1d38b79b09070d03f0aaa699a91`. This unpublished companion is independent
+`c86799a3994aea2dd6bb722816f9573a41d37d20`. This unpublished companion is independent
 of OpenBindings document conformance and the value evaluator. It implements the profile's
-directional rules and interface-level fold, plus the source puller's reference
+directional rules and the source puller's reference
 rule for reuse and existing-entry identity.
 
 ```rust
 use openbindings::JsonValue;
-use openbindings_schema_comparison::{identical, ComparisonLimits, SchemaInput};
+use openbindings_schema_comparison::{identical, ComparisonLimits, ComparisonContext};
 
 let offered = JsonValue::parse(
     r#"{"type":"string","nullable":true,"description":"offered value"}"#,
 )?;
-let offered = SchemaInput::new(offered.clone(), offered);
+let offered = ComparisonContext::new(offered.clone()).schema(offered);
 let existing = JsonValue::parse(r#"{"type":["null","string"]}"#)?;
-let existing = SchemaInput::new(existing.clone(), existing);
+let existing = ComparisonContext::new(existing.clone()).schema(existing);
 assert!(!identical(Some(&offered), Some(&existing), &ComparisonLimits::default())?);
 assert!(!identical(None, Some(&existing), &ComparisonLimits::default())?);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-`SchemaInput::new` retains a selected exact schema and its document root. The root
+`ComparisonContext::schema` retains a selected exact schema and its document root. The root
 need not be an OBI: a source puller can compare an offered schema before authoring
 it. `SchemaInput::from(&schema)` retains the original context of an `openbindings::Schema`.
 Dropping the original document or view does not invalidate the input.
 Membership uses node identity, not JSON equality. Passing an equal but separately
-parsed schema to `SchemaInput::new` or `ComparisonContext::schema` creates a
+parsed schema to `ComparisonContext::schema` creates a
 detached input. For a standalone schema that is its own document, clone the same
 `JsonValue` for both arguments. Detached inputs keep their own root's assigned
 dialect and private call-local declarations, as described below; pointer
@@ -46,7 +46,7 @@ handle. Tree node sizes are estimates, not a hard admission bound.
 
 For many comparisons, construct one `ComparisonContext::new(root)` per document
 and select inputs with `context.schema(exact_schema)`. Its `with_base` and
-`with_resource` configure resolution, just as the convenience input methods do.
+`with_resource` configure resolution before selecting a schema.
 As SDK policy, a root is recognized as an OBI document when both `openbindings`
 and `operations` members are present; recognition does not validate their values.
 For offered `#/schemas/...` references, the compiled
@@ -215,8 +215,7 @@ with hashes in `tests/fixtures/README.md`.
 two present `SchemaInput`s. `compare_with_control` adds cooperative cancellation.
 Both return `Result<Comparison, ComparisonFailure>`. `Comparison::verdict()` is
 `Compatible`, `Incompatible`, or `Indeterminate`; `reason()` exposes report data
-and `finding()` distinguishes `outside-profile` boundaries from `unresolved`
-proof obligations and ineligible failures. `decision()` holds the reason's finding
+and `finding()` returns the deciding profile keyword, including `reference-cycle`. `decision()` holds the reason's finding
 as data: a JSON Pointer path to where it was made, the deciding keyword, each
 side's exact value the reason names, and why an unresolved failure stays
 unresolved. Match on it rather than on reason words, which stay free to change;
@@ -229,11 +228,11 @@ retained reference targets participate, and `$defs` retention is schema-local.
 
 ```rust
 use openbindings::JsonValue;
-use openbindings_schema_comparison::{compare, ComparisonLimits, Direction, SchemaInput, Verdict};
+use openbindings_schema_comparison::{compare, ComparisonLimits, Direction, ComparisonContext, SchemaInput, Verdict};
 let target = JsonValue::parse(r#"{"type":"integer","minimum":1}"#)?;
-let target = SchemaInput::new(target.clone(), target);
+let target = ComparisonContext::new(target.clone()).schema(target);
 let candidate = JsonValue::parse(r#"{"type":"number","minimum":0}"#)?;
-let candidate = SchemaInput::new(candidate.clone(), candidate);
+let candidate = ComparisonContext::new(candidate.clone()).schema(candidate);
 let result = compare(Direction::Input, &target, &candidate, &ComparisonLimits::default())?;
 assert_eq!(result.verdict(), Verdict::Compatible);
 # Ok::<(), Box<dyn std::error::Error>>(())
@@ -258,7 +257,9 @@ includes the schema, assigned dialect and entire supplied context, without
 For a selected position in a non-OBI document, dialect inheritance follows JSON
 ancestry even through members that are not schema keywords. The enclosing
 resource's `$schema` applies, including a declaration on an embedded `$id`
-resource; the default is 2020-12. Every position in an OBI document uses 2020-12.
+resource; the default is 2020-12. Every schema the OBI document contains uses 2020-12. Selecting source data, binding data,
+examples, extensions or another value outside those schemas fails with `NotContainedSchema`.
+To compare a schema there, pass it as its own document.
 This dialect decision does not add declarations to the resource index.
 
 Type-specific rules run only for flowing types. Effective object members compare
@@ -289,9 +290,9 @@ Reasons retain nested paths, exact JSON values, exclusive markers, actual union
 keys and authored indexes. Types, properties and required names choose the first
 lexical failure; enum and union traversal retain authored order.
 
-`check_interface(required, provided, required_context, provided_context, role, limits)`
-accepts two `ConformantDocument`s, their caller-configured `ComparisonContext`s and a callback
-`&dyn Fn(&Operation, Option<&Operation>) -> Option<OperationRole>`.
+`check_interface(required, provided, required_context, provided_context, in_scope, role, limits)`
+accepts two `ConformantDocument`s, their caller-configured `ComparisonContext`s and two predicates.
+`in_scope(&required_operation)` selects required operations to check.
 Each context must retain the exact root of its paired proof, obtained from
 `document.document().value().clone()`. An equal but separately parsed root fails
 with `ComparisonFailureKind::ContextMismatch` before any callback runs. Initial
@@ -299,24 +300,21 @@ cancellation takes precedence. Supplied resources and their bases remain
 independent on the two sides; caller bases do not name either OBI document
 resource, and no reference causes I/O.
 
-The callback receives the required operation and each distinct matched provided
-operation, or `None` when missing. It runs once per match, before expanding `Both`.
-Return `Realized`, `Consumed`, `Both`, or `None` to exclude that match.
-Consumption reverses schema flow while preserving the required
-operation set. Every distinct provided operation identified by any required key
-or alias receives a correspondence. Alias order has no meaning. A key and alias
-identifying the same operation produce one match.
+For each in-scope required operation, `role(&required, &provided)` runs once
+per distinct match in the provided key and alias namespace. Return `None` to
+reject that candidate. If no candidate is accepted, the SDK records one
+`Missing` issue with no provided operation or role.
 
-`operations()` retains correspondences in sorted required-key and provided-key
-order, with realization before consumption for `Both`. Each retains `role()`,
-`required()`, `provided()`, output then input results, including failures.
-`required()` returns `&str`; `provided()` returns `Option<&str>`. A missing
-operation remains exactly one correspondence regardless of the included role;
-its `role()` is `None`. Present matches return `Some(Realized)` or `Some(Consumed)`,
-never `Both`. A slot with either schema absent is skipped.
-`issues()` reports missing, incompatible, indeterminate and failed checks in that
-order of correspondences, output before input. `correspondence()` identifies the
-matched provided operation and role for each issue.
+The SDK records each accepted match and its selected flow. `Realized` follows
+the binding claim in OpenBindings §5.3. `Consumed` reverses the flow for the
+dependency claim in OpenBindings §5.4. `Both` produces one operation comparison
+for each flow. These roles and per-match records are SDK choices.
+
+`operations()` sorts by required key and provided key, with realization before
+consumption. Each record exposes `required()`, `provided()`, `role()` and the
+output and input results, including failures. A slot with either schema absent
+is skipped. `issues()` follows this order, output before input. Each issue's
+`operation_comparison()` gives the operation comparison that produced it.
 
 For an interface summary the profile counts a removed operation as incompatible
 and an added operation as compatible. Supply those verdicts to `Verdict::collapse`,
@@ -330,6 +328,7 @@ let document = Document::parse(r#"{"openbindings":"0.2.0","operations":{"echo":{
     .validate()?.conformant().unwrap();
 let context = ComparisonContext::new(document.document().value().clone());
 let report = check_interface(&document, &document, &context, &context,
+    &|_| true,
     &|_, _| Some(OperationRole::Both), &ComparisonLimits::default())?;
 // This caller counts comparison failures as indeterminate.
 let outcomes = report.operations().iter().flat_map(|operation| {
@@ -372,10 +371,10 @@ reference inventory and comparison work.
 
 ```rust
 use openbindings::JsonValue;
-use openbindings_schema_comparison::{identical_with_references, ComparisonLimits, SchemaInput};
+use openbindings_schema_comparison::{identical_with_references, ComparisonLimits, ComparisonContext};
 let schema = JsonValue::parse(r##"{"$ref":"#/$defs/User"}"##)?;
-let before = SchemaInput::new(schema.clone(), JsonValue::parse(r#"{"$defs":{"User":{"type":"string"}}}"#)?);
-let offered = SchemaInput::new(schema, JsonValue::parse(r#"{"$defs":{"User":{"type":"number"}}}"#)?);
+let before = ComparisonContext::new(JsonValue::parse(r#"{"$defs":{"User":{"type":"string"}}}"#)?).schema(schema.clone());
+let offered = ComparisonContext::new(JsonValue::parse(r#"{"$defs":{"User":{"type":"number"}}}"#)?).schema(schema);
 let limits = ComparisonLimits::default();
 // The caller has a report entry for User, so its drift is reported there.
 assert!(identical_with_references(Some(&before), Some(&offered),

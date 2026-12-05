@@ -35,7 +35,7 @@ export interface SchemaOrigin {
   pointer: string;
 }
 
-/** Known refusal causes for this facade and its bundled engine. Unsupported capability, conservative preparation, unavailable resources, limits, cancellation and evaluator failure do not establish satisfaction/failure. A potential cycle alone does not establish undefinedness. Later package versions may add causes. Missing content for an ordinary value-evaluation reference does not by itself refuse preparation or decide a value outcome: independent assertions may establish satisfaction or failure. Missing a required meta-schema can instead prevent admission and produce a preparation failure. Document.references() exposes document-wide reference spellings and original keyword locations, not an exact per-schema missing-resource list; apply an application disclosure policy before logging them. */
+/** Known refusal causes for this facade and its bundled engine. Unsupported capability, conservative preparation, unavailable resources, limits, cancellation and evaluator failure do not establish satisfaction/failure. A potential cycle alone does not establish undefinedness. Later package versions may add causes. Missing content for an ordinary value-evaluation reference does not by itself refuse preparation or decide a value outcome: independent assertions may establish satisfaction or failure. The resource-unavailable reason also covers a decline when the evaluator could not establish independence from missing content under OpenBindings §5.5. Missing a required meta-schema can instead prevent admission and produce a preparation failure. Document.references() exposes document-wide reference spellings and original keyword locations, not an exact per-schema missing-resource list; apply an application disclosure policy before logging them. */
 export type NoVerdictReason =
   | "unsupported-capability"
   | "conservative-preparation"
@@ -187,7 +187,7 @@ export type ResolutionFailureKind =
     }
   | {
       /** Resolution exceeded an implementation work or storage budget. */
-      kind: "limit";
+      kind: "limit-exceeded";
       /** Budget that prevented resolution. */
       details: {
         /** Stable exhausted resource identifier. */ resource: string;
@@ -198,6 +198,8 @@ export type ResolutionFailureKind =
       kind:
         | "invalid-external-schema"
         | "cancelled"
+        | "identity-conflict"
+        | "resolver-failure"
         | "wrong-environment"
         | "not-schema-location"
         | "invalid-anchor-name";
@@ -221,7 +223,7 @@ export type PreparationFailure = {
       };
     }
   | {
-      /** Preparation exhausted a work or storage budget. */ kind: "limit";
+      /** Preparation exhausted a work or storage budget. */ kind: "limit-exceeded";
       /** Budget that prevented preparation. */ details: {
         /** Stable exhausted resource identifier. */ resource: string;
       };
@@ -293,30 +295,16 @@ export type JsonCheck =
       error: InputFailure["error"];
     };
 
-/** Known causes of a static reference-inspection refusal in this SDK version. */
-export type ReferenceRefusalReason =
-  | "resource-unavailable"
-  | "invalid-reference"
-  | "missing-target"
-  | "ambiguous-target"
-  | "identity-conflict"
-  | "unsupported-capability"
-  | "limit-exceeded"
-  | "cancelled"
-  | "resolver-failure";
-
 /** Static inspection failure, separate from a selected-schema value outcome. */
 export interface ReferenceRefusal {
-  /** Broad refusal cause. */
-  reason: ReferenceRefusalReason;
+  /** The structured cause shared with schema environment queries. */
+  reason: ResolutionFailureKind;
   /** Stable inspection-specific code; use with the broad reason when branching. */
   code: string;
   /** Explanation of the inspection refusal; generated messages omit source-controlled details. */
   message: string;
   /** Original location when established. */
   location: SchemaOrigin | null;
-  /** Resolved identity of the unavailable resource, when that is the cause. */
-  resourceUri: string | null;
 }
 
 /** One reference keyword in a supported schema position. Missing or malformed openbindings declarations use 0.2's schema positions and resolution rules. Opaque content is not interpreted as schema; located is static resolution, and dynamicLookup still requires evaluation-time scope handling. */
@@ -349,7 +337,7 @@ export interface Reference {
 
 /** Original-context reference inspection, separate from normative proof and preparation. complete describes traversal completion; a complete report can still contain unresolved reference results.
  * Missing or malformed openbindings declarations use 0.2's rules, matching validation of a text declaring no version. This adds no limitation; a complete traversal is complete. Well-formed unsupported declarations and duplicate member names still prevent inspection.
- * By default retains at most 8 MiB of generated and source text in reference entries: all location, resource-root, target and refusal pointers, every origin's retrievalUri, keywords, spellings, refusal codes/messages and unavailable-resource URIs. Text uses UTF-8 bytes; pointers through an unpaired name use two bytes per UTF-16 unit. ReferenceOptions.limits overrides this text allowance, which is not total heap usage. Each whole entry is charged before materializing or cloning its text. The first entry that does not fit stops traversal, sets complete to false and reports a limit-exceeded limitation with code `reference-report-bytes` and no omitted location.
+ * By default retains at most 8 MiB of generated and source text in reference entries: all location, resource-root, target and refusal pointers, every origin's retrievalUri, keywords, spellings, refusal codes and messages, and each resolution cause's URI or capability. Text uses UTF-8 bytes; pointers through an unpaired name use two bytes per UTF-16 unit. ReferenceOptions.limits overrides this text allowance, which is not total heap usage. Each whole entry is charged before materializing or cloning its text. The first entry that does not fit stops traversal, sets complete to false and reports a limit-exceeded limitation with code `reference-report-bytes` and no omitted location.
  */
 export type ReferenceReport =
   | {
@@ -498,6 +486,8 @@ function registrationActive(signal: AbortSignal | undefined): void {
     throw new SdkError(
       "resource",
       "external schema registration was cancelled",
+      undefined,
+      { kind: "cancelled" },
     );
 }
 

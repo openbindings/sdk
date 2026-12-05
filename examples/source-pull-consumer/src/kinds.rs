@@ -3,8 +3,7 @@ use super::{CatalogError, embedded, fixed, json, object};
 use openbindings::JsonValue;
 use openbindings_kind_description::{
     CancellationToken, CheckFailure, CheckRejection, CheckResult, CheckSourceRequest,
-    CheckedSource, DescribeKindRequest, KindDescription, KindDescriptor, KindSummary,
-    SourceChecker,
+    DescribeKindRequest, KindDescription, KindDescriptor, KindSummary, SourceChecker, SourceEntry,
 };
 use std::{
     collections::BTreeMap,
@@ -104,7 +103,7 @@ impl SourceChecker for KindCatalog {
         };
         ready(match accepted {
             Ok(_) => Ok(CheckResult::Checked(
-                CheckedSource::from_json(source).unwrap(),
+                SourceEntry::from_json(source).unwrap(),
             )),
             Err(_) => Ok(CheckResult::Rejected(
                 CheckRejection::new(

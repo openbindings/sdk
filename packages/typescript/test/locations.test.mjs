@@ -84,9 +84,9 @@ test("transitive missing resources are visible before preparation and located du
       pointer: "/allOf/0/$ref",
     });
     assert.equal(missing.resolution.status, "unresolved");
-    assert.equal(missing.resolution.detail.reason, "resource-unavailable");
+    assert.equal(missing.resolution.detail.reason.kind, "resource-unavailable");
     assert.equal(
-      missing.resolution.detail.resourceUri,
+      missing.resolution.detail.reason.details.uri,
       "https://example.test/missing",
     );
     const ready = prepareInput(proof, "op", { resources });

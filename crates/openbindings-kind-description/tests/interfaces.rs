@@ -127,7 +127,7 @@ fn two_kinds_keep_queries_checks_context_and_authored_data_separate() {
         check(r#"{"kind":"example.embedded@1","data":{"n":9007199254740993}}"#),
         CancellationToken::new(),
     ));
-    assert!(matches!(outcome, Ok(CheckResult::ContextRequired(_))));
+    assert!(matches!(outcome, Ok(CheckResult::Challenge(_))));
     assert_eq!(
         kinds.checks.get(),
         2,

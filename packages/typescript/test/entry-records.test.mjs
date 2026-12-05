@@ -17,7 +17,9 @@ assert.throws(
 await sdk.initialize();
 
 test("operation records preserve presence, exact text, eager fields and zero retained storage", () => {
-  sdk.validateDocument('{"openbindings":"0.2.0","operations":{}}');
+  sdk
+    .validateDocument('{"openbindings":"0.2.0","operations":{}}')
+    .document.dispose();
   const baseline = liveStorageOwners();
   let cases = 0;
   for (const key of ["__proto__", "constructor"]) {
@@ -83,7 +85,7 @@ test("operation records preserve presence, exact text, eager fields and zero ret
               );
             assert.deepEqual(record, proof.operations()[0]);
             if (aliases?.length) {
-              assert.deepEqual(record, proof.resolveOperation(aliases[0]));
+              assert.deepEqual(record, proof.operationIdentifiedBy(aliases[0]));
               assert.equal(
                 proof.operation(aliases[0]),
                 undefined,
@@ -129,7 +131,9 @@ test("operation records preserve presence, exact text, eager fields and zero ret
 });
 
 test("every canonical read returns only declared frozen data and proof queries retain exact payloads", () => {
-  sdk.validateDocument('{"openbindings":"0.2.0","operations":{}}');
+  sdk
+    .validateDocument('{"openbindings":"0.2.0","operations":{}}')
+    .document.dispose();
   const baseline = liveStorageOwners();
   const draft = sdk.Document.parse(String.raw`{
     "openbindings":"0.2.0",
@@ -142,7 +146,10 @@ test("every canonical read returns only declared frozen data and proof queries r
   const retained = [];
   for (const [read, expected] of [
     [() => proof.operation("run"), { key: "run", aliases: ["alias"] }],
-    [() => proof.resolveOperation("alias"), { key: "run", aliases: ["alias"] }],
+    [
+      () => proof.operationIdentifiedBy("alias"),
+      { key: "run", aliases: ["alias"] },
+    ],
     [() => proof.operations()[0], { key: "run", aliases: ["alias"] }],
     ...[() => proof.source("s"), () => proof.sources()[0]].map((read) => [
       read,

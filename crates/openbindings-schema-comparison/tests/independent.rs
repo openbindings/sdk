@@ -14,19 +14,19 @@ fn input(side: &serde_json::Value) -> Option<SchemaInput> {
         .as_str()
         .map(json)
         .unwrap_or_else(|| schema.clone());
-    let mut input = SchemaInput::new(schema, root);
+    let mut context = ComparisonContext::new(root);
     if let Some(base) = side["base_uri"].as_str() {
-        input = input.with_base(base);
+        context = context.with_base(base);
     }
     if let Some(resources) = side["resources"].as_array() {
         for resource in resources {
-            input = input.with_resource(
+            context = context.with_resource(
                 resource["uri"].as_str().unwrap(),
                 json(resource["json"].as_str().unwrap()),
             );
         }
     }
-    Some(input)
+    Some(context.schema(schema))
 }
 #[test]
 fn independently_authored_design_controls_keep_their_expected_classifications() {
@@ -45,8 +45,7 @@ fn independently_authored_design_controls_keep_their_expected_classifications() 
             Err(
                 ComparisonFailureKind::InvalidReference
                 | ComparisonFailureKind::MissingReference
-                | ComparisonFailureKind::ReferenceCycle
-                | ComparisonFailureKind::UnsupportedReference,
+                | ComparisonFailureKind::ReferenceCycle,
             ) => "Failure(Reference)",
             other => panic!("unexpected {}: {other:?}", case["id"]),
         };
@@ -74,11 +73,11 @@ fn every_observed_public_checkpoint_cancels_and_a_fresh_attempt_is_unchanged() {
         let schema = json(
             r##"{"allOf":[{"properties":{"p":{"$ref":"#/$defs/P"}}},{"properties":{"p":{"minLength":2}}}],"$defs":{"P":{"type":"string"}}}"##,
         );
-        SchemaInput::new(schema.clone(), schema)
+        ComparisonContext::new(schema.clone()).schema(schema)
     };
     let right = {
         let schema = json(r#"{"properties":{"p":{"type":"string","minLength":2}}}"#);
-        SchemaInput::new(schema.clone(), schema)
+        ComparisonContext::new(schema.clone()).schema(schema)
     };
     identical(Some(&left), Some(&right), &ComparisonLimits::default()).unwrap();
     let baseline = CancelAfter {
@@ -121,7 +120,7 @@ fn every_observed_public_checkpoint_cancels_and_a_fresh_attempt_is_unchanged() {
 fn source_projection_and_owned_core_schema_consumers_keep_their_own_roots() {
     // This projection only sees source data, not the destination's names/shapes.
     fn project(source: &JsonValue) -> SchemaInput {
-        SchemaInput::new(source.get("offered").unwrap().to_owned(), source.clone())
+        ComparisonContext::new(source.clone()).schema(source.get("offered").unwrap().to_owned())
     }
     let offered = project(&json(
         r##"{"offered":{"$ref":"#/$defs/Input"},"$defs":{"Input":{"type":"integer"}}}"##,
@@ -129,7 +128,11 @@ fn source_projection_and_owned_core_schema_consumers_keep_their_own_roots() {
     let existing = {
         let document=openbindings::validate_document(br##"{"openbindings":"0.2.0","operations":{"read":{"input":{"$ref":"#/schemas/Input"}}},"schemas":{"Input":{"type":"integer"}}}"##).unwrap();
         let proof = document.conformant().unwrap();
-        let schema = proof.resolve_operation("read").unwrap().input().unwrap();
+        let schema = proof
+            .operation_identified_by("read")
+            .unwrap()
+            .input()
+            .unwrap();
         SchemaInput::from(&schema)
     };
     assert_eq!(
@@ -164,11 +167,11 @@ fn merge_uses_the_published_keyword_table_without_an_invented_satisfiability_sol
     ] {
         let left = {
             let schema = json(merged);
-            SchemaInput::new(schema.clone(), schema)
+            ComparisonContext::new(schema.clone()).schema(schema)
         };
         let right = {
             let schema = json(explicit);
-            SchemaInput::new(schema.clone(), schema)
+            ComparisonContext::new(schema.clone()).schema(schema)
         };
         assert_eq!(
             identical(Some(&left), Some(&right), &ComparisonLimits::default()),
@@ -180,11 +183,11 @@ fn merge_uses_the_published_keyword_table_without_an_invented_satisfiability_sol
 fn enum_intersection_deduplicates_while_standalone_values_stay_ordered() {
     let repeated = {
         let schema = json(r#"{"enum":[1,1.0]}"#);
-        SchemaInput::new(schema.clone(), schema)
+        ComparisonContext::new(schema.clone()).schema(schema)
     };
     let single = {
         let schema = json(r#"{"enum":[1]}"#);
-        SchemaInput::new(schema.clone(), schema)
+        ComparisonContext::new(schema.clone()).schema(schema)
     };
     assert_eq!(
         identical(
@@ -200,7 +203,7 @@ fn enum_intersection_deduplicates_while_standalone_values_stay_ordered() {
     );
     let intersection = {
         let schema = json(r#"{"allOf":[{"enum":[1,1.0]},{"enum":[1]}]}"#);
-        SchemaInput::new(schema.clone(), schema)
+        ComparisonContext::new(schema.clone()).schema(schema)
     };
     assert_eq!(
         (identical(
@@ -240,11 +243,11 @@ fn resources_keep_reference_scope_and_outside_dependencies_without_reading_insta
     ] {
         let left = {
             let schema = json(left);
-            SchemaInput::new(schema.clone(), schema)
+            ComparisonContext::new(schema.clone()).schema(schema)
         };
         let right = {
             let schema = json(right);
-            SchemaInput::new(schema.clone(), schema)
+            ComparisonContext::new(schema.clone()).schema(schema)
         };
         assert_eq!(
             identical(Some(&left), Some(&right), &ComparisonLimits::default()),
@@ -257,7 +260,7 @@ fn resources_keep_reference_scope_and_outside_dependencies_without_reading_insta
     );
     let same = {
         let schema = schema;
-        SchemaInput::new(schema.clone(), schema)
+        ComparisonContext::new(schema.clone()).schema(schema)
     };
     assert_eq!(
         identical(Some(&same), Some(&same), &ComparisonLimits::default()),
@@ -271,11 +274,11 @@ fn nested_retained_conjunctions_keep_authored_order() {
     let second = r#"{"allOf":[{"oneOf":[true,false]},{"type":"string"}]}"#;
     let left = {
         let schema = json(&format!(r#"{{"allOf":[{first},{second}]}}"#));
-        SchemaInput::new(schema.clone(), schema)
+        ComparisonContext::new(schema.clone()).schema(schema)
     };
     let right = {
         let schema = json(&format!(r#"{{"allOf":[{second},{first}]}}"#));
-        SchemaInput::new(schema.clone(), schema)
+        ComparisonContext::new(schema.clone()).schema(schema)
     };
     assert_eq!(
         identical(Some(&left), Some(&left), &ComparisonLimits::default()),
@@ -292,8 +295,8 @@ fn wide_empty_conjunctions_fit_a_linear_work_allowance() {
     // Wide enough that a scan over every branch pair would take minutes.
     let width = 100_000;
     let schema = json(&format!(r#"{{"allOf":[{}]}}"#, vec!["{}"; width].join(",")));
-    let left = SchemaInput::new(schema.clone(), schema);
-    let right = SchemaInput::new(json("{}"), json("{}"));
+    let left = ComparisonContext::new(schema.clone()).schema(schema);
+    let right = ComparisonContext::new(json("{}")).schema(json("{}"));
     let mut limits = ComparisonLimits::default();
     limits.max_work = Some(256 * width);
     assert_eq!(identical(Some(&left), Some(&right), &limits), Ok(true));
@@ -307,7 +310,7 @@ fn a_retained_conjunction_stops_checking_branch_pairs() {
     let mut branches = vec![r#"{"oneOf":[{}]}"#];
     branches.extend(vec![closed; 1_000]);
     let schema = json(&format!(r#"{{"allOf":[{}]}}"#, branches.join(",")));
-    let input = SchemaInput::new(schema.clone(), schema);
+    let input = ComparisonContext::new(schema.clone()).schema(schema);
     let mut limits = ComparisonLimits::default();
     limits.max_work = Some(10_000_000);
     assert_eq!(identical(Some(&input), Some(&input), &limits), Ok(true));
@@ -315,7 +318,8 @@ fn a_retained_conjunction_stops_checking_branch_pairs() {
 
 #[test]
 fn empty_references_identify_the_same_root_as_empty_fragments() {
-    let right = SchemaInput::new(json(r#"{"type":"string"}"#), json(r#"{"type":"string"}"#));
+    let right =
+        ComparisonContext::new(json(r#"{"type":"string"}"#)).schema(json(r#"{"type":"string"}"#));
     for reference in ["", "#"] {
         for base in [None, Some("https://example.test/offering")] {
             let root = json(&format!(
@@ -327,10 +331,11 @@ fn empty_references_identify_the_same_root_as_empty_fragments() {
                 .get("Selected")
                 .unwrap()
                 .to_owned();
-            let mut left = SchemaInput::new(selected, root);
+            let mut context = ComparisonContext::new(root);
             if let Some(base) = base {
-                left = left.with_base(base);
+                context = context.with_base(base);
             }
+            let left = context.schema(selected);
             assert_eq!(
                 identical(Some(&left), Some(&right), &ComparisonLimits::default()),
                 Ok(true)
@@ -341,7 +346,7 @@ fn empty_references_identify_the_same_root_as_empty_fragments() {
 
 fn standalone(text: &str) -> SchemaInput {
     let value = json(text);
-    SchemaInput::new(value.clone(), value)
+    ComparisonContext::new(value.clone()).schema(value)
 }
 
 #[test]
@@ -371,13 +376,15 @@ fn unmergeable_conjunction_siblings_stay_at_their_authored_level() {
 
 #[test]
 fn foreign_conjunction_branch_can_be_compared_with_itself() {
-    let root = standalone(
+    let root_schema = json(
         r#"{"properties":{"owned":true},"additionalProperties":false,"allOf":[{"$ref":"https://schema.test/legacy"}]}"#,
-    )
-    .with_resource(
-        "https://schema.test/legacy",
-        json(r#"{"$schema":"http://json-schema.org/draft-07/schema#","type":"object"}"#),
     );
+    let root = ComparisonContext::new(root_schema.clone())
+        .with_resource(
+            "https://schema.test/legacy",
+            json(r#"{"$schema":"http://json-schema.org/draft-07/schema#","type":"object"}"#),
+        )
+        .schema(root_schema);
     assert!(identical(Some(&root), Some(&root), &ComparisonLimits::default()).unwrap());
 }
 

@@ -8,8 +8,8 @@ export interface InputFailure {
   error: {
     /** Stable detailed failure identifier. */
     code: string;
-    /** Stable category describing the observed value or failure. */
-    kind?: string;
+    /** Parser classification. `unknown` covers a future parser category. */
+    kind: "invalid-utf8" | "byte-order-mark" | "syntax" | "limit" | "unknown";
     /** Zero-based offset in original UTF-8 source when available. */
     byteOffset?: number;
     /** One-based original source line. */
@@ -84,11 +84,25 @@ export class SdkError extends Error {
     message: string,
     /** Optional frozen original UTF-8 source coordinates. */
     readonly location?: Readonly<SourceLocation>,
-    /** Frozen registration-limit identity, using the same resource strings as preparation failure.details.resource. Absent for other failures. */
-    readonly details?: Readonly<{
-      /** Stable preparation resource identifier for the exhausted registration limit. */
-      resource: string;
-    }>,
+    /** Frozen registration cause. A limit also names the exhausted resource. */
+    readonly details?: Readonly<
+      | {
+          /** Why registration declined the resource set. */
+          kind:
+            | "invalid-identity"
+            | "repeated-identity"
+            | "duplicate-members"
+            | "cancelled";
+          /** Present only for a registration limit. */
+          resource?: never;
+        }
+      | {
+          /** Registration reached an allowance. */
+          kind: "limit";
+          /** The exhausted registration allowance. */
+          resource: string;
+        }
+    >,
   ) {
     super(message);
     if (location) this.location = Object.freeze({ ...location });
@@ -183,7 +197,7 @@ export function sdkCall<T>(call: () => T): T {
           code: string;
           message: string;
           location?: SourceLocation | null;
-          details?: { resource: string };
+          details?: SdkError["details"];
         }>(error);
         if (typeof info.code === "string" && typeof info.message === "string")
           throw new SdkError(

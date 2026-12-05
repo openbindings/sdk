@@ -14,7 +14,7 @@ fn atomic_failure_keeps_bytes_caches_views_and_proof() {
     let mut doc =
         Document::parse(" {\n\"openbindings\":\"0.2.0\",\"operations\":{\"go\":{}}} ").unwrap();
     let proof = doc.validate().unwrap().conformant().unwrap();
-    let view = proof.resolve_operation("go").unwrap();
+    let view = proof.operation_identified_by("go").unwrap();
     let bytes = doc.as_bytes().to_vec();
     let value = exact("42");
     for edits in [

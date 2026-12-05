@@ -26,7 +26,7 @@ fn prepare(
         document: JsonValue::parse(schema).unwrap(),
     }))
     .unwrap();
-    let operation = proof.resolve_operation("op").unwrap();
+    let operation = proof.operation_identified_by("op").unwrap();
     operation
         .input()
         .unwrap()

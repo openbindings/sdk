@@ -22,7 +22,7 @@ fn hostile_enum_facts_stay_within_the_diagnostic_allowance() {
         .conformant()
         .unwrap();
     let prepared = proof
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .unwrap()
         .input()
         .unwrap()

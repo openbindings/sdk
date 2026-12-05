@@ -198,10 +198,10 @@ test("retained contracts and metadata support repeated native-feeling caller use
     const entries = checked.document.operations();
     assert.ok(Object.isFrozen(entries));
     for (const entry of entries) assert.ok(Object.isFrozen(entry));
-    const op = checked.document.resolveOperation("execute");
+    const op = checked.document.operationIdentifiedBy("execute");
     assert.equal(op.key, "run");
     assert.deepEqual(checked.document.operationBindings(op.key), []);
-    const run = checked.document.resolveOperation("run");
+    const run = checked.document.operationIdentifiedBy("run");
     const contract = checked.document.inputSchema(run.key);
     const input = ready(contract.prepare());
     const output = checked.document.outputSchema(run.key);
@@ -225,7 +225,7 @@ test("publication copies the snapshot and uses ordinary Fetch request/response v
   const document = parsed(text),
     valid = document.validate();
   assert.equal(valid.status, "conformant");
-  const publication = new discovery.DiscoveryPublication(valid.document, {
+  const publication = new discovery.Publication(valid.document, {
     allowOrigin: "any",
   });
   valid.document.dispose();
@@ -238,10 +238,7 @@ test("publication copies the snapshot and uses ordinary Fetch request/response v
     );
     assert.equal(response.status, 200);
     assert.equal(await response.text(), text);
-    assert.equal(
-      response.headers.get("content-type"),
-      discovery.discoveryPolicy().mediaType,
-    );
+    assert.equal(response.headers.get("content-type"), discovery.MEDIA_TYPE);
     assert.equal(response.headers.get("access-control-allow-origin"), "*");
   }
   const head = publication.respond(
@@ -278,7 +275,7 @@ test("Fetch discovery keeps assessment and transport distinctions with complete 
     const r = await discovery.discover("HTTPS://EXAMPLE.test/", {
       fetch: async (url, init) => {
         assert.equal(url, "https://example.test/.well-known/openbindings");
-        assert.equal(init.headers.Accept, discovery.discoveryPolicy().accept);
+        assert.equal(init.headers.Accept, discovery.ACCEPT);
         return new Response(text, {
           headers: media ? { "content-type": media } : {},
         });
@@ -416,7 +413,7 @@ test("explicit resources, evaluator limits and pre-cancellation keep their disti
   control.abort();
   const checked = document.validate();
   assert.equal(checked.status, "conformant");
-  const operation = checked.document.resolveOperation("run");
+  const operation = checked.document.operationIdentifiedBy("run");
   const contract = checked.document.inputSchema(operation.key);
   checked.document.dispose();
   const cancelled = contract.prepare({ resources, signal: control.signal });
@@ -456,7 +453,7 @@ test("explicit resources, evaluator limits and pre-cancellation keep their disti
   );
   const partial = document.references({ resources, signal: control.signal });
   assert.equal(partial.complete, false);
-  assert.equal(partial.limitation.reason, "cancelled");
+  assert.equal(partial.limitation.reason.kind, "cancelled");
   assert.throws(
     () => contract.prepare({ limits: { evaluationSdkWorkUnits: -1 } }),
     (e) => e.code === "invalid-evaluator-limits",
@@ -542,7 +539,7 @@ test("canonical records outlive proofs while contracts retain their context inde
   assert.equal(checked.status, "conformant");
   const proof = checked.document,
     retained = proof.retain();
-  const original = proof.resolveOperation("execute"),
+  const original = proof.operationIdentifiedBy("execute"),
     record = retained.operation(original.key);
   assert.ok(Object.isFrozen(record));
   assert.notEqual(record, original);
@@ -597,7 +594,7 @@ test("evaluateJson admits JSON text as parseJson does, then validates", () => {
     line: 1,
     byteColumn: 6,
     code: "colon",
-    kind: "Syntax",
+    kind: "syntax",
     message: "expected a colon after the member name at byte 5",
   });
   assert.equal(

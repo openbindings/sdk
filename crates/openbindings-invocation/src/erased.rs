@@ -1,8 +1,8 @@
 //! Boxed twins of the binding invoker role, for a host that holds several kinds'
 //! invokers behind one type.
 use crate::{
-    BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, InvocationError,
-    InvocationSupport, ProviderIo,
+    BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, ContextChallenge,
+    InvocationError, ProviderIo,
 };
 use std::{fmt, future::Future, pin::Pin};
 
@@ -27,11 +27,11 @@ macro_rules! boxed_invoker {
                 request: BindingRequest,
                 control: CancellationToken,
             ) -> Pin<Box<dyn Future<Output = Preflighted> $($future)* + 'a>>;
-            fn erased_can_invoke(&self, kind: &str) -> bool;
+            fn erased_can_act_on(&self, kind: &str) -> bool;
         }
         impl<I> $erased for I
         where
-            I: BindingInvoker + InvocationSupport + 'static,
+            I: BindingInvoker + CanActOnKind + 'static,
             $($bounds)*
         {
             fn erased_invoke<'a>(
@@ -49,8 +49,8 @@ macro_rules! boxed_invoker {
             ) -> Pin<Box<dyn Future<Output = Preflighted> $($future)* + 'a>> {
                 Box::pin(self.handle_preflight(request, control))
             }
-            fn erased_can_invoke(&self, kind: &str) -> bool {
-                self.can_invoke(kind)
+            fn erased_can_act_on(&self, kind: &str) -> bool {
+                self.can_act_on(kind)
             }
         }
 
@@ -60,7 +60,7 @@ macro_rules! boxed_invoker {
             /// Box an invoker. Its hooks and routing answer are forwarded unchanged.
             pub fn new<I>(invoker: I) -> Self
             where
-                I: BindingInvoker + InvocationSupport + 'static,
+                I: BindingInvoker + CanActOnKind + 'static,
                 $($bounds)*
             {
                 Self(Box::new(invoker))
@@ -90,9 +90,9 @@ macro_rules! boxed_invoker {
                 self.0.erased_preflight(request, control)
             }
         }
-        impl InvocationSupport for $name {
-            fn can_invoke(&self, kind: &str) -> bool {
-                self.0.erased_can_invoke(kind)
+        impl CanActOnKind for $name {
+            fn can_act_on(&self, kind: &str) -> bool {
+                self.0.erased_can_act_on(kind)
             }
         }
     };
@@ -104,7 +104,7 @@ boxed_invoker! {
     /// The role traits' borrowed associated futures keep them from being trait
     /// objects, so a host that routes among several kinds holds each kind's invoker
     /// as this boxed twin. It implements [`BindingInvoker`] and
-    /// [`InvocationSupport`] itself, so the checked calls of
+    /// [`CanActOnKind`] itself, so the checked calls of
     /// [`crate::BindingInvokerExt`] and [`crate::DefaultOperationInvoker`] work
     /// over it unchanged. Each call allocates its future once; an invoker used
     /// through its own type pays nothing. For local futures, use
@@ -120,11 +120,11 @@ boxed_invoker! {
     /// #     fn handle_invoke<'a>(&'a self, _: BindingRequest, _: ProviderIo, _: CancellationToken) -> Self::Invoke<'a> { ready(Ok(())) }
     /// #     fn handle_preflight<'a>(&'a self, _: BindingRequest, _: CancellationToken) -> Self::Preflight<'a> { ready(Ok(None)) }
     /// # }
-    /// # impl InvocationSupport for Echo { fn can_invoke(&self, kind: &str) -> bool { kind == "example.echo" } }
+    /// # impl CanActOnKind for Echo { fn can_act_on(&self, kind: &str) -> bool { kind == "example.echo" } }
     /// use std::collections::BTreeMap;
     /// let mut invokers: BTreeMap<&str, BoxBindingInvoker> = BTreeMap::new();
     /// invokers.insert("example.echo", BoxBindingInvoker::new(Echo));
-    /// assert!(invokers["example.echo"].can_invoke("example.echo"));
+    /// assert!(invokers["example.echo"].can_act_on("example.echo"));
     /// ```
     BoxBindingInvoker, SendInvoker,
     future: [+ Send], object: [+ Send + Sync],

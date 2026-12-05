@@ -61,7 +61,7 @@ export function prepareService(documentBytes, entries = []) {
     const checked = parsed.value.validate({ limits: { maxFindings: 100 } });
     if (checked.status !== "conformant") return checked;
     proof = checked.document;
-    operation = proof.resolveOperation("lookup");
+    operation = proof.operationIdentifiedBy("lookup");
     if (!operation) return { status: "operation-missing" };
     schema = proof.inputSchema(operation.key);
     if (!schema) return { status: "no-schema" };

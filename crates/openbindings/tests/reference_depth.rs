@@ -2,7 +2,7 @@ use openbindings::ReferenceReport;
 #[path = "common/reference_report.rs"]
 mod reference_report;
 use openbindings::{
-    Document, Evidence, ReferenceRefusalReason, ReferenceResolution, validate_document,
+    Document, Evidence, ReferenceResolution, ResolutionFailureKind, validate_document,
 };
 use reference_report::{complete, incomplete};
 
@@ -47,7 +47,7 @@ fn deep_references_agree_with_validation_on_a_small_stack() {
                             }
                             ReferenceResolution::Unresolved { detail } => {
                                 assert!(!present);
-                                assert_eq!(detail.reason, ReferenceRefusalReason::MissingTarget);
+                                assert_eq!(detail.reason, ResolutionFailureKind::Undefined(openbindings::ReferenceDefect::MissingTarget));
                                 assert_eq!(detail.code, "missing-target");
                                 assert_eq!(detail.location.as_ref().unwrap().pointer, holder);
                             }
@@ -82,7 +82,7 @@ fn deep_relative_identifiers_stop_at_the_identity_budget_on_a_small_stack() {
                     assert!(matches!(report, ReferenceReport::Incomplete { .. }));
                     assert!(incomplete(&report).0.is_empty());
                     let limitation = incomplete(&report).1;
-                    assert_eq!(limitation.reason, ReferenceRefusalReason::LimitExceeded);
+                    assert_eq!(limitation.reason, ResolutionFailureKind::LimitExceeded { resource: "schema-identity-bytes".into() });
                     assert_eq!(limitation.code, "schema-identity-bytes");
                     assert!(limitation.location.is_none());
                 } else {
@@ -116,7 +116,12 @@ fn deep_reference_locations_still_obey_the_aggregate_report_allowance() {
     let report = Document::parse(text).unwrap().references();
     assert!(matches!(report, ReferenceReport::Incomplete { .. }));
     let limitation = incomplete(&report).1;
-    assert_eq!(limitation.reason, ReferenceRefusalReason::LimitExceeded);
+    assert_eq!(
+        limitation.reason,
+        ResolutionFailureKind::LimitExceeded {
+            resource: "reference-report-bytes".into()
+        }
+    );
     assert_eq!(limitation.code, "reference-report-bytes");
     assert!(limitation.location.is_none());
     assert!(!incomplete(&report).0.is_empty());

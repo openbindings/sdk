@@ -69,7 +69,7 @@ fn neither_compiled_nor_semantic_preparation_can_ignore_an_exhausted_attempt() {
                     .unwrap_err();
                 assert_eq!(
                     failure.kind,
-                    PreparationFailureKind::Limit {
+                    PreparationFailureKind::LimitExceeded {
                         resource: resource.into()
                     }
                 );
@@ -194,7 +194,7 @@ fn preparation_memory_releases_local_checks_and_refuses_large_positions() {
         .unwrap_err();
     assert_eq!(
         failure.kind,
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: "preparation-sdk-reservation-bytes".into()
         }
     );
@@ -234,7 +234,7 @@ fn a_cached_inventory_does_not_reset_the_remaining_compiler_work() {
         .unwrap_err();
     assert_eq!(
         failure.kind,
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: "preparation-sdk-work-units".into()
         }
     );
@@ -320,7 +320,7 @@ fn original_meta_matching_obeys_each_attempt_and_retries_without_poisoning() {
                     Err(failure) => {
                         assert_eq!(
                             failure.kind,
-                            PreparationFailureKind::Limit {
+                            PreparationFailureKind::LimitExceeded {
                                 resource: resource.into()
                             }
                         );
@@ -333,7 +333,7 @@ fn original_meta_matching_obeys_each_attempt_and_retries_without_poisoning() {
             let failure = prepare_with(low - 1).unwrap_err();
             assert_eq!(
                 failure.kind,
-                PreparationFailureKind::Limit {
+                PreparationFailureKind::LimitExceeded {
                     resource: resource.into()
                 }
             );

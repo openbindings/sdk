@@ -1,6 +1,6 @@
-# Kind adapter example
+# Kind implementation example
 
-The [adapter author guide](../../docs/writing-a-kind.md) builds this external
+The [kind implementation author guide](../../docs/writing-a-kind.md) builds this external
 crate in stages. `example.memory@1` is a fictional in-memory protocol: source
 data is exactly `{"channel":"local"}`, binding data is exactly
 `{"mode":"echo"}`, and each input is returned unchanged until input closes.
@@ -10,16 +10,16 @@ additions, so added entries and binding proposals omit `uses`. Schema references
 when present in another kind, show their own targets and belong outside `uses`.
 
 `Memory` implements binding invocation, advisory preflight, kind description and
-source pull. It does not offer source checking. A test checks that `can_invoke`
+source pull. It does not offer source checking. A test checks that `can_act_on`
 agrees with the listed and described `invokeBinding` support claims. The pull handles repeated calls,
 alias reuse, Boolean-schema conflicts and removal proposals. Object schemas
 produce explicit comparison gaps. It fails with a native
 error when its generated binding key is occupied. This bounded demonstration
-uses assertions for construction of its own JSON; an adapter accepting arbitrary
+uses assertions for construction of its own JSON; a kind implementation accepting arbitrary
 external content should return admission failures through its native error type.
 
 The private `InvokeFuture` alias in [lib.rs](src/lib.rs) chooses a `Send` box on
-native targets and a local box on wasm32 for the same adapter implementation.
+native targets and a local box on wasm32 for the same kind implementation.
 The native Send assertion and Wasm build check both choices.
 
 From the SDK root, run:
@@ -47,7 +47,7 @@ Additional compiled guide recipes live in the native tests:
   transport input, tested with caller input still open and committed output pending.
 - [exact_data.rs](tests/exact_data.rs): exact JSON navigation, retained cache handles,
   and references using OBI positions or absolute schema resource identities.
-- [two_kinds.rs](tests/two_kinds.rs): two different adapters held through the SDK's
+- [two_kinds.rs](tests/two_kinds.rs): two different kind implementations held through the SDK's
   boxed role twins, a kind-string router, registration checks, native error source
   chains and context keyed by the exact source entry. This host deliberately uses local
   futures; it adds no SDK registry.

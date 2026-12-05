@@ -28,7 +28,7 @@ const preparation = (text, resources, cap, limits = {}) => {
 };
 const assertRefused = (prepared) => {
   assert.equal(prepared.status, "refused");
-  assert.equal(prepared.failure.kind, "limit");
+  assert.equal(prepared.failure.kind, "limit-exceeded");
   assert.equal(prepared.failure.details.resource, "schema-resource-limit");
   assert.equal(prepared.failure.origin, null);
 };
@@ -67,7 +67,7 @@ test("a contract's patterns are bounded together", () => {
   within.schema.dispose();
   const over = preparation(text, undefined, null, { totalPatternBytes: 15 });
   assert.equal(over.status, "refused");
-  assert.equal(over.failure.kind, "limit");
+  assert.equal(over.failure.kind, "limit-exceeded");
   assert.equal(over.failure.details.resource, "pattern-total-byte-limit");
   assert.equal(sdk.evaluatorLimits().totalPatternBytes, 4 * 1024 * 1024);
   // The total counts forms, which spell every set out: a two-byte `\S` passes
@@ -91,7 +91,7 @@ test("pattern preparation bounds construction and unique program storage", () =>
   assert.equal(sdk.evaluatorLimits().totalPatternMemory, 64 * 1024 * 1024);
   const refusal = (state, code) => {
     assert.equal(state.status, "refused");
-    assert.equal(state.failure.kind, "limit");
+    assert.equal(state.failure.kind, "limit-exceeded");
     assert.equal(state.failure.details.resource, code);
   };
   const ready = (state) => {
@@ -206,6 +206,6 @@ test("expanded pattern preparation preserves default capacity and exact sharing"
   }
   const fifth = preparation(document({}, input(5)), undefined, null);
   assert.equal(fifth.status, "refused");
-  assert.equal(fifth.failure.kind, "limit");
+  assert.equal(fifth.failure.kind, "limit-exceeded");
   assert.equal(fifth.failure.details.resource, "pattern-total-byte-limit");
 });

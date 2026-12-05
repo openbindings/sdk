@@ -76,7 +76,7 @@ pub enum PreparationFailureKind {
         capability: String,
     },
     /// A configured work or representation bound was reached.
-    Limit {
+    LimitExceeded {
         /// Resource whose bound was reached.
         resource: String,
     },
@@ -115,8 +115,11 @@ impl From<ResolutionFailure> for PreparationFailure {
     fn from(failure: ResolutionFailure) -> Self {
         let kind = match failure.kind {
             ResolutionFailureKind::Cancelled => PreparationFailureKind::Cancelled,
-            ResolutionFailureKind::Limit { resource } => PreparationFailureKind::Limit { resource },
-            ResolutionFailureKind::InvalidExternalSchema => {
+            ResolutionFailureKind::LimitExceeded { resource } => {
+                PreparationFailureKind::LimitExceeded { resource }
+            }
+            ResolutionFailureKind::InvalidExternalSchema
+            | ResolutionFailureKind::IdentityConflict => {
                 PreparationFailureKind::InvalidExternalSchema
             }
             cause => PreparationFailureKind::Resolution { cause },
@@ -132,7 +135,7 @@ impl fmt::Debug for PreparationFailure {
         let kind = match self.kind {
             PreparationFailureKind::Resolution { .. } => "Resolution",
             PreparationFailureKind::UnsupportedCapability { .. } => "UnsupportedCapability",
-            PreparationFailureKind::Limit { .. } => "Limit",
+            PreparationFailureKind::LimitExceeded { .. } => "LimitExceeded",
             PreparationFailureKind::Cancelled => "Cancelled",
             PreparationFailureKind::InvalidExternalSchema => "InvalidExternalSchema",
             PreparationFailureKind::Implementation { .. } => "Implementation",
@@ -148,7 +151,7 @@ impl fmt::Debug for PreparationFailureKind {
         f.write_str(match self {
             Self::Resolution { .. } => "Resolution { .. }",
             Self::UnsupportedCapability { .. } => "UnsupportedCapability { .. }",
-            Self::Limit { .. } => "Limit { .. }",
+            Self::LimitExceeded { .. } => "LimitExceeded { .. }",
             Self::Cancelled => "Cancelled",
             Self::InvalidExternalSchema => "InvalidExternalSchema",
             Self::Implementation { .. } => "Implementation { .. }",
@@ -184,14 +187,18 @@ impl fmt::Display for PreparationFailure {
                     "unsupported resolution capability"
                 }
                 ResolutionFailureKind::InvalidExternalSchema => "invalid external schema",
-                ResolutionFailureKind::Limit { resource } => preparation_limit_text(resource),
+                ResolutionFailureKind::LimitExceeded { resource } => {
+                    preparation_limit_text(resource)
+                }
                 ResolutionFailureKind::Cancelled => "resolution cancelled",
+                ResolutionFailureKind::IdentityConflict => "reference resource identities conflict",
+                ResolutionFailureKind::ResolverFailure => "reference inspection could not complete",
                 ResolutionFailureKind::WrongEnvironment => "schema belongs to another environment",
                 ResolutionFailureKind::NotSchemaLocation => "requested location is not a schema",
                 ResolutionFailureKind::InvalidAnchorName => "invalid dynamic-anchor name",
             },
             PreparationFailureKind::UnsupportedCapability { .. } => "unsupported capability",
-            PreparationFailureKind::Limit { resource } => preparation_limit_text(resource),
+            PreparationFailureKind::LimitExceeded { resource } => preparation_limit_text(resource),
             PreparationFailureKind::Cancelled => "cancelled",
             PreparationFailureKind::InvalidExternalSchema => "invalid external schema",
             PreparationFailureKind::Implementation { .. } => "implementation failure",
@@ -223,8 +230,9 @@ pub enum NoVerdictReason {
     /// value-evaluation reference does not by itself refuse preparation or
     /// determine a value outcome: independent assertions may establish
     /// satisfaction or failure. Missing a required meta-schema can instead prevent
-    /// schema admission and produce a preparation failure. This cause reports an
-    /// inability to establish the outcome with the resources available.
+    /// schema admission and produce a preparation failure. This is how the SDK reports
+    /// “the document alone does not settle it” under OpenBindings §5.5. It also covers
+    /// a decline when the evaluator did not establish independence from missing content.
     /// Use [`Document::references`] to inspect document-wide reference spellings
     /// and original keyword locations, then prepare again with supplied resources.
     /// That inventory is not an exact per-schema missing-resource list.
@@ -590,7 +598,7 @@ pub enum ValueOutcome {
         /// Explanation of the undefined result, including an original schema location when known.
         detail: UndefinedResult,
     },
-    /// The evaluator could not establish a result.
+    /// The SDK declined to give a value verdict. See [`NoVerdictReason::ResourceUnavailable`] for OpenBindings §5.5.
     NoVerdict {
         /// Structured cause of refusal, including an original schema location when known.
         detail: NoVerdict,
@@ -725,7 +733,7 @@ pub(crate) fn original_location(at: openbindings_internal_schema::Location) -> S
 /// }
 /// let document = Document::parse(r#"{"openbindings":"0.2.0","operations":{"run":{"input":true}}}"#)?;
 /// let proof = document.validate()?.conformant().unwrap();
-/// let schema = proof.resolve_operation("run").unwrap().input().unwrap();
+/// let schema = proof.operation_identified_by("run").unwrap().input().unwrap();
 /// let prepared = schema.prepare(&TrueOnly, &ExternalSchemas::default())?;
 /// drop((schema, proof, document));
 /// assert!(matches!(prepared.evaluate(&JsonValue::null()), ValueOutcome::Satisfies));
@@ -959,7 +967,7 @@ impl From<openbindings_internal_schema::Failure> for PreparationFailure {
         let origin = failure.location.map(original_location);
         let kind = match failure.reason {
             F::Cancelled => PreparationFailureKind::Cancelled,
-            F::LimitExceeded => PreparationFailureKind::Limit {
+            F::LimitExceeded => PreparationFailureKind::LimitExceeded {
                 resource: failure.code.into_owned(),
             },
             _ if failure.query_failure.is_some() => {

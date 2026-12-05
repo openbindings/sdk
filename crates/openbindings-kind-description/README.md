@@ -7,7 +7,7 @@ the one shape error of every interface carrier, are re-exported with `Context`
 and `ContextChallenge`. Checks also use the shared `ContextChallengeResult`.
 
 For a complete protocol implementation walkthrough, read
-[writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
+[writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
 
 Exact carriers and directly callable implementations of the kind-descriptor interface:
 listed kinds, kind descriptions, check disclosures, proposed sources and checked
@@ -33,7 +33,7 @@ decoded member name as `CarrierErrorKind::DuplicateMember`.
 
 A kind writes its records with typed builders rather than assembled JSON:
 `KindSummary::builder(kind)`, `KindDescription::builder(kind, description)`, the
-disclosures' `new(description, executes)`, `CheckedSource::new(kind, data)` and
+disclosures' `new(description, executes)`, `SourceEntry::new(kind, data)` and
 `CheckRejection::new(code, message, data)`. Each admits the published JSON
 through the carrier's `from_json`, so a built carrier passes exactly the checks a
 decoded one does and a refusal is the same `CarrierError` at the same location.
@@ -137,7 +137,7 @@ resources. The attempt token is useful for detached work and synchronous loops
 that stop cooperatively. The SDK does not undo effects already performed.
 
 This unpublished companion applies interface version `0.1` at revision
-`fccce0c9e245c1d38b79b09070d03f0aaa699a91`, alongside the OpenBindings 0.2 document
+`c86799a3994aea2dd6bb722816f9573a41d37d20`, alongside the OpenBindings 0.2 document
 model. Interface and SDK versions are independent. No TypeScript interface API is
 claimed.
 

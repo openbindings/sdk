@@ -12,7 +12,7 @@ use fault::KindFault;
 use kind_adapter::{AdapterError, Memory};
 use openbindings::{ConformantDocument, Document, Edit, JsonValue};
 use openbindings_invocation::{
-    BindingInvokerExt, BindingRequest, CancellationToken, Context, InvocationSupport,
+    BindingInvokerExt, BindingRequest, CanActOnKind, CancellationToken, Context,
     LocalBoxBindingInvoker, OutputEvent,
 };
 use openbindings_kind_description::{
@@ -63,9 +63,9 @@ async fn two_kinds_describe_check_pull_preflight_and_invoke() -> Result<(), Box<
     let mut host = Registry::default();
     host.register(kind_adapter::KIND, memory_slot()).await?;
     host.register(notice::KIND, notice_slot()).await?;
-    assert!(host.can_invoke(kind_adapter::KIND));
-    assert!(host.can_invoke(notice::KIND));
-    assert!(!host.can_invoke("example.unknown@1"));
+    assert!(host.can_act_on(kind_adapter::KIND));
+    assert!(host.can_act_on(notice::KIND));
+    assert!(!host.can_act_on("example.unknown@1"));
     let checked = host
         .get(notice::KIND)
         .unwrap()

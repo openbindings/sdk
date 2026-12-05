@@ -11,7 +11,7 @@ function prepare(document, operation, field, options) {
         throw new Error("Fixture document lacks conformance proof");
       proof = result.document;
     }
-    view = (proof ?? document).resolveOperation(operation);
+    view = (proof ?? document).operationIdentifiedBy(operation);
     if (!view) throw new Error(`Fixture lacks operation ${operation}`);
     contract =
       field === "input"

@@ -182,7 +182,7 @@ TimeoutError caller signal is a timeout; ordinary abort is cancellation.
 
 TypeScript exposes the same opt-in as
 `discover(origin, { allowHttp: true })`; URL-only callers can use
-`discoveryEndpoint(origin, { allowHttp: true })`. Node and Worker transports that
+`endpoint(origin, { allowHttp: true })`. Node and Worker transports that
 expose manual redirect responses apply it to the first URL and every hop. With
 `allowHttp: true`, a hidden redirect instead returns a `transport-error` with
 kind `redirect-policy`, without retrying in follow mode, even if that transport

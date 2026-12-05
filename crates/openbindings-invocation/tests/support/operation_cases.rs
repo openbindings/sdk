@@ -5,9 +5,9 @@ use openbindings::{
     SchemaValidator, ValueOutcome, WorkControl,
 };
 use openbindings_invocation::{
-    BindingInvoker, BindingInvokerExt, BindingRequest, BoundaryFailureKind, CancellationToken,
-    Context, ContextChallenge, DefaultOperationInvoker, Direction, InvocationError,
-    InvocationLimits, InvocationSupport, OperationRequest, OutputEvent, ProviderIo,
+    BindingInvoker, BindingInvokerExt, BindingRequest, BoundaryFailureKind, CanActOnKind,
+    CancellationToken, CarrierErrorKind, Context, ContextChallenge, DefaultOperationInvoker,
+    Direction, InvocationError, InvocationLimits, OperationRequest, OutputEvent, ProviderIo,
     ValidationEvidence,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
@@ -68,8 +68,8 @@ fn challenge() -> ContextChallenge {
     ))
     .unwrap()
 }
-impl InvocationSupport for Provider {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Provider {
+    fn can_act_on(&self, kind: &str) -> bool {
         self.queries.fetch_add(1, Ordering::Relaxed);
         self.supported && kind == "fixture"
     }
@@ -180,13 +180,13 @@ async fn binding_is_lazy_owned_exact_and_descriptorless() {
 async fn missing_binding_is_terminal_but_empty_key_is_local() {
     let provider = Provider::new(Mode::Empty);
     let client = &provider;
-    assert_eq!(
+    assert!(matches!(
         client
             .invoke(BindingRequest::new(document("{}"), ""), control())
             .unwrap_err()
             .kind(),
-        BoundaryFailureKind::EmptyString
-    );
+        BoundaryFailureKind::Carrier(error) if error.kind() == CarrierErrorKind::EmptyString("binding")
+    ));
     let (_, mut output) = client
         .invoke(BindingRequest::new(document("{}"), "missing"), control())
         .unwrap()
@@ -235,7 +235,7 @@ async fn all_selection_keys_are_checked_before_any_support_query() {
     );
     for bad in ["missing", "other"] {
         let request =
-            OperationRequest::ordered(document("{}"), "echo", vec!["a".into(), bad.into()]);
+            OperationRequest::selection(document("{}"), "echo", vec!["a".into(), bad.into()]);
         assert_eq!(
             client
                 .select(&request.interface, &request.address)
@@ -268,7 +268,7 @@ async fn aliases_ordered_selection_and_ambiguity_follow_caller_policy() {
     );
     let (_, mut output) = client.invoke(request, control()).unwrap().split();
     assert_eq!(code(output.next().await), "ERR_BINDING_SELECTION_REQUIRED");
-    let request = OperationRequest::ordered(doc, "alias", vec!["b".into(), "a".into()]);
+    let request = OperationRequest::selection(doc, "alias", vec!["b".into(), "a".into()]);
     let selected = client.select(&request.interface, &request.address).unwrap();
     assert_eq!(selected.operation().key(), "echo");
     let (_, mut output) = client.invoke(request, control()).unwrap().split();
@@ -277,7 +277,7 @@ async fn aliases_ordered_selection_and_ambiguity_follow_caller_policy() {
     assert_eq!(selected.key(), "b");
     let before_calls = provider.calls.load(Ordering::Relaxed);
     let before_queries = provider.queries.load(Ordering::Relaxed);
-    let request = OperationRequest::ordered(document("{}"), "absent", vec!["missing".into()]);
+    let request = OperationRequest::selection(document("{}"), "absent", vec!["missing".into()]);
     assert_eq!(
         client
             .select(&request.interface, &request.address)
@@ -291,7 +291,7 @@ async fn aliases_ordered_selection_and_ambiguity_follow_caller_policy() {
     assert_eq!(provider.queries.load(Ordering::Relaxed), before_queries);
     let (_, mut duplicate) = client
         .invoke(
-            OperationRequest::ordered(document("{}"), "echo", vec!["a".into(), "a".into()]),
+            OperationRequest::selection(document("{}"), "echo", vec!["a".into(), "a".into()]),
             control(),
         )
         .unwrap()
@@ -400,7 +400,7 @@ fn selection_requires_only_support_and_does_no_schema_or_dispatch_work() {
     use openbindings_invocation::{BindingChoice, OperationAddress};
 
     // This signature protects select's bounds independently of construction.
-    fn select<P: InvocationSupport, E>(
+    fn select<P: CanActOnKind, E>(
         client: &DefaultOperationInvoker<P, E>,
         interface: &ConformantDocument,
         address: &OperationAddress,
@@ -408,8 +408,8 @@ fn selection_requires_only_support_and_does_no_schema_or_dispatch_work() {
         client.select(interface, address)
     }
     struct SupportOnly;
-    impl InvocationSupport for SupportOnly {
-        fn can_invoke(&self, kind: &str) -> bool {
+    impl CanActOnKind for SupportOnly {
+        fn can_act_on(&self, kind: &str) -> bool {
             kind == "fixture"
         }
     }
@@ -1210,7 +1210,7 @@ fn explicit_preparation_distinguishes_absence_missing_name_and_declared_refusal(
     );
     assert_eq!(
         error.to_string(),
-        "operation preparation name resolution failed"
+        "operation preparation failed to identify the operation"
     );
     assert_eq!(preps.get(), 0);
     assert_eq!(evaluations.get(), 0);
@@ -1239,27 +1239,30 @@ async fn prepared_choice_admission_and_complete_membership_checks_precede_suppor
     );
     let prepared = client.prepare(document("{}"), "echo", &control()).unwrap();
     for (choice, kind) in [
-        (vec![], BoundaryFailureKind::EmptyArray),
-        (vec![String::new()], BoundaryFailureKind::EmptyString),
+        (vec![], CarrierErrorKind::EmptyArray),
+        (
+            vec![String::new()],
+            CarrierErrorKind::EmptyString("selection"),
+        ),
     ] {
         assert_eq!(
             prepared
-                .select(&provider, &BindingChoice::Ordered(choice.clone()))
+                .select(&provider, &BindingChoice::Selection(choice.clone()))
                 .unwrap_err()
                 .code(),
             "ERR_BINDING_NOT_FOUND"
         );
-        assert_eq!(
+        assert!(matches!(
             prepared
                 .clone()
-                .invoke(&provider, BindingChoice::Ordered(choice), None, control())
+                .invoke(&provider, BindingChoice::Selection(choice), None, control())
                 .unwrap_err()
                 .kind(),
-            kind
-        );
+            BoundaryFailureKind::Carrier(error) if error.kind() == kind
+        ));
     }
     for bad in ["other", "missing"] {
-        let choice = BindingChoice::Ordered(vec!["a".into(), bad.into()]);
+        let choice = BindingChoice::Selection(vec!["a".into(), bad.into()]);
         assert_eq!(
             prepared.select(&provider, &choice).unwrap_err().code(),
             "ERR_BINDING_NOT_FOUND"
@@ -1298,7 +1301,7 @@ async fn concurrent_prepared_clones_keep_selection_context_cancellation_and_evid
         .clone()
         .invoke(
             &provider,
-            BindingChoice::Ordered(vec!["b".into(), "a".into()]),
+            BindingChoice::Selection(vec!["b".into(), "a".into()]),
             Some(context_a.clone()),
             parent.clone(),
         )
@@ -1435,15 +1438,15 @@ async fn empty_operation_addresses_resolve_as_absent_names() {
     }
     assert!(matches!(
         client.prepare(document("{}"), "", &control()),
-        Err(OperationPreparationFailure::Resolution(error)) if error.code() == "ERR_OPERATION_NOT_FOUND"
+        Err(OperationPreparationFailure::Identification(error)) if error.code() == "ERR_OPERATION_NOT_FOUND"
     ));
     assert_eq!(provider.calls.load(Ordering::Relaxed), 0);
 }
 
 /// Counts the emissions its provider io acknowledged.
 struct EmitsFour(Cell<usize>);
-impl InvocationSupport for EmitsFour {
-    fn can_invoke(&self, _: &str) -> bool {
+impl CanActOnKind for EmitsFour {
+    fn can_act_on(&self, _: &str) -> bool {
         true
     }
 }

@@ -14,7 +14,7 @@ fn default_diagnostics_omit_problems_with_long_source_locations() {
         .conformant()
         .expect("conformant document");
     let operation = document
-        .resolve_operation("check")
+        .operation_identified_by("check")
         .expect("declared operation");
     let fields: serde_json::Map<_, _> = (0..257).map(|i| (format!("f{i}"), json!(0))).collect();
     let input = JsonValue::parse(json!({&key:fields}).to_string()).unwrap();

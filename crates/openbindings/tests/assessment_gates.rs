@@ -424,7 +424,7 @@ fn the_whole_document_check_reaches_a_verdict_at_every_admitted_size() {
             .report()
             .findings
             .iter()
-            .all(|finding| finding.code != "fixed-schema-limit-or-failure")
+            .all(|finding| finding.code != "schema-check-inconclusive")
     );
 }
 
@@ -567,8 +567,8 @@ fn version_declarations_follow_the_specification_examples() {
             GovernedBy(version) => {
                 let refusal = result.unwrap_err();
                 assert_eq!(
-                    (refusal.declared.as_str(), refusal.supported),
-                    (version, "0.2.x")
+                    (refusal.declared.as_str(), refusal.supported_line),
+                    (version, "0.2")
                 );
             }
         }
@@ -631,7 +631,9 @@ fn x_prefixed_operation_keys_enter_the_identifier_namespace() {
         } else {
             assert_eq!(report.conclusion, Conformance::Conformant, "{text}");
             let proof = validation.conformant().unwrap();
-            let key = proof.resolve_operation("x-a").map(|op| op.key().to_owned());
+            let key = proof
+                .operation_identified_by("x-a")
+                .map(|op| op.key().to_owned());
             assert_eq!(key.as_deref(), selected, "{text}");
         }
     }

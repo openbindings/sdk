@@ -116,47 +116,28 @@ impl SchemaSpace {
         }
     }
 }
-/// Extensible cause of a refusal during static reference inspection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-#[non_exhaustive]
-pub enum ReferenceRefusalReason {
-    /// A referenced resource was not supplied; inspection performs no acquisition.
-    ResourceUnavailable,
-    /// The reference is malformed or cannot be interpreted.
-    InvalidReference,
-    /// The reference does not identify a schema.
-    MissingTarget,
-    /// More than one declaration claims the target.
-    AmbiguousTarget,
-    /// The resource conflicts with another admitted identity.
-    IdentityConflict,
-    /// Inspection does not support a required capability.
-    UnsupportedCapability,
-    /// Inspection exceeded a work or representation limit.
-    LimitExceeded,
-    /// The caller cancelled inspection.
-    Cancelled,
-    /// Document preconditions or the resolver prevented inspection; `code` identifies the cause.
-    ResolverFailure,
-}
-
 /// A reference-inspection refusal, separate from a value outcome.
 /// Later versions may add fields: read them by name and match with `..`.
 #[derive(Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct ReferenceRefusal {
-    /// Broad refusal category.
-    pub reason: ReferenceRefusalReason,
+    /// The same resolution cause returned by an environment query.
+    pub reason: ResolutionFailureKind,
     /// Stable detail code.
     pub code: String,
     /// Explanatory text without source-controlled details by default.
     pub message: String,
     /// Original schema location, when established.
     pub location: Option<SchemaOrigin>,
-    /// Resolved identity of an unavailable resource, when that is the cause.
-    /// This is source-controlled URI text; inspection never fetches it.
-    pub resource_uri: Option<String>,
+}
+impl ReferenceRefusal {
+    /// Resolved identity when the referenced resource was unavailable.
+    pub fn resource_uri(&self) -> Option<&str> {
+        match &self.reason {
+            ResolutionFailureKind::ResourceUnavailable { uri } => Some(uri),
+            _ => None,
+        }
+    }
 }
 impl std::fmt::Debug for ReferenceRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -168,67 +149,48 @@ impl std::fmt::Debug for ReferenceRefusal {
 }
 impl std::fmt::Display for ReferenceRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self.reason {
-            ReferenceRefusalReason::ResourceUnavailable => {
-                "reference resource unavailable; supply the required external schema"
-            }
-            ReferenceRefusalReason::InvalidReference => "reference is invalid",
-            ReferenceRefusalReason::MissingTarget => "reference target is missing",
-            ReferenceRefusalReason::AmbiguousTarget => "reference target is ambiguous",
-            ReferenceRefusalReason::IdentityConflict => "reference resource identities conflict",
-            ReferenceRefusalReason::UnsupportedCapability => {
-                "reference inspection requires an unsupported capability"
-            }
-            ReferenceRefusalReason::LimitExceeded => {
-                "reference inspection reached a limit; inspect PreparationLimits"
-            }
-            ReferenceRefusalReason::Cancelled => "reference inspection was cancelled",
-            ReferenceRefusalReason::ResolverFailure => "reference inspection could not complete",
-        })
+        f.write_str(self.reason.description())
     }
 }
 impl std::error::Error for ReferenceRefusal {}
 fn reference_refusal(f: embedding::Failure) -> ReferenceRefusal {
-    use ReferenceRefusalReason as R;
+    use ResolutionFailureKind as R;
     use embedding::FailureReason as F;
-    let reason = match f.reason {
-        F::Cancelled => R::Cancelled,
-        F::LimitExceeded => R::LimitExceeded,
-        _ if f.query_failure.is_some() => {
-            use embedding::QueryFailure as Q;
-            match f.query_failure.as_deref().expect("query cause") {
-                Q::MalformedReference | Q::InvalidIdentifier => R::InvalidReference,
-                Q::MissingTarget | Q::NonSchemaTarget | Q::MissingAnchor => R::MissingTarget,
-                Q::AmbiguousAnchor => R::AmbiguousTarget,
-                Q::IdentityConflict => R::IdentityConflict,
-                Q::InvalidExternalSchema => R::ResolverFailure,
-                Q::ResourceUnavailable(_) => R::ResourceUnavailable,
-                Q::UnsupportedDialect(_) | Q::UnsupportedCapability(_) => R::UnsupportedCapability,
-            }
+    let reason = if let Some(cause) = f.query_failure {
+        query_kind(*cause)
+    } else {
+        match f.reason {
+            F::Cancelled => R::Cancelled,
+            F::LimitExceeded => R::LimitExceeded {
+                resource: f.code.to_string(),
+            },
+            F::UnsupportedCapability => R::UnsupportedCapability {
+                capability: f.code.to_string(),
+            },
+            _ => match f.code.as_ref() {
+                "resource-identity-conflict" | "ambiguous-resource" => R::IdentityConflict,
+                "ambiguous-anchor" | "ambiguous-dynamic-anchor" => {
+                    R::Undefined(ReferenceDefect::AmbiguousAnchor)
+                }
+                "non-schema-target" | "resource-root" => {
+                    R::Undefined(ReferenceDefect::NonSchemaTarget)
+                }
+                "anchor-missing" => R::Undefined(ReferenceDefect::MissingAnchor),
+                "anonymous-relative-reference" | "missing-base" => {
+                    R::Undefined(ReferenceDefect::InvalidIdentifier)
+                }
+                "invalid-reference" | "fragment-encoding" | "reference-type" => {
+                    R::Undefined(ReferenceDefect::MalformedReference)
+                }
+                _ => R::ResolverFailure,
+            },
         }
-        F::ResourceUnavailable => R::ResourceUnavailable,
-        F::UnsupportedCapability => R::UnsupportedCapability,
-        _ => match f.code.as_ref() {
-            "resource-identity-conflict" | "ambiguous-resource" => R::IdentityConflict,
-            "ambiguous-anchor" | "ambiguous-dynamic-anchor" => R::AmbiguousTarget,
-            "non-schema-target" | "anchor-missing" | "resource-root" => R::MissingTarget,
-            "invalid-reference"
-            | "anonymous-relative-reference"
-            | "fragment-encoding"
-            | "missing-base"
-            | "reference-type" => R::InvalidReference,
-            _ => R::ResolverFailure,
-        },
     };
     ReferenceRefusal {
         reason,
         code: f.code.into_owned(),
         message: f.message.into_owned(),
         location: f.location.map(crate::schema::evaluation::original_location),
-        resource_uri: match f.query_failure.map(|cause| *cause) {
-            Some(embedding::QueryFailure::ResourceUnavailable(uri)) => Some(uri),
-            _ => None,
-        },
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -247,14 +209,14 @@ fn reference_refusal(f: embedding::Failure) -> ReferenceRefusal {
 /// }
 /// ```
 pub enum ReferenceResolution {
-    /// A static target was located in the supplied original context.
+    /// The reference identifies a static target and resolves to that schema (OpenBindings §7).
     Located {
         /// Original target resource and pointer, not a fetched or generated address.
         target: SchemaOrigin,
         /// True when evaluation must additionally apply dynamic-anchor scope; the static target alone is not the final runtime target.
         dynamic_lookup: bool,
     },
-    /// No sound target could be established within supported capabilities and supplied resources.
+    /// The reference identifies nothing under OpenBindings §7, or the SDK declined to establish a target.
     Unresolved {
         /// Structured unresolved-reference cause at the original reference location when available.
         detail: ReferenceRefusal,
@@ -301,8 +263,8 @@ impl std::fmt::Debug for Reference {
 /// By default retains at most 8 MiB of generated and source text in reference entries,
 /// adjustable with [`ReferenceLimits`]:
 /// all location, resource-root, target and refusal pointers, every origin's
-/// retrieval URI, keywords, spellings, refusal codes/messages and unavailable-resource
-/// URIs. Text is counted in UTF-8 bytes; pointers through an unpaired name use
+/// retrieval URI, keywords, spellings, refusal codes and messages, and each
+/// resolution cause's URI or capability. Text is counted in UTF-8 bytes; pointers through an unpaired name use
 /// two bytes per UTF-16 unit. This is a text allowance, not total heap usage.
 /// The whole entry is charged before its text is materialized or cloned. The
 /// first entry that does not fit stops traversal and returns [`Self::Incomplete`]
@@ -404,12 +366,14 @@ impl Document {
         limits: ReferenceLimits,
         control: &dyn WorkControl,
     ) -> ReferenceReport {
-        use ReferenceRefusalReason::{Cancelled, ResolverFailure, UnsupportedCapability};
+        use ResolutionFailureKind::{Cancelled, ResolverFailure, UnsupportedCapability};
         let refusal = if control.is_cancelled() {
             Some((Cancelled, "cancelled", "reference inspection was cancelled"))
         } else if crate::conformance::version_refusal(self.value()).is_some() {
             Some((
-                UnsupportedCapability,
+                UnsupportedCapability {
+                    capability: "unsupported-version".into(),
+                },
                 "unsupported-version",
                 "reference inspection requires a supported specification version",
             ))
@@ -430,7 +394,6 @@ impl Document {
                     code: code.into(),
                     message: message.into(),
                     location: None,
-                    resource_uri: None,
                 },
             };
         }
@@ -482,8 +445,12 @@ pub enum ResolutionFailureKind {
     },
     /// A reached resource has conflicting identity or invalid dialect metadata.
     InvalidExternalSchema,
+    /// Multiple resources claim the same identity.
+    IdentityConflict,
+    /// Document preconditions or a resolver failure prevented inspection.
+    ResolverFailure,
     /// A work or representation bound was reached.
-    Limit {
+    LimitExceeded {
         /// Resource whose bound was reached.
         resource: String,
     },
@@ -504,8 +471,10 @@ impl std::fmt::Debug for ResolutionFailureKind {
             Self::UnsupportedDialect { .. } => "UnsupportedDialect { .. }",
             Self::UnsupportedCapability { .. } => "UnsupportedCapability { .. }",
             Self::InvalidExternalSchema => "InvalidExternalSchema",
-            Self::Limit { .. } => "Limit { .. }",
+            Self::LimitExceeded { .. } => "LimitExceeded { .. }",
             Self::Cancelled => "Cancelled",
+            Self::IdentityConflict => "IdentityConflict",
+            Self::ResolverFailure => "ResolverFailure",
             Self::WrongEnvironment => "WrongEnvironment",
             Self::NotSchemaLocation => "NotSchemaLocation",
             Self::InvalidAnchorName => "InvalidAnchorName",
@@ -533,7 +502,12 @@ impl std::fmt::Debug for ResolutionFailure {
 }
 impl std::fmt::Display for ResolutionFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match &self.kind {
+        f.write_str(self.kind.description())
+    }
+}
+impl ResolutionFailureKind {
+    fn description(&self) -> &'static str {
+        match self {
             ResolutionFailureKind::Undefined(defect) => match defect {
                 ReferenceDefect::MalformedReference => "schema reference is malformed",
                 ReferenceDefect::MissingTarget => "schema reference target is missing",
@@ -556,8 +530,12 @@ impl std::fmt::Display for ResolutionFailure {
             ResolutionFailureKind::InvalidExternalSchema => {
                 "schema reference resource has invalid identity or dialect metadata"
             }
-            ResolutionFailureKind::Limit { .. } => "schema reference resolution reached a limit",
+            ResolutionFailureKind::LimitExceeded { .. } => {
+                "schema reference resolution reached a limit"
+            }
             ResolutionFailureKind::Cancelled => "schema reference resolution was cancelled",
+            ResolutionFailureKind::IdentityConflict => "reference resource identities conflict",
+            ResolutionFailureKind::ResolverFailure => "reference inspection could not complete",
             ResolutionFailureKind::WrongEnvironment => {
                 "schema reference node belongs to a different environment"
             }
@@ -567,7 +545,7 @@ impl std::fmt::Display for ResolutionFailure {
             ResolutionFailureKind::InvalidAnchorName => {
                 "schema reference dynamic-anchor name is invalid"
             }
-        })
+        }
     }
 }
 impl std::error::Error for ResolutionFailure {}
@@ -720,9 +698,8 @@ pub(crate) fn query_kind(error: embedding::QueryFailure) -> ResolutionFailureKin
         Q::MissingAnchor => R::Undefined(D::MissingAnchor),
         Q::AmbiguousAnchor => R::Undefined(D::AmbiguousAnchor),
         Q::InvalidIdentifier => R::Undefined(D::InvalidIdentifier),
-        Q::IdentityConflict | Q::InvalidExternalSchema | Q::UnsupportedDialect(None) => {
-            R::InvalidExternalSchema
-        }
+        Q::IdentityConflict => R::IdentityConflict,
+        Q::InvalidExternalSchema | Q::UnsupportedDialect(None) => R::InvalidExternalSchema,
         Q::ResourceUnavailable(uri) => R::ResourceUnavailable { uri },
         Q::UnsupportedDialect(Some(uri)) => R::UnsupportedDialect { uri },
         Q::UnsupportedCapability(capability) => R::UnsupportedCapability {

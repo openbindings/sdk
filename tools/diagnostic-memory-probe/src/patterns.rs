@@ -26,7 +26,7 @@ fn prepare(
 ) -> Result<PreparedSchema<openbindings_json_schema_evaluator::DefaultValidator>, PreparationFailure>
 {
     proof
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .expect("declared operation")
         .input()
         .expect("declared input")
@@ -37,7 +37,7 @@ fn prepare(
 }
 fn refusal_resource(failure: PreparationFailure) -> String {
     match failure.kind {
-        PreparationFailureKind::Limit { resource } => resource,
+        PreparationFailureKind::LimitExceeded { resource } => resource,
         other => panic!("expected a typed limit, got {other:?}"),
     }
 }
@@ -64,7 +64,7 @@ fn form_bytes(pattern: &str) -> usize {
     let (mut refused, mut admitted) = (0, Limits::default().total_pattern_bytes);
     assert!(prepare(&proof, Limits::default()).is_ok());
     let limited = proof
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .unwrap()
         .input()
         .unwrap()

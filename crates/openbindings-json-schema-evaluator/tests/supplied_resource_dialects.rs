@@ -27,7 +27,7 @@ fn prepare(
         document: JsonValue::parse(resource).unwrap(),
     }])
     .unwrap();
-    let operation = proof.resolve_operation("op").unwrap();
+    let operation = proof.operation_identified_by("op").unwrap();
     operation
         .input()
         .unwrap()
@@ -380,7 +380,7 @@ fn stopped_inventory_cannot_certify_external_names_but_contained_priority_surviv
         .conformant()
         .unwrap();
         proof
-            .resolve_operation("op")
+            .operation_identified_by("op")
             .unwrap()
             .input()
             .unwrap()

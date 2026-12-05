@@ -1,7 +1,7 @@
 //! Closed operation opening payload with one explicit addressing form.
 use crate::{
-    BoundaryFailure,
-    boundary::{BoundaryFailureKind, encode, failure, nonempty, object, string},
+    BoundaryFailure, CarrierErrorKind,
+    boundary::{encode, nonempty, object, shape, string},
     value,
 };
 use openbindings::{ConformantDocument, JsonLimits, JsonRef, JsonValue};
@@ -11,7 +11,7 @@ use serde::{Serialize, Serializer, ser::SerializeMap};
 /// One operation address. Binding selection is caller policy, never context.
 #[derive(Clone)]
 pub enum OperationAddress {
-    /// A primary operation name or alias and optional caller-ordered binding keys.
+    /// An operation key or alias and optional caller-ordered binding keys.
     Operation {
         /// Exact name in the document's flat operation key-and-alias namespace.
         name: String,
@@ -52,7 +52,7 @@ impl OperationRequest {
         }
     }
     /// Address an operation with an explicit ordered binding selection.
-    pub fn ordered(
+    pub fn selection(
         interface: ConformantDocument,
         name: impl Into<String>,
         selection: Vec<String>,
@@ -83,11 +83,10 @@ impl OperationRequest {
             OperationAddress::Operation { selection, .. } => {
                 if let Some(keys) = selection {
                     if keys.is_empty() {
-                        return Err(failure(BoundaryFailureKind::EmptyArray, "/selection"));
+                        return Err(shape(CarrierErrorKind::EmptyArray, "/selection"));
                     }
                     for key in keys {
-                        nonempty(key, "/selection")
-                            .map_err(|_| failure(BoundaryFailureKind::EmptyString, "/selection"))?;
+                        nonempty(key, "/selection")?;
                     }
                 }
                 Ok(())
@@ -124,7 +123,7 @@ impl OperationRequest {
                     .map(|keys| {
                         keys.elements()
                             .ok_or_else(|| {
-                                failure(BoundaryFailureKind::ExpectedArray, "/selection")
+                                shape(CarrierErrorKind::FieldType("selection"), "/selection")
                             })?
                             .map(|key| string(key, "/selection").map(str::to_owned))
                             .collect::<Result<Vec<_>, _>>()
@@ -135,7 +134,7 @@ impl OperationRequest {
             (None, Some(key), None) => {
                 OperationAddress::Binding(string(key, "/binding")?.to_owned())
             }
-            _ => return Err(failure(BoundaryFailureKind::InvalidAddress, "")),
+            _ => return Err(shape(CarrierErrorKind::InvalidAddress, "")),
         };
         let request = Self {
             interface: value::interface(value)?,

@@ -2,7 +2,7 @@ use openbindings::JsonValue;
 use openbindings_schema_comparison::*;
 fn input(text: &str) -> SchemaInput {
     let value = JsonValue::parse(text).unwrap();
-    SchemaInput::new(value.clone(), value)
+    ComparisonContext::new(value.clone()).schema(value)
 }
 
 #[test]

@@ -45,7 +45,7 @@ fn pattern_subschemas_reached_through_references_stay_evaluable() {
         }))
         .unwrap();
         let contract = proof
-            .resolve_operation("op")
+            .operation_identified_by("op")
             .expect("declared operation")
             .input()
             .expect("declared input")
@@ -71,7 +71,7 @@ fn pattern_subschema_failures_name_the_original_child_assertion() {
     let validation = document.validate().unwrap();
     let proof = validation.conformant().expect("conformant fixture");
     let contract = proof
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .unwrap()
         .input()
         .unwrap()
@@ -142,7 +142,7 @@ fn the_original_annotation_walk_is_not_compiler_recursion() {
         .conformant()
         .expect("conformant")
         .clone();
-    let operation = proof.resolve_operation("op").unwrap();
+    let operation = proof.operation_identified_by("op").unwrap();
     let prepared = operation
         .input()
         .unwrap()

@@ -39,7 +39,7 @@ pub(in super::super) struct Programs {
     failure: Cell<Option<&'static str>>,
 }
 fn limit(resource: &'static str) -> PreparationFailure {
-    PreparationFailure::new(PreparationFailureKind::Limit {
+    PreparationFailure::new(PreparationFailureKind::LimitExceeded {
         resource: resource.into(),
     })
 }

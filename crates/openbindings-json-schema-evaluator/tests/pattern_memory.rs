@@ -23,7 +23,7 @@ fn prepare(
         .unwrap()
         .conformant()
         .expect("conformant document")
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .expect("declared operation")
         .input()
         .expect("declared input")
@@ -72,7 +72,7 @@ fn small(count: usize) -> Vec<String> {
 fn assert_memory_refusal(refused: &PreparationFailure) {
     assert_eq!(
         refused.kind,
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: "pattern-total-memory-limit".into(),
         }
     );
@@ -84,7 +84,7 @@ fn counted_repetitions_exhaust_one_shared_construction_allowance() {
         let refused = prepare(&counted_names(count, json!(true)), Limits::default()).unwrap_err();
         assert_eq!(
             refused.kind,
-            PreparationFailureKind::Limit {
+            PreparationFailureKind::LimitExceeded {
                 resource: "pattern-construction-helper-payload".into(),
             }
         );
@@ -175,7 +175,7 @@ fn shared_preparation_exhaustion_cannot_be_deferred_to_first_use() {
     let failure = prepare(&pattern_values(&patterns), Limits::default()).unwrap_err();
     assert_eq!(
         failure.kind,
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: "pattern-construction-helper-payload".into(),
         }
     );

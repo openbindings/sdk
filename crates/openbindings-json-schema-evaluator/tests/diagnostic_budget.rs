@@ -16,7 +16,9 @@ fn prepared(
         .unwrap()
         .conformant()
         .expect("conformant document");
-    let operation = doc.resolve_operation("op").expect("declared operation");
+    let operation = doc
+        .operation_identified_by("op")
+        .expect("declared operation");
     let contract = operation.input().expect("declared input");
     match contract.prepare(&DefaultEvaluator::with_limits(limits), &resources) {
         Ok(contract) => contract,
@@ -32,7 +34,7 @@ fn prepare_input(
         .unwrap()
         .conformant()
         .unwrap()
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .unwrap()
         .input()
         .unwrap()

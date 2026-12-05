@@ -6,7 +6,7 @@ fn named_and_operation_schemas_retain_original_reference_context() {
     let (named, input, changed) = {
         let original = Document::parse(r##"{"openbindings":"0.2.0","operations":{"read":{"input":{"$ref":"#/schemas/number"}}},"schemas":{"number":{"type":"integer"}}}"##).unwrap();
         let proof = original.validate().unwrap().conformant().unwrap();
-        let operation = proof.resolve_operation("read").unwrap();
+        let operation = proof.operation_identified_by("read").unwrap();
         let changed = original
             .edit(&[Edit::set(
                 &["schemas", "number"],
@@ -57,7 +57,7 @@ fn absent_false_true_and_null_schemas_remain_distinct_owned_values() {
         let proof = document.validate().unwrap().conformant().unwrap();
         ["absent", "never", "any", "null"]
             .into_iter()
-            .map(|key| proof.resolve_operation(key).unwrap().input())
+            .map(|key| proof.operation_identified_by(key).unwrap().input())
             .collect()
     };
     assert!(schemas[0].is_none());

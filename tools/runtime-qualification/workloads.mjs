@@ -17,7 +17,7 @@ function conformant(document) {
 // Prepare one operation's input schema; release the unprepared owner.
 // The detached operation record needs no disposal.
 function prepareInput(proof, name, options) {
-  const operation = proof.resolveOperation(name);
+  const operation = proof.operationIdentifiedBy(name);
   check(operation, "missing operation " + name);
   let contract;
   try {
@@ -135,7 +135,7 @@ export function runTier(sdk, testing, fixture, timed = true) {
       check(assessment.status === "conformant", JSON.stringify(assessment));
       proof = assessment.document;
       contract = take("contextAndPrepare", () => {
-        operation = proof.resolveOperation("check");
+        operation = proof.operationIdentifiedBy("check");
         input = proof.inputSchema(operation.key);
         const result = input.prepare();
         check(result.status === "ready", JSON.stringify(result));

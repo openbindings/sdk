@@ -2,32 +2,32 @@
 
 Start with [call an operation](first-call.md) for the shortest call, and
 [handle every outcome](document-to-typed-result.md) for a complete application
-with an in-process adapter.
+with an in-process kind implementation.
 
 `BindingInvoker` runs an explicitly named binding from an owned conformant
 interface. Import `BindingInvokerExt` to call its checked methods directly.
 `OperationInvoker` describes operation invocation; `DefaultOperationInvoker<P,E>`
-provides the SDK implementation. It resolves operation keys/aliases, applies the
+provides the SDK implementation. It identifies operation keys/aliases, applies the
 caller's binding choice, and evaluates values against each declared input/output schema. Both return
 an invocation with separate input, output and control handles.
 
-Binding adapters implement `handle_invoke` and `handle_preflight`. The checked
+kind implementations implement `handle_invoke` and `handle_preflight`. The checked
 methods belong to a blanket implementation and cannot be overridden. Calling the
 public hooks explicitly bypasses those checks. Routers forward hooks to their
-selected adapters with the same I/O, so checks and channels are not duplicated.
+selected kind implementations with the same I/O, so checks and channels are not duplicated.
 Custom binding limits are supplied to `invoke_with_limits` or `preflight_with_limits`;
 invalid limits are local `BoundaryFailureKind::InvalidLimits` failures.
 
 Third-party `OperationInvoker` implementations can construct an `Invocation` with
 `Invocation::new(limits, control, start)`. The closure receives connected `ProviderIo`
 and local cancellation only when output is first polled. The constructor handles
-streaming lifecycle, not operation resolution or schema validation; those remain
+streaming lifecycle, not operation identification or schema validation; those remain
 the implementation's responsibility. `OperationRequest::admit` checks address shape
 without serialization. The full handle and its input/output/control split are retained.
 
 ## Call an operation
 
-The [complete walkthrough](document-to-typed-result.md) constructs an adapter,
+The [complete walkthrough](document-to-typed-result.md) constructs a kind implementation,
 prepares schemas, sends input, observes the terminal and decodes a typed output.
 For a lazy call, use `invoker.invoke(request, control)` instead of preparing first;
 it prepares each declared direction on its first value within that attempt.
@@ -41,17 +41,17 @@ outer fields, and context in which any object repeats a decoded member name, thr
 local `BoundaryFailure`, separately from invocation terminals.
 
 `OperationRequest::operation(interface, name)` requires a sole invocable candidate.
-`ordered(interface, name, keys)` selects the first invocable listed binding, after
+`selection(interface, name, keys)` selects the first invocable listed binding, after
 checking that **every** key belongs to the operation. Repeated keys are permitted.
-`binding(interface, key)` derives the operation and bypasses support selection.
+`binding(interface, key)` derives the operation and bypasses binding selection.
 No preference, deprecation flag, key order or registration order silently breaks
-ambiguity. The optional native `InvocationSupport` facet supplies routing knowledge;
+ambiguity. The optional native `CanActOnKind` facet supplies routing knowledge;
 it is not a portable kind-description query. `BindingInvokerExt` needs no facet.
 `DefaultOperationInvoker` construction, configuration and `prepare` need only
 `BindingInvoker`; `invoke`, `preflight`, `PreparedOperation::invoke` and the
-`OperationInvoker` implementation require `BindingInvoker + InvocationSupport`,
+`OperationInvoker` implementation require `BindingInvoker + CanActOnKind`,
 even for an explicit binding. A provider without routing knowledge implements
-`can_invoke` as `false`, never a blanket `true`. Operation-name selection then
+`can_act_on` as `false`, never a blanket `true`. Operation-name selection then
 fails closed with `ERR_BINDING_NOT_FOUND`; explicit bindings are unaffected.
 
 ## Driving, closure and cancellation
@@ -85,7 +85,7 @@ retaining or polling provider work. Local cancellation affects only that attempt
 external cancellation synchronously revokes its shared handoffs. Dropping output
 cancels and releases its future. `InvocationControl::cancel` settles the attempt.
 The provider future is never polled again and is dropped at the output handle's next poll or when that handle
-is dropped. An adapter cannot await cancellation in that future
+is dropped. A kind implementation cannot await cancellation in that future
 and then run async cleanup. Synchronous `Drop` cleanup can release resources;
 work requiring async cleanup must be owned separately. The cancellation token is
 useful for detached work and for synchronous loops that check it cooperatively.
@@ -128,14 +128,14 @@ data. Explanation limits and `problems_complete` still apply; see
 [reading explanations](schema-evaluators.md#read-an-explanation).
 
 For reuse, call `invoker.prepare(interface, name, &control)`. The resulting
-`PreparedOperation<V>` owns the original document, canonical operation key and
+`PreparedOperation<V>` owns the original document, operation key and
 optional validators. It retains no provider, evaluator or invoker lifetime, and can
 outlive the whole originating invoker. Failed or cancelled preparation releases
 partial validators; retry with healthy control and unchanged inputs is supported.
 
 Consume a prepared owner using
 `prepared.invoke(&provider, choice, context, control)`. `BindingChoice::Sole`,
-`Ordered(keys)` and `Binding(key)` express the remaining caller choice. A foreign
+`Selection(keys)` and `Binding(key)` express the remaining caller choice. A foreign
 operation's binding fails before provider work. Clone the prepared owner when V
 supports cloning; callers decide whether V copies or shares compiled state. Each
 attempt owns V, so a Send-but-not-Sync validator can yield a Send future with a Sync
@@ -155,7 +155,7 @@ terminal event to `on_event`. Enable Tokio's `rt` feature.
 use std::{error::Error, sync::Arc};
 use openbindings::JsonValue;
 use openbindings_invocation::{BindingInvoker, CancellationToken,
-    DefaultOperationInvoker, InvocationSupport, OperationRequest, OutputEvent};
+    DefaultOperationInvoker, CanActOnKind, OperationRequest, OutputEvent};
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 
 fn spawn_stream<P>(
@@ -165,7 +165,7 @@ fn spawn_stream<P>(
     mut on_event: impl FnMut(OutputEvent) + Send + 'static,
 ) -> tokio::task::JoinHandle<Result<(), Box<dyn Error + Send + Sync>>>
 where
-    P: BindingInvoker + InvocationSupport + Send + Sync + 'static,
+    P: BindingInvoker + CanActOnKind + Send + Sync + 'static,
     for<'a> P::Invoke<'a>: Send,
 {
     tokio::spawn(async move {
@@ -211,7 +211,7 @@ advisory future when the provider supports it.
 
 The portable `InvocationError` carries only code and optional exact data, preserving
 absence versus null. Only current interface/kind-owned codes have portable meaning.
-Provider-supplied operation-layer resolution/validation codes are rejected at the
+Provider-supplied operation-layer identification/validation codes are rejected at the
 provider boundary; `ERR_BINDING_NOT_FOUND` belongs to the binding interface and is
 allowed. Local evidence and resource-policy findings never become portable data.
 

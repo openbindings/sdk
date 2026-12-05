@@ -254,7 +254,7 @@ fn check_request(value: &kind::CheckSourceRequest) {
         context(&v);
     }
 }
-fn checked_source(value: &kind::CheckedSource) {
+fn checked_source(value: &kind::SourceEntry) {
     let _ = (
         value.value(),
         value.kind(),
@@ -419,7 +419,7 @@ pub fn carriers(data: &[u8]) -> bool {
         21 => opaque!(kind::KindDescription, description),
         22 => opaque!(kind::DescribeKindRequest, describe_request),
         23 => opaque!(kind::CheckSourceRequest, check_request),
-        24 => opaque!(kind::CheckedSource, checked_source),
+        24 => opaque!(kind::SourceEntry, checked_source),
         25 => opaque!(kind::CheckRejection, rejection),
         _ => unreachable!(),
     }

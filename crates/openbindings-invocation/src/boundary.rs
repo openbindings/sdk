@@ -1,11 +1,12 @@
 //! Local invocation admission and bounded encoding, separate from wire failures.
+use crate::{CarrierError, CarrierErrorKind};
 use openbindings::{JsonKind, JsonLimits, JsonRef, JsonValue};
 use serde::Serialize;
 use std::{collections::BTreeSet, fmt};
 
 /// A local request, provider-result or resource-policy failure.
 /// This record never becomes portable invocation error data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoundaryFailure {
     kind: BoundaryFailureKind,
     path: &'static str,
@@ -13,7 +14,7 @@ pub struct BoundaryFailure {
 impl BoundaryFailure {
     /// The structural or local policy cause.
     pub fn kind(&self) -> BoundaryFailureKind {
-        self.kind
+        self.kind.clone()
     }
     /// A fixed SDK path; no authored member name is copied into it.
     pub fn path(&self) -> &'static str {
@@ -22,42 +23,33 @@ impl BoundaryFailure {
 }
 impl fmt::Display for BoundaryFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?} at {}", self.kind, self.path)
+        match &self.kind {
+            BoundaryFailureKind::Carrier(_) => {
+                write!(f, "invalid invocation carrier at {}", self.path)
+            }
+            kind => write!(f, "{kind:?} at {}", self.path),
+        }
     }
 }
-impl std::error::Error for BoundaryFailure {}
+impl std::error::Error for BoundaryFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.kind {
+            BoundaryFailureKind::Carrier(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Reasons local invocation admission cannot proceed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BoundaryFailureKind {
     /// Caller-selected invocation limits cannot form a valid handoff.
     InvalidLimits,
-    /// An interpreted object contains an unknown member.
-    UnexpectedMember,
-    /// A required field is missing.
-    MissingMember,
-    /// An interpreted member's decoded name is repeated, or an object anywhere
-    /// in `/context` repeats a decoded member name.
-    DuplicateMember,
-    /// A field requires an object.
-    ExpectedObject,
-    /// A field requires an array.
-    ExpectedArray,
-    /// A field requires a string.
-    ExpectedString,
-    /// A routing name or code cannot be represented as Unicode scalar text.
-    UnpairedString,
-    /// A required nonempty string is empty.
-    EmptyString,
-    /// An ordered selection is empty.
-    EmptyArray,
-    /// Operation and binding address fields do not form one valid choice.
-    InvalidAddress,
+    /// The opening or response carrier has the wrong shape.
+    Carrier(CarrierError),
     /// The supplied interface does not have a current conformance proof.
     InvalidDocument,
-    /// Context challenge data does not have its shared closed shape.
-    InvalidChallenge,
     /// An encoded value exceeds the selected exact-JSON bounds.
     EncodingLimit,
     /// A binding provider used an operation-layer reserved failure code.
@@ -74,6 +66,25 @@ pub enum BoundaryFailureKind {
 pub(crate) fn failure(kind: BoundaryFailureKind, path: &'static str) -> BoundaryFailure {
     BoundaryFailure { kind, path }
 }
+pub(crate) fn shape(kind: CarrierErrorKind, path: &'static str) -> BoundaryFailure {
+    let pointer = path.parse().expect("fixed carrier pointer");
+    failure(
+        BoundaryFailureKind::Carrier(CarrierError::new(kind, Some(pointer))),
+        path,
+    )
+}
+
+pub(crate) fn nested_shape(error: CarrierError, path: &'static str) -> BoundaryFailure {
+    let suffix = error.pointer().and_then(|p| p.as_str()).unwrap_or("");
+    let pointer = format!("{path}{suffix}")
+        .parse()
+        .expect("fixed carrier pointer");
+    failure(
+        BoundaryFailureKind::Carrier(CarrierError::new(error.kind(), Some(pointer))),
+        path,
+    )
+}
+
 pub(crate) fn object(
     value: JsonRef<'_>,
     allowed: &[&str],
@@ -81,38 +92,38 @@ pub(crate) fn object(
 ) -> Result<(), BoundaryFailure> {
     let fields = value
         .members()
-        .ok_or_else(|| failure(BoundaryFailureKind::ExpectedObject, path))?;
+        .ok_or_else(|| shape(CarrierErrorKind::ExpectedObject, path))?;
     let mut seen = BTreeSet::new();
     for field in fields {
         let name = string(field.name, path)?;
         if !allowed.contains(&name) {
-            return Err(failure(BoundaryFailureKind::UnexpectedMember, path));
+            return Err(shape(CarrierErrorKind::UnexpectedMember, path));
         }
         if !seen.insert(name) {
-            return Err(failure(BoundaryFailureKind::DuplicateMember, path));
+            return Err(shape(CarrierErrorKind::DuplicateMember, path));
         }
     }
     Ok(())
 }
 pub(crate) fn required<'a>(
     value: JsonRef<'a>,
-    name: &str,
+    name: &'static str,
     path: &'static str,
 ) -> Result<JsonRef<'a>, BoundaryFailure> {
     value
         .get(name)
-        .ok_or_else(|| failure(BoundaryFailureKind::MissingMember, path))
+        .ok_or_else(|| shape(CarrierErrorKind::MissingField(name), path))
 }
 pub(crate) fn string<'a>(
     value: JsonRef<'a>,
     path: &'static str,
 ) -> Result<&'a str, BoundaryFailure> {
     value.as_str().ok_or_else(|| {
-        failure(
+        shape(
             if value.kind() == JsonKind::String {
-                BoundaryFailureKind::UnpairedString
+                CarrierErrorKind::UnpairedString
             } else {
-                BoundaryFailureKind::ExpectedString
+                CarrierErrorKind::FieldType(path.trim_start_matches('/'))
             },
             path,
         )
@@ -120,7 +131,10 @@ pub(crate) fn string<'a>(
 }
 pub(crate) fn nonempty(value: &str, path: &'static str) -> Result<(), BoundaryFailure> {
     if value.is_empty() {
-        Err(failure(BoundaryFailureKind::EmptyString, path))
+        Err(shape(
+            CarrierErrorKind::EmptyString(path.trim_start_matches('/')),
+            path,
+        ))
     } else {
         Ok(())
     }

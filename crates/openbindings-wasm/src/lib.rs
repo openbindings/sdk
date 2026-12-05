@@ -62,11 +62,11 @@ fn error(code: &str, message: impl ToString) -> JsValue {
 }
 fn input_error(e: InputError) -> JsValue {
     let kind = match e.kind() {
-        InputErrorKind::InvalidUtf8 => "InvalidUtf8",
-        InputErrorKind::ByteOrderMark => "ByteOrderMark",
-        InputErrorKind::Syntax => "Syntax",
-        InputErrorKind::Limit => "Limit",
-        _ => "Unknown",
+        InputErrorKind::InvalidUtf8 => "invalid-utf8",
+        InputErrorKind::ByteOrderMark => "byte-order-mark",
+        InputErrorKind::Syntax => "syntax",
+        InputErrorKind::Limit => "limit",
+        _ => "unknown",
     };
     JsValue::from_str(&encoded(
         json!({"code":e.code(),"kind":kind,"byte_offset":e.byte_offset(),"line":e.line(),"byte_column":e.byte_column(),"message":e.to_string()}),
@@ -552,10 +552,7 @@ impl std::fmt::Debug for WasmDocumentValidation {
 #[wasm_bindgen]
 impl WasmDocumentValidation {
     pub fn report(&self) -> String {
-        self.handle.with_assessment(|assessment| match assessment {
-            Ok(v) => object!("report": exact::json(v.report()), "status": "report"),
-            Err(e) => encoded(json!({"status":"version-refused", "refusal":e})),
-        })
+        self.handle.with_assessment(validation_report)
     }
     #[wasm_bindgen(js_name=takeConformant)]
     pub fn take_conformant(&self) -> Option<WasmConformantDocument> {
@@ -751,12 +748,12 @@ impl WasmConformantDocument {
                 value: entry.value().to_owned(),
             }))
     }
-    #[wasm_bindgen(js_name=resolveOperation)]
-    pub fn resolve_operation(&self, name: &str) -> Result<String, JsValue> {
+    #[wasm_bindgen(js_name=operationIdentifiedBy)]
+    pub fn operation_identified_by(&self, name: &str) -> Result<String, JsValue> {
         let entry = self
             .handle
             .proof("document-conformance")?
-            .resolve_operation(name);
+            .operation_identified_by(name);
         Ok(encoded(entry.as_ref().map(operation_metadata)))
     }
     #[wasm_bindgen(js_name=operationBindings)]
@@ -1122,17 +1119,24 @@ impl Default for WasmResources {
         Self::new()
     }
 }
-// Registration failures keep the facade's vocabulary independent of Rust types.
 fn resource_error(failure: &ExternalSchemaError) -> JsValue {
-    if let ExternalSchemaErrorKind::Limit { resource } = &failure.kind {
-        JsValue::from_str(&encoded(json!({
-            "code": "resource",
-            "message": "external schema registration exceeded a preparation limit",
-            "details": { "resource": resource },
-        })))
+    use ExternalSchemaErrorKind as K;
+    let details = match &failure.kind {
+        K::InvalidIdentity => json!({"kind":"invalid-identity"}),
+        K::RepeatedIdentity => json!({"kind":"repeated-identity"}),
+        K::DuplicateMembers => json!({"kind":"duplicate-members"}),
+        K::Cancelled => json!({"kind":"cancelled"}),
+        K::Limit { resource } => json!({"kind":"limit","resource":resource}),
+        _ => return error("resource", failure),
+    };
+    let message = if matches!(failure.kind, K::Limit { .. }) {
+        "external schema registration exceeded a preparation limit".to_owned()
     } else {
-        error("resource", failure)
-    }
+        failure.to_string()
+    };
+    JsValue::from_str(&encoded(
+        json!({"code":"resource", "message":message, "details":details}),
+    ))
 }
 /// Entries collected for one `ExternalSchemas::new`, so a set is admitted once
 /// rather than rebuilt for each added resource.
@@ -1360,25 +1364,33 @@ impl WasmPrepared {
         }
     }
 }
+fn validation_report(assessment: &Result<DocumentValidation, VersionRefusal>) -> String {
+    match assessment {
+        Ok(v) => object!("report": exact::json(v.report()), "status": "report"),
+        Err(e) => encoded(json!({"status":"version-refused", "refusal":e})),
+    }
+}
+
 /// Without caller-supplied limits, use the byte, node and nesting limits of
 /// `validate_document`, including its 10,000-level nesting cap. With limits,
 /// use `validate_document_with_limits`. The bindings copy
 /// the bytes into module memory once; a document the validation keeps holds that
 /// copy as its text.
 #[wasm_bindgen(js_name=validateBytes)]
-pub fn validate_bytes(bytes: Vec<u8>, limits: Option<Vec<u32>>) -> Result<String, JsValue> {
+pub fn validate_bytes(bytes: Vec<u8>, limits: Option<Vec<u32>>) -> Result<Vec<JsValue>, JsValue> {
     let validation = match limits {
         None => validate_document_owned(bytes),
         Some(limits) => validate_document_owned_with_limits(bytes, admission(&limits)?),
     };
-    Ok(match validation {
-        Ok(a) => object!("report": exact::json(a.report()), "status": "report"),
-        Err(e) => encoded(json!({"status":"version-refused","refusal":e})),
-    })
+    let mut result = vec![JsValue::from_str(&validation_report(&validation))];
+    if let Some(proof) = validation.ok().and_then(|v| v.conformant()) {
+        result.push(WasmConformantDocument::from_proof(proof).into());
+    }
+    Ok(result)
 }
 /// As [`validate_bytes`], for text encoded into module memory directly.
 #[wasm_bindgen(js_name=validateText)]
-pub fn validate_text(text: String, limits: Option<Vec<u32>>) -> Result<String, JsValue> {
+pub fn validate_text(text: String, limits: Option<Vec<u32>>) -> Result<Vec<JsValue>, JsValue> {
     validate_bytes(text.into_bytes(), limits)
 }
 /// The default admission limits: bytes, nodes and nesting.
@@ -1394,7 +1406,7 @@ pub fn identity_byte_limit() -> u32 {
 #[wasm_bindgen(js_name=versionPolicy)]
 pub fn version_policy() -> String {
     encoded(
-        json!({"authoring_version":AUTHORING_VERSION,"supported_versions":SUPPORTED_VERSIONS,"applied_spec_revision":APPLIED_SPEC_REVISION}),
+        json!({"authoring_version":AUTHORING_VERSION,"supported_line":SUPPORTED_LINE,"applied_spec_revision":APPLIED_SPEC_REVISION}),
     )
 }
 #[wasm_bindgen(js_name=checkVersion)]
@@ -1421,8 +1433,8 @@ pub fn evaluator_limits() -> String {
     encoded(Limits::default())
 }
 
-#[wasm_bindgen(js_name=discoveryEndpoint)]
-pub fn discovery_endpoint(origin: &str, allow_http: Option<bool>) -> Result<String, JsValue> {
+#[wasm_bindgen]
+pub fn endpoint(origin: &str, allow_http: Option<bool>) -> Result<String, JsValue> {
     openbindings_http_discovery::ClientOptions {
         allow_http: allow_http.unwrap_or(false),
         ..Default::default()
@@ -1438,13 +1450,6 @@ pub fn discovery_document_url(url: &str, allow_http: Option<bool>) -> Result<Str
     }
     .document_url(url)
     .map_err(|e| error(e.code, e))
-}
-#[wasm_bindgen(js_name=discoveryPolicy)]
-pub fn discovery_policy() -> String {
-    use openbindings_http_discovery::*;
-    encoded(
-        json!({"version":COMPANION_VERSION,"revision":APPLIED_COMPANION_REVISION,"well_known_path":WELL_KNOWN_PATH,"media_type":MEDIA_TYPE,"accept":ACCEPT,"default_max_document_bytes":DEFAULT_MAX_DOCUMENT_BYTES}),
-    )
 }
 #[wasm_bindgen]
 pub struct WasmDiscovery {
@@ -1588,7 +1593,7 @@ mod location_transfer_tests {
         // A JSON tree cannot hold this finding's pointer; the bridge writes
         // its exact escape, which a JavaScript host parses back exactly.
         let text = r#"{"openbindings":"0.2.0","operations":{},"x":{"\ud800":{"k":0,"k":1}}}"#;
-        let report = validate_bytes(text.as_bytes().to_vec(), None).unwrap();
+        let report = validation_report(&validate_document_owned(text.as_bytes().to_vec()));
         assert!(report.starts_with(r#"{"report":{"#));
         assert!(report.contains(r#""pointer":"/x/\ud800/k""#), "{report}");
         let value = WasmJson::parse_text(text.into(), None).unwrap();

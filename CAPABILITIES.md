@@ -7,12 +7,12 @@ Start with a working example in the [Rust guide](docs/rust-first-use.md) or
 
 ## Documents and exact values
 
-The SDK applies OpenBindings `release/0.2` at `58b009c6503543e6e9529aa64a9f9580d684046a`.
+The SDK applies OpenBindings `release/0.2` at `d5649f2481228d53e819a565bca3863d5c16a4bd`.
 It checks the document rules and reports met, violated or
 inconclusive evidence where applicable. A parsed document keeps its exact bytes
 and supports immutable edits that return a new revision; validation that establishes every rule yields a
 conformant document. A single well-formed declaration outside the supported line
-yields a version refusal (the corpus outcome `not-assessed`). A repeated
+yields a version refusal. Only a version no published text governs yields the corpus outcome `not-assessed`. A refusal of another published line means a line this build does not implement. A repeated
 `openbindings` member declares no version and violates OBI-01. Conformance checks a document independently of the truth of its author claims
 about examples, binding realization and idempotence, dependency consumption, and
 correspondence. A binding makes no claim about availability.
@@ -133,7 +133,7 @@ qualification scopes are recorded in [performance boundaries](docs/performance-b
 The optional [comparison companion](crates/openbindings-schema-comparison/README.md)
 implements normalized identity, directional compatibility and interface checking
 from `OB-2020-12` profile 0.1 at interfaces revision
-`fccce0c9e245c1d38b79b09070d03f0aaa699a91`. It preserves optional
+`c86799a3994aea2dd6bb722816f9573a41d37d20`. It preserves optional
 slots, exact numbers/strings, opaque keyword values and union multiplicity. Comparison resolves references under OpenBindings §7 with caller-supplied roots,
 bases and resources. The comparison code handles `$id` independently of the
 document validator and performs neither fetching nor value evaluation. Its identity answer
@@ -141,11 +141,10 @@ is profile identity, not general schema equivalence or a verified reuse claim.
 
 The comparison fixture harness passes 72 ordinary and 15 JSON-text identity groups,
 plus all 226 ordinary and 32 exact directional groups, with no skipped groups. Directional verdicts distinguish compatible,
-incompatible and indeterminate; interface checking retains every operation,
-every distinct alias match, realization/consumption selected by a callback on
-each required/provided pair (or a missing match), skipped slots
-and comparison failures. Missing operations have one correspondence with no role;
-present correspondences expose one role through `Option<OperationRole>`.
+incompatible and indeterminate; interface checking retains each in-scope required operation. The SDK
+records each accepted match and selected realization or consumption flow, skipped
+slots and comparison failures. No accepted match produces a single missing
+operation comparison with no role.
 Cancellation returns an error; exhausted allowances remain slot failures.
 Callers choose summary treatment of failures;
 `Verdict::collapse` takes verdicts only. Reusable `ComparisonContext`s index
@@ -220,7 +219,7 @@ the caller chooses a time bound through cancellation or `Some(work_units)`.
 Per-check uses scratch and completed relationship indexes are released. These do not cover provider work or core prospective
 rebuild/validation internals, which retain core limits. Cancellation is checked
 around those synchronous core calls. These checks do not qualify an application
-or adapter for deployment.
+or kind implementation for deployment.
 
 ## Runtime qualifications
 

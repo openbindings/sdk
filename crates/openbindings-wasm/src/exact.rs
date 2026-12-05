@@ -104,8 +104,8 @@ record!(ValidationReport, v, {
     "findings_truncated": v.findings_truncated,
 });
 record!(ReferenceRefusal, v, {
-    "reason": v.reason, "code": &v.code, "message": &v.message,
-    "location": json(&v.location), "resource_uri": &v.resource_uri,
+    "reason": &v.reason, "code": &v.code, "message": &v.message,
+    "location": json(&v.location),
 });
 record!(Reference, v, {
     "location": json(&v.location), "resource_root": json(&v.resource_root), "keyword": &v.keyword,
@@ -282,7 +282,7 @@ mod tests {
             panic!("missing resource")
         };
         assert!(detail.location.is_some());
-        assert!(detail.resource_uri.is_some());
+        assert!(detail.resource_uri().is_some());
         agrees(detail);
         agrees(&references[0]);
         agrees(&references[0].resolution);
@@ -310,7 +310,7 @@ mod tests {
             PreparationFailureKind::UnsupportedCapability {
                 capability: "capability".into(),
             },
-            PreparationFailureKind::Limit {
+            PreparationFailureKind::LimitExceeded {
                 resource: "work".into(),
             },
             PreparationFailureKind::Cancelled,

@@ -81,6 +81,9 @@ impl EditPointer {
         Self::Text(pointer)
     }
 }
+/// Use `set` and `remove` to build a path from decoded member names or indices.
+/// Use `set_at` and `remove_at` when you already have an RFC 6901 pointer,
+/// for example the exact pointer from a finding.
 impl Edit {
     /// Set an exact value at decoded path segments. Parents must already exist.
     #[must_use]

@@ -84,7 +84,7 @@ fn reference_allowance_charges_whole_entries_at_the_exact_boundary() {
         },
         &AtomicBool::new(true),
     ));
-    assert_eq!(refusal.reason, ReferenceRefusalReason::Cancelled);
+    assert_eq!(refusal.reason, ResolutionFailureKind::Cancelled);
 }
 
 #[test]

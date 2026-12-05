@@ -139,7 +139,7 @@ test("static reference matrix and concrete completions through Wasm", async () =
                 ? (actual.outcome === "N" &&
                     actual.detail.reason === "limit-exceeded") ||
                   (actual.outcome === "refused" &&
-                    actual.failure.kind === "limit")
+                    actual.failure.kind === "limit-exceeded")
                 : false;
       assert.ok(
         matched,

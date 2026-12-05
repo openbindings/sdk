@@ -1,7 +1,7 @@
 use openbindings::{JsonValue, Pointer};
 use openbindings_kind_description::{
     CarrierError, CarrierErrorKind as Kind, CheckDescription, CheckRejection, CheckSourceRequest,
-    CheckedSource, InvokeDescription, KindDescription, KindSummary, PullDescription,
+    InvokeDescription, KindDescription, KindSummary, PullDescription, SourceEntry,
 };
 
 fn json(text: &str) -> JsonValue {
@@ -23,7 +23,7 @@ fn decoder_locations_use_only_fixed_fields_and_support_indices() {
     for (error, kind, pointer) in [
         (KindSummary::from_json(json("null")).unwrap_err(), Kind::ExpectedObject, ""),
         (KindSummary::from_json(json(r#"{"PRIVATE_DOCUMENT_VALUE":1,"PRIVATE_DOCUMENT_VALUE":2}"#)).unwrap_err(), Kind::DuplicateMember, ""),
-        (CheckedSource::from_json(json(r#"{"PRIVATE_DOCUMENT_VALUE":null}"#)).unwrap_err(), Kind::UnexpectedMember, ""),
+        (SourceEntry::from_json(json(r#"{"PRIVATE_DOCUMENT_VALUE":null}"#)).unwrap_err(), Kind::UnexpectedMember, ""),
         (KindSummary::from_json(json(r#"{"kind":"PRIVATE_DOCUMENT_VALUE"}"#)).unwrap_err(), Kind::MissingField("supports"), "/supports"),
         (KindSummary::from_json(json(r#"{"kind":"k","supports":null}"#)).unwrap_err(), Kind::FieldType("supports"), "/supports"),
         (KindSummary::from_json(json(r#"{"kind":"k","supports":["a","", "c"]}"#)).unwrap_err(), Kind::EmptyString("supports"), "/supports/1"),

@@ -12,16 +12,16 @@ for schema gates, every failure and typed output, read
 [handle every outcome](https://github.com/openbindings/sdk/blob/main/docs/document-to-typed-result.md).
 
 For a complete protocol implementation walkthrough, read
-[writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
+[writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
 
 `BindingInvoker` runs one binding of an owned conformant document.
-`OperationInvoker` resolves operations, selects bindings and validates values.
+`OperationInvoker` identifies operations, selects bindings and validates values.
 `DefaultOperationInvoker<P,E>` supplies that implementation using a binding invoker,
 an evaluator and external schemas. The SDK chooses
 no async runtime, registry, transport, credential store or retry policy.
 
 Implement `handle_invoke` and `handle_preflight`, then import `BindingInvokerExt`
-to call the checked `invoke` and `preflight` methods directly on your adapter.
+to call the checked `invoke` and `preflight` methods directly on your kind implementation.
 These SDK-owned methods perform admission, cancellation and result checks;
 calling a `handle_*` method explicitly bypasses those checks. Custom handoff
 limits are arguments to `invoke_with_limits` and `preflight_with_limits`.
@@ -30,11 +30,11 @@ Invalid limits return `BoundaryFailureKind::InvalidLimits` before provider work.
 The role's associated futures borrow the provider, so `BindingInvoker` is not a
 trait object. A host routing among several kinds holds each invoker as a
 `BoxBindingInvoker` (`Send` futures) or `LocalBoxBindingInvoker` (local futures).
-Both implement `BindingInvoker` and `InvocationSupport`, so checked calls and
+Both implement `BindingInvoker` and `CanActOnKind`, so checked calls and
 `DefaultOperationInvoker` work over them; each call allocates its future once.
 
 This implementation targets the binding-invoker and operation-invoker **0.1**
-interfaces at revision `fccce0c9e245c1d38b79b09070d03f0aaa699a91`, independently of
+interfaces at revision `c86799a3994aea2dd6bb722816f9573a41d37d20`, independently of
 OpenBindings **0.2** and the package version.
 
 ```rust
@@ -134,21 +134,21 @@ The name grammar in OpenBindings OBI-04 excludes empty keys and aliases.
 The binding-invoker carrier requires a nonempty binding name. Exact data preserves absence, null and original
 number spelling. A document's opaque data still must satisfy the OpenBindings document rules.
 
-Operation-name selection uses the provider's optional native `InvocationSupport`
+Operation-name selection uses the provider's optional native `CanActOnKind`
 facet. Every ordered selection key must belong to that operation, including keys
-after the first usable choice. An explicit binding bypasses support selection.
+after the first usable choice. An explicit binding bypasses binding selection.
 No preference, deprecation flag, key order or registration order silently chooses
 among multiple candidates. This routing facet is not a portable kind-description
 operation. Direct `BindingInvokerExt` calls need only `BindingInvoker` and do
 not validate operation schemas. `DefaultOperationInvoker` construction,
 configuration and `prepare` need only `BindingInvoker`. Its `invoke`, `preflight`
-and `OperationInvoker` implementation need `BindingInvoker + InvocationSupport`,
+and `OperationInvoker` implementation need `BindingInvoker + CanActOnKind`,
 even with an explicit binding; `PreparedOperation::invoke` also requires both traits.
 
 Call `DefaultOperationInvoker::select(&interface, &address)` before loading
 source-specific context. It returns an `openbindings::Binding`, with its
 key, source and operation, using only the document, address and the provider's
-`InvocationSupport::can_invoke`. It performs no schema work, context access or
+`CanActOnKind::can_act_on`. It performs no schema work, context access or
 provider invocation. Read `binding.source()`, load that source's stored context,
 then pass the selected key in `OperationRequest::binding(interface, binding.key())`
 with that context to `invoke` or `preflight`. This explicit binding keeps the
@@ -157,13 +157,13 @@ ordered list's operation membership before support queries. It does not admit
 the address: an empty ordered list or an empty key in that list returns
 `ERR_BINDING_NOT_FOUND`, while `invoke` and `preflight` reject those malformed
 lists with a `BoundaryFailure`. The `select` method itself needs only
-`P: InvocationSupport`.
+`P: CanActOnKind`.
 
 For a prepared operation, call `prepared.select(&provider, &choice)`, read its
 binding's source and load that source's context, then invoke with
 `BindingChoice::Binding(binding.key().into())` and that context. Prepared selection
 also requires the binding to realize the prepared operation, including for an
-explicit key. Its provider needs only `InvocationSupport`. To preflight that
+explicit key. Its provider needs only `CanActOnKind`. To preflight that
 binding, use an explicit `OperationRequest::binding` with the prepared interface
 snapshot and the source's context. Selection does not pin a later operation-name
 or ordered-list selection.
@@ -184,9 +184,9 @@ preparation refusal from the original per-value outcome. This evidence stays loc
 portable validation errors have code only.
 
 Applications can route to several binding invokers by implementing the two
-`handle_*` methods and forwarding the same `ProviderIo` to the chosen adapter.
+`handle_*` methods and forwarding the same `ProviderIo` to the chosen kind implementation.
 Use the child's `handle_*` methods there so a second invocation is not created.
-Implement `InvocationSupport` when invoking or preflighting through that router
+Implement `CanActOnKind` when invoking or preflighting through that router
 with `DefaultOperationInvoker`.
 The SDK provides no aggregate or registry.
 
@@ -217,7 +217,7 @@ parsed values. Set `Some(bytes)` for a delivery policy; `Some(0)` refuses every
 value. The check does not bound parsing allocations or retained parent JSON arenas.
 JSON parsing retains its independent 32 MiB default byte limit. `InvocationError`
 codes are nonempty Rust strings and therefore contain only Unicode scalar values;
-decoding a code with an unpaired surrogate returns `BoundaryFailureKind::UnpairedString`.
+decoding a code with an unpaired surrogate returns `CarrierErrorKind::UnpairedString`.
 Unknown codes in that domain and exact error data remain unchanged, subject to
 finite encoding limits and reserved-code admission. Providers
 own the no-output/no-operation-effect guarantee of `CONTEXT_REQUIRED`; the SDK

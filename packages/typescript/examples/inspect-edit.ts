@@ -14,7 +14,7 @@ export function inspectBindings(text: string, operationName: string) {
   const checked = document.validate();
   if (checked.status !== "conformant") return checked;
   using proof = checked.document;
-  const operation = proof.resolveOperation(operationName);
+  const operation = proof.operationIdentifiedBy(operationName);
   if (!operation) return { status: "missing" as const };
   const rows = [];
   for (const binding of proof.operationBindings(operation.key)!) {
@@ -33,18 +33,18 @@ export function inspectBindings(text: string, operationName: string) {
 
 const pointer = (name: string) =>
   name.replaceAll("~", "~0").replaceAll("/", "~1");
-/** Application editing policy: add a tag to a primary operation, if present. */
+/** Add a tag to the operation with this key, if present. */
 export function addTag(
   document: Document,
-  primaryKey: string,
+  operationKey: string,
   tag: string,
 ): Document | undefined {
   const checked = document.validate();
   if (checked.status !== "conformant") return undefined;
   using proof = checked.document;
-  const operation = proof.operation(primaryKey);
+  const operation = proof.operation(operationKey);
   if (!operation) return undefined;
-  return document.set(`/operations/${pointer(primaryKey)}/tags`, [
+  return document.set(`/operations/${pointer(operationKey)}/tags`, [
     ...new Set([...(operation.tags ?? []), tag]),
   ]);
 }
@@ -62,7 +62,7 @@ function edited(document: Document) {
 export function editMetadata(
   text: string,
   description: string,
-  primaryKey: string,
+  operationKey: string,
   tag: string,
 ) {
   const opened = Document.parse(text);
@@ -72,13 +72,13 @@ export function editMetadata(
     const checked = document.validate();
     if (checked.status !== "conformant") return checked;
     using proof = checked.document;
-    const operation = proof.operation(primaryKey);
+    const operation = proof.operation(operationKey);
     if (!operation) return { status: "operation-missing" as const };
     using changed = document.edit([
       { op: "set", pointer: "/description", value: description },
       {
         op: "set",
-        pointer: `/operations/${pointer(primaryKey)}/tags`,
+        pointer: `/operations/${pointer(operationKey)}/tags`,
         value: [...new Set([...(operation.tags ?? []), tag])],
       },
     ]);

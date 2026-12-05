@@ -63,7 +63,6 @@ export async function apiQualityCases(sdk, http) {
         : `{"openbindings":"0.2.0","description":${token},"operations":{}}`;
       const document = parsed(text);
       const checked = document.validate();
-      if (checked.status === "conformant") own(checked.document);
       check(
         (checked.status === "conformant") === conforms,
         "surrogate proof boundary",
@@ -74,6 +73,7 @@ export async function apiQualityCases(sdk, http) {
       );
       for (const validation of [checked, sdk.validateDocument(text)]) {
         check(validation.status !== "version-refused", "supported version");
+        if (validation.status === "conformant") own(validation.document);
         const report = validation.report;
         check(
           report.conclusion === (conforms ? "conformant" : "non-conformant"),
@@ -120,7 +120,7 @@ export async function apiQualityCases(sdk, http) {
       }
     }
     check(
-      !("discover" in sdk) && !("DiscoveryPublication" in sdk),
+      !("discover" in sdk) && !("Publication" in sdk),
       "root HTTP removals",
     );
     check(
@@ -131,7 +131,7 @@ export async function apiQualityCases(sdk, http) {
       '{"openbindings":"0.2.0","operations":{"run":{"aliases":["execute"],"input":{"type":"integer"}},"empty":{},"never":{"input":false},"object":{"input":{"const":{"n":9007199254740993}}},"remote":{"input":{"$ref":"https://schema.test/id"}}}}',
     );
     const inspected = own(document.validate().document);
-    const operation = inspected.resolveOperation("execute");
+    const operation = inspected.operationIdentifiedBy("execute");
     check(Object.isFrozen(operation), "frozen canonical selected operation");
     check(operation.aliases === operation.aliases, "stable frozen array field");
     throws(
@@ -142,7 +142,7 @@ export async function apiQualityCases(sdk, http) {
       "runtime readonly",
     );
     check(
-      inspected.resolveOperation("missing") === undefined,
+      inspected.operationIdentifiedBy("missing") === undefined,
       "missing selection",
     );
     const ambiguous = parsed(
@@ -199,7 +199,7 @@ export async function apiQualityCases(sdk, http) {
       "absent contract setup",
     );
     check(
-      conformant.resolveOperation("missing") === undefined,
+      conformant.operationIdentifiedBy("missing") === undefined,
       "missing operation setup",
     );
     check(
@@ -360,7 +360,7 @@ export async function apiQualityCases(sdk, http) {
       testing.liveStorageOwners() === beforeValue,
       "post admission cancellation cleanup",
     );
-    // The bridge's actual pinned input-error kind is "Limit" (capital L).
+    // The bridge's actual pinned input-error kind is "limit" (capital L).
     // A large exact fragment is admitted by itself; embedding it can exceed the
     // aggregate parse limit even though the ordinary encoder borrows its tokens.
     const deep = exact("[".repeat(10000) + "0" + "]".repeat(10000));
@@ -453,7 +453,7 @@ export async function apiQualityCases(sdk, http) {
     const checked = document.validate();
     check(checked.status === "conformant", "proof");
     const proof = own(checked.document);
-    const publication = own(new http.DiscoveryPublication(proof));
+    const publication = own(new http.Publication(proof));
     proof.dispose();
     document.dispose();
     conformant.dispose();
@@ -486,7 +486,7 @@ export async function apiQualityCases(sdk, http) {
       '{"openbindings":"0.2.0","operations":{},"unknown":1}',
     );
     throws(
-      () => new http.DiscoveryPublication(notConformant),
+      () => new http.Publication(notConformant),
       () => true,
       "runtime forged proof refused",
     );

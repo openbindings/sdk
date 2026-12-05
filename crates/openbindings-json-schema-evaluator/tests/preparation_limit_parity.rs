@@ -8,7 +8,11 @@ fn refuses(case: usize, limits: PreparationLimits) {
         serde_json::from_str(include_str!("fixtures/preparation-limit-parity.json")).unwrap();
     let document = Document::parse(fixture["document"].as_str().unwrap()).unwrap();
     let proof = document.validate().unwrap().conformant().unwrap();
-    let schema = proof.resolve_operation("run").unwrap().input().unwrap();
+    let schema = proof
+        .operation_identified_by("run")
+        .unwrap()
+        .input()
+        .unwrap();
     let uri = fixture["uri"].as_str().unwrap();
     let external = ExternalSchema {
         uri: uri.into(),
@@ -23,7 +27,7 @@ fn refuses(case: usize, limits: PreparationLimits) {
         resources.prepare_with_control(uri, &evaluator, &limits, &control),
     ] {
         let failure = result.unwrap_err();
-        let PreparationFailureKind::Limit { resource } = failure.kind else {
+        let PreparationFailureKind::LimitExceeded { resource } = failure.kind else {
             panic!("expected preparation limit, got {failure:?}")
         };
         assert_eq!(resource, fixture["cases"][case]["code"].as_str().unwrap());

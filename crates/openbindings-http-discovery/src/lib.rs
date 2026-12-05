@@ -19,7 +19,7 @@ pub const ACCEPT: &str = "application/vnd.openbindings+json, application/json";
 /// Applied HTTP discovery companion version, independent of the SDK crate version.
 pub const COMPANION_VERSION: &str = "0.1.0";
 /// Exact specification revision defining this companion's behavior.
-pub const APPLIED_COMPANION_REVISION: &str = "58b009c6503543e6e9529aa64a9f9580d684046a";
+pub const APPLIED_COMPANION_REVISION: &str = "d5649f2481228d53e819a565bca3863d5c16a4bd";
 /// Default decoded discovery-body limit: 1 MiB (1,048,576 bytes).
 pub const DEFAULT_MAX_DOCUMENT_BYTES: usize = 1 << 20;
 

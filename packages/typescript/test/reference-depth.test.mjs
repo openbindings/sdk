@@ -30,7 +30,10 @@ test("inspection reports present and missing targets at validation's depth", () 
           });
         } else {
           assert.equal(reference.resolution.status, "unresolved");
-          assert.equal(reference.resolution.detail.reason, "missing-target");
+          assert.equal(
+            reference.resolution.detail.reason.details,
+            "missing-target",
+          );
           assert.equal(reference.resolution.detail.code, "missing-target");
           assert.deepEqual(reference.resolution.detail.location, {
             retrievalUri: null,
@@ -64,7 +67,7 @@ test("deep relative identities refuse cleanly at the identity allowance", () => 
       } else {
         assert.equal(report.complete, false);
         assert.deepEqual(report.retained, []);
-        assert.equal(report.limitation.reason, "limit-exceeded");
+        assert.equal(report.limitation.reason.kind, "limit-exceeded");
         assert.equal(report.limitation.code, "schema-identity-bytes");
         assert.equal(report.limitation.location, null);
       }

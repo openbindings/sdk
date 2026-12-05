@@ -54,7 +54,7 @@ impl std::hash::Hash for ResourceIdentity {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ResourceBase<'a> {
     /// The OpenBindings document resource has no publicly named base.
-    AnonymousDocument,
+    DocumentResource,
     /// Resolved original identifier spelling, used as a reference base.
     Named(&'a str),
     /// A declared identifier did not establish a usable base.
@@ -76,7 +76,7 @@ structural_debug!(
 impl fmt::Debug for ResourceBase<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::AnonymousDocument => "AnonymousDocument",
+            Self::DocumentResource => "DocumentResource",
             Self::Named(_) => "Named(..)",
             Self::Invalid => "Invalid",
         })
@@ -187,7 +187,7 @@ fn construction_failure(
     if failure.origin.is_none()
         && !matches!(
             failure.kind,
-            PreparationFailureKind::Limit { .. } | PreparationFailureKind::Cancelled
+            PreparationFailureKind::LimitExceeded { .. } | PreparationFailureKind::Cancelled
         )
         && openbindings_internal_json::backend::location_pointer_size(
             schema.value.view(),
@@ -220,7 +220,7 @@ impl SchemaNode {
             .space
             .resource(self.environment.inner.space.node(self.id).resource);
         if resource.anonymous {
-            ResourceBase::AnonymousDocument
+            ResourceBase::DocumentResource
         } else {
             resource
                 .base
@@ -240,7 +240,7 @@ impl SchemaNode {
             .as_deref()
             .filter(|uri| crate::uri::absolute(uri))
     }
-    /// Schema at this resource's root. The anonymous document resource has no
+    /// Schema at this resource's root. The document resource has no
     /// schema root: the OpenBindings object is never fabricated as a schema.
     pub fn resource_root(&self) -> Option<Self> {
         self.environment

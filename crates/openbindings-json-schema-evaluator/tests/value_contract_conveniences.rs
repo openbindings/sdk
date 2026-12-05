@@ -16,7 +16,7 @@ fn document(schema: &str) -> ConformantDocument {
 /// Prepare the input schema selected by its alias with the default evaluator.
 fn prepare(schema: &str) -> PreparedSchema<openbindings_json_schema_evaluator::DefaultValidator> {
     document(schema)
-        .resolve_operation("find")
+        .operation_identified_by("find")
         .expect("declared alias")
         .input()
         .expect("declared input")
@@ -35,7 +35,9 @@ fn default_preparation_matches_explicit_policy_and_retains_ready_work() {
         (r#"{"pattern":"x"}"#, r#""x""#),
     ] {
         let proof = document(schema);
-        let operation = proof.resolve_operation("find").expect("declared alias");
+        let operation = proof
+            .operation_identified_by("find")
+            .expect("declared alias");
         let contract = operation.input().expect("declared input");
         let ready = contract
             .prepare(
@@ -75,7 +77,7 @@ fn default_preparation_matches_explicit_policy_and_retains_ready_work() {
     let pattern = "x".repeat(1_048_577);
     let proof = document(&serde_json::json!({"pattern": pattern}).to_string());
     let limited = proof
-        .resolve_operation("find")
+        .operation_identified_by("find")
         .expect("declared alias")
         .input()
         .expect("declared input")
@@ -130,7 +132,9 @@ fn json_validation_returns_all_four_outcomes_after_admission() {
         limits
     });
     let proof = document(r#"{"items":{"type":"integer"}}"#);
-    let operation = proof.resolve_operation("find").expect("declared alias");
+    let operation = proof
+        .operation_identified_by("find")
+        .expect("declared alias");
     let input = operation.input().expect("declared input");
     let limited = input
         .prepare(&capped, &openbindings::ExternalSchemas::default())
@@ -148,7 +152,7 @@ fn json_validation_returns_all_four_outcomes_after_admission() {
     );
     // A value reaching a missing resource gives no verdict.
     let missing = document(r#"{"$ref":"https://example.invalid/missing"}"#)
-        .resolve_operation("find")
+        .operation_identified_by("find")
         .expect("declared alias")
         .input()
         .expect("declared input")
@@ -199,9 +203,11 @@ fn json_validation_preserves_duplicate_members_and_exact_numbers() {
 #[test]
 fn selection_distinguishes_absent_contracts_missing_and_ambiguous_operations() {
     let proof = document("false");
-    let operation = proof.resolve_operation("find").expect("declared alias");
+    let operation = proof
+        .operation_identified_by("find")
+        .expect("declared alias");
     assert!(operation.output().is_none());
-    assert!(proof.resolve_operation("missing").is_none());
+    assert!(proof.operation_identified_by("missing").is_none());
     // Conformance excludes ambiguity; exact draft declarations remain inspectable.
     let plain = Document::parse(
         r#"{"openbindings":"0.2.0","operations":{"a":{"aliases":["shared"]},"b":{"aliases":["shared"]}}}"#,
@@ -251,7 +257,7 @@ fn preparation_refusal_is_the_original_record_and_propagates_as_an_error() {
                 uri: "https://example.invalid/missing".into(),
             },
         },
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: "custom".into(),
         },
         PreparationFailureKind::Cancelled,
@@ -266,7 +272,7 @@ fn preparation_refusal_is_the_original_record_and_propagates_as_an_error() {
         );
         let expected = PreparationFailure::new(kind).with_origin(location);
         let proof = document("true");
-        let operation = proof.resolve_operation("find").unwrap();
+        let operation = proof.operation_identified_by("find").unwrap();
         let contract = operation.input().unwrap();
         let error = contract
             .prepare(&Refuse(expected.clone()), &ExternalSchemas::default())

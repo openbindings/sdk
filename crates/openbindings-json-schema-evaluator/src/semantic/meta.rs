@@ -152,9 +152,11 @@ pub(super) fn validate(
                     ValueOutcome::NoVerdict { detail } => {
                         let kind = match detail.reason {
                             NoVerdictReason::Cancelled => PreparationFailureKind::Cancelled,
-                            NoVerdictReason::LimitExceeded => PreparationFailureKind::Limit {
-                                resource: detail.code.into_owned(),
-                            },
+                            NoVerdictReason::LimitExceeded => {
+                                PreparationFailureKind::LimitExceeded {
+                                    resource: detail.code.into_owned(),
+                                }
+                            }
                             NoVerdictReason::ResourceUnavailable => {
                                 PreparationFailureKind::Resolution {
                                     cause: ResolutionFailureKind::ResourceUnavailable {

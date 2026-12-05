@@ -52,6 +52,7 @@ function validate() {
   const result = p.kind === "findings"
     ? parsed(sdk.Document.parse(input)).validate({ limits: p.limits })
     : sdk.validateDocument(input, { limits: p.limits });
+  if (result.status === "conformant") own(result.document);
   return { inputBytes: input.length, beforeBytes, afterBytes: memory(),
     growthBytes: memory() - beforeBytes, ms: performance.now() - start,
     outcome: result.report.conclusion, code: result.report.findings[0]?.code ?? null };
@@ -93,7 +94,7 @@ function prepare() {
     outcome = check.status;
     code = check.detail?.code ?? null;
   } else {
-    assert.equal(result.failure.kind, "limit");
+    assert.equal(result.failure.kind, "limit-exceeded");
     assert.ok(["preparation-sdk-reservation-bytes", "preparation-sdk-work-units"].includes(code));
   }
   const highWaterBytes = memory();

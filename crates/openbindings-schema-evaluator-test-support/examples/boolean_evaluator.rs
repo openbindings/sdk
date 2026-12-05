@@ -67,7 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .conformant()
         .ok_or("document is not conformant")?;
     let operation = document
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .ok_or("operation is missing")?;
     let value = JsonValue::null();
     let input = operation

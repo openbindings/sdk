@@ -18,7 +18,7 @@ test("owned preparation wrappers release untaken children on decode/take failure
   ).value;
   const checked = document.validate();
   assert.equal(checked.status, "conformant");
-  const operation = checked.document.resolveOperation("run");
+  const operation = checked.document.operationIdentifiedBy("run");
   const contract = checked.document.inputSchema(operation.key);
   checked.document.dispose();
   try {
@@ -96,7 +96,7 @@ test("ordinary admission maps only known engine limits and preserves unexpected 
   try {
     const before = testing.liveStorageOwners();
     bridge.WasmJson.parseText = () => {
-      throw '{"kind":"Limit","message":"fixture admission limit"}';
+      throw '{"kind":"limit","message":"fixture admission limit"}';
     };
     assert.deepEqual(prepared.evaluate(7), {
       status: "input-error",

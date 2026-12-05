@@ -184,7 +184,7 @@ async fn invalid_selection_and_missing_binding_produce_no_operation_effects() {
     );
     let requests = [
         OperationRequest::binding(original.clone(), "missing"),
-        OperationRequest::ordered(
+        OperationRequest::selection(
             original,
             "echo",
             vec!["echo.fixed".into(), "missing".into()],

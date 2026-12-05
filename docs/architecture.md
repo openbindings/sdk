@@ -126,6 +126,6 @@ request and can then be reused. Rust interface companions are not exposed as
 TypeScript interface callbacks. External source/archive consumers and actual host
 probes qualify their stated scope; fixture bridges are not new public SDK APIs.
 
-Kind-specific adapters, protocol clients and applications remain independent.
+kind implementations, protocol clients and applications remain independent.
 They supply source interpretation, kind soundness and effects. SDK qualification
 does not establish their conformance or deployment readiness.

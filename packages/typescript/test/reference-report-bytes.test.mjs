@@ -40,7 +40,7 @@ for (const longTarget of [false, true]) {
       for (const owner of [document, proof]) {
         const report = owner.references();
         assert.equal(report.complete, false);
-        assert.equal(report.limitation.reason, "limit-exceeded");
+        assert.equal(report.limitation.reason.kind, "limit-exceeded");
         assert.equal(report.limitation.code, "reference-report-bytes");
         assert.equal(report.limitation.location, null);
         assert.equal(report.retained.length, 8);
@@ -82,15 +82,22 @@ const entryBytes = (r) =>
   (r.resolution.status === "located"
     ? originBytes(r.resolution.target)
     : originBytes(r.resolution.detail.location) +
-      utf8(r.resolution.detail.resourceUri) +
+      utf8(
+        r.resolution.detail.reason.details?.uri ??
+          r.resolution.detail.reason.details?.capability ??
+          r.resolution.detail.reason.details?.resource,
+      ) +
       utf8(r.resolution.detail.code) +
       utf8(r.resolution.detail.message));
 function bounded(report, count) {
   assert.equal(report.complete, false);
-  assert.equal(report.limitation.reason, "limit-exceeded");
+  assert.equal(report.limitation.reason.kind, "limit-exceeded");
   assert.equal(report.limitation.code, "reference-report-bytes");
   assert.equal(report.limitation.location, null);
-  assert.equal(report.limitation.resourceUri, null);
+  assert.equal(
+    report.limitation.reason.details.resource,
+    "reference-report-bytes",
+  );
   assert.equal(report.retained.length, count);
   const bytes = report.retained.reduce((sum, r) => sum + entryBytes(r), 0);
   assert.ok(bytes <= 8 * 1024 * 1024);
@@ -121,5 +128,42 @@ test("resource-root pointers share the allowance including unpaired names", () =
     } finally {
       document.dispose();
     }
+  }
+});
+
+test("a shared resolution cause counts toward the report allowance", () => {
+  const uri = "https://example.test/external";
+  const schema = sdk.parseJson(
+    '{"$schema":"https://example.test/unknown"}',
+  ).value;
+  const resources = new sdk.ExternalSchemas([[uri, schema]]);
+  const document = sdk.Document.parse(
+    JSON.stringify({
+      openbindings: "0.2.0",
+      operations: {},
+      schemas: { entry: { $ref: uri } },
+    }),
+  ).value;
+  try {
+    const report = document.references({ resources });
+    assert.equal(report.complete, true);
+    const [entry] = report.references;
+    assert.equal(entry.resolution.detail.reason.kind, "unsupported-capability");
+    const maxReportBytes = entryBytes(entry);
+    assert.deepEqual(
+      document.references({ resources, limits: { maxReportBytes } }),
+      report,
+    );
+    const short = document.references({
+      resources,
+      limits: { maxReportBytes: maxReportBytes - 1 },
+    });
+    assert.equal(short.complete, false);
+    assert.deepEqual(short.retained, []);
+    assert.equal(short.limitation.code, "reference-report-bytes");
+  } finally {
+    document.dispose();
+    resources.dispose();
+    schema.dispose();
   }
 });

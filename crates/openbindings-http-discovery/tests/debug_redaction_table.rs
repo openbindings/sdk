@@ -195,7 +195,7 @@ async fn debug_redacts_caller_text_at_every_boundary() {
         .validate()
         .unwrap_err();
     version.declared = SECRET.into();
-    version.supported = SECRET;
+    version.supported_line = SECRET;
     let rows = http_rows(&reference, &version, &validation).await;
 
     check_rows(rows, 20);

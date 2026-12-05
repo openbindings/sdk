@@ -117,7 +117,7 @@ impl SourceChecker for Provider {
             1 => Ok(CheckResult::Rejected(CheckRejection::from_json(json(
                 r#"{"rejection":{"code":"NO_ENTRY","message":"Entry is unavailable","data":9007199254740993}}"#,
             )).unwrap())),
-            2 => Ok(CheckResult::ContextRequired(ContextChallengeResult::from_json(json(
+            2 => Ok(CheckResult::Challenge(ContextChallengeResult::from_json(json(
                 r#"{"challenge":{"message":"Provide context","schema":{"type":"object"}}}"#,
             )).unwrap())),
             3 => CheckResult::from_json(json(r#"{"kind":"k","context":{}}"#)).map_err(CheckFailure::Operational),
@@ -198,7 +198,7 @@ fn check_answers_keep_exact_payloads_and_are_subject_to_carrier_handoff_bounds()
                 assert_eq!(value.message().as_str(), Some("Entry is unavailable"));
                 assert_eq!(value.data().unwrap().text(), "9007199254740993")
             }
-            CheckResult::ContextRequired(value) => {
+            CheckResult::Challenge(value) => {
                 assert!(value.challenge().value().value().get("schema").is_some())
             }
             other => panic!("unexpected error: {other:?}"),

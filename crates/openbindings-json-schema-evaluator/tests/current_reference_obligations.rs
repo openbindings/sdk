@@ -148,7 +148,11 @@ fn check_values(cases: Vec<Case>) {
                 }),
             )
             .unwrap();
-        let schema = proof.resolve_operation("op").unwrap().input().unwrap();
+        let schema = proof
+            .operation_identified_by("op")
+            .unwrap()
+            .input()
+            .unwrap();
         match schema.prepare(&DefaultEvaluator::with_limits(case.limits), &external) {
             Ok(prepared) => {
                 let value =
@@ -182,7 +186,7 @@ fn check_values(cases: Vec<Case>) {
                 }
             }
             Err(PreparationFailure {
-                kind: PreparationFailureKind::Limit { .. },
+                kind: PreparationFailureKind::LimitExceeded { .. },
                 ..
             }) if case.required == "limit" => {}
             Err(failure) => failures.push(format!(

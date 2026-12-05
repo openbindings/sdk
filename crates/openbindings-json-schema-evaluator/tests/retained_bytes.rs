@@ -22,7 +22,7 @@ fn sdk_estimate_grows_with_retained_source_and_is_stable_across_shared_clones() 
             .conformant()
             .unwrap();
         let prepared = proof
-            .resolve_operation("run")
+            .operation_identified_by("run")
             .unwrap()
             .input()
             .unwrap()
@@ -72,7 +72,7 @@ fn compiled_validator_reports_unknown_size_even_when_evaluation_uses_sdk_explana
     .conformant()
     .unwrap();
     let prepared = proof
-        .resolve_operation("run")
+        .operation_identified_by("run")
         .unwrap()
         .input()
         .unwrap()

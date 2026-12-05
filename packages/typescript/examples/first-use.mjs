@@ -36,7 +36,7 @@ export function firstUse(
     if (checked.status !== "conformant") return checked;
     proof = checked.document;
     const operations = proof.operations(); // detached frozen records
-    selected = proof.resolveOperation(operation); // primary name or alias
+    selected = proof.operationIdentifiedBy(operation); // operation key or alias
     if (!selected) return { status: "operation-missing" };
     schema = proof.inputSchema(selected.key);
     if (!schema) return { status: "no-schema" };

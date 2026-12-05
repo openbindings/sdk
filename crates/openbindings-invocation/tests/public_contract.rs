@@ -25,19 +25,15 @@ fn context_shape_errors_are_available_from_the_role_crate() {
 }
 
 #[test]
-fn shared_boundary_and_carrier_shape_kinds_use_the_same_words() {
-    use openbindings_invocation::{BoundaryFailureKind as Boundary, CarrierErrorKind as Carrier};
-
-    for (boundary, carrier) in [
-        (Boundary::ExpectedObject, Carrier::ExpectedObject),
-        (Boundary::DuplicateMember, Carrier::DuplicateMember),
-        (Boundary::UnexpectedMember, Carrier::UnexpectedMember),
-        (Boundary::EmptyString, Carrier::EmptyString("field")),
-    ] {
-        let carrier = format!("{carrier:?}");
-        assert_eq!(
-            format!("{boundary:?}"),
-            carrier.split_whitespace().next().unwrap()
-        );
-    }
+fn invocation_preserves_the_challenge_shape_error() {
+    use std::error::Error;
+    let failure = InvocationError::new("CONTEXT_REQUIRED", Some(JsonValue::parse("{}").unwrap()))
+        .unwrap_err();
+    let cause = failure
+        .source()
+        .unwrap()
+        .downcast_ref::<CarrierError>()
+        .unwrap();
+    assert_eq!(cause.kind(), CarrierErrorKind::MissingField("message"));
+    assert_eq!(cause.pointer().unwrap(), "/data/message");
 }

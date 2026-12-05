@@ -1,8 +1,8 @@
 //! Current-interface regressions preserve behavior while replacing obsolete APIs.
 use openbindings::{ConformantDocument, Document, ExternalSchemas, JsonValue};
 use openbindings_invocation::{
-    BindingInvoker, BindingInvokerExt, BindingRequest, CancellationToken, ContextChallenge,
-    DefaultOperationInvoker, InvocationError, InvocationSupport, OperationRequest, OutputEvent,
+    BindingInvoker, BindingInvokerExt, BindingRequest, CanActOnKind, CancellationToken,
+    ContextChallenge, DefaultOperationInvoker, InvocationError, OperationRequest, OutputEvent,
     ProviderIo, ProviderOutput,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
@@ -85,8 +85,8 @@ impl BindingInvoker for Provider<'_> {
         )
     }
 }
-impl InvocationSupport for Provider<'_> {
-    fn can_invoke(&self, _: &str) -> bool {
+impl CanActOnKind for Provider<'_> {
+    fn can_act_on(&self, _: &str) -> bool {
         false
     }
 }
@@ -121,7 +121,7 @@ async fn borrowed_generic_provider_futures_are_send_without_static_configuration
     let (_, mut output) = send_invocation(&client, request()).split();
     assert_eq!(terminal(output.next().await).code(), configured_code);
 }
-async fn check_forwarding<P: BindingInvoker + InvocationSupport>(
+async fn check_forwarding<P: BindingInvoker + CanActOnKind>(
     provider: P,
     hooks: Arc<std::sync::atomic::AtomicUsize>,
 ) {
@@ -188,7 +188,7 @@ async fn unsupported_ordered_selection_is_not_found_but_explicit_binding_is_atte
     );
     let (_, mut output) = client
         .invoke(
-            OperationRequest::ordered(doc("{}"), "o", vec!["b".into()]),
+            OperationRequest::selection(doc("{}"), "o", vec!["b".into()]),
             cancel(),
         )
         .unwrap()
@@ -391,8 +391,8 @@ async fn explain_detail_covers_both_directions_and_names_value_members() {
     use openbindings::{Detail, ValueOutcome};
     use openbindings_invocation::{Direction, ValidationEvidence};
     struct EmitMember;
-    impl InvocationSupport for EmitMember {
-        fn can_invoke(&self, _: &str) -> bool {
+    impl CanActOnKind for EmitMember {
+        fn can_act_on(&self, _: &str) -> bool {
             true
         }
     }
@@ -470,8 +470,8 @@ async fn explain_detail_covers_both_directions_and_names_value_members() {
 }
 
 struct HoldOutput(Arc<Mutex<Option<ProviderOutput>>>);
-impl InvocationSupport for HoldOutput {
-    fn can_invoke(&self, _: &str) -> bool {
+impl CanActOnKind for HoldOutput {
+    fn can_act_on(&self, _: &str) -> bool {
         true
     }
 }

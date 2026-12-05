@@ -22,10 +22,15 @@ self.onmessage = async ({ data }) => {
     }
     self.postMessage({ id, status: "started" });
     if (value === undefined) {
+      const checked = validateDocument(new Uint8Array(bytes));
+      if (checked.status === "conformant") proof = checked.document;
       self.postMessage({
         id,
         status: "report",
-        assessment: validateDocument(new Uint8Array(bytes)),
+        assessment:
+          checked.status === "conformant"
+            ? { status: "report", report: checked.report }
+            : checked,
       });
       return;
     }
@@ -49,7 +54,7 @@ self.onmessage = async ({ data }) => {
       return;
     }
     proof = checked.document;
-    selected = proof.resolveOperation(operation); // primary name or alias
+    selected = proof.operationIdentifiedBy(operation); // operation key or alias
     if (!selected) {
       self.postMessage({ id, status: "operation-missing", operation });
       return;

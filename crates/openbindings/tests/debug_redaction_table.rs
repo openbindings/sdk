@@ -65,7 +65,7 @@ fn preparation_refusals_redact_payloads_like_no_verdict() {
             .unwrap()
             .conformant()
             .unwrap();
-    let operation = document.resolve_operation("op").unwrap();
+    let operation = document.operation_identified_by("op").unwrap();
     let contract = operation.input().unwrap();
     let mut rows = vec![row("Schema", &contract)];
     for code in [
@@ -104,11 +104,11 @@ fn preparation_refusals_redact_payloads_like_no_verdict() {
             cause: ResolutionFailureKind::UnsupportedDialect { uri: SECRET.into() },
         },
         PreparationFailureKind::Resolution {
-            cause: ResolutionFailureKind::Limit {
+            cause: ResolutionFailureKind::LimitExceeded {
                 resource: SECRET.into(),
             },
         },
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: SECRET.into(),
         },
         PreparationFailureKind::Implementation {
@@ -289,7 +289,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
         .validate()
         .unwrap_err();
     version.declared = SECRET.into();
-    version.supported = SECRET;
+    version.supported_line = SECRET;
     let ReferenceReport::Complete { references } = parsed_ref.references() else {
         panic!("complete")
     };
@@ -298,7 +298,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
         panic!("an unsupplied resource leaves its reference unresolved")
     };
     let mut reference_refusal = detail.clone();
-    reference_refusal.reason = ReferenceRefusalReason::ResourceUnavailable;
+    reference_refusal.reason = ResolutionFailureKind::ResourceUnavailable { uri: SECRET.into() };
     reference_refusal.code = SECRET.into();
     reference_refusal.message = SECRET.into();
     reference_refusal.location = Some(location());
@@ -413,7 +413,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
         row("ExternalSchemas", &resources),
     ]);
     let capture = Capture::default();
-    let operation = validated.resolve_operation("op").unwrap();
+    let operation = validated.operation_identified_by("op").unwrap();
     let contract = operation.input().unwrap();
     rows.push(row("Schema", &contract));
     let captured = contract.prepare(&capture, &resources);
@@ -643,9 +643,9 @@ fn debug_and_display_write_their_structure() {
         .unwrap_err();
     assert_eq!(
         format!("{refusal:?}"),
-        r#"VersionRefusal { supported: "0.2.x", .. }"#
+        r#"VersionRefusal { supported_line: "0.2", .. }"#
     );
-    assert_eq!(refusal.to_string(), "declared version is outside 0.2.x");
+    assert_eq!(refusal.to_string(), "declared version is outside 0.2");
     for (kind, name) in [
         (
             PreparationFailureKind::Resolution {
@@ -660,10 +660,10 @@ fn debug_and_display_write_their_structure() {
             "UnsupportedCapability",
         ),
         (
-            PreparationFailureKind::Limit {
+            PreparationFailureKind::LimitExceeded {
                 resource: SECRET.into(),
             },
-            "Limit",
+            "LimitExceeded",
         ),
         (PreparationFailureKind::Cancelled, "Cancelled"),
         (

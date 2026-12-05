@@ -13,7 +13,7 @@ use std::{
 /// Execute an explicitly addressed binding. Neither method selects a binding or
 /// validates operation values. Futures may borrow provider configuration and need
 /// not implement Send. The provider owns kind-defined effects and cleanup.
-/// See [writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md)
+/// See [writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md)
 /// for a complete implementation and the future-drop cancellation model.
 pub trait BindingInvoker {
     /// Lazy invocation work, completed with exactly one terminal result.
@@ -38,7 +38,7 @@ pub trait BindingInvoker {
     /// `Ok(None)` means no prediction, not a promise invocation will proceed.
     /// With `type Preflight<'a> = std::future::Ready<Result<Option<ContextChallenge>, InvocationError>>`,
     /// a provider with no prediction implements the body as `std::future::ready(Ok(None))`.
-    /// The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/fccce0c9e245c1d38b79b09070d03f0aaa699a91/binding-invoker/README.md)
+    /// The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/c86799a3994aea2dd6bb722816f9573a41d37d20/binding-invoker/README.md)
     /// states that `null` is always conformant, even if invocation needs context.
     fn handle_preflight<'a>(
         &'a self,
@@ -48,12 +48,12 @@ pub trait BindingInvoker {
 }
 /// Optional SDK routing knowledge for operation-name selection. This is not a
 /// portable kind-support query. Explicit binding invocation does not consult it.
-/// A provider without routing knowledge implements `can_invoke` as `false`,
+/// A provider without routing knowledge implements `can_act_on` as `false`,
 /// never a blanket `true`. Operation-name selection then fails closed with
 /// `ERR_BINDING_NOT_FOUND`; explicit bindings are unaffected.
-pub trait InvocationSupport {
+pub trait CanActOnKind {
     /// Whether this configuration can attempt the source's exact kind string.
-    fn can_invoke(&self, kind: &str) -> bool;
+    fn can_act_on(&self, kind: &str) -> bool;
 }
 macro_rules! forward { ($($wrapper:ty),+) => { $(
     impl<P: BindingInvoker + ?Sized> BindingInvoker for $wrapper {
@@ -64,8 +64,8 @@ macro_rules! forward { ($($wrapper:ty),+) => { $(
         fn handle_preflight<'a>(&'a self, request: BindingRequest,
             control: CancellationToken) -> Self::Preflight<'a> { (**self).handle_preflight(request, control) }
     }
-    impl<P: InvocationSupport + ?Sized> InvocationSupport for $wrapper {
-        fn can_invoke(&self, kind: &str) -> bool { (**self).can_invoke(kind) }
+    impl<P: CanActOnKind + ?Sized> CanActOnKind for $wrapper {
+        fn can_act_on(&self, kind: &str) -> bool { (**self).can_act_on(kind) }
     }
 )+ }; }
 forward!(&P, Box<P>, Arc<P>, std::rc::Rc<P>);

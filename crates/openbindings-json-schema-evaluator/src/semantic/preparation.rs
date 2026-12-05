@@ -498,7 +498,7 @@ fn prepare_readings(
 }
 
 fn limit(resource: &str) -> PreparationFailure {
-    PreparationFailure::new(PreparationFailureKind::Limit {
+    PreparationFailure::new(PreparationFailureKind::LimitExceeded {
         resource: resource.into(),
     })
 }

@@ -55,12 +55,18 @@ test("all 508 corpus documents use the same admission and proof evidence", () =>
       if (checked.status === "conformant") {
         proof = checked.document;
         assert.ok(proof instanceof sdk.ConformantDocument, request.id);
-        assert.equal(expected.status, "report", request.id);
+        assert.equal(expected.status, "conformant", request.id);
+        assert.deepEqual(
+          expected.document.toBytes(),
+          new Uint8Array(bytes),
+          request.id,
+        );
         assert.equal(expected.report.conclusion, "conformant", request.id);
         assert.deepEqual(checked.report, expected.report, request.id);
         assert.deepEqual(proof.toBytes(), document.toBytes(), request.id);
       } else assert.deepEqual(checked, expected, request.id);
     } finally {
+      if (expected.status === "conformant") expected.document.dispose();
       proof?.dispose();
       document.dispose();
     }

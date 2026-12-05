@@ -21,8 +21,17 @@ fn entry_bytes(reference: &Reference) -> usize {
         + match &reference.resolution {
             ReferenceResolution::Located { target, .. } => origin_bytes(target),
             ReferenceResolution::Unresolved { detail } => {
+                use openbindings::ResolutionFailureKind as Cause;
+                let cause_bytes = match &detail.reason {
+                    Cause::ResourceUnavailable { uri } | Cause::UnsupportedDialect { uri } => {
+                        uri.len()
+                    }
+                    Cause::UnsupportedCapability { capability } => capability.len(),
+                    Cause::LimitExceeded { resource } => resource.len(),
+                    _ => 0,
+                };
                 detail.location.as_ref().map_or(0, origin_bytes)
-                    + detail.resource_uri.as_ref().map_or(0, String::len)
+                    + cause_bytes
                     + detail.code.len()
                     + detail.message.len()
             }
@@ -31,10 +40,15 @@ fn entry_bytes(reference: &Reference) -> usize {
 fn assert_bounded(report: &ReferenceReport) -> usize {
     assert!(matches!(report, ReferenceReport::Incomplete { .. }));
     let limitation = incomplete(report).1;
-    assert_eq!(limitation.reason, ReferenceRefusalReason::LimitExceeded);
+    assert_eq!(
+        limitation.reason,
+        ResolutionFailureKind::LimitExceeded {
+            resource: "reference-report-bytes".into()
+        }
+    );
     assert_eq!(limitation.code, "reference-report-bytes");
     assert!(limitation.location.is_none());
-    assert!(limitation.resource_uri.is_none());
+    assert!(limitation.resource_uri().is_none());
     assert!(!incomplete(report).0.is_empty());
     let bytes = incomplete(report).0.iter().map(entry_bytes).sum::<usize>();
     assert!(bytes <= ALLOWANCE, "{bytes}");
@@ -63,10 +77,7 @@ fn missing_directory_names_charge_expansion_before_retention() {
             let ReferenceResolution::Unresolved { detail } = &reference.resolution else {
                 panic!("missing")
             };
-            assert_eq!(
-                detail.resource_uri.as_deref(),
-                Some(format!("{base}s{i}").as_str())
-            );
+            assert_eq!(detail.resource_uri(), Some(format!("{base}s{i}").as_str()));
         }
         // The next site and spelling have the same byte lengths through index 9.
         assert!(bytes + entry_bytes(&incomplete(&report).0[0]) > ALLOWANCE);
@@ -126,7 +137,10 @@ fn source_spellings_use_utf8_bytes_and_share_the_report_allowance() {
         let ReferenceResolution::Unresolved { detail } = &reference.resolution else {
             panic!("invalid URI")
         };
-        assert_eq!(detail.reason, ReferenceRefusalReason::InvalidReference);
+        assert_eq!(
+            detail.reason,
+            ResolutionFailureKind::Undefined(openbindings::ReferenceDefect::MalformedReference)
+        );
     }
 }
 

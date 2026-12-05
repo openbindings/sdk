@@ -28,12 +28,12 @@ fn document_identity(left: &JsonValue, right: &JsonValue) -> Result<bool, Compar
                 .get(key)
                 .unwrap()
                 .get(slot)
-                .map(|schema| SchemaInput::new(schema.to_owned(), left.clone()));
+                .map(|schema| ComparisonContext::new(left.clone()).schema(schema.to_owned()));
             let b = right_operations
                 .get(key)
                 .unwrap()
                 .get(slot)
-                .map(|schema| SchemaInput::new(schema.to_owned(), right.clone()));
+                .map(|schema| ComparisonContext::new(right.clone()).schema(schema.to_owned()));
             if !identical(a.as_ref(), b.as_ref(), &ComparisonLimits::default())? {
                 answer = false;
             }
@@ -46,9 +46,9 @@ fn an_empty_intersection_discards_the_cycle_in_its_properties() {
     let root = json(
         r##"{"allOf":[{"type":"array","properties":{"child":{"$ref":"#"}}},{"type":"string"}]}"##,
     );
-    let recursive = SchemaInput::new(root.clone(), root);
+    let recursive = ComparisonContext::new(root.clone()).schema(root);
     let empty = json("false");
-    let empty = SchemaInput::new(empty.clone(), empty);
+    let empty = ComparisonContext::new(empty.clone()).schema(empty);
     assert_eq!(
         identical(Some(&recursive), Some(&empty), &ComparisonLimits::default()),
         Ok(true)
@@ -98,6 +98,7 @@ fn ordinary_groups_preserve_the_published_verdicts() {
                 &provided,
                 &ComparisonContext::new(required.document().value().clone()),
                 &ComparisonContext::new(provided.document().value().clone()),
+                &|_| true,
                 &|_, _| Some(OperationRole::Realized),
                 &ComparisonLimits::default(),
             )
@@ -110,6 +111,7 @@ fn ordinary_groups_preserve_the_published_verdicts() {
             );
             if record["path"] == "profile/reference-cycle-changed-indeterminate.json" {
                 let finding = report.operations()[0].input().unwrap().as_ref().unwrap();
+                assert_eq!(finding.finding(), Some("reference-cycle"));
                 let decision = finding.decision().unwrap();
                 assert_eq!(decision.keyword(), "reference-cycle");
                 assert_eq!(decision.path().as_str(), Some("/properties/replies/items"));
@@ -160,6 +162,7 @@ fn json_text_groups_preserve_the_published_verdicts_and_errors() {
                 &provided,
                 &ComparisonContext::new(required.document().value().clone()),
                 &ComparisonContext::new(provided.document().value().clone()),
+                &|_| true,
                 &|_, _| Some(OperationRole::Realized),
                 &ComparisonLimits::default(),
             )
@@ -275,8 +278,8 @@ fn document_directional(left: &JsonValue, right: &JsonValue) -> Result<Verdict, 
                     outcomes.push(
                         compare(
                             direction,
-                            &SchemaInput::new(t.to_owned(), left.clone()),
-                            &SchemaInput::new(c.to_owned(), right.clone()),
+                            &ComparisonContext::new(left.clone()).schema(t.to_owned()),
+                            &ComparisonContext::new(right.clone()).schema(c.to_owned()),
                             &ComparisonLimits::default(),
                         )?
                         .verdict(),

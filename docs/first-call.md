@@ -9,15 +9,15 @@ Add `openbindings-invocation` from the same checkout to the
 [first-use dependencies](rust-first-use.md), and Tokio with `rt` and `macros`.
 Tokio only drives this example; the SDK needs no runtime.
 
-The SDK ships no binding kinds, so the program defines a stand-in for one: the
+The SDK ships no kinds, so the program defines a stand-in for one: the
 fictional `example.echo@1` returns every input unchanged. A real application uses
-the adapter for its kind instead, and the four numbered steps stay the same.
+the implementation for its kind instead, and the four numbered steps stay the same.
 
 ```rust
 use openbindings::{Document, ExternalSchemas, JsonValue};
 use openbindings_invocation::{
     BindingChoice, BindingInvoker, BindingRequest, CancellationToken, ContextChallenge,
-    DefaultOperationInvoker, InvocationError, InvocationSupport, OutputEvent, ProviderIo,
+    DefaultOperationInvoker, InvocationError, CanActOnKind, OutputEvent, ProviderIo,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use std::{
@@ -33,7 +33,7 @@ const DOCUMENT: &str = r#"{
   "bindings":{"echo.local":{"operation":"echo","source":"local"}}
 }"#;
 
-// A stand-in for a real kind's adapter: it echoes every input.
+// This kind implementation echoes every input.
 struct Echo;
 impl BindingInvoker for Echo {
     type Invoke<'a> = Pin<Box<dyn Future<Output = Result<(), InvocationError>> + 'a>>;
@@ -60,8 +60,8 @@ impl BindingInvoker for Echo {
         ready(Ok(None))
     }
 }
-impl InvocationSupport for Echo {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Echo {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == "example.echo@1"
     }
 }
@@ -103,9 +103,9 @@ What each step does:
 
 1. `validate()` refuses only an unsupported version. Any other problem is a
    finding in the report, and only a conformant document can be called.
-2. `prepare` resolves the operation by name or alias and prepares its declared
+2. `prepare` identifies the operation by name or alias and prepares its declared
    schemas. Keep the prepared operation to call it again.
-3. The input is checked against the input schema before the adapter receives it,
+3. The input is checked against the input schema before the kind implementation receives it,
    and each output against the output schema before you receive it.
 4. An output is not success on its own: the call has succeeded only at
    `Complete`. An `Error` carries a code that says what happened.
@@ -115,5 +115,5 @@ Next:
 - [Handling every outcome](document-to-typed-result.md): each failure, the table
   of error codes and decoding output into Rust types.
 - [Invocation](invocation.md): streams of values, cancellation and context.
-- [Writing a binding kind adapter](writing-a-kind.md): a real adapter in place of
+- [Writing a kind implementation](writing-a-kind.md): a real kind implementation in place of
   the stand-in.

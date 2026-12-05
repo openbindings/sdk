@@ -34,7 +34,7 @@ fn prepare_scoped(
         .conformant()
         .expect("conformant document");
     proof
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .expect("declared operation")
         .input()
         .expect("declared input")
@@ -84,7 +84,7 @@ fn id_chain(links: usize) -> String {
 fn assert_refused(refused: PreparationFailure) {
     assert_eq!(
         refused.kind,
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: "schema-resource-limit".into()
         }
     );
@@ -186,7 +186,7 @@ fn a_contract_s_patterns_are_bounded_together() {
     let refused = prepare_limited(&text, &none, limits(23)).unwrap_err();
     assert_eq!(
         refused.kind,
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: "pattern-total-byte-limit".into()
         }
     );
@@ -211,7 +211,7 @@ fn the_pattern_total_counts_the_forms_kept() {
         prepare_limited(&spelled, &none, limits(64))
             .unwrap_err()
             .kind,
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: "pattern-total-byte-limit".into()
         }
     );
@@ -230,7 +230,7 @@ fn the_pattern_total_counts_the_forms_kept() {
     }
     assert_eq!(
         prepare_limited(&names, &none, limits(7)).unwrap_err().kind,
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: "pattern-total-byte-limit".into()
         }
     );

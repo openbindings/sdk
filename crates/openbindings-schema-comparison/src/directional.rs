@@ -82,7 +82,6 @@ pub struct Comparison {
     verdict: Verdict,
     reason: Option<String>,
     decision: Option<Box<Decision>>,
-    boundary: bool,
 }
 impl fmt::Debug for Comparison {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -114,20 +113,15 @@ impl Comparison {
     pub fn decision(&self) -> Option<&Decision> {
         self.decision.as_deref()
     }
-    /// The profile finding for an indeterminate answer.
+    /// The deciding profile keyword, when a decision is present.
     pub fn finding(&self) -> Option<&'static str> {
-        (self.verdict == Verdict::Indeterminate).then_some(if self.boundary {
-            "outside-profile"
-        } else {
-            "unresolved"
-        })
+        self.decision().map(Decision::keyword)
     }
     fn compatible() -> Self {
         Self {
             verdict: Verdict::Compatible,
             reason: None,
             decision: None,
-            boundary: false,
         }
     }
 }
@@ -195,7 +189,6 @@ fn answer(
         verdict,
         reason: Some(reason),
         decision: Some(Box::new(decision)),
-        boundary: false,
     })
 }
 fn reject(
@@ -277,14 +270,12 @@ fn covers(map: &Object, name: &[u16], attempt: &mut Attempt<'_>) -> Result<bool,
     Ok(false)
 }
 fn boundary(attempt: &mut Attempt<'_>) -> Result<Comparison, Failure> {
-    let mut result = answer(
+    answer(
         Verdict::Indeterminate,
         "outside-profile: differing position has no profile decision rule".into(),
         Decision::new("outside-profile"),
         attempt,
-    )?;
-    result.boundary = true;
-    Ok(result)
+    )
 }
 fn unresolved(
     mut result: Comparison,
@@ -292,7 +283,7 @@ fn unresolved(
     attempt: &mut Attempt<'_>,
 ) -> Result<Comparison, Failure> {
     result.verdict = Verdict::Indeterminate;
-    result.boundary = false;
+
     if let Some(reason) = result.reason.take() {
         let text = why.words();
         result.reason = Some(report!(attempt, "{reason}; unresolved: {text}"));
@@ -1175,7 +1166,7 @@ fn conjoined(
     match crate::merge::all_of(Object::new(), branches, depth + 1, true, attempt) {
         Ok(value) => Ok(Some(value)),
         // An unsupported evidence conjunction supplies no counterexample.
-        Err(e) if e.kind() == FailureKind::UnsupportedNormalization => Ok(None),
+        Err(e) if e.kind() == FailureKind::UnsupportedCapability => Ok(None),
         Err(e) => Err(e),
     }
 }

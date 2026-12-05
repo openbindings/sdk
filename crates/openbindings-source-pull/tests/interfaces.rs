@@ -79,7 +79,7 @@ impl SourcePuller for Provider {
                 let challenge = ContextChallenge::try_from(json(
                     r#"{"message":"supply context","schema":{"type":"object","x-exact":9007199254740993}}"#,
                 )).unwrap();
-                Ok(PullOutcome::ContextRequired(
+                Ok(PullOutcome::Challenge(
                     ContextChallengeResult::new(challenge).unwrap(),
                 ))
             }
@@ -201,7 +201,7 @@ fn challenges_are_exact_bounded_and_never_automatically_satisfied() {
     let provider = Provider::new(Reply::Challenge);
     let client = &provider;
     let answer = complete(client.pull_source(request(), CancellationToken::new())).unwrap();
-    let PullOutcome::ContextRequired(challenge) = answer else {
+    let PullOutcome::Challenge(challenge) = answer else {
         panic!("challenge")
     };
     assert_eq!(

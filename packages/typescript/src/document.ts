@@ -129,14 +129,17 @@ export function validationLimits(): Readonly<ValidationLimits> {
   });
 }
 
+/** OpenBindings §10 conclusion or the SDK's decline. */
+export type Conformance = "conformant" | "non-conformant" | "undetermined";
+
 /** Normative OBI assessment at an exact specification revision. All rules retain independent evidence even if findings are omitted. By default presentation retains at most 4096 findings and 8 MiB aggregate generated-pointer bytes (UTF-8, or two per UTF-16 unit for a pointer through a name with an unpaired surrogate); the pinned 0.2 schema's largest keyword/schema/details tuple is 201 serialized JSON bytes (202 in Rust JSON), guarded by an exhaustive schema test without a runtime fact-size cap. Document.validate({ limits }) selects different retention allowances. findingsTruncated records omissions without changing the conclusion. */
 export interface ValidationReport {
   /** Applied specification release. */
   release: string;
   /** Exact applied specification Git revision. */
   revision: string;
-  /** Aggregate normative conclusion derived from independent rule evidence. */
-  conclusion: "conformant" | "non-conformant" | "undetermined";
+  /** OpenBindings §10 conclusion or SDK decline derived from rule evidence. */
+  conclusion: Conformance;
   /** Entry for every OBI rule, including inconclusive and not-applicable. */
   evidence: Readonly<Record<string, Evidence>>;
   /** Retained explanatory findings, bounded independently of rule evidence. */
@@ -145,25 +148,16 @@ export interface ValidationReport {
   findingsTruncated: boolean;
 }
 
-/** Normative assessment or a distinct unsupported-version refusal, as plain data: the result of validateDocument(). The corpus records a version refusal as `not-assessed`. An assessed report can be conformant, non-conformant or undetermined. It owns no handles; Document.validate() returns a DocumentValidation, which adds the retained proof. */
-export type DocumentReport =
-  | {
-      /** Result discriminant; narrow this before reading branch-specific fields. */
-      status: "report";
-      /** Plain normative report for the exact snapshot. */
-      report: ValidationReport;
-    }
-  | {
-      /** Result discriminant; narrow this before reading branch-specific fields. */
-      status: "version-refused";
-      /** Declared/supported version refusal, distinct from normative evidence. */
-      refusal: {
-        /** Original unsupported declared version. */
-        declared: string;
-        /** Supported specification line. */
-        supported: string;
-      };
-    };
+/** The declared version belongs to another line or is a prerelease. Only a version no published text governs is `not-assessed` under OpenBindings §10. */
+export interface VersionRefusal {
+  /** Original declared version. */
+  declared: string;
+  /** Specification line this build implements. */
+  supportedLine: string;
+}
+
+/** Whether the text declares a release of the 0.2 line, declares no version, or declares another line or a prerelease. */
+export type VersionDecision = "supported" | "malformed" | "unsupported";
 
 /** Detached, runtime-frozen metadata for an operation. Contains only declared scalar fields and string arrays, no methods or document reference. Survives proof disposal and needs no disposal. A key used with another proof selects that proof's revision. */
 export interface Operation {
@@ -278,24 +272,23 @@ export function conformantRaw(
   return raw;
 }
 
-/** Assess all normative document rules directly from exact source, including invalid JSON. Unsupported declared versions return version-refused; parse/limit failures become truthful evidence. By default admits 32 MiB UTF-8, 1,000,000 nodes and 10,000 container levels, as Rust's `validate_document` does. Explicit limits override these as `validate_document_with_limits` does; unspecified entries keep the JsonLimits defaults. A document past a limit leaves every rule inconclusive with byte-limit, depth-limit or node-limit findings at the parser offset. To admit more, pass limits.maxBytes, limits.maxDepth or limits.maxNodes respectively; messages contain no API advice. Returns plain data with no handle to dispose. Malformed limits or options throw SdkError invalid-json-limits; initialization and wrong input types throw, and text with a literal unpaired UTF-16 unit throws a TypeError with code unpaired-surrogate; represent unpaired units with JSON escapes or exact UTF-8 bytes. */
+/** Assess all normative document rules directly from exact source, including invalid JSON. Unsupported declared versions return version-refused; parse/limit failures become truthful evidence. By default admits 32 MiB UTF-8, 1,000,000 nodes and 10,000 container levels, as Rust's `validate_document` does. Explicit limits override these as `validate_document_with_limits` does; unspecified entries keep the JsonLimits defaults. A document past a limit leaves every rule inconclusive with byte-limit, depth-limit or node-limit findings at the parser offset. To admit more, pass limits.maxBytes, limits.maxDepth or limits.maxNodes respectively; messages contain no API advice. Dispose the independent document owner on the conformant branch. Malformed limits or options throw SdkError invalid-json-limits; initialization and wrong input types throw, and text with a literal unpaired UTF-16 unit throws a TypeError with code unpaired-surrogate; represent unpaired units with JSON escapes or exact UTF-8 bytes. */
 export function validateDocument(
   input: ExactInput,
   options: {
     /** Admission limits; unspecified entries keep the JsonLimits defaults. */
     limits?: Partial<JsonLimits>;
   } = {},
-): DocumentReport {
+): DocumentValidationResult {
   requireReady();
   const limits = limitsOption(options);
   const data = exact(input, limits);
-  return decode(
-    sdkCall(() =>
-      typeof data === "string"
-        ? wasm.validateText(data, limits)
-        : wasm.validateBytes(data, limits),
-    ),
+  const [report, proof] = sdkCall(() =>
+    typeof data === "string"
+      ? wasm.validateText(data, limits)
+      : wasm.validateBytes(data, limits),
   );
+  return validationResult(report, proof);
 }
 
 /** Return authoring default, supported specification line and exact applied specification revision. These identities are independent of the npm package version. */
@@ -303,7 +296,7 @@ export function versionPolicy(): {
   /** Default specification version emitted by Document.create(). */
   authoringVersion: string;
   /** Supported stable specification line. */
-  supportedVersions: string;
+  supportedLine: string;
   /** Exact applied specification Git revision. */
   appliedSpecRevision: string;
 } {
@@ -311,10 +304,8 @@ export function versionPolicy(): {
   return decode(wasmCall(() => wasm.versionPolicy()));
 }
 
-/** Classify strict SemVer: stable 0.2.x is supported, prereleases/other well-formed lines unsupported, invalid syntax malformed. Build metadata does not affect support and numeric components have no machine-integer ceiling. */
-export function checkVersion(
-  version: string,
-): "supported" | "malformed" | "unsupported" {
+/** Classify a release of the 0.2 line as supported and another line or a prerelease as unsupported. Malformed SemVer declares no version. Build metadata does not affect support and numeric components have no machine-integer ceiling. */
+export function checkVersion(version: string): VersionDecision {
   requireReady();
   scalar(version);
   return wasmCall(() => wasm.checkVersion(version)) as ReturnType<
@@ -435,7 +426,7 @@ export class Document extends DocumentSnapshot {
     );
   }
   /** Assess all rules; the conformant branch owns a new ConformantDocument. The original owner keeps its revision. Other branches retain evidence or a version refusal. Omitted limits use the cached default assessment; selected retention never changes rule evidence or the conclusion. Custom reports do not replace the default cache. */
-  validate(options?: ValidationOptions): DocumentValidation {
+  validate(options?: ValidationOptions): DocumentValidationResult {
     handle(this);
     return assessDocument(
       this,
@@ -528,38 +519,78 @@ export class Document extends DocumentSnapshot {
   }
 }
 
-/** Document validation, as Rust's DocumentValidation is: the conformant branch transfers an independent ConformantDocument owner, the proof, with its report. Otherwise a DocumentReport branch explains refusal, nonconformance or uncertainty; no proof owner is created. */
+/** An assessment, with an independent proof owner when the document conforms. */
 export type DocumentValidation =
   | {
-      /** Result discriminant; narrow this before reading branch-specific fields. */
+      /** The assessment established conformance. */
       status: "conformant";
-      /** Caller-owned document handle for this branch; dispose independently. */
+      /** An independently disposable proof for the assessed bytes. */
       document: ConformantDocument;
-      /** Plain normative report for the exact snapshot. */
+      /** Rule evidence for this snapshot. */
       report: ValidationReport;
     }
-  | DocumentReport;
+  | {
+      /** The assessment returned evidence without a conformance proof. */
+      status: "report";
+      /** The conclusion, rule evidence and retained findings. */
+      report: ValidationReport;
+    };
 
+/** The result of either document validation entry point. */
+export type DocumentValidationResult =
+  | DocumentValidation
+  | {
+      /** The declared version is outside the supported line or is a prerelease. */
+      status: "version-refused";
+      /** The declaration and the line this build implements. */
+      refusal: VersionRefusal;
+    };
+
+let validationResult: (
+  report: string,
+  proof?: wasm.WasmConformantDocument,
+) => DocumentValidationResult;
 const conformanceToken = Symbol("established conformance");
 
 let assessDocument: (
   document: DocumentSnapshot,
   limits?: ValidationLimits,
-) => DocumentValidation;
+) => DocumentValidationResult;
 
-/** Retained proof for one immutable snapshot whose normative OBI rules were established. Obtain via Document.validate(); preparation remains evaluator-dependent. It shares read-only inspection and deterministic disposal, without inheriting Document or its setters. */
+/** Retained proof for one immutable snapshot whose normative OBI rules were established. Obtain via validateDocument() or Document.validate(); preparation remains evaluator-dependent. It shares read-only inspection and deterministic disposal, without inheriting Document or its setters. */
 export class ConformantDocument extends DocumentSnapshot {
   declare private readonly conformantDocumentBrand: void;
   private constructor(raw: wasm.WasmConformantDocument, token: symbol) {
     if (token !== conformanceToken)
-      throw new TypeError("Use Document.validate() to establish conformance.");
+      throw new TypeError(
+        "Use validateDocument() or Document.validate() to establish conformance.",
+      );
     super(raw);
   }
   static {
+    validationResult = (report, proof) => {
+      try {
+        const result =
+          decode<Exclude<DocumentValidationResult, { status: "conformant" }>>(
+            report,
+          );
+        if (!proof) return result;
+        if (result.status !== "report")
+          throw new Error("Validation transfer invariant.");
+        return {
+          status: "conformant",
+          document: new ConformantDocument(proof, conformanceToken),
+          report: result.report,
+        };
+      } catch (error) {
+        freeRaw(proof);
+        throw error;
+      }
+    };
     assessDocument = (
       document: DocumentSnapshot,
       limits?: ValidationLimits,
-    ): DocumentValidation => {
+    ): DocumentValidationResult => {
       const raw = documentRaw(document);
       const transfer = limits
         ? wasmCall(() =>
@@ -570,20 +601,10 @@ export class ConformantDocument extends DocumentSnapshot {
           )
         : wasmCall(() => raw.validate());
       try {
-        const result = decode<DocumentReport>(
+        return validationResult(
           wasmCall(() => transfer.report()),
+          wasmCall(() => transfer.takeConformant()),
         );
-        const proof = wasmCall(() => transfer.takeConformant());
-        if (!proof) return result;
-        if (result.status !== "report") {
-          freeRaw(proof);
-          throw new Error("Validation transfer invariant.");
-        }
-        return {
-          status: "conformant",
-          document: new ConformantDocument(proof, conformanceToken),
-          report: result.report,
-        };
       } finally {
         freeRaw(transfer);
       }
@@ -695,9 +716,9 @@ export class ConformantDocument extends DocumentSnapshot {
     return raw ? new ExactJson(raw) : undefined;
   }
   /** Read detached frozen operation metadata by operation key or alias in the proved shared namespace. */
-  resolveOperation(name: string): Operation | undefined {
+  operationIdentifiedBy(name: string): Operation | undefined {
     return metadata<Operation>(
-      sdkCall(() => conformantRaw(this).resolveOperation(scalar(name))),
+      sdkCall(() => conformantRaw(this).operationIdentifiedBy(scalar(name))),
     );
   }
   /** Read detached frozen bindings for an operation key, in lexical order without ranking. Undefined for a missing operation; an empty array when it has no bindings. */
