@@ -2,14 +2,14 @@
 use super::*;
 use crate::Context;
 
-/// The binding choice still available after fixing an operation.
+/// The part of an operation address still available after preparation fixes the operation.
 #[derive(Clone)]
 pub enum BindingChoice {
     /// Require exactly one invocable candidate.
     Sole,
     /// Use the first invocable listed key, checking the whole list first.
-    Ordered(Vec<String>),
-    /// Use this binding of the prepared operation without support selection.
+    Selection(Vec<String>),
+    /// Use this binding of the prepared operation without binding selection.
     Binding(String),
 }
 impl BindingChoice {
@@ -19,7 +19,7 @@ impl BindingChoice {
                 name: operation.to_owned(),
                 selection: None,
             },
-            Self::Ordered(keys) => OperationAddress::Operation {
+            Self::Selection(keys) => OperationAddress::Operation {
                 name: operation.to_owned(),
                 selection: Some(keys.clone()),
             },
@@ -31,7 +31,7 @@ impl fmt::Debug for BindingChoice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Sole => "Sole",
-            Self::Ordered(_) => "Ordered { .. }",
+            Self::Selection(_) => "Selection { .. }",
             Self::Binding(_) => "Binding { .. }",
         })
     }
@@ -203,7 +203,7 @@ impl<V: SchemaValidator> PreparedOperation<V> {
         self.schemas[1].as_ref()
     }
     /// Select a binding of this prepared operation using only the retained
-    /// document, the choice and [`InvocationSupport::can_invoke`] queries.
+    /// document, the choice and [`CanActOnKind::can_act_on`] queries.
     /// No context is read and no provider invocation or schema work starts.
     /// Read the binding's source, load that source's context, then invoke with
     /// [`BindingChoice::Binding`] and the selected key. To preflight, pass that
@@ -216,14 +216,14 @@ impl<V: SchemaValidator> PreparedOperation<V> {
     /// This method does not admit the address: an empty ordered list or an empty
     /// key in that list returns `ERR_BINDING_NOT_FOUND`. Invocation and preflight instead
     /// reject those malformed lists with a [`BoundaryFailure`].
-    pub fn select<P: InvocationSupport>(
+    pub fn select<P: CanActOnKind>(
         &self,
         provider: &P,
         choice: &BindingChoice,
     ) -> Result<Binding, InvocationError> {
         self.select_address(provider, &choice.address(&self.operation))
     }
-    fn select_address<P: InvocationSupport>(
+    fn select_address<P: CanActOnKind>(
         &self,
         provider: &P,
         address: &OperationAddress,
@@ -240,7 +240,7 @@ impl<V: SchemaValidator> PreparedOperation<V> {
     /// Send driver even when V is not Sync and the original E is neither Send nor Sync.
     /// # Errors
     /// Rejects malformed local binding choice; selection failures become terminals.
-    pub fn invoke<'a, P: BindingInvoker + InvocationSupport>(
+    pub fn invoke<'a, P: BindingInvoker + CanActOnKind>(
         self,
         provider: &'a P,
         choice: BindingChoice,

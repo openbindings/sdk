@@ -3,7 +3,7 @@ use openbindings::{Document, ExternalSchemas, JsonValue};
 use openbindings_invocation::ContextChallenge;
 use openbindings_invocation::{
     BindingChoice, BindingInvoker, BindingRequest, CancellationToken, DefaultOperationInvoker,
-    InvocationError, InvocationSupport, OperationRequest, OutputEvent, ProviderIo,
+    InvocationError, CanActOnKind, OperationRequest, OutputEvent, ProviderIo,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use serde_json::Value;
@@ -34,8 +34,8 @@ const SELECTION: [(&str, &str); 4] = [
 struct Corpus {
     supported: HashSet<String>,
 }
-impl InvocationSupport for Corpus {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Corpus {
+    fn can_act_on(&self, kind: &str) -> bool {
         self.supported.contains(kind)
     }
 }
@@ -135,8 +135,8 @@ async fn published_selection_cases_resolve_through_invocation_preparation_and_pr
             } else if let Some(keys) = case.get("selection") {
                 let keys = strings(keys);
                 (
-                    OperationRequest::ordered(interface.clone(), name, keys.clone()),
-                    BindingChoice::Ordered(keys),
+                    OperationRequest::selection(interface.clone(), name, keys.clone()),
+                    BindingChoice::Selection(keys),
                 )
             } else {
                 (

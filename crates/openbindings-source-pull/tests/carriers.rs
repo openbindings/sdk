@@ -67,7 +67,7 @@ fn published_pull_examples_carry_six_reports_and_a_source_challenge() {
                 reports += 1;
                 result.value()
             }
-            PullOutcome::ContextRequired(result) => {
+            PullOutcome::Challenge(result) => {
                 challenges += 1;
                 result.value()
             }

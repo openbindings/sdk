@@ -236,7 +236,7 @@ fn original_sources_bases_and_resource_roots_are_separate() {
     .unwrap();
     let env = environment(&selected, &supplied);
     let root = env.root();
-    assert_eq!(root.resource_base(), ResourceBase::AnonymousDocument);
+    assert_eq!(root.resource_base(), ResourceBase::DocumentResource);
     assert!(root.resource_root().is_none());
     assert_eq!(root.origin().retrieval_uri, None);
     assert_eq!(root.pointer().as_str(), Some("/schemas/entry"));

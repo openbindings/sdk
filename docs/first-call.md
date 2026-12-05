@@ -17,7 +17,7 @@ the adapter for its kind instead, and the four numbered steps stay the same.
 use openbindings::{Document, ExternalSchemas, JsonValue};
 use openbindings_invocation::{
     BindingChoice, BindingInvoker, BindingRequest, CancellationToken, ContextChallenge,
-    DefaultOperationInvoker, InvocationError, InvocationSupport, OutputEvent, ProviderIo,
+    DefaultOperationInvoker, InvocationError, CanActOnKind, OutputEvent, ProviderIo,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use std::{
@@ -60,8 +60,8 @@ impl BindingInvoker for Echo {
         ready(Ok(None))
     }
 }
-impl InvocationSupport for Echo {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Echo {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == "example.echo@1"
     }
 }

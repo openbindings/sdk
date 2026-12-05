@@ -289,7 +289,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
         .validate()
         .unwrap_err();
     version.declared = SECRET.into();
-    version.supported = SECRET;
+    version.supported_line = SECRET;
     let ReferenceReport::Complete { references } = parsed_ref.references() else {
         panic!("complete")
     };
@@ -643,9 +643,9 @@ fn debug_and_display_write_their_structure() {
         .unwrap_err();
     assert_eq!(
         format!("{refusal:?}"),
-        r#"VersionRefusal { supported: "0.2.x", .. }"#
+        r#"VersionRefusal { supported_line: "0.2", .. }"#
     );
-    assert_eq!(refusal.to_string(), "declared version is outside 0.2.x");
+    assert_eq!(refusal.to_string(), "declared version is outside 0.2");
     for (kind, name) in [
         (
             PreparationFailureKind::Resolution {

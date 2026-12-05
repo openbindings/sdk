@@ -135,7 +135,7 @@ export interface ValidationReport {
   release: string;
   /** Exact applied specification Git revision. */
   revision: string;
-  /** Aggregate normative conclusion derived from independent rule evidence. */
+  /** OpenBindings §10 conclusion or SDK decline derived from rule evidence. */
   conclusion: "conformant" | "non-conformant" | "undetermined";
   /** Entry for every OBI rule, including inconclusive and not-applicable. */
   evidence: Readonly<Record<string, Evidence>>;
@@ -161,7 +161,7 @@ export type DocumentReport =
         /** Original unsupported declared version. */
         declared: string;
         /** Supported specification line. */
-        supported: string;
+        supportedLine: string;
       };
     };
 
@@ -303,7 +303,7 @@ export function versionPolicy(): {
   /** Default specification version emitted by Document.create(). */
   authoringVersion: string;
   /** Supported stable specification line. */
-  supportedVersions: string;
+  supportedLine: string;
   /** Exact applied specification Git revision. */
   appliedSpecRevision: string;
 } {

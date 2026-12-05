@@ -214,7 +214,7 @@ fn indexed_reference_checks_keep_primary_key_and_diagnostic_semantics() {
     );
     assert_eq!(checked.report().evidence["OBI-02"], Evidence::Violated);
     // An existing key counts even if the schema separately rejects its value;
-    // aliases never count as a primary key. Finding order/location is unchanged.
+    // aliases never count as a key. Finding order/location is unchanged.
 }
 
 #[test]

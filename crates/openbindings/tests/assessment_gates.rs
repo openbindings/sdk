@@ -424,7 +424,7 @@ fn the_whole_document_check_reaches_a_verdict_at_every_admitted_size() {
             .report()
             .findings
             .iter()
-            .all(|finding| finding.code != "fixed-schema-limit-or-failure")
+            .all(|finding| finding.code != "schema-check-inconclusive")
     );
 }
 
@@ -567,8 +567,8 @@ fn version_declarations_follow_the_specification_examples() {
             GovernedBy(version) => {
                 let refusal = result.unwrap_err();
                 assert_eq!(
-                    (refusal.declared.as_str(), refusal.supported),
-                    (version, "0.2.x")
+                    (refusal.declared.as_str(), refusal.supported_line),
+                    (version, "0.2")
                 );
             }
         }

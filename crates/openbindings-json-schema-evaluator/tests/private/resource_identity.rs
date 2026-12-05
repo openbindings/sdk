@@ -1204,7 +1204,7 @@ fn invalid_or_unsupported_selected_owners_do_not_use_shadowed_content() {
     }
 }
 #[test]
-fn anonymous_document_resources_do_not_acquire_a_generated_identity() {
+fn document_resources_do_not_acquire_a_generated_identity() {
     for uri in [
         "https://identity.example.invalid/acquired-obi#/schemas/E",
         "https://sdk-program.openbindings.invalid/r0#/schemas/E",

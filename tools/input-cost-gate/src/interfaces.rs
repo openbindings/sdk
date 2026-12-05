@@ -314,7 +314,7 @@ fn kind_bytes(id: &str, n: usize) -> Value {
     let request =
         kind::CheckSourceRequest::from_json(padded_carrier(head, tail, request_len)).unwrap();
     let response =
-        kind::CheckedSource::from_json(padded_carrier(head, tail, response_len)).unwrap();
+        kind::SourceEntry::from_json(padded_carrier(head, tail, response_len)).unwrap();
     let provider = LocalCheck(response);
     let token = kind::CancellationToken::new();
     measured(
@@ -382,7 +382,7 @@ fn kind_list(n: usize) -> Value {
     )
 }
 
-struct LocalCheck(kind::CheckedSource);
+struct LocalCheck(kind::SourceEntry);
 impl kind::SourceChecker for LocalCheck {
     type Error = ();
     type Check<'a> = Ready<Result<kind::CheckResult, kind::CheckFailure<()>>>;
@@ -402,7 +402,7 @@ fn checked_kind(id: &str, n: usize) -> Value {
         let value = exact(&json!({"kind":"example","data":object(n, |_| json!(true))}));
         let size = value.bytes().len();
         let request = kind::CheckSourceRequest::from_json(value.clone()).unwrap();
-        let checker = LocalCheck(kind::CheckedSource::from_json(value).unwrap());
+        let checker = LocalCheck(kind::SourceEntry::from_json(value).unwrap());
         return measured(
             size,
             None,
@@ -564,8 +564,8 @@ pub(crate) fn pull_work_trial(n: usize, cap: usize) -> bool {
 }
 
 struct Echo;
-impl inv::InvocationSupport for Echo {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl inv::CanActOnKind for Echo {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == "example"
     }
 }
@@ -660,7 +660,7 @@ fn invocation(id: &str, n: usize) -> Value {
         );
     }
     if id == "operation-preflight" {
-        let request = inv::OperationRequest::ordered(doc, "run", (0..n).rev().map(named).collect());
+        let request = inv::OperationRequest::selection(doc, "run", (0..n).rev().map(named).collect());
         return measured(
             bytes.len(),
             None,
@@ -721,7 +721,7 @@ fn encode(id: &str, n: usize) -> Value {
     if id == "operation-encode" {
         let keys: Vec<_> = (0..n).map(named).collect();
         let size = bytes.len() + serde_json::to_vec(&keys).unwrap().len();
-        let request = inv::OperationRequest::ordered(doc, "run", keys);
+        let request = inv::OperationRequest::selection(doc, "run", keys);
         return measured(
             size,
             None,

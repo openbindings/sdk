@@ -151,7 +151,7 @@ using editableAgain = proofOnly.intoDocument();
 using independentDocument = proofOnly.asDocument();
 void [plainProof, proofAsEditable, editableAgain, independentDocument];
 
-// @ts-expect-error canonical keys are immutable fields of the proved snapshot
+// @ts-expect-error keys are immutable fields of the proved snapshot
 proofOnly.operation("run")!.key = "changed";
 // @ts-expect-error proof construction has one public method
 ConformantDocument.fromParsed(parsedOnly);
@@ -479,7 +479,7 @@ function namedParts(document: ConformantDocument) {
     operation.retain();
     // @ts-expect-error Detached metadata cannot acquire a document.
     operation.document();
-    // @ts-expect-error Query the live proof by primary key for schemas.
+    // @ts-expect-error Query the live proof by key for schemas.
     operation.input();
     // @ts-expect-error Detached records cannot be bound with using.
     using owned = operation;

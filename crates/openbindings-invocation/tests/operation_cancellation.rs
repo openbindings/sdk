@@ -7,7 +7,7 @@ use openbindings::{
 use openbindings_invocation::ContextChallenge;
 use openbindings_invocation::{
     BindingInvoker, BindingRequest, CancellationToken, DefaultOperationInvoker, InvocationError,
-    InvocationSupport, OperationRequest, OutputEvent, ProviderIo,
+    CanActOnKind, OperationRequest, OutputEvent, ProviderIo,
 };
 use std::{
     future::{Future, poll_fn},
@@ -96,8 +96,8 @@ struct Provider {
     repeat_poll: bool,
     eof: Arc<AtomicBool>,
 }
-impl InvocationSupport for Provider {
-    fn can_invoke(&self, _: &str) -> bool {
+impl CanActOnKind for Provider {
+    fn can_act_on(&self, _: &str) -> bool {
         true
     }
 }
@@ -210,8 +210,8 @@ struct CancelThenComplete {
     external: CancellationToken,
     synchronous: bool,
 }
-impl InvocationSupport for CancelThenComplete {
-    fn can_invoke(&self, _: &str) -> bool {
+impl CanActOnKind for CancelThenComplete {
+    fn can_act_on(&self, _: &str) -> bool {
         true
     }
 }

@@ -40,7 +40,7 @@ and `uses`, as the [adapter guide](writing-a-kind.md#what-goes-in-uses) explains
 Both `SourcePullerExt::pull_source` and `pull_source_with_limits` return
 `Result<PullOutcome<(PullResult, ConformantDocument)>, PullError<Self::Error>>`
 through their futures. A `Pulled` answer holds the result and pulled document.
-A `ContextRequired` answer holds the source's `ContextChallengeResult` envelope.
+A `Challenge` answer holds the source's `ContextChallengeResult` envelope.
 `PullRequest::with_key_prefix` sets the optional, nonempty `keyPrefix` the puller
 applies. The pulled document contains all additions, retains the original
 JSON admission limits and leaves stale proposals unapplied. Adopting a selected
@@ -60,7 +60,7 @@ error as `RequestError::Shape(CarrierError)`.
 The kind-description carriers a kind writes have typed builders:
 `KindSummary::builder(kind)`, `KindDescription::builder(kind, description)`,
 `CheckDescription::new`, `PullDescription::new` and `InvokeDescription::new`
-(each `(description, executes)`), `CheckedSource::new(kind, data)` and
+(each `(description, executes)`), `SourceEntry::new(kind, data)` and
 `CheckRejection::new(code, message, data)`. `CheckResult` carries the checked
 entry, a `{rejection: {code, message}}` answer, or a `{challenge}` answer.
 Each builder assembles the published JSON
@@ -166,9 +166,10 @@ uses `references({ limits: { maxReportBytes } })`. The default stays 8 MiB.
 
 `Evidence` is `Met`, `Violated`, `Inconclusive` or `NotApplicable`. A document's
 `Conformance` is conformant, non-conformant or undetermined. Findings explain rule
-evidence. A single well-formed unsupported declaration yields the corpus outcome
-`not-assessed`, represented by Rust's `Err(VersionRefusal)` and TypeScript's
-`version-refused` status. A repeated `openbindings` member declares no version
+evidence. `Inconclusive` and `Undetermined` record the SDK's declines for a rule
+and a document. OpenBindings §10 gives two conclusions. A version refusal is
+represented by Rust's `Err(VersionRefusal)` and TypeScript's
+`version-refused` status. Only a version no published text governs yields the corpus outcome `not-assessed`. A refusal of another published line means a line this build does not implement. A repeated `openbindings` member declares no version
 and violates OBI-01. The keys of `ValidationReport::evidence` list every assessed rule,
 including those marked `NotApplicable`, even when findings are omitted. Use rule IDs,
 codes and evidence for logic, and treat explanatory messages as display text.
@@ -479,7 +480,8 @@ stops traversal with `ReferenceReport::Incomplete` and a `LimitExceeded` limitat
 unavailable resources, the refusal's `resource_uri` (TypeScript `resourceUri`)
 gives the resolved missing identity. Preparation can still succeed; evaluation
 reports `NoVerdict(ResourceUnavailable)` when it cannot decide without that
-content, with the original reference location when known.
+content or when the evaluator did not establish that the value was independent of it
+(OpenBindings §5.5). The original reference location is included when known.
 
 ## Editing, admission and diagnostics
 
@@ -705,7 +707,7 @@ Public diagnostic formatting omits reasons and document values.
 
 `DefaultOperationInvoker::select(&interface, &address)` and
 `PreparedOperation::select(&provider, &choice)` return an `openbindings::Binding` using only
-the document, address or choice, and `InvocationSupport::can_invoke`. Read its
+the document, address or choice, and `CanActOnKind::can_act_on`. Read its
 source, load that source's context, then invoke or preflight the selected binding
 explicitly with that context. Prepared selection also checks operation membership.
 Selection does not admit the address: an empty ordered list or an empty key in

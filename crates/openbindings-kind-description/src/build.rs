@@ -2,7 +2,7 @@
 //! carrier's JSON and admits it with the carrier's own `from_json`, so a built
 //! carrier passes exactly the checks a decoded one does.
 use crate::{
-    CarrierError, CarrierErrorKind, CheckDescription, CheckRejection, CheckedSource,
+    CarrierError, CarrierErrorKind, CheckDescription, CheckRejection, SourceEntry,
     InvokeDescription, KindDescription, KindSummary, PullDescription,
 };
 use openbindings::{JsonLimits, JsonValue};
@@ -272,7 +272,7 @@ disclosure_constructor!(CheckDescription, "checking a source");
 disclosure_constructor!(PullDescription, "pulling a source");
 disclosure_constructor!(InvokeDescription, "invoking a binding");
 
-impl CheckedSource {
+impl SourceEntry {
     /// The source entry a kind stands behind: its kind and exact data, absent data
     /// remaining distinct from JSON null.
     ///

@@ -7,7 +7,7 @@ use openbindings::{ConformantDocument, Document, ExternalSchemas, JsonValue};
 use openbindings_invocation::CancellationToken;
 use openbindings_invocation::{
     BindingInvoker, BindingInvokerExt, BindingRequest, DefaultOperationInvoker, InvocationError,
-    InvocationLimits, InvocationSupport, OperationRequest, OutputEvent, ProviderIo, WriteError,
+    InvocationLimits, CanActOnKind, OperationRequest, OutputEvent, ProviderIo, WriteError,
 };
 use serde::Serialize;
 use std::{
@@ -264,8 +264,8 @@ impl BindingInvoker for Fixture {
     }
 }
 
-impl InvocationSupport for Fixture {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Fixture {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == "resource.fixture"
     }
 }

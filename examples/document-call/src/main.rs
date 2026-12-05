@@ -1,7 +1,7 @@
 use openbindings::{Detail, Document, ExternalSchemas, JsonValue, ValueOutcome};
 use openbindings_invocation::{
     BindingChoice, BindingInvoker, BindingRequest, CancellationToken, ContextChallenge,
-    DefaultOperationInvoker, InvocationError, InvocationSupport, OperationPreparationFailure,
+    DefaultOperationInvoker, InvocationError, CanActOnKind, OperationPreparationFailure,
     OutputEvent, ProviderIo, ValidationEvidence,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
@@ -59,8 +59,8 @@ impl BindingInvoker for Echo {
         ready(Ok(None)) // No invocation or input consumption.
     }
 }
-impl InvocationSupport for Echo {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Echo {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == "example.echo@1"
     }
 }

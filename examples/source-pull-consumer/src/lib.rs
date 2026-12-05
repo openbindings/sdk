@@ -446,7 +446,7 @@ pub async fn pull_catalog(text: String) -> Result<String, wasm_bindgen::JsValue>
         .map_err(|e| report(&e))?;
     let value = match &outcome {
         PullOutcome::Pulled((result, _)) => result.value(),
-        PullOutcome::ContextRequired(challenge) => challenge.value(),
+        PullOutcome::Challenge(challenge) => challenge.value(),
         _ => return Err(wasm_bindgen::JsValue::from_str("unsupported pull answer")),
     };
     Ok(value.value().text().to_owned())

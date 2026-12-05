@@ -66,7 +66,7 @@ fails the checked pull before its hook runs.
 operation input or output schemas. Applications that want operation-name or
 alias resolution, binding selection and per-value validation use
 `DefaultOperationInvoker` with an explicit evaluator and `ExternalSchemas`.
-Implement the separate `InvocationSupport::can_invoke` routing facet for that
+Implement the separate `CanActOnKind::can_act_on` routing facet for that
 composition. It is not a portable kind-support query. An explicit binding call
 does not consult it. See [invocation](invocation.md) for the application side.
 
@@ -111,7 +111,7 @@ error type instead of panicking.
 use openbindings::JsonValue;
 use openbindings_invocation::{
     BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, InvocationError,
-    InvocationSupport, ProviderIo,
+    CanActOnKind, ProviderIo,
 };
 use std::{
     collections::BTreeMap,
@@ -207,8 +207,8 @@ impl BindingInvoker for Memory {
         ready(admit(&request).map(|()| None))
     }
 }
-impl InvocationSupport for Memory {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Memory {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == KIND
     }
 }
@@ -240,9 +240,9 @@ makes no check claim and omits `check`.
 
 A provider that lists `openbindings.binding-invoker.invokeBinding` for a kind
 claims it can attempt invocation for that kind. Under the same configuration,
-`can_invoke(kind)` should then return true. An omitted kind or support key makes
+`can_act_on(kind)` should then return true. An omitted kind or support key makes
 no claim. A provider may invoke kinds it never lists or describes. Selection
-consults `can_invoke` directly. Whether a particular call succeeds also depends
+consults `can_act_on` directly. Whether a particular call succeeds also depends
 on the binding, reachability and credentials.
 
 The listing and description below share their support list. `pull` and `invoke`
@@ -257,7 +257,7 @@ perform no operation under the kind.
 Build both with the typed builders. `KindSummary::builder` and
 `KindDescription::builder` check exactly what decoding the published JSON checks,
 so a repeated claim or a claim without its disclosure fails at `build()` with the
-same `CarrierError` a decoder reports. `CheckedSource::new` and
+same `CarrierError` a decoder reports. `SourceEntry::new` and
 `CheckRejection::new` do the same for a source checker's answers.
 
 <!-- guide:describe -->
@@ -317,7 +317,7 @@ the host's known kinds and one unknown kind.
 #[tokio::test]
 async fn routing_agrees_with_published_invocation_support() {
     use kind_adapter::{KIND, Memory};
-    use openbindings_invocation::{CancellationToken, InvocationSupport};
+    use openbindings_invocation::{CancellationToken, CanActOnKind};
     use openbindings_kind_description::{DescribeKindRequest, KindDescriptorExt};
 
     use openbindings_invocation::INVOKE_BINDING as INVOKE;
@@ -350,8 +350,8 @@ async fn routing_agrees_with_published_invocation_support() {
                 false
             }
         };
-        assert_eq!(adapter.can_invoke(kind), listed);
-        assert_eq!(adapter.can_invoke(kind), described);
+        assert_eq!(adapter.can_act_on(kind), listed);
+        assert_eq!(adapter.can_act_on(kind), described);
     }
 }
 ```
@@ -753,8 +753,8 @@ keep native evidence within host-controlled diagnostics, excluding secrets.
 only governed codes by name and hide unknown codes and all data. Read `code()`
 explicitly for a provider-defined code. Do not embed user values in codes.
 
-Pull and check answer with `PullOutcome::ContextRequired` or
-`CheckResult::ContextRequired` when the source requires context. Both carry a
+Pull and check answer with `PullOutcome::Challenge` or
+`CheckResult::Challenge` when the source requires context. Both carry a
 `ContextChallengeResult` with the shared `{challenge}` shape. A rejected source
 check answers with `CheckResult::Rejected`, carrying `{rejection: {code, message}}`.
 A native failure to complete uses `PullFailure::Operational` or
@@ -921,7 +921,7 @@ preflights and invokes through public checked APIs. It includes:
   error.
 - A [registry and router](../examples/kind-adapter/tests/host/registry.rs) keyed
   by exact kind string. This host requires listing and description `supports`
-  to match the registered roles and `can_invoke` before registration. Invocation forwards
+  to match the registered roles and `can_act_on` before registration. Invocation forwards
   the selected hook with the existing `ProviderIo`.
 - A [context store](../examples/kind-adapter/tests/host/context.rs) keyed by
   `(source key, kind, exact source data)`, retaining the data handle and
@@ -1479,7 +1479,7 @@ Run both native and Wasm builds and exercise any actual host transport separatel
 - Never use input-chosen content or its hashes as hash-table keys: wasm32 has
   no secret seed; use `BTreeMap`, `BTreeSet` or sorted sequences.
 - Use operation keys in reports, and `is_valid_name` for generated names.
-- Check that `can_invoke` is true for each kind that claims `invokeBinding`.
+- Check that `can_act_on` is true for each kind that claims `invokeBinding`.
 - Treat comparison inability as a gap, and a dropped schema as a removal proposal.
 - Read fixed SDK categories with `Display`; inspect fields and accessors explicitly
   for values. Apply your disclosure policy before printing native cause chains.

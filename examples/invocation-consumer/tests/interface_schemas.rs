@@ -93,10 +93,10 @@ impl Audited {
         ));
     }
 }
-impl InvocationSupport for Audited {
-    fn can_invoke(&self, k: &str) -> bool {
+impl CanActOnKind for Audited {
+    fn can_act_on(&self, k: &str) -> bool {
         self.support.fetch_add(1, Ordering::Relaxed);
-        self.catalog.can_invoke(k)
+        self.catalog.can_act_on(k)
     }
 }
 impl BindingInvoker for Audited {
@@ -220,7 +220,7 @@ async fn selection_uses_exact_owned_codes_and_order_without_hidden_ranking() {
             "ERR_BINDING_SELECTION_REQUIRED",
         ),
         (
-            OperationRequest::ordered(d.clone(), "say", vec!["a".into(), "missing".into()]),
+            OperationRequest::selection(d.clone(), "say", vec!["a".into(), "missing".into()]),
             "ERR_BINDING_NOT_FOUND",
         ),
     ] {
@@ -248,7 +248,7 @@ async fn selection_uses_exact_owned_codes_and_order_without_hidden_ranking() {
     assert!(p.starts.lock().unwrap().is_empty());
     let (out, end) = exchange(
         c.invoke(
-            OperationRequest::ordered(d.clone(), "say", vec!["u".into(), "b".into(), "a".into()]),
+            OperationRequest::selection(d.clone(), "say", vec!["u".into(), "b".into(), "a".into()]),
             CancellationToken::new(),
         )
         .unwrap(),
@@ -335,8 +335,8 @@ impl BindingInvoker for Late {
         std::future::ready(Ok(None))
     }
 }
-impl InvocationSupport for Late {
-    fn can_invoke(&self, _: &str) -> bool {
+impl CanActOnKind for Late {
+    fn can_act_on(&self, _: &str) -> bool {
         true
     }
 }

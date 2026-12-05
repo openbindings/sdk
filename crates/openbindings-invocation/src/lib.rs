@@ -12,7 +12,7 @@ mod error;
 mod operation;
 mod value;
 
-pub use binding::{BindingInvoker, BindingInvokerExt, InvocationSupport};
+pub use binding::{BindingInvoker, BindingInvokerExt, CanActOnKind};
 pub use boundary::{BoundaryFailure, BoundaryFailureKind};
 pub use channel::{
     Invocation, InvocationControl, InvocationInput, InvocationLimits, InvocationOutput, LimitError,

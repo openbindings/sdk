@@ -76,7 +76,7 @@ fn local_boxes_hold_pullers_of_different_types_and_pass_challenges_through() {
         .map(
             |puller| match complete(puller.pull_source(request(), CancellationToken::new())) {
                 Err(PullError::Provider(PullFailure::Operational(error))) => error,
-                Ok(PullOutcome::ContextRequired(challenge)) => {
+                Ok(PullOutcome::Challenge(challenge)) => {
                     challenge.value().value().text().to_owned()
                 }
                 other => panic!("{:?}", other.err()),

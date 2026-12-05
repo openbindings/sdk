@@ -86,12 +86,12 @@ fn source_data_absence_null_and_runtime_context_remain_distinct() {
         Some("9007199254740993")
     );
     assert_eq!(
-        CheckedSource::from_json(exact(text)).unwrap_err().kind(),
+        SourceEntry::from_json(exact(text)).unwrap_err().kind(),
         CarrierErrorKind::UnexpectedMember
     );
     let source = r#"{"kind":"example.k@1","data":null,"x-proof":{"n":9007199254740993}}"#;
     assert_eq!(
-        CheckedSource::from_json(exact(source))
+        SourceEntry::from_json(exact(source))
             .unwrap()
             .value()
             .value()
@@ -204,7 +204,7 @@ fn outer_ambiguity_is_rejected_without_interpreting_opaque_nested_values() {
     assert_eq!(KindDescription::from_json(exact(r#"{"kind":"k","description":"d","supports":[],"check":{"description":"d","executes":false,"executes":true}}"#)).unwrap_err().kind(), CarrierErrorKind::DuplicateMember);
     let data = r#"{"kind":"k","data":{"duplicate":1,"duplicate":2,"properties":{"kind":false}}}"#;
     assert_eq!(
-        CheckedSource::from_json(exact(data))
+        SourceEntry::from_json(exact(data))
             .unwrap()
             .value()
             .value()
@@ -293,10 +293,10 @@ fn check_rejection_preserves_exact_message_data_and_kind_code() {
 #[test]
 fn exact_extension_prefixes_do_not_claim_document_unicode_conformance() {
     let text = r#"{"kind":"k","x-\ud800":{}}"#;
-    let source = CheckedSource::from_json(exact(text)).unwrap();
+    let source = SourceEntry::from_json(exact(text)).unwrap();
     assert_eq!(source.value().value().text(), text);
     assert_eq!(
-        CheckedSource::from_json(exact(r#"{"kind":"k","\ud800x-":{}}"#))
+        SourceEntry::from_json(exact(r#"{"kind":"k","\ud800x-":{}}"#))
             .unwrap_err()
             .kind(),
         CarrierErrorKind::UnexpectedMember
@@ -425,7 +425,7 @@ fn optional_kind_and_source_descriptions_keep_the_published_string_shape() {
             .is_none()
     );
     assert!(
-        CheckedSource::from_json(source(""))
+        SourceEntry::from_json(source(""))
             .unwrap()
             .description()
             .is_none()
@@ -438,7 +438,7 @@ fn optional_kind_and_source_descriptions_keep_the_published_string_shape() {
         Some("")
     );
     assert_eq!(
-        CheckedSource::from_json(source(r#","description":"Reads entries.""#))
+        SourceEntry::from_json(source(r#","description":"Reads entries.""#))
             .unwrap()
             .description()
             .and_then(|text| text.as_str()),
@@ -446,7 +446,7 @@ fn optional_kind_and_source_descriptions_keep_the_published_string_shape() {
     );
     for field in [r#","description":null"#, r#","description":false"#] {
         assert!(KindSummary::from_json(kind(field)).is_err());
-        assert!(CheckedSource::from_json(source(field)).is_err());
+        assert!(SourceEntry::from_json(source(field)).is_err());
     }
 }
 

@@ -247,14 +247,14 @@ fn reference_refusal(f: embedding::Failure) -> ReferenceRefusal {
 /// }
 /// ```
 pub enum ReferenceResolution {
-    /// A static target was located in the supplied original context.
+    /// The reference identifies a static target and resolves to that schema (OpenBindings §7).
     Located {
         /// Original target resource and pointer, not a fetched or generated address.
         target: SchemaOrigin,
         /// True when evaluation must additionally apply dynamic-anchor scope; the static target alone is not the final runtime target.
         dynamic_lookup: bool,
     },
-    /// No sound target could be established within supported capabilities and supplied resources.
+    /// The reference identifies nothing under OpenBindings §7, or the SDK declined to establish a target.
     Unresolved {
         /// Structured unresolved-reference cause at the original reference location when available.
         detail: ReferenceRefusal,

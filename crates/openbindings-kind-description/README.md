@@ -33,7 +33,7 @@ decoded member name as `CarrierErrorKind::DuplicateMember`.
 
 A kind writes its records with typed builders rather than assembled JSON:
 `KindSummary::builder(kind)`, `KindDescription::builder(kind, description)`, the
-disclosures' `new(description, executes)`, `CheckedSource::new(kind, data)` and
+disclosures' `new(description, executes)`, `SourceEntry::new(kind, data)` and
 `CheckRejection::new(code, message, data)`. Each admits the published JSON
 through the carrier's `from_json`, so a built carrier passes exactly the checks a
 decoded one does and a refusal is the same `CarrierError` at the same location.

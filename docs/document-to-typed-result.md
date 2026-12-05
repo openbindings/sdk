@@ -25,7 +25,7 @@ runtime. The complete `src/main.rs` below prints `count: 7`:
 use openbindings::{Detail, Document, ExternalSchemas, JsonValue, ValueOutcome};
 use openbindings_invocation::{
     BindingChoice, BindingInvoker, BindingRequest, CancellationToken, ContextChallenge,
-    DefaultOperationInvoker, InvocationError, InvocationSupport, OperationPreparationFailure,
+    DefaultOperationInvoker, InvocationError, CanActOnKind, OperationPreparationFailure,
     OutputEvent, ProviderIo, ValidationEvidence,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
@@ -83,8 +83,8 @@ impl BindingInvoker for Echo {
         ready(Ok(None)) // No invocation or input consumption.
     }
 }
-impl InvocationSupport for Echo {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Echo {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == "example.echo@1"
     }
 }
@@ -234,7 +234,7 @@ output schemas without selecting a binding or running the adapter. Keep the
 prepared owner for reuse; clone it for each attempt when its validator is
 cloneable. `BindingChoice::Sole` requires exactly one supported binding.
 `BindingChoice::Binding("echo.local".into())` would address that binding directly,
-but currently still requires an adapter implementing `InvocationSupport`.
+but currently still requires an adapter implementing `CanActOnKind`.
 Input is checked before provider delivery and output before caller delivery.
 Only `Satisfies` passes a declared schema gate. An absent schema adds no check.
 
@@ -244,7 +244,7 @@ read the returned `Binding`'s `source()`, and load that source's context.
 Then invoke with `BindingChoice::Binding(binding.key().into())` and the loaded
 context. Prepared selection checks that even an explicit binding belongs to the
 prepared operation. Selection reads no context and performs no schema work or
-provider work beyond `InvocationSupport::can_invoke` queries.
+provider work beyond `CanActOnKind::can_act_on` queries.
 
 For lazy invocation or preflight, use
 `invoker.select(&interface, &address)` first, read the binding's source and load

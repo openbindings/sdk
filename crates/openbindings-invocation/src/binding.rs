@@ -48,12 +48,12 @@ pub trait BindingInvoker {
 }
 /// Optional SDK routing knowledge for operation-name selection. This is not a
 /// portable kind-support query. Explicit binding invocation does not consult it.
-/// A provider without routing knowledge implements `can_invoke` as `false`,
+/// A provider without routing knowledge implements `can_act_on` as `false`,
 /// never a blanket `true`. Operation-name selection then fails closed with
 /// `ERR_BINDING_NOT_FOUND`; explicit bindings are unaffected.
-pub trait InvocationSupport {
+pub trait CanActOnKind {
     /// Whether this configuration can attempt the source's exact kind string.
-    fn can_invoke(&self, kind: &str) -> bool;
+    fn can_act_on(&self, kind: &str) -> bool;
 }
 macro_rules! forward { ($($wrapper:ty),+) => { $(
     impl<P: BindingInvoker + ?Sized> BindingInvoker for $wrapper {
@@ -64,8 +64,8 @@ macro_rules! forward { ($($wrapper:ty),+) => { $(
         fn handle_preflight<'a>(&'a self, request: BindingRequest,
             control: CancellationToken) -> Self::Preflight<'a> { (**self).handle_preflight(request, control) }
     }
-    impl<P: InvocationSupport + ?Sized> InvocationSupport for $wrapper {
-        fn can_invoke(&self, kind: &str) -> bool { (**self).can_invoke(kind) }
+    impl<P: CanActOnKind + ?Sized> CanActOnKind for $wrapper {
+        fn can_act_on(&self, kind: &str) -> bool { (**self).can_act_on(kind) }
     }
 )+ }; }
 forward!(&P, Box<P>, Arc<P>, std::rc::Rc<P>);

@@ -52,7 +52,7 @@ impl OperationRequest {
         }
     }
     /// Address an operation with an explicit ordered binding selection.
-    pub fn ordered(
+    pub fn selection(
         interface: ConformantDocument,
         name: impl Into<String>,
         selection: Vec<String>,

@@ -480,7 +480,7 @@ async fn object_schema_comparison_gaps_are_explicit() {
 #[tokio::test]
 async fn routing_agrees_with_published_invocation_support() {
     use kind_adapter::{KIND, Memory};
-    use openbindings_invocation::{CancellationToken, InvocationSupport};
+    use openbindings_invocation::{CancellationToken, CanActOnKind};
     use openbindings_kind_description::{DescribeKindRequest, KindDescriptorExt};
 
     use openbindings_invocation::INVOKE_BINDING as INVOKE;
@@ -513,8 +513,8 @@ async fn routing_agrees_with_published_invocation_support() {
                 false
             }
         };
-        assert_eq!(adapter.can_invoke(kind), listed);
-        assert_eq!(adapter.can_invoke(kind), described);
+        assert_eq!(adapter.can_act_on(kind), listed);
+        assert_eq!(adapter.can_act_on(kind), described);
     }
 }
 // guide:agreement:end

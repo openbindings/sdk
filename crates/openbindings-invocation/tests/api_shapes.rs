@@ -8,7 +8,7 @@ use openbindings_invocation::ContextChallenge;
 use openbindings_invocation::{
     BindingInvoker, BindingInvokerExt, BindingRequest, BoundaryFailure, BoundaryFailureKind,
     CancellationToken, DefaultOperationInvoker, Invocation, InvocationError, InvocationLimits,
-    InvocationSupport, OperationAddress, OperationInvoker, OperationPreflightResult,
+    CanActOnKind, OperationAddress, OperationInvoker, OperationPreflightResult,
     OperationRequest, OutputEvent, ProviderIo,
 };
 use std::{
@@ -101,8 +101,8 @@ impl BindingInvoker for Router<'_> {
         self.route(&request).handle_preflight(request, control)
     }
 }
-impl InvocationSupport for Router<'_> {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Router<'_> {
+    fn can_act_on(&self, kind: &str) -> bool {
         matches!(kind, "example.a" | "example.b")
     }
 }

@@ -8,7 +8,7 @@ mod tests {
     };
     use openbindings_invocation::{
         BindingInvoker, BindingInvokerExt, BindingRequest, CancellationToken, ContextChallenge,
-        DefaultOperationInvoker, InvocationError, InvocationSupport, OperationRequest, OutputEvent,
+        DefaultOperationInvoker, InvocationError, CanActOnKind, OperationRequest, OutputEvent,
         ProviderInput, ProviderIo, ProviderOutput,
     };
     use std::{
@@ -59,8 +59,8 @@ mod tests {
             }
         }
     }
-    impl InvocationSupport for P {
-        fn can_invoke(&self, _: &str) -> bool {
+    impl CanActOnKind for P {
+        fn can_act_on(&self, _: &str) -> bool {
             true
         }
     }

@@ -4,7 +4,7 @@
 use openbindings::JsonValue;
 use openbindings_invocation::{
     BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, InvocationError,
-    InvocationSupport, ProviderIo,
+    CanActOnKind, ProviderIo,
 };
 use std::{
     collections::BTreeMap,
@@ -92,8 +92,8 @@ impl BindingInvoker for Memory {
         ready(admit(&request).map(|()| None))
     }
 }
-impl InvocationSupport for Memory {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Memory {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == KIND
     }
 }

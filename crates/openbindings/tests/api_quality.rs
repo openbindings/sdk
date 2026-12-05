@@ -614,8 +614,8 @@ fn version_refusals_are_built_only_for_unsupported_declarations() {
         .unwrap_err();
     assert_eq!(parsed, validated);
     assert_eq!(
-        (parsed.declared.as_str(), parsed.supported),
-        ("0.3.0", "0.2.x")
+        (parsed.declared.as_str(), parsed.supported_line),
+        ("0.3.0", "0.2")
     );
     assert_eq!(parsed.to_string(), validated.to_string());
     assert!(validate_document(r#"{"openbindings":"0.2.0-rc.1","operations":{}}"#).is_err());

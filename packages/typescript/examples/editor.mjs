@@ -116,7 +116,7 @@ export function formatEditorResult(result) {
     case "input-error":
       return `Document was not parsed (${result.error.code})${result.error.byteOffset === undefined ? "" : ` at UTF-8 byte offset ${result.error.byteOffset}`}: ${result.error.message}`;
     case "version-refused":
-      return `Document version ${JSON.stringify(result.refusal.declared)} is unsupported; supported: ${JSON.stringify(result.refusal.supported)}.`;
+      return `Document version ${JSON.stringify(result.refusal.declared)} is unsupported; supported: ${JSON.stringify(result.refusal.supportedLine)}.`;
     case "report":
       return [
         `Document conformance: ${result.report.conclusion}.`,

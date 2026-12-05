@@ -12,7 +12,7 @@ It checks the document rules and reports met, violated or
 inconclusive evidence where applicable. A parsed document keeps its exact bytes
 and supports immutable edits that return a new revision; validation that establishes every rule yields a
 conformant document. A single well-formed declaration outside the supported line
-yields a version refusal (the corpus outcome `not-assessed`). A repeated
+yields a version refusal. Only a version no published text governs yields the corpus outcome `not-assessed`. A refusal of another published line means a line this build does not implement. A repeated
 `openbindings` member declares no version and violates OBI-01. Conformance checks a document independently of the truth of its author claims
 about examples, binding realization and idempotence, dependency consumption, and
 correspondence. A binding makes no claim about availability.

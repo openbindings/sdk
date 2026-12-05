@@ -361,7 +361,7 @@ listed completing shapes; they are not a blanket schema admission guarantee.
   conformance proofs, schemas, prepared schemas and resource sets.
   Canonical entry reads such as `operations()` and `operation(key)` return detached,
   runtime-frozen records with no handles and nothing to dispose. Keep records across
-  an `await` freely; navigation and exact payload queries use a live proof and primary keys.
+  an `await` freely; navigation and exact payload queries use a live proof and keys.
   The [synchronous disposal probe](../tools/workers-memory/README.md#entry-disposal)
   measures 10,000 undisposed `operations()` calls in one turn.
 - A forgotten `Schema` or `ExactJson` acquired from a document keeps its whole document

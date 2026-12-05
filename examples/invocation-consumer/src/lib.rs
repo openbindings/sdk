@@ -2,7 +2,7 @@
 use openbindings::{JsonValue, Source};
 use openbindings_invocation::{
     BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, InvocationError,
-    InvocationSupport, ProviderIo,
+    CanActOnKind, ProviderIo,
 };
 use std::{
     future::{Future, Ready, ready},
@@ -79,8 +79,8 @@ fn selected(request: &BindingRequest) -> Result<Source, InvocationError> {
     }
     Ok(source)
 }
-impl InvocationSupport for Catalog {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Catalog {
+    fn can_act_on(&self, kind: &str) -> bool {
         matches!(kind, "example.fixed@1" | "example.embedded@1")
     }
 }

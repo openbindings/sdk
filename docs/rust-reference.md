@@ -7,7 +7,7 @@ those calls guarantees and how to go further.
 ## Validate a document
 
 An unsupported declaration gives `Err(VersionRefusal)` from `validate_document`.
-This is the `validate-document` corpus outcome `not-assessed`.
+Only a version no published text governs yields the corpus outcome `not-assessed`. A refusal of another published line means a line this build does not implement.
 It judges the bytes as they are: invalid UTF-8, a byte order mark or a JSON syntax
 error is an OBI-01 violation in the report, located like any other finding.
 Admission limits leave every rule inconclusive with `byte-limit`, `depth-limit` or

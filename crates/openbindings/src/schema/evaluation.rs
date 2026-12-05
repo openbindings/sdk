@@ -223,8 +223,9 @@ pub enum NoVerdictReason {
     /// value-evaluation reference does not by itself refuse preparation or
     /// determine a value outcome: independent assertions may establish
     /// satisfaction or failure. Missing a required meta-schema can instead prevent
-    /// schema admission and produce a preparation failure. This cause reports an
-    /// inability to establish the outcome with the resources available.
+    /// schema admission and produce a preparation failure. This is how the SDK reports
+    /// “the document alone does not settle it” under OpenBindings §5.5. It also covers
+    /// a decline when the evaluator did not establish independence from missing content.
     /// Use [`Document::references`] to inspect document-wide reference spellings
     /// and original keyword locations, then prepare again with supplied resources.
     /// That inventory is not an exact per-schema missing-resource list.
@@ -590,7 +591,7 @@ pub enum ValueOutcome {
         /// Explanation of the undefined result, including an original schema location when known.
         detail: UndefinedResult,
     },
-    /// The evaluator could not establish a result.
+    /// The SDK declined to give a value verdict. See [`NoVerdictReason::ResourceUnavailable`] for OpenBindings §5.5.
     NoVerdict {
         /// Structured cause of refusal, including an original schema location when known.
         detail: NoVerdict,

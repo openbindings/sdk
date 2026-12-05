@@ -12,7 +12,7 @@ says what each result means and how to go further.
 `validateDocument(bytes)` returns a plain `DocumentReport` union, with no proof
 and nothing to dispose: `{ status: "report", report }` or
 `{ status: "version-refused", refusal }`; narrow on `status` before reading the
-report. The `version-refused` branch represents the corpus outcome `not-assessed`.
+report. Only a version no published text governs yields the corpus outcome `not-assessed`. A refusal of another published line means a line this build does not implement.
 `validateDocument`, `Document.parse`, `parseJson`, `evaluateJson` and
 `explainJson` take JSON text or UTF-8 bytes as a `Uint8Array`, including one made
 in another realm such as a worker or a vm context. Text holding a literal unpaired

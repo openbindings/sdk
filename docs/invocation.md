@@ -43,15 +43,15 @@ local `BoundaryFailure`, separately from invocation terminals.
 `OperationRequest::operation(interface, name)` requires a sole invocable candidate.
 `ordered(interface, name, keys)` selects the first invocable listed binding, after
 checking that **every** key belongs to the operation. Repeated keys are permitted.
-`binding(interface, key)` derives the operation and bypasses support selection.
+`binding(interface, key)` derives the operation and bypasses binding selection.
 No preference, deprecation flag, key order or registration order silently breaks
-ambiguity. The optional native `InvocationSupport` facet supplies routing knowledge;
+ambiguity. The optional native `CanActOnKind` facet supplies routing knowledge;
 it is not a portable kind-description query. `BindingInvokerExt` needs no facet.
 `DefaultOperationInvoker` construction, configuration and `prepare` need only
 `BindingInvoker`; `invoke`, `preflight`, `PreparedOperation::invoke` and the
-`OperationInvoker` implementation require `BindingInvoker + InvocationSupport`,
+`OperationInvoker` implementation require `BindingInvoker + CanActOnKind`,
 even for an explicit binding. A provider without routing knowledge implements
-`can_invoke` as `false`, never a blanket `true`. Operation-name selection then
+`can_act_on` as `false`, never a blanket `true`. Operation-name selection then
 fails closed with `ERR_BINDING_NOT_FOUND`; explicit bindings are unaffected.
 
 ## Driving, closure and cancellation
@@ -128,7 +128,7 @@ data. Explanation limits and `problems_complete` still apply; see
 [reading explanations](schema-evaluators.md#read-an-explanation).
 
 For reuse, call `invoker.prepare(interface, name, &control)`. The resulting
-`PreparedOperation<V>` owns the original document, canonical operation key and
+`PreparedOperation<V>` owns the original document, operation key and
 optional validators. It retains no provider, evaluator or invoker lifetime, and can
 outlive the whole originating invoker. Failed or cancelled preparation releases
 partial validators; retry with healthy control and unchanged inputs is supported.
@@ -155,7 +155,7 @@ terminal event to `on_event`. Enable Tokio's `rt` feature.
 use std::{error::Error, sync::Arc};
 use openbindings::JsonValue;
 use openbindings_invocation::{BindingInvoker, CancellationToken,
-    DefaultOperationInvoker, InvocationSupport, OperationRequest, OutputEvent};
+    DefaultOperationInvoker, CanActOnKind, OperationRequest, OutputEvent};
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 
 fn spawn_stream<P>(
@@ -165,7 +165,7 @@ fn spawn_stream<P>(
     mut on_event: impl FnMut(OutputEvent) + Send + 'static,
 ) -> tokio::task::JoinHandle<Result<(), Box<dyn Error + Send + Sync>>>
 where
-    P: BindingInvoker + InvocationSupport + Send + Sync + 'static,
+    P: BindingInvoker + CanActOnKind + Send + Sync + 'static,
     for<'a> P::Invoke<'a>: Send,
 {
     tokio::spawn(async move {

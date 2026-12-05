@@ -32,10 +32,10 @@ CheckDescription
 CheckFailure
 CheckRejection
 CheckSourceRequest
-CheckedSource
+SourceEntry
 Context
 ContextChallenge
-ContextRequired
+Challenge
 DescribeKindRequest
 DuplicateMember
 DuplicateSupport

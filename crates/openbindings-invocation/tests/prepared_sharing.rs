@@ -3,7 +3,7 @@ use openbindings::{Document, ExternalSchemas, JsonValue, SchemaValidator, ValueO
 use openbindings_invocation::ContextChallenge;
 use openbindings_invocation::{
     BindingChoice, BindingInvoker, BindingRequest, CancellationToken, DefaultOperationInvoker,
-    InvocationError, InvocationSupport, OutputEvent, PreparedOperation, ProviderIo,
+    InvocationError, CanActOnKind, OutputEvent, PreparedOperation, ProviderIo,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use std::{
@@ -12,8 +12,8 @@ use std::{
     sync::Arc,
 };
 struct Echo;
-impl InvocationSupport for Echo {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Echo {
+    fn can_act_on(&self, kind: &str) -> bool {
         kind == "example.echo"
     }
 }
@@ -48,7 +48,7 @@ fn spawn_attempts<P, V>(
     values: &[&str],
 ) -> Vec<tokio::task::JoinHandle<Result<String, InvocationError>>>
 where
-    P: BindingInvoker + InvocationSupport + Send + Sync + 'static,
+    P: BindingInvoker + CanActOnKind + Send + Sync + 'static,
     for<'a> P::Invoke<'a>: Send,
     V: SchemaValidator + Clone + Send + 'static,
 {

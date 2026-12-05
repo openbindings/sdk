@@ -112,7 +112,7 @@ type DiscoveryBodyResult =
         /** Original unsupported declared version. */
         declared: string;
         /** Supported specification line. */
-        supported: string;
+        supportedLine: string;
       };
     };
 

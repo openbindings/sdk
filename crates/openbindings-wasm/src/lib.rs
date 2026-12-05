@@ -1394,7 +1394,7 @@ pub fn identity_byte_limit() -> u32 {
 #[wasm_bindgen(js_name=versionPolicy)]
 pub fn version_policy() -> String {
     encoded(
-        json!({"authoring_version":AUTHORING_VERSION,"supported_versions":SUPPORTED_VERSIONS,"applied_spec_revision":APPLIED_SPEC_REVISION}),
+        json!({"authoring_version":AUTHORING_VERSION,"supported_line":SUPPORTED_LINE,"applied_spec_revision":APPLIED_SPEC_REVISION}),
     )
 }
 #[wasm_bindgen(js_name=checkVersion)]

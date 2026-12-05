@@ -28,7 +28,7 @@ pub trait KindDescriptor {
         control: CancellationToken,
     ) -> Self::Describe<'_>;
 }
-/// Provider that checks proposed source entries under their kinds.
+/// The kind descriptor's `checkSource` operation checks a proposed source entry under its kind.
 /// See [writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md)
 /// for source-data ownership, context challenges and checked calls.
 pub trait SourceChecker {

@@ -1,8 +1,8 @@
 //! Declared-version policy. Numeric components have no machine-integer ceiling.
 use serde::Serialize;
 
-/// Supported stable specification line, `0.2.x`; independent of the crate version.
-pub const SUPPORTED_VERSIONS: &str = "0.2.x";
+/// Supported stable specification line, `0.2`; independent of the crate version.
+pub const SUPPORTED_LINE: &str = "0.2";
 /// Default declaration written by new documents, `0.2.0`.
 pub const AUTHORING_VERSION: &str = "0.2.0";
 /// Version of the applied OpenBindings text. Under §8.1 the 0.2 working draft
@@ -26,11 +26,11 @@ pub const APPLIED_SPEC_REVISION: &str = "d5649f2481228d53e819a565bca3863d5c16a4b
 /// ```
 #[must_use = "inspect the outcome before continuing"]
 pub enum VersionDecision {
-    /// Well-formed stable version in the supported line; document rules still need validation.
+    /// The declaration identifies a release of the 0.2 line.
     Supported,
-    /// The declaration is not syntactically valid SemVer.
+    /// Malformed SemVer declares no version under OpenBindings §8.1.
     Malformed,
-    /// Well-formed SemVer outside the supported line, including prereleases.
+    /// The declaration identifies another line or a prerelease.
     Unsupported,
 }
 

@@ -38,7 +38,7 @@ report coverage, operation keys, uses labels and input-document labels in bindin
 Input-document labels use map keys, with operation slots required to exist. It validates the pulled document
 with all additions before returning
 `PullOutcome::Pulled((result, pulled))`. The pulled document retains
-the original JSON limits. `PullOutcome::ContextRequired` carries the source's
+the original JSON limits. `PullOutcome::Challenge` carries the source's
 `ContextChallengeResult` as an answer, before any addition or report checks. The original remains
 unchanged and stale proposals are never applied.
 Use `pull_source_with_limits(request, control, limits)` for caller-selected limits.

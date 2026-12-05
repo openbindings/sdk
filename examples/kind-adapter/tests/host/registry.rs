@@ -2,7 +2,7 @@
 use super::fault::KindFault;
 use openbindings_invocation::{
     BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, InvocationError,
-    InvocationSupport, LocalBoxBindingInvoker, ProviderIo,
+    CanActOnKind, LocalBoxBindingInvoker, ProviderIo,
 };
 use openbindings_kind_description::{
     DescribeKindRequest, DescriptionLimits, KindDescriptorExt, LocalBoxKindDescriptor,
@@ -59,7 +59,7 @@ impl Registry {
             return Err("published support disagreement".into());
         }
         // Presence of a disclosure is checked against supports by carrier admission.
-        let invokes = slot.invoker.as_ref().is_some_and(|i| i.can_invoke(kind));
+        let invokes = slot.invoker.as_ref().is_some_and(|i| i.can_act_on(kind));
         if description.invoke().is_some() != invokes
             || description.check().is_some() != slot.checker.is_some()
             || description.pull().is_some() != slot.puller.is_some()
@@ -83,11 +83,11 @@ impl Registry {
             .ok_or_else(InvocationError::refused)
     }
 }
-impl InvocationSupport for Registry {
-    fn can_invoke(&self, kind: &str) -> bool {
+impl CanActOnKind for Registry {
+    fn can_act_on(&self, kind: &str) -> bool {
         self.get(kind)
             .and_then(|slot| slot.invoker.as_ref())
-            .is_some_and(|invoker| invoker.can_invoke(kind))
+            .is_some_and(|invoker| invoker.can_act_on(kind))
     }
 }
 impl BindingInvoker for Registry {
