@@ -4,7 +4,14 @@ This is a public-API caller harness for C1–C5 of the SDK adoption plan. It cha
 
 ## Inputs and reproducibility
 
-Use Node22.23.0+ (or 24.17.0+, 26.2.0+; earlier releases' bundled undici accepts a chunked body cut short as its connection closes, [nodejs/undici#5273](https://github.com/nodejs/undici/pull/5273)), Python3, Rust1.99.0, an unpacked `npm pack` archive, its original `.tgz`, and installed Chromium/WebKit plus their matching Playwright driver. The baseline used Playwright1.61.0 with Chromium revision1228/WebKit2311. Use real workerd and its matching `workerd.capnp`; no Node compatibility flag or mock workerd is used. All paths are supplied by the caller. Historical design directories are not runtime dependencies of these scripts.
+Use Node `^22.23.0 || ^24.17.0 || >=26.2.0`, Python 3, Rust 1.99.0, an unpacked
+`npm pack` archive, its original `.tgz`, and installed Chromium/WebKit with their
+matching Playwright driver. The `./http-discovery` client sets the package's Node
+floor because it needs undici to reject truncated chunked responses. Only Wasm
+loading uses `fetch` outside HTTP discovery. Node reads the default asset from
+disk. [nodejs/undici#5273](https://github.com/nodejs/undici/pull/5273)
+
+The baseline used Playwright1.61.0 with Chromium revision1228/WebKit2311. Use real workerd and its matching `workerd.capnp`; no Node compatibility flag or mock workerd is used. All paths are supplied by the caller. Historical design directories are not runtime dependencies of these scripts.
 
 ```sh
 python3 tools/runtime-qualification/fixtures.py /tmp/sdk-fixtures
@@ -48,7 +55,7 @@ The browser harness URL-resolves the delivered Worker example's bare SDK import 
 
 The lifetime control performs 1,000 retained validations and 200 alternating document/resource replacements, checks released owners at 20/50/100/200 replacements, and checks old retained contracts after parent release and preparation-cache eviction. All complete paths are warmed before recording the comparison count; eight fixed schema arenas are expected on this baseline. Arena counts are not handle counts, allocated-byte counts, RSS, or Wasm memory capacity. Node process RSS/heap/external bytes and native peak RSS are observations only. Revision 2 and later capture Node workload memory before gzip/Brotli inspection; baseline 1 Node peak/after values include that compression work and cannot be attributed to the SDK; the public facade does not expose Worker/Wasm capacity. A stable owner count is not a total-memory or no-leak proof.
 
-C4 includes discovered-document inspection and deterministic disposal. Node uses an injected Fetch Response; browsers use actual loopback HTTP. The near case explicitly raises HTTP decoded-body admission to 64MiB so its 1.8MiB document can reach the parser. No WAN claim follows. Native C4 timing remains unqualified; native archive-consumer discovery correctness is a separate gate.
+C4 includes discovered-document inspection and deterministic disposal. Node uses an injected Fetch Response; browsers use actual loopback HTTP. The near case explicitly raises HTTP decoded-body admission to 64MiB so its 1.8MiB document can reach the parser. No WAN claim follows. Native C4 timing remains unqualified; a separate check covers HTTP discovery in a native archive consumer.
 
 The six byte-identical historical fixtures regenerate to their preserved SHA256 identities, retaining the original twelve jobs and exact 15% OR +10µs healthy/contract / +1ms diagnostic allowances. Both adoption variants already have the 8MiB document pointer cap, so the observer expects it on both sides. Raw/gzip runtime asset growth retains the original 15% allowance, counting every inventoried module and facade JavaScript file. Rebuild both comparison packages with complete inventories before comparing growth. These thresholds do not turn the old jobs into a general speed ranking.
 

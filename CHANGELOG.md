@@ -22,11 +22,18 @@
   share `ResolutionFailureKind`.
 - Both TypeScript document validation entry points return the same result,
   including a disposable proof when conformant. Registration errors carry their
-  kind. Discovery exports the Rust names and constants.
+  kind. HTTP discovery exports the Rust names and constants.
 - TypeScript schema preparation requires an evaluator. Import the synchronous
   default and its budgets from `@openbindings/sdk/json-schema-evaluator`, or
   pass an application module with `workerEvaluator` and a deadline. Core-only
   initialization loads the smaller Wasm asset.
+- Document why `./http-discovery` sets the Node floor for every TypeScript
+  entry and when the shared Wasm initializer uses `fetch`.
+- Name HTTP discovery in SDK guides and describe context as the opaque JSON
+  object a caller provides on each attempt.
+- Document when a frame bridge or host uses `InvocationError::transport_closed`
+  and `InvocationError::frame_protocol`, and how a kind reports its own lost
+  connection.
 
 ## 2026-12-04 recursive schema identity (unreleased)
 
