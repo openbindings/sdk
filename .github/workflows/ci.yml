@@ -219,47 +219,35 @@ jobs:
       - run: |
           set +e
           npm ci --ignore-scripts
-          mkdir -p /tmp/reports
-          cat > /tmp/print-report.cjs <<'JS'
-          const r = require(process.argv[2]);
-          console.log("cmd:", r.header.commandLine.join(" "));
-          console.log("js:", r.javascriptStack && r.javascriptStack.message);
-          console.log(((r.javascriptStack && r.javascriptStack.stack) || []).slice(0, 25).join("\n"));
-          console.log("native:\n" + (r.nativeStack || []).slice(0, 20).map((f) => f.symbol).join("\n"));
-          console.log("active libuv:\n" + (r.libuv || []).filter((h) => h.is_active).map((h) => JSON.stringify(h)).join("\n"));
-          console.log("workers:", (r.workers || []).length);
-          JS
+          git fetch -q --depth=1 origin fix/copy-wasm-exit
+          git show FETCH_HEAD:packages/typescript/scripts/copy-wasm.mjs > /tmp/new-copy-wasm.mjs
           desc() { for c in $(pgrep -P "$1"); do echo "$c"; desc "$c"; done; }
-          export NODE_OPTIONS="--report-on-signal --report-signal=SIGUSR2 --report-directory=/tmp/reports"
-          hangs=0
-          for n in 1 2 3 4; do
-            s=$(date +%s)
-            node --test test/*.test.mjs > /tmp/probe-out.txt 2>&1 &
-            p=$!
-            for i in $(seq 1 150); do kill -0 $p 2>/dev/null || break; sleep 1; done
-            if kill -0 $p 2>/dev/null; then
-              hangs=$((hangs+1))
-              echo "HANG suite run $n after 150s; last passes:"
-              grep -E "^(✔|✖)" /tmp/probe-out.txt | tail -3
-              ps -eo pid,ppid,etimes,stat,wchan:24,args --forest | grep -E "node|PID" | grep -v grep | cut -c1-260
-              for q in $p $(desc $p); do
-                echo "=== process $q: $(tr '\0' ' ' < /proc/$q/cmdline | cut -c1-200)"
-                for t in /proc/$q/task/*; do echo "$t $(cat $t/comm) $(cut -d' ' -f3 $t/stat) $(cat $t/wchan)"; sudo cat $t/stack | head -10; done
-                kill -USR2 $q
+          stress() {
+            label=$1; hangs=0; runs=0
+            for n in $(seq 1 40); do
+              pids=()
+              for k in 1 2 3; do node --test test/wasm-artifacts.test.mjs > /tmp/s-$k.txt 2>&1 & pids+=($!); done
+              for i in $(seq 1 60); do
+                alive=0; for q in "${pids[@]}"; do kill -0 $q 2>/dev/null && alive=1; done
+                [ $alive = 0 ] && break; sleep 1
               done
-              sleep 4
-              for r in /tmp/reports/*.json; do echo "--- $r"; NODE_OPTIONS= node /tmp/print-report.cjs "$r"; done
-              rm -f /tmp/reports/*.json
-              for q in $(desc $p) $p; do kill -KILL $q; done
-              sleep 2
-            else
-              wait $p
-              c=$?
-              echo "suite run $n exit=$c $(( $(date +%s)-s ))s passes=$(grep -c '^✔' /tmp/probe-out.txt)"
-              [ $c -ne 0 ] && grep -E "^✖|not ok" /tmp/probe-out.txt | head -20
-            fi
-          done
-          echo "PROBE-DONE hangs=$hangs"
+              for q in "${pids[@]}"; do
+                runs=$((runs+1))
+                if kill -0 $q 2>/dev/null; then
+                  hangs=$((hangs+1))
+                  echo "$label: stall in batch $n"
+                  for d in $(desc $q); do echo "  $(tr '\0' ' ' < /proc/$d/cmdline | cut -c1-170) threads=$(ls /proc/$d/task | wc -l)"; done
+                  for d in $(desc $q) $q; do kill -KILL $d; done
+                else
+                  wait $q || echo "$label: batch $n failed"
+                fi
+              done
+            done
+            echo "RESULT $label: $hangs stalled of $runs file runs"
+          }
+          stress current-script
+          cp /tmp/new-copy-wasm.mjs scripts/copy-wasm.mjs
+          stress fixed-script
         working-directory: packages/typescript
         timeout-minutes: 25
 
