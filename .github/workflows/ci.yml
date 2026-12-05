@@ -219,24 +219,46 @@ jobs:
       - run: |
           set +e
           npm ci --ignore-scripts
-          for f in test/*.test.mjs; do
+          mkdir -p /tmp/reports
+          cat > /tmp/print-report.cjs <<'JS'
+          const r = require(process.argv[2]);
+          console.log("cmd:", r.header.commandLine.join(" "));
+          console.log("js:", r.javascriptStack && r.javascriptStack.message);
+          console.log(((r.javascriptStack && r.javascriptStack.stack) || []).slice(0, 25).join("\n"));
+          console.log("native:\n" + (r.nativeStack || []).slice(0, 20).map((f) => f.symbol).join("\n"));
+          console.log("active libuv:\n" + (r.libuv || []).filter((h) => h.is_active).map((h) => JSON.stringify(h)).join("\n"));
+          console.log("workers:", (r.workers || []).length);
+          JS
+          desc() { for c in $(pgrep -P "$1"); do echo "$c"; desc "$c"; done; }
+          export NODE_OPTIONS="--report-on-signal --report-signal=SIGUSR2 --report-directory=/tmp/reports"
+          hangs=0
+          for n in $(seq 1 15); do
             s=$(date +%s)
-            node --test "$f" > /tmp/probe-out.txt 2>&1 &
+            node --test test/wasm-artifacts.test.mjs > /tmp/probe-out.txt 2>&1 &
             p=$!
-            for i in $(seq 1 90); do kill -0 $p 2>/dev/null || break; sleep 1; done
+            for i in $(seq 1 60); do kill -0 $p 2>/dev/null || break; sleep 1; done
             if kill -0 $p 2>/dev/null; then
-              echo "HANG $f after 90s"
-              ps -eo pid,ppid,etimes,args --forest | grep -E "node|PID" | grep -v grep
-              grep -E "^(✔|✖)|not ok|timed out|Error" /tmp/probe-out.txt | head -30
-              pkill -TERM -P $p; kill $p; sleep 2; pkill -KILL -f "node --test" || true
+              hangs=$((hangs+1))
+              echo "HANG run $n after 60s"
+              ps -eo pid,ppid,etimes,stat,wchan:24,args --forest | grep -E "node|PID" | grep -v grep
+              for q in $p $(desc $p); do
+                echo "=== threads of $q"
+                for t in /proc/$q/task/*; do echo "$t $(cat $t/comm) $(cut -d' ' -f3 $t/stat) $(cat $t/wchan)"; sudo cat $t/stack | head -8; done
+                kill -USR2 $q
+              done
+              sleep 3
+              for r in /tmp/reports/*.json; do echo "--- $r"; NODE_OPTIONS= node /tmp/print-report.cjs "$r"; done
+              rm -f /tmp/reports/*.json
+              head -40 /tmp/probe-out.txt
+              for q in $(desc $p) $p; do kill -KILL $q; done
             else
               wait $p
               c=$?
-              echo "$f exit=$c $(( $(date +%s)-s ))s"
+              echo "run $n exit=$c $(( $(date +%s)-s ))s"
               [ $c -ne 0 ] && tail -30 /tmp/probe-out.txt
             fi
           done
-          echo PROBE-DONE
+          echo "PROBE-DONE hangs=$hangs"
         working-directory: packages/typescript
         timeout-minutes: 25
 
