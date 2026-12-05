@@ -3,8 +3,8 @@
 // guide:setup:start
 use openbindings::JsonValue;
 use openbindings_invocation::{
-    BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, InvocationError,
-    CanActOnKind, ProviderIo,
+    BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, ContextChallenge,
+    InvocationError, ProviderIo,
 };
 use std::{
     collections::BTreeMap,

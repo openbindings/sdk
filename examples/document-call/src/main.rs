@@ -1,7 +1,7 @@
 use openbindings::{Detail, Document, ExternalSchemas, JsonValue, ValueOutcome};
 use openbindings_invocation::{
-    BindingChoice, BindingInvoker, BindingRequest, CancellationToken, ContextChallenge,
-    DefaultOperationInvoker, InvocationError, CanActOnKind, OperationPreparationFailure,
+    BindingChoice, BindingInvoker, BindingRequest, CanActOnKind, CancellationToken,
+    ContextChallenge, DefaultOperationInvoker, InvocationError, OperationPreparationFailure,
     OutputEvent, ProviderIo, ValidationEvidence,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
@@ -77,7 +77,7 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
         format!(
             "unsupported version {:?}; supported {}",
             e.declared(),
-            e.supported
+            e.supported_line
         )
     })?;
     for finding in &checked.report().findings {

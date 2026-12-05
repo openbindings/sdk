@@ -1,8 +1,8 @@
 //! Host policy: one registered slot per exact kind, validated before insertion.
 use super::fault::KindFault;
 use openbindings_invocation::{
-    BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, InvocationError,
-    CanActOnKind, LocalBoxBindingInvoker, ProviderIo,
+    BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, ContextChallenge,
+    InvocationError, LocalBoxBindingInvoker, ProviderIo,
 };
 use openbindings_kind_description::{
     DescribeKindRequest, DescriptionLimits, KindDescriptorExt, LocalBoxKindDescriptor,

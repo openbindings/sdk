@@ -480,7 +480,7 @@ async fn object_schema_comparison_gaps_are_explicit() {
 #[tokio::test]
 async fn routing_agrees_with_published_invocation_support() {
     use kind_adapter::{KIND, Memory};
-    use openbindings_invocation::{CancellationToken, CanActOnKind};
+    use openbindings_invocation::{CanActOnKind, CancellationToken};
     use openbindings_kind_description::{DescribeKindRequest, KindDescriptorExt};
 
     use openbindings_invocation::INVOKE_BINDING as INVOKE;

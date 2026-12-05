@@ -1,8 +1,8 @@
 //! An external provider and caller using only the current invocation contracts.
 use openbindings::{JsonValue, Source};
 use openbindings_invocation::{
-    BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, InvocationError,
-    CanActOnKind, ProviderIo,
+    BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, ContextChallenge,
+    InvocationError, ProviderIo,
 };
 use std::{
     future::{Future, Ready, ready},

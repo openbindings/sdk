@@ -471,8 +471,8 @@ This is a location, not the resolved base; conformant Rust callers can use
 Inspection has no separate schema nesting bound beyond document admission. The
 caller-selected allowance, 8 MiB by default, covers all generated and source text retained in reference
 entries: location, resource-root, target and refusal pointers, every origin's
-retrieval URI, keywords, spellings, refusal codes/messages and unavailable-resource
-URIs. Text uses UTF-8 bytes; pointers through an unpaired name use two bytes per
+retrieval URI, keywords, spellings, refusal codes and messages, and each
+resolution cause's URI or capability. Text uses UTF-8 bytes; pointers through an unpaired name use two bytes per
 UTF-16 unit. This bounds text, not total heap usage. Each whole entry is charged
 before its text is materialized or cloned. The first entry that does not fit
 stops traversal with `ReferenceReport::Incomplete` and a `LimitExceeded` limitation (TypeScript
@@ -659,8 +659,9 @@ present candidate, and return `Comparison` with `verdict()`, `reason()` and
 separately parsed schema gives a detached input with its own root's assigned
 dialect and private call-local declarations. Non-OBI selections inherit their
 enclosing resource's dialect through JSON ancestry, including members that are
-not schema keywords; the default is 2020-12. Only schemas the OBI document contains can be selected. They use 2020-12. Other selections
-within the OBI fail with `NotContainedSchema`. Pass such a schema as its own document.
+not schema keywords; the default is 2020-12. Only schemas the OBI document
+contains can be selected. They use 2020-12. Other selections within the OBI
+fail with `NotContainedSchema`. Pass such a schema as its own document.
 Call-local declarations do not override configured
 declarations: a reached URI or anchor claimed by distinct occurrences fails with
 `InvalidReference`, even when their JSON content is identical.

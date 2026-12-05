@@ -12,7 +12,7 @@ use fault::KindFault;
 use kind_adapter::{AdapterError, Memory};
 use openbindings::{ConformantDocument, Document, Edit, JsonValue};
 use openbindings_invocation::{
-    BindingInvokerExt, BindingRequest, CancellationToken, Context, CanActOnKind,
+    BindingInvokerExt, BindingRequest, CanActOnKind, CancellationToken, Context,
     LocalBoxBindingInvoker, OutputEvent,
 };
 use openbindings_kind_description::{

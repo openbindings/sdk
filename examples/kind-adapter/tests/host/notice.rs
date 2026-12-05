@@ -2,13 +2,12 @@
 use kind_adapter::AdapterError;
 use openbindings::JsonValue;
 use openbindings_invocation::{
-    BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, InvocationError,
-    CanActOnKind, ProviderIo,
+    BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, ContextChallenge,
+    InvocationError, ProviderIo,
 };
 use openbindings_kind_description::{
-    CheckDescription, CheckFailure, CheckResult, CheckSourceRequest, SourceEntry,
-    DescribeKindRequest, InvokeDescription, KindDescription, KindDescriptor, KindSummary,
-    SourceChecker,
+    CheckDescription, CheckFailure, CheckResult, CheckSourceRequest, DescribeKindRequest,
+    InvokeDescription, KindDescription, KindDescriptor, KindSummary, SourceChecker, SourceEntry,
 };
 use std::{
     future::{Future, Ready, ready},

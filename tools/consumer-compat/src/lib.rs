@@ -293,7 +293,9 @@ mod tests {
             .unwrap()
             .conformant()
             .expect("conformant document");
-        let operation = proof.operation_identified_by("read").expect("declared operation");
+        let operation = proof
+            .operation_identified_by("read")
+            .expect("declared operation");
         let input: Schema = operation.input().expect("declared input");
         let contract: PreparedSchema<Prepared> = input
             .prepare(&ExactConstant, &openbindings::ExternalSchemas::default())

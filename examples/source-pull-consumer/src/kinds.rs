@@ -3,8 +3,7 @@ use super::{CatalogError, embedded, fixed, json, object};
 use openbindings::JsonValue;
 use openbindings_kind_description::{
     CancellationToken, CheckFailure, CheckRejection, CheckResult, CheckSourceRequest,
-    SourceEntry, DescribeKindRequest, KindDescription, KindDescriptor, KindSummary,
-    SourceChecker,
+    DescribeKindRequest, KindDescription, KindDescriptor, KindSummary, SourceChecker, SourceEntry,
 };
 use std::{
     collections::BTreeMap,

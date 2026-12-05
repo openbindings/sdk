@@ -111,8 +111,8 @@ error type instead of panicking.
 ```rust
 use openbindings::JsonValue;
 use openbindings_invocation::{
-    BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, InvocationError,
-    CanActOnKind, ProviderIo,
+    BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, ContextChallenge,
+    InvocationError, ProviderIo,
 };
 use std::{
     collections::BTreeMap,
@@ -318,7 +318,7 @@ the host's known kinds and one unknown kind.
 #[tokio::test]
 async fn routing_agrees_with_published_invocation_support() {
     use kind_adapter::{KIND, Memory};
-    use openbindings_invocation::{CancellationToken, CanActOnKind};
+    use openbindings_invocation::{CanActOnKind, CancellationToken};
     use openbindings_kind_description::{DescribeKindRequest, KindDescriptorExt};
 
     use openbindings_invocation::INVOKE_BINDING as INVOKE;

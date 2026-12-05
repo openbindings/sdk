@@ -313,8 +313,7 @@ fn kind_bytes(id: &str, n: usize) -> Value {
     };
     let request =
         kind::CheckSourceRequest::from_json(padded_carrier(head, tail, request_len)).unwrap();
-    let response =
-        kind::SourceEntry::from_json(padded_carrier(head, tail, response_len)).unwrap();
+    let response = kind::SourceEntry::from_json(padded_carrier(head, tail, response_len)).unwrap();
     let provider = LocalCheck(response);
     let token = kind::CancellationToken::new();
     measured(
@@ -660,7 +659,8 @@ fn invocation(id: &str, n: usize) -> Value {
         );
     }
     if id == "operation-preflight" {
-        let request = inv::OperationRequest::selection(doc, "run", (0..n).rev().map(named).collect());
+        let request =
+            inv::OperationRequest::selection(doc, "run", (0..n).rev().map(named).collect());
         return measured(
             bytes.len(),
             None,
