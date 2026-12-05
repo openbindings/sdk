@@ -1433,8 +1433,8 @@ pub fn evaluator_limits() -> String {
     encoded(Limits::default())
 }
 
-#[wasm_bindgen(js_name=endpoint)]
-pub fn discovery_endpoint(origin: &str, allow_http: Option<bool>) -> Result<String, JsValue> {
+#[wasm_bindgen]
+pub fn endpoint(origin: &str, allow_http: Option<bool>) -> Result<String, JsValue> {
     openbindings_http_discovery::ClientOptions {
         allow_http: allow_http.unwrap_or(false),
         ..Default::default()

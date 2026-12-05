@@ -41,7 +41,7 @@ outer fields, and context in which any object repeats a decoded member name, thr
 local `BoundaryFailure`, separately from invocation terminals.
 
 `OperationRequest::operation(interface, name)` requires a sole invocable candidate.
-`ordered(interface, name, keys)` selects the first invocable listed binding, after
+`selection(interface, name, keys)` selects the first invocable listed binding, after
 checking that **every** key belongs to the operation. Repeated keys are permitted.
 `binding(interface, key)` derives the operation and bypasses binding selection.
 No preference, deprecation flag, key order or registration order silently breaks
@@ -135,7 +135,7 @@ partial validators; retry with healthy control and unchanged inputs is supported
 
 Consume a prepared owner using
 `prepared.invoke(&provider, choice, context, control)`. `BindingChoice::Sole`,
-`Ordered(keys)` and `Binding(key)` express the remaining caller choice. A foreign
+`Selection(keys)` and `Binding(key)` express the remaining caller choice. A foreign
 operation's binding fails before provider work. Clone the prepared owner when V
 supports cloning; callers decide whether V copies or shares compiled state. Each
 attempt owns V, so a Send-but-not-Sync validator can yield a Send future with a Sync
