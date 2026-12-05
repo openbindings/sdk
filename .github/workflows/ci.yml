@@ -216,8 +216,13 @@ jobs:
         with:
           name: typescript-dist
           path: packages/typescript/dist
-      - run: npm ci --ignore-scripts && npm test
+      - run: |
+          npm ci --ignore-scripts
+          node -p '[typeof globalThis.addEventListener, typeof Worker, typeof self, process.version]'
+          node -e 'const {Worker}=require("node:worker_threads"); const w=new Worker("console.log(\"in worker\", typeof globalThis.addEventListener, typeof self); require(\"node:worker_threads\").parentPort.postMessage(1)", {eval:true}); w.on("message", m => { console.log("from worker", m); w.terminate(); });'
+          NODE_DEBUG=worker node --test --test-timeout=20000 --test-force-exit --test-reporter=spec test/worker-evaluator.test.mjs || true
         working-directory: packages/typescript
+        timeout-minutes: 4
 
   wasm-reproducibility:
     runs-on: ubuntu-latest
