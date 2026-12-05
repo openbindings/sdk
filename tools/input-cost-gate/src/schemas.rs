@@ -761,9 +761,11 @@ fn compare_external(n: usize) -> Value {
     let reference = json!({"$ref":uri});
     let record = json!({"type":"object","properties":object(n, |_| json!({"type":"integer"}))});
     let make = || {
-        schema_input(&reference)
+        let schema = exact(&reference);
+        comparison::ComparisonContext::new(schema.clone())
             .with_base("https://example.invalid/main")
             .with_resource(uri, exact(&record))
+            .schema(schema)
     };
     let a = make();
     let b = make();
