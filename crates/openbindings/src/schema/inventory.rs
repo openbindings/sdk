@@ -187,7 +187,7 @@ fn construction_failure(
     if failure.origin.is_none()
         && !matches!(
             failure.kind,
-            PreparationFailureKind::Limit { .. } | PreparationFailureKind::Cancelled
+            PreparationFailureKind::LimitExceeded { .. } | PreparationFailureKind::Cancelled
         )
         && openbindings_internal_json::backend::location_pointer_size(
             schema.value.view(),

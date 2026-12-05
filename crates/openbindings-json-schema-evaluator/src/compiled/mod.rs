@@ -134,7 +134,7 @@ fn inherited_stop() -> Option<NoVerdict> {
 fn preparation_detail(detail: NoVerdict) -> PreparationFailure {
     let kind = match detail.reason {
         NoVerdictReason::Cancelled => PreparationFailureKind::Cancelled,
-        NoVerdictReason::LimitExceeded => PreparationFailureKind::Limit {
+        NoVerdictReason::LimitExceeded => PreparationFailureKind::LimitExceeded {
             resource: detail.code.into_owned(),
         },
         NoVerdictReason::UnsupportedCapability | NoVerdictReason::ConservativePreparation => {
@@ -210,7 +210,7 @@ impl Lane {
             }
             Ok((Err(failure), _))
                 if !trial.refused()
-                    && !matches!(failure.kind, PreparationFailureKind::Limit { .. }) =>
+                    && !matches!(failure.kind, PreparationFailureKind::LimitExceeded { .. }) =>
             {
                 Err(failure)
             }
@@ -787,7 +787,7 @@ fn unsupported_pattern(reason: pattern::Unsupported, _keyword: &str) -> NoVerdic
         pattern::Unsupported::Memory => pattern_memory_limit(),
     }
 }
-// The refusal reaches callers as `PreparationFailureKind::Limit` with this code
+// The refusal reaches callers as `PreparationFailureKind::LimitExceeded` with this code
 // alone, so its message names the limit without restating the arithmetic.
 fn pattern_memory_limit() -> NoVerdict {
     no_verdict(

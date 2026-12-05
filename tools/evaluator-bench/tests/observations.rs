@@ -186,7 +186,7 @@ fn preparation_refusal_is_counted_without_an_instance_verdict() {
     let output = run(json!({"schema":"true",
     "value":"1", "iterations":2, "limits":{"schema_resources":0},
     "expected":{"status":"preparation-refused", "failure":{
-        "kind":"limit", "details":{"resource":"schema-resource-limit"},
+        "kind":"limit-exceeded", "details":{"resource":"schema-resource-limit"},
         "origin":null
     }}}));
     assert!(

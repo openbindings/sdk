@@ -52,7 +52,7 @@ fn preparation_attempts_bound_work_and_allocations_without_poisoning_caches() {
                 .environment(&external, &limits, &control)
                 .unwrap_err()
                 .kind,
-            PreparationFailureKind::Limit {
+            PreparationFailureKind::LimitExceeded {
                 resource: resource.into()
             }
         );
@@ -71,7 +71,7 @@ fn preparation_attempts_bound_work_and_allocations_without_poisoning_caches() {
             .environment(&external, &stopped, &control)
             .unwrap_err()
             .kind,
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: "preparation-sdk-work-units".into()
         }
     );
@@ -82,7 +82,7 @@ fn preparation_attempts_bound_work_and_allocations_without_poisoning_caches() {
             .environment(&external, &small, &control)
             .unwrap_err()
             .kind,
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: "schema-nodes".into()
         }
     );
@@ -146,7 +146,7 @@ fn supplied_preparations_keep_each_attempts_inventory_limits_and_snapshot() {
             };
             assert_eq!(
                 request.environment(&limits, &control).unwrap_err().kind,
-                PreparationFailureKind::Limit {
+                PreparationFailureKind::LimitExceeded {
                     resource: resource.into()
                 }
             );
@@ -215,7 +215,7 @@ fn a_failed_attempt_does_not_materialize_an_unbounded_origin() {
         .unwrap_err();
     assert_eq!(
         failure.kind,
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: "preparation-sdk-reservation-bytes".into()
         }
     );
@@ -558,7 +558,7 @@ fn limits_and_cancellation_leave_retriable_immutable_inputs() {
             )
             .unwrap_err()
             .kind,
-        PreparationFailureKind::Limit { .. }
+        PreparationFailureKind::LimitExceeded { .. }
     ));
     assert_eq!(
         selected
@@ -596,7 +596,7 @@ fn limits_and_cancellation_leave_retriable_immutable_inputs() {
             )
             .unwrap_err()
             .kind,
-        PreparationFailureKind::Limit { .. }
+        PreparationFailureKind::LimitExceeded { .. }
     ));
 }
 
@@ -624,7 +624,7 @@ fn expanded_identifiers_are_bounded_before_environment_and_registration_indexes(
         .unwrap_err();
     assert_eq!(
         error.kind,
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: "schema-identity-bytes".into()
         }
     );
@@ -653,7 +653,7 @@ fn expanded_identifiers_are_bounded_before_environment_and_registration_indexes(
             .environment(&external, &tight, &AtomicBool::new(false))
             .unwrap_err()
             .kind,
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: "schema-identity-bytes".into()
         }
     );
@@ -795,7 +795,7 @@ fn cached_schema_inventory_limits_accept_the_boundary_and_refuse_one_less() {
                     Err(failure) => {
                         assert_eq!(
                             failure.kind,
-                            PreparationFailureKind::Limit {
+                            PreparationFailureKind::LimitExceeded {
                                 resource: resource.into()
                             }
                         );
@@ -815,7 +815,7 @@ fn cached_schema_inventory_limits_accept_the_boundary_and_refuse_one_less() {
                 .unwrap_err();
             assert_eq!(
                 failure.kind,
-                PreparationFailureKind::Limit {
+                PreparationFailureKind::LimitExceeded {
                     resource: resource.into()
                 }
             );

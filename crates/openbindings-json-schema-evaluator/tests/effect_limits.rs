@@ -123,7 +123,7 @@ fn selected_meta_evaluation_uses_the_same_effect_profile() {
                 capability: "custom-meta-undefined".into(),
             }
         } else {
-            PreparationFailureKind::Limit {
+            PreparationFailureKind::LimitExceeded {
                 resource: "semantic-effect-limit".into(),
             }
         };

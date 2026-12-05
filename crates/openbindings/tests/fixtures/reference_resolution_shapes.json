@@ -36,8 +36,12 @@
               "retrieval_uri": null
             },
             "message": "resolution requires a resource that was not supplied",
-            "reason": "resource-unavailable",
-            "resource_uri": "https://e.test/a/a/a/a/a/a/a/a/s0"
+            "reason": {
+              "details": {
+                "uri": "https://e.test/a/a/a/a/a/a/a/a/s0"
+              },
+              "kind": "resource-unavailable"
+            }
           },
           "status": "unresolved"
         },
@@ -391,8 +395,12 @@
               "retrieval_uri": null
             },
             "message": "resolution requires a resource that was not supplied",
-            "reason": "resource-unavailable",
-            "resource_uri": "https://e.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/s0"
+            "reason": {
+              "details": {
+                "uri": "https://e.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/s0"
+              },
+              "kind": "resource-unavailable"
+            }
           },
           "status": "unresolved"
         },
@@ -416,8 +424,12 @@
               "retrieval_uri": null
             },
             "message": "resolution requires a resource that was not supplied",
-            "reason": "resource-unavailable",
-            "resource_uri": "https://e.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/s1"
+            "reason": {
+              "details": {
+                "uri": "https://e.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/s1"
+              },
+              "kind": "resource-unavailable"
+            }
           },
           "status": "unresolved"
         },
@@ -441,8 +453,12 @@
               "retrieval_uri": null
             },
             "message": "resolution requires a resource that was not supplied",
-            "reason": "resource-unavailable",
-            "resource_uri": "https://e.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/s2"
+            "reason": {
+              "details": {
+                "uri": "https://e.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/s2"
+              },
+              "kind": "resource-unavailable"
+            }
           },
           "status": "unresolved"
         },
@@ -596,8 +612,12 @@
               "retrieval_uri": null
             },
             "message": "resolution requires a resource that was not supplied",
-            "reason": "resource-unavailable",
-            "resource_uri": "https://e.test/s0"
+            "reason": {
+              "details": {
+                "uri": "https://e.test/s0"
+              },
+              "kind": "resource-unavailable"
+            }
           },
           "status": "unresolved"
         },
@@ -621,8 +641,12 @@
               "retrieval_uri": null
             },
             "message": "resolution requires a resource that was not supplied",
-            "reason": "resource-unavailable",
-            "resource_uri": "https://e.test/s1"
+            "reason": {
+              "details": {
+                "uri": "https://e.test/s1"
+              },
+              "kind": "resource-unavailable"
+            }
           },
           "status": "unresolved"
         },
@@ -646,8 +670,12 @@
               "retrieval_uri": null
             },
             "message": "resolution requires a resource that was not supplied",
-            "reason": "resource-unavailable",
-            "resource_uri": "https://e.test/s2"
+            "reason": {
+              "details": {
+                "uri": "https://e.test/s2"
+              },
+              "kind": "resource-unavailable"
+            }
           },
           "status": "unresolved"
         },

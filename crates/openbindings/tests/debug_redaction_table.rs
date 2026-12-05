@@ -104,11 +104,11 @@ fn preparation_refusals_redact_payloads_like_no_verdict() {
             cause: ResolutionFailureKind::UnsupportedDialect { uri: SECRET.into() },
         },
         PreparationFailureKind::Resolution {
-            cause: ResolutionFailureKind::Limit {
+            cause: ResolutionFailureKind::LimitExceeded {
                 resource: SECRET.into(),
             },
         },
-        PreparationFailureKind::Limit {
+        PreparationFailureKind::LimitExceeded {
             resource: SECRET.into(),
         },
         PreparationFailureKind::Implementation {
@@ -298,7 +298,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
         panic!("an unsupplied resource leaves its reference unresolved")
     };
     let mut reference_refusal = detail.clone();
-    reference_refusal.reason = ReferenceRefusalReason::ResourceUnavailable;
+    reference_refusal.reason = ResolutionFailureKind::ResourceUnavailable { uri: SECRET.into() };
     reference_refusal.code = SECRET.into();
     reference_refusal.message = SECRET.into();
     reference_refusal.location = Some(location());
@@ -660,10 +660,10 @@ fn debug_and_display_write_their_structure() {
             "UnsupportedCapability",
         ),
         (
-            PreparationFailureKind::Limit {
+            PreparationFailureKind::LimitExceeded {
                 resource: SECRET.into(),
             },
-            "Limit",
+            "LimitExceeded",
         ),
         (PreparationFailureKind::Cancelled, "Cancelled"),
         (

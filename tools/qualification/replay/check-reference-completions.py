@@ -94,7 +94,7 @@ def current_expectation(case, actual):
         assert detail.get("code")
     elif required == "limit":
         assert (actual["outcome"] == "N" and detail.get("reason") == "limit-exceeded") or (
-            actual["stage"] == "preparation" and actual["outcome"] == "refused" and actual["failure"]["kind"] == "limit")
+            actual["stage"] == "preparation" and actual["outcome"] == "refused" and actual["failure"]["kind"] == "limit-exceeded")
     elif required == "admission":
         assert actual["stage"] == "admission" and actual["outcome"] == "non-conformant"
         assert all(actual["evidence"][rule] == "violated" for rule in expected["rules"])

@@ -119,7 +119,7 @@ fn local_refusals_and_shared_footprint_exhaustion_have_different_owners() {
             assert!(programs.forms.borrow().is_empty());
             assert!(
                 matches!(programs.add("[", &limits, &compiler::profile::Budget::default(), &|| false),
-                Err(PreparationFailure { kind: PreparationFailureKind::Limit { resource }, .. })
+                Err(PreparationFailure { kind: PreparationFailureKind::LimitExceeded { resource }, .. })
                     if resource == "pattern-total-memory-limit")
             );
         }

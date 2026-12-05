@@ -211,7 +211,7 @@ fn located(
 fn unresolved_identity(doc: &Document, supplied: &ExternalSchemas, pointer: &str) {
     match reference(doc, supplied, pointer) {
         ReferenceResolution::Unresolved { detail } => {
-            assert_eq!(detail.reason, ReferenceRefusalReason::IdentityConflict);
+            assert_eq!(detail.reason, ResolutionFailureKind::IdentityConflict);
             assert!(
                 matches!(
                     detail.code.as_str(),
@@ -821,7 +821,11 @@ fn selected_anchor_kind_preserves_dynamic_dispatch_and_retained_ownership() {
 }
 fn assert_opaque_namespace(doc: &Document, supplied: &ExternalSchemas, operation: &str, uri: &str) {
     let proof = conformant(doc);
-    let input = proof.operation_identified_by(operation).unwrap().input().unwrap();
+    let input = proof
+        .operation_identified_by(operation)
+        .unwrap()
+        .input()
+        .unwrap();
     let environment = input
         .environment(
             supplied,
@@ -914,7 +918,11 @@ fn selected_original_resource_controls_dialect_and_namespace_certification() {
             &ready(&proof, &supplied, operation),
             &[("2", "satisfies"), (r#""x""#, "fails")],
         );
-        let input = proof.operation_identified_by(operation).unwrap().input().unwrap();
+        let input = proof
+            .operation_identified_by(operation)
+            .unwrap()
+            .input()
+            .unwrap();
         let environment = input
             .environment(
                 &supplied,
@@ -1093,7 +1101,9 @@ fn precancelled_identity_queries_allow_healthy_independent_retries() {
     let doc = one(owner(), json!({"$ref":U}));
     let supplied = resources(&[(U, json!(false))]);
     let proof = conformant(&doc);
-    let operation = proof.operation_identified_by("op").expect("declared operation");
+    let operation = proof
+        .operation_identified_by("op")
+        .expect("declared operation");
     let control = std::sync::atomic::AtomicBool::new(false);
     control.store(true, std::sync::atomic::Ordering::Release);
     assert_eq!(
@@ -1143,7 +1153,7 @@ fn oversized_supplied_closures_refuse_without_poisoning_healthy_entries() {
         ready_with(&proof, &supplied, "healthy", evaluator);
         assert!(matches!(
             refusal(prepare_with(&proof, &supplied, "deep", evaluator)).kind,
-            PreparationFailureKind::Limit { .. }
+            PreparationFailureKind::LimitExceeded { .. }
         ));
         ready_with(&proof, &supplied, "healthy", evaluator);
     }
@@ -1228,7 +1238,7 @@ fn document_resources_do_not_acquire_a_generated_identity() {
             reference(&doc, &supplied, "/operations/op/input/$ref"),
             ReferenceResolution::Unresolved {
                 detail: ReferenceRefusal {
-                    reason: ReferenceRefusalReason::ResourceUnavailable,
+                    reason: ResolutionFailureKind::ResourceUnavailable { .. },
                     ..
                 }
             }

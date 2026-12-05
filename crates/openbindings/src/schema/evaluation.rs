@@ -76,7 +76,7 @@ pub enum PreparationFailureKind {
         capability: String,
     },
     /// A configured work or representation bound was reached.
-    Limit {
+    LimitExceeded {
         /// Resource whose bound was reached.
         resource: String,
     },
@@ -115,8 +115,11 @@ impl From<ResolutionFailure> for PreparationFailure {
     fn from(failure: ResolutionFailure) -> Self {
         let kind = match failure.kind {
             ResolutionFailureKind::Cancelled => PreparationFailureKind::Cancelled,
-            ResolutionFailureKind::Limit { resource } => PreparationFailureKind::Limit { resource },
-            ResolutionFailureKind::InvalidExternalSchema => {
+            ResolutionFailureKind::LimitExceeded { resource } => {
+                PreparationFailureKind::LimitExceeded { resource }
+            }
+            ResolutionFailureKind::InvalidExternalSchema
+            | ResolutionFailureKind::IdentityConflict => {
                 PreparationFailureKind::InvalidExternalSchema
             }
             cause => PreparationFailureKind::Resolution { cause },
@@ -132,7 +135,7 @@ impl fmt::Debug for PreparationFailure {
         let kind = match self.kind {
             PreparationFailureKind::Resolution { .. } => "Resolution",
             PreparationFailureKind::UnsupportedCapability { .. } => "UnsupportedCapability",
-            PreparationFailureKind::Limit { .. } => "Limit",
+            PreparationFailureKind::LimitExceeded { .. } => "LimitExceeded",
             PreparationFailureKind::Cancelled => "Cancelled",
             PreparationFailureKind::InvalidExternalSchema => "InvalidExternalSchema",
             PreparationFailureKind::Implementation { .. } => "Implementation",
@@ -148,7 +151,7 @@ impl fmt::Debug for PreparationFailureKind {
         f.write_str(match self {
             Self::Resolution { .. } => "Resolution { .. }",
             Self::UnsupportedCapability { .. } => "UnsupportedCapability { .. }",
-            Self::Limit { .. } => "Limit { .. }",
+            Self::LimitExceeded { .. } => "LimitExceeded { .. }",
             Self::Cancelled => "Cancelled",
             Self::InvalidExternalSchema => "InvalidExternalSchema",
             Self::Implementation { .. } => "Implementation { .. }",
@@ -184,14 +187,18 @@ impl fmt::Display for PreparationFailure {
                     "unsupported resolution capability"
                 }
                 ResolutionFailureKind::InvalidExternalSchema => "invalid external schema",
-                ResolutionFailureKind::Limit { resource } => preparation_limit_text(resource),
+                ResolutionFailureKind::LimitExceeded { resource } => {
+                    preparation_limit_text(resource)
+                }
                 ResolutionFailureKind::Cancelled => "resolution cancelled",
+                ResolutionFailureKind::IdentityConflict => "reference resource identities conflict",
+                ResolutionFailureKind::ResolverFailure => "reference inspection could not complete",
                 ResolutionFailureKind::WrongEnvironment => "schema belongs to another environment",
                 ResolutionFailureKind::NotSchemaLocation => "requested location is not a schema",
                 ResolutionFailureKind::InvalidAnchorName => "invalid dynamic-anchor name",
             },
             PreparationFailureKind::UnsupportedCapability { .. } => "unsupported capability",
-            PreparationFailureKind::Limit { resource } => preparation_limit_text(resource),
+            PreparationFailureKind::LimitExceeded { resource } => preparation_limit_text(resource),
             PreparationFailureKind::Cancelled => "cancelled",
             PreparationFailureKind::InvalidExternalSchema => "invalid external schema",
             PreparationFailureKind::Implementation { .. } => "implementation failure",
@@ -960,7 +967,7 @@ impl From<openbindings_internal_schema::Failure> for PreparationFailure {
         let origin = failure.location.map(original_location);
         let kind = match failure.reason {
             F::Cancelled => PreparationFailureKind::Cancelled,
-            F::LimitExceeded => PreparationFailureKind::Limit {
+            F::LimitExceeded => PreparationFailureKind::LimitExceeded {
                 resource: failure.code.into_owned(),
             },
             _ if failure.query_failure.is_some() => {

@@ -202,9 +202,11 @@ impl ExternalSchemas {
     ) -> Result<usize, PreparationFailure> {
         control.check()?;
         if uri.len() > maximum_identity {
-            return Err(PreparationFailure::new(PreparationFailureKind::Limit {
-                resource: "schema-identity-bytes".into(),
-            }));
+            return Err(PreparationFailure::new(
+                PreparationFailureKind::LimitExceeded {
+                    resource: "schema-identity-bytes".into(),
+                },
+            ));
         }
         let comparisons = self.inner.resources.len().checked_ilog2().unwrap_or(0) as usize + 1;
         control.charge_work(

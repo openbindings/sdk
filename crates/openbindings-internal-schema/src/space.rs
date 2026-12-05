@@ -1181,7 +1181,13 @@ impl SchemaSpace {
                         resolver
                             .query_for_report(id, spelling, &mut |query, missing_bytes| {
                                 let retained_uri_bytes = match query {
-                                    Err(QueryFailure::ResourceUnavailable(uri)) => uri.len(),
+                                    Err(
+                                        QueryFailure::ResourceUnavailable(uri)
+                                        | QueryFailure::UnsupportedDialect(Some(uri)),
+                                    ) => uri.len(),
+                                    Err(QueryFailure::UnsupportedCapability(capability)) => {
+                                        capability.len()
+                                    }
                                     _ => 0,
                                 };
                                 let target = query.as_ref().map_err(Self::query_failure);
@@ -1237,13 +1243,6 @@ impl SchemaSpace {
                             }
                         }
                         Err(mut detail) => {
-                            // Reports expose the refusal category, not a dialect
-                            // spelling. Do not retain that query-only source text.
-                            if let Some(QueryFailure::UnsupportedDialect(uri)) =
-                                detail.query_failure.as_deref_mut()
-                            {
-                                *uri = None;
-                            }
                             detail.location = Some(self.location(id));
                             #[cfg(test)]
                             if let Some(QueryFailure::ResourceUnavailable(name)) =

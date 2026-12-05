@@ -147,7 +147,7 @@ Malformed local reference operations and invalid Unicode patterns do not create
 annotations. Known applicators produce annotations only under their corresponding
 successful interpretations. Unavailable content may supply both assertions and
 annotations, and may refer to identified predicates already present in the
-document. The dependence proof accounts for those correlations. The anonymous OBI
+document. The dependence proof accounts for those correlations. The OBI
 document resource is unnameable from external content; its private predicates have
 a different independence boundary. A conservative opaque local summary may depend
 on either category.

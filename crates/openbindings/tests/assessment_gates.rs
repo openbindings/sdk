@@ -631,7 +631,9 @@ fn x_prefixed_operation_keys_enter_the_identifier_namespace() {
         } else {
             assert_eq!(report.conclusion, Conformance::Conformant, "{text}");
             let proof = validation.conformant().unwrap();
-            let key = proof.operation_identified_by("x-a").map(|op| op.key().to_owned());
+            let key = proof
+                .operation_identified_by("x-a")
+                .map(|op| op.key().to_owned());
             assert_eq!(key.as_deref(), selected, "{text}");
         }
     }

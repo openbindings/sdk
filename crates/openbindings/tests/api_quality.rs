@@ -595,7 +595,11 @@ fn contextual_schemas_and_prepared_validators_own_their_inputs() {
             Document::parse(r#"{"openbindings":"0.2.0","operations":{"read":{"input":false}}}"#)
                 .unwrap();
         let proof = document.validate().unwrap().conformant().unwrap();
-        proof.operation_identified_by("read").unwrap().input().unwrap()
+        proof
+            .operation_identified_by("read")
+            .unwrap()
+            .input()
+            .unwrap()
     };
     assert_eq!(schema.json().text(), "false");
     assert_eq!(
@@ -854,7 +858,7 @@ fn preparation_display_names_causes_without_changing_debug_redaction() {
         format!("{invalid:?}"),
         r#"PreparationFailure { kind: "InvalidExternalSchema", has_origin: true, .. }"#
     );
-    let limit = PreparationFailure::new(PreparationFailureKind::Limit {
+    let limit = PreparationFailure::new(PreparationFailureKind::LimitExceeded {
         resource: "schema-nodes".into(),
     });
     assert!(

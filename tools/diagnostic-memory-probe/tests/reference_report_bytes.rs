@@ -61,7 +61,7 @@ fn assert_report(report: ReferenceReport, source: &str, target: &str, count: usi
         panic!("incomplete")
     };
     assert_eq!(retained.len(), count);
-    assert_eq!(limitation.reason, ReferenceRefusalReason::LimitExceeded);
+    assert_eq!(limitation.reason, ResolutionFailureKind::LimitExceeded { resource: "reference-report-bytes".into() });
     assert_eq!(limitation.code, "reference-report-bytes");
     assert!(limitation.location.is_none());
     let mut bytes = 0;

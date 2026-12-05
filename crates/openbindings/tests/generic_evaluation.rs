@@ -304,7 +304,7 @@ fn supplied_root_lookup_refuses_oversized_work_storage_and_identity() {
             .unwrap_err();
         assert_eq!(
             failure.kind,
-            PreparationFailureKind::Limit {
+            PreparationFailureKind::LimitExceeded {
                 resource: resource.into()
             }
         );

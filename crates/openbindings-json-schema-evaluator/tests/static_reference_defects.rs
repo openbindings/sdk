@@ -24,7 +24,9 @@ fn observe(case: &Value) -> Value {
         .unwrap();
     let limits: Limits =
         serde_json::from_value(case.get("limits").cloned().unwrap_or(json!({}))).unwrap();
-    let operation = proof.operation_identified_by("op").expect("declared operation");
+    let operation = proof
+        .operation_identified_by("op")
+        .expect("declared operation");
     let contract = operation.input().expect("declared input");
     let (stage, result) = match contract.prepare(&DefaultEvaluator::with_limits(limits), &supplied)
     {
@@ -77,7 +79,8 @@ fn matrix_and_concrete_reference_completions() {
                 }
                 "limit" => {
                     (actual["outcome"] == "N" && actual["detail"]["reason"] == "limit-exceeded")
-                        || (actual["outcome"] == "refused" && actual["failure"]["kind"] == "limit")
+                        || (actual["outcome"] == "refused"
+                            && actual["failure"]["kind"] == "limit-exceeded")
                 }
                 "admission" => {
                     actual["stage"] == "admission"

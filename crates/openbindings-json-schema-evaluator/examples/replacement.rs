@@ -207,7 +207,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             assert!(references.iter().any(|r| matches!(
                 &r.resolution,
                 ReferenceResolution::Unresolved { detail }
-                    if detail.reason == ReferenceRefusalReason::ResourceUnavailable
+                    if matches!(detail.reason, ResolutionFailureKind::ResourceUnavailable { .. })
             )))
         }
         other => panic!("expected missing-resource rejection: {other:?}"),
@@ -221,7 +221,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let ReferenceReport::Incomplete { limitation, .. } = &*report else {
                 panic!("incomplete inventory required")
             };
-            assert_eq!(limitation.reason, ReferenceRefusalReason::Cancelled);
+            assert_eq!(limitation.reason, ResolutionFailureKind::Cancelled);
         }
         other => panic!("expected cancelled loading: {other:?}"),
     }

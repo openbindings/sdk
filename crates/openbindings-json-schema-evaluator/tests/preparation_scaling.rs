@@ -687,7 +687,7 @@ fn a_schema_nested_past_max_schema_depth_refuses_until_it_is_raised() {
         let detail = result.expect_err("refused");
         assert_eq!(
             detail.kind,
-            PreparationFailureKind::Limit {
+            PreparationFailureKind::LimitExceeded {
                 resource: "schema-depth-limit".into()
             }
         );

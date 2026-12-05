@@ -117,7 +117,9 @@ fn draft_metadata_and_semantic_setup_partitions_remain_distinct() {
             .input()
             .is_none()
     );
-    let operation = proof.operation_identified_by("op").expect("declared operation");
+    let operation = proof
+        .operation_identified_by("op")
+        .expect("declared operation");
     let Ok(contract) = operation.input().expect("declared input").prepare(
         &DefaultEvaluator::new(),
         &openbindings::ExternalSchemas::default(),
@@ -313,7 +315,7 @@ fn reference_and_resource_messages_do_not_echo_source_identifiers() {
     let ReferenceResolution::Unresolved { detail } = &observations[0].resolution else {
         panic!()
     };
-    assert_eq!(detail.reason, ReferenceRefusalReason::IdentityConflict);
+    assert_eq!(detail.reason, ResolutionFailureKind::IdentityConflict);
     assert_eq!(detail.code, "resource-identity-conflict");
     safe(&detail.message);
     for uri in [
@@ -428,7 +430,9 @@ fn edit_name(reason: EditError) -> &'static str {
 fn external_evaluator_construction_and_matching_stay_supported() {
     let calls = Arc::new(AtomicUsize::new(0));
     let proof = conformant(&document(serde_json::json!(true)));
-    let operation = proof.operation_identified_by("op").expect("declared operation");
+    let operation = proof
+        .operation_identified_by("op")
+        .expect("declared operation");
     let state = operation.input().expect("declared input").prepare(
         &Custom(calls.clone()),
         &openbindings::ExternalSchemas::default(),

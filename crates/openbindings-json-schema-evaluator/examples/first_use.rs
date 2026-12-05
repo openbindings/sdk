@@ -64,7 +64,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err(format!("document conformance: {:?}", validation.report().conclusion).into());
     };
     println!("corrected document is conformant");
-    // Primary names and aliases use the same selection API.
+    // Keys and aliases use the same identification API.
     let operation = proof
         .operation_identified_by("find")
         .ok_or("operation is missing")?;

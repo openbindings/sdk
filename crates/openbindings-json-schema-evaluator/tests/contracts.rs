@@ -240,7 +240,9 @@ fn document_resource_dynamic_anchor_is_an_obi14_admission_violation() {
 #[test]
 fn same_uri_resources_are_isolated_and_precancellation_does_not_poison() {
     let proof = conformant(&doc(r#"{"$ref":"https://review.invalid/shared"}"#));
-    let operation = proof.operation_identified_by("op").expect("declared operation");
+    let operation = proof
+        .operation_identified_by("op")
+        .expect("declared operation");
     let contract = operation.input().expect("declared input");
     let evaluator = DefaultEvaluator::new();
     // Two resource sets supply different snapshots for the same retrieval URI.
@@ -320,7 +322,9 @@ fn cancellation_during_preparation_allows_independent_retries() {
         calls: AtomicUsize::new(0),
     };
     let proof = conformant(&doc("true"));
-    let operation = proof.operation_identified_by("op").expect("declared operation");
+    let operation = proof
+        .operation_identified_by("op")
+        .expect("declared operation");
     let contract = operation.input().expect("declared input");
     let cancelled = contract.prepare_with_control(
         &evaluator,

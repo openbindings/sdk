@@ -39,7 +39,11 @@ fn contained_identities_and_fragments_preserve_the_specified_resource() {
             },
         ))
         .unwrap();
-        let schema = proof.operation_identified_by("op").unwrap().input().unwrap();
+        let schema = proof
+            .operation_identified_by("op")
+            .unwrap()
+            .input()
+            .unwrap();
         let prepared = schema.prepare(&DefaultEvaluator::new(), &resources);
         if let Some(code) = case["expected_preparation"].as_str() {
             assert!(

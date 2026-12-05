@@ -37,7 +37,7 @@ fn prepare(
 }
 fn refusal_resource(failure: PreparationFailure) -> String {
     match failure.kind {
-        PreparationFailureKind::Limit { resource } => resource,
+        PreparationFailureKind::LimitExceeded { resource } => resource,
         other => panic!("expected a typed limit, got {other:?}"),
     }
 }

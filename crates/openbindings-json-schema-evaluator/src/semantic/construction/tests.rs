@@ -226,7 +226,7 @@ fn nested_plans_cannot_renew_the_outer_pattern_construction_allowance() {
         .pattern_budget()
         .nfa(0, 1, 0, construction.control());
     assert!(
-        matches!(construction.finish().unwrap_err().kind, PreparationFailureKind::Limit {resource} if resource == "pattern-construction-helper-payload")
+        matches!(construction.finish().unwrap_err().kind, PreparationFailureKind::LimitExceeded {resource} if resource == "pattern-construction-helper-payload")
     );
     // A genuinely separate outer attempt starts fresh.
     Construction::new(build_environment(&input()), Limits::default(), &|| false)
@@ -285,7 +285,7 @@ fn actual_root_and_selected_meta_programs_share_one_index_and_aggregate() {
                 } else {
                     for error in [result.unwrap_err(), construction.finish().unwrap_err()] {
                         assert!(
-                            matches!(error.kind,PreparationFailureKind::Limit{resource}if resource=="pattern-construction-helper-payload")
+                            matches!(error.kind,PreparationFailureKind::LimitExceeded{resource}if resource=="pattern-construction-helper-payload")
                         );
                     }
                 }
@@ -310,7 +310,7 @@ fn selected_meta_demands_a_local_pattern_limit_only_on_a_string() {
         let result = prepare(&row);
         if title.as_ref().is_some_and(serde_json::Value::is_string) {
             assert!(
-                matches!(result,Err(PreparationFailure{kind:PreparationFailureKind::Limit{resource},..})if resource=="pattern-size-limit")
+                matches!(result,Err(PreparationFailure{kind:PreparationFailureKind::LimitExceeded{resource},..})if resource=="pattern-size-limit")
             );
         } else {
             result.unwrap();

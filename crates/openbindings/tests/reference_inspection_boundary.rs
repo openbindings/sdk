@@ -9,17 +9,19 @@ fn diagnostic_inspection_refuses_document_preconditions_without_schema_locations
         (
             r#"{"openbindings":"0.3.0","operations":{}}"#,
             "unsupported-version",
-            ReferenceRefusalReason::UnsupportedCapability,
+            ResolutionFailureKind::UnsupportedCapability {
+                capability: "unsupported-version".into(),
+            },
         ),
         (
             r#"{"openbindings":"0.2.0","operations":{},"x":1,"x":2}"#,
             "duplicate-members",
-            ReferenceRefusalReason::ResolverFailure,
+            ResolutionFailureKind::ResolverFailure,
         ),
         (
             r#"{"openbindings":5,"openbindings":"0.2.0","operations":{}}"#,
             "duplicate-members",
-            ReferenceRefusalReason::ResolverFailure,
+            ResolutionFailureKind::ResolverFailure,
         ),
     ] {
         let document = Document::parse(text).unwrap();
@@ -34,7 +36,7 @@ fn diagnostic_inspection_refuses_document_preconditions_without_schema_locations
             document.references_with_resources(ExternalSchemas::default(), &AtomicBool::new(true));
         assert_eq!(
             incomplete(&cancelled).1.reason,
-            ReferenceRefusalReason::Cancelled
+            ResolutionFailureKind::Cancelled
         );
         assert_eq!(document.as_bytes(), text.as_bytes());
     }
@@ -78,7 +80,7 @@ fn missing_or_malformed_versions_inspect_under_0_2_without_a_limitation() {
     assert!(matches!(
         &complete(&supplied)[2].resolution,
         ReferenceResolution::Unresolved { detail }
-            if detail.reason == ReferenceRefusalReason::MissingTarget
+            if detail.reason == ResolutionFailureKind::Undefined(openbindings::ReferenceDefect::MissingTarget)
     ));
     assert!(matches!(
         &complete(&supplied)[4].resolution,
@@ -102,7 +104,7 @@ fn missing_or_malformed_versions_inspect_under_0_2_without_a_limitation() {
             incomplete(&draft.references_with_resources(resources.clone(), &AtomicBool::new(true)))
                 .1
                 .reason,
-            ReferenceRefusalReason::Cancelled
+            ResolutionFailureKind::Cancelled
         );
         assert_eq!(draft.as_bytes(), text.as_bytes());
     }
@@ -134,7 +136,10 @@ fn nonconformant_drafts_still_supply_original_reference_diagnostics() {
     let ReferenceResolution::Unresolved { detail } = &complete(&report)[0].resolution else {
         panic!()
     };
-    assert_eq!(detail.reason, ReferenceRefusalReason::ResourceUnavailable);
+    assert!(matches!(
+        detail.reason,
+        ResolutionFailureKind::ResourceUnavailable { .. }
+    ));
 }
 
 #[test]
@@ -186,10 +191,9 @@ fn supplied_resource_references_are_reported_transitively_once() {
                 {"location":origin(Some("https://example.test/b"), "/allOf/1/$ref"),"keyword":"$ref","spelling":"missing",
                  "resource_root":origin(Some("https://example.test/b"), ""),
                  "resolution":{"status":"unresolved","detail":{
-                    "reason":"resource-unavailable","code":"resource-unavailable",
+                    "reason":{"kind":"resource-unavailable","details":{"uri":"https://example.test/missing"}},"code":"resource-unavailable",
                     "message":"resolution requires a resource that was not supplied",
-                    "location":origin(Some("https://example.test/b"), "/allOf/1"),
-                    "resource_uri":"https://example.test/missing"
+                    "location":origin(Some("https://example.test/b"), "/allOf/1")
                  }}}
             ]
         })
@@ -209,11 +213,11 @@ fn supplied_resource_references_are_reported_transitively_once() {
     let ReferenceResolution::Unresolved { detail } = &missing.resolution else {
         panic!("missing resource")
     };
-    assert_eq!(detail.reason, ReferenceRefusalReason::ResourceUnavailable);
-    assert_eq!(
-        detail.resource_uri.as_deref(),
-        Some("https://example.test/missing")
-    );
+    assert!(matches!(
+        detail.reason,
+        ResolutionFailureKind::ResourceUnavailable { .. }
+    ));
+    assert_eq!(detail.resource_uri(), Some("https://example.test/missing"));
 }
 
 #[test]
@@ -244,11 +248,11 @@ fn reached_supplied_schemas_report_references_beyond_256_levels() {
     let ReferenceResolution::Unresolved { detail } = &reached.resolution else {
         panic!("missing resource")
     };
-    assert_eq!(detail.reason, ReferenceRefusalReason::ResourceUnavailable);
-    assert_eq!(
-        detail.resource_uri.as_deref(),
-        Some("https://example.test/missing")
-    );
+    assert!(matches!(
+        detail.reason,
+        ResolutionFailureKind::ResourceUnavailable { .. }
+    ));
+    assert_eq!(detail.resource_uri(), Some("https://example.test/missing"));
 }
 
 #[test]
@@ -275,7 +279,7 @@ fn reached_supplied_sources_include_nested_identifier_scopes() {
         panic!("missing resource")
     };
     assert_eq!(
-        detail.resource_uri.as_deref(),
+        detail.resource_uri(),
         Some("https://nested.test/base/missing")
     );
 }
@@ -285,31 +289,33 @@ fn reference_refusals_preserve_the_public_cause_and_safe_message() {
     for (schemas, reason) in [
         (
             r#"{"entry":{"$ref":42}}"#,
-            ReferenceRefusalReason::InvalidReference,
+            ResolutionFailureKind::Undefined(openbindings::ReferenceDefect::MalformedReference),
         ),
         (
             r##"{"entry":{"$ref":"#%FF"}}"##,
-            ReferenceRefusalReason::InvalidReference,
+            ResolutionFailureKind::Undefined(openbindings::ReferenceDefect::MalformedReference),
         ),
         (
             r##"{"entry":{"$ref":"#missing"}}"##,
-            ReferenceRefusalReason::MissingTarget,
+            ResolutionFailureKind::Undefined(openbindings::ReferenceDefect::MissingAnchor),
         ),
         (
             r##"{"entry":{"$ref":"#/schemas"}}"##,
-            ReferenceRefusalReason::MissingTarget,
+            ResolutionFailureKind::Undefined(openbindings::ReferenceDefect::NonSchemaTarget),
         ),
         (
             r##"{"entry":{"$ref":"#same"},"a":{"$anchor":"same"},"b":{"$anchor":"same"}}"##,
-            ReferenceRefusalReason::AmbiguousTarget,
+            ResolutionFailureKind::Undefined(openbindings::ReferenceDefect::AmbiguousAnchor),
         ),
         (
             r#"{"entry":{"$ref":"https://private.test/same"},"a":{"$id":"https://private.test/same"},"b":{"$id":"https://private.test/same"}}"#,
-            ReferenceRefusalReason::IdentityConflict,
+            ResolutionFailureKind::IdentityConflict,
         ),
         (
             r#"{"entry":{"$ref":"https://private.test/missing"}}"#,
-            ReferenceRefusalReason::ResourceUnavailable,
+            ResolutionFailureKind::ResourceUnavailable {
+                uri: "https://private.test/missing".into(),
+            },
         ),
     ] {
         let document = Document::parse(format!(
@@ -337,7 +343,15 @@ fn reference_refusals_preserve_the_public_cause_and_safe_message() {
     let ReferenceResolution::Unresolved { detail } = &complete(&report)[0].resolution else {
         panic!("expected reference refusal")
     };
-    assert_eq!(detail.reason, ReferenceRefusalReason::UnsupportedCapability);
+    assert!(
+        matches!(
+            detail.reason,
+            ResolutionFailureKind::UnsupportedCapability { .. }
+        ),
+        "{:?} {}",
+        detail.reason,
+        detail.code
+    );
     // A cancellation after admission must retain the same public cancellation cause.
     struct StopAfter(std::sync::atomic::AtomicUsize);
     impl WorkControl for StopAfter {
@@ -351,6 +365,6 @@ fn reference_refusals_preserve_the_public_cause_and_safe_message() {
     );
     assert_eq!(
         incomplete(&report).1.reason,
-        ReferenceRefusalReason::Cancelled
+        ResolutionFailureKind::Cancelled
     );
 }
