@@ -206,7 +206,7 @@ jobs:
       matrix:
         node: ['24.17.0', '26.2.0']
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -216,40 +216,8 @@ jobs:
         with:
           name: typescript-dist
           path: packages/typescript/dist
-      - run: |
-          set +e
-          npm ci --ignore-scripts
-          git fetch -q --depth=1 origin fix/copy-wasm-exit
-          git show FETCH_HEAD:packages/typescript/scripts/copy-wasm.mjs > /tmp/new-copy-wasm.mjs
-          desc() { for c in $(pgrep -P "$1"); do echo "$c"; desc "$c"; done; }
-          stress() {
-            label=$1; hangs=0; runs=0
-            for n in $(seq 1 40); do
-              pids=()
-              for k in 1 2 3; do node --test test/wasm-artifacts.test.mjs > /tmp/s-$k.txt 2>&1 & pids+=($!); done
-              for i in $(seq 1 60); do
-                alive=0; for q in "${pids[@]}"; do kill -0 $q 2>/dev/null && alive=1; done
-                [ $alive = 0 ] && break; sleep 1
-              done
-              for q in "${pids[@]}"; do
-                runs=$((runs+1))
-                if kill -0 $q 2>/dev/null; then
-                  hangs=$((hangs+1))
-                  echo "$label: stall in batch $n"
-                  for d in $(desc $q); do echo "  $(tr '\0' ' ' < /proc/$d/cmdline | cut -c1-170) threads=$(ls /proc/$d/task | wc -l)"; done
-                  for d in $(desc $q) $q; do kill -KILL $d; done
-                else
-                  wait $q || echo "$label: batch $n failed"
-                fi
-              done
-            done
-            echo "RESULT $label: $hangs stalled of $runs file runs"
-          }
-          stress current-script
-          cp /tmp/new-copy-wasm.mjs scripts/copy-wasm.mjs
-          stress fixed-script
+      - run: npm ci --ignore-scripts && npm test
         working-directory: packages/typescript
-        timeout-minutes: 25
 
   wasm-reproducibility:
     runs-on: ubuntu-latest
