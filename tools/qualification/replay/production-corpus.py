@@ -8,7 +8,7 @@ p.add_argument('--typescript', action='store_true', help='compare with the built
 args=p.parse_args()
 if args.typescript and args.stage != 'full':
     p.error('--typescript requires --stage full')
-cases=corpus.load();selected=[c for c in cases if args.stage=='full' or c['action'] in ('validate-document','resolve-operation','check-dependency-kind')]
+cases=corpus.load();selected=[c for c in cases if args.stage=='full' or c['action'] in ('validate-document','identify-operation','check-dependency-kind')]
 requests=''.join(json.dumps(corpus.request(c))+'\n' for c in selected)
 start=time.monotonic();run=subprocess.run([args.binary],input=requests,encoding='utf-8',capture_output=True,timeout=120)
 observed=[json.loads(line) for line in run.stdout.splitlines()];by_id={r['id']:r for r in observed}

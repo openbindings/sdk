@@ -156,9 +156,9 @@ fn absent_empty_false_and_null_remain_distinct() {
 fn exact_keys_aliases_kinds_and_unranked_relations() {
     let doc = populated();
     assert!(doc.operation("alias").is_none());
-    assert_eq!(doc.resolve_operation("alias").unwrap().key(), "z");
-    assert_eq!(doc.resolve_operation("z").unwrap().key(), "z");
-    assert!(doc.resolve_operation("Z").is_none());
+    assert_eq!(doc.operation_identified_by("alias").unwrap().key(), "z");
+    assert_eq!(doc.operation_identified_by("z").unwrap().key(), "z");
+    assert!(doc.operation_identified_by("Z").is_none());
     let binding = doc.binding("z").unwrap();
     assert_eq!(binding.operation().key(), "z");
     assert_eq!(binding.source().kind(), "example.Kind@1");
@@ -284,7 +284,7 @@ fn paired_escapes_and_noncharacters_are_scalar_text_without_normalization() {
     let doc = proof(
         r#"{"openbindings":"0.2.0","operations":{"op":{"aliases":["alias"],"description":"\ud83d\ude00","tags":["\uffff"]}},"sources":{"s":{"kind":"\ufffe"}}}"#,
     );
-    let operation = doc.resolve_operation("alias").unwrap();
+    let operation = doc.operation_identified_by("alias").unwrap();
     assert_eq!(operation.key(), "op");
     assert_eq!(operation.description(), Some("😀"));
     assert_eq!(operation.tags().unwrap().next(), Some("\u{ffff}"));

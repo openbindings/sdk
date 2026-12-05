@@ -725,7 +725,7 @@ pub(crate) fn original_location(at: openbindings_internal_schema::Location) -> S
 /// }
 /// let document = Document::parse(r#"{"openbindings":"0.2.0","operations":{"run":{"input":true}}}"#)?;
 /// let proof = document.validate()?.conformant().unwrap();
-/// let schema = proof.resolve_operation("run").unwrap().input().unwrap();
+/// let schema = proof.operation_identified_by("run").unwrap().input().unwrap();
 /// let prepared = schema.prepare(&TrueOnly, &ExternalSchemas::default())?;
 /// drop((schema, proof, document));
 /// assert!(matches!(prepared.evaluate(&JsonValue::null()), ValueOutcome::Satisfies));

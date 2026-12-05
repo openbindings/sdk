@@ -1,5 +1,5 @@
 OpenBindings Rust SDK
-Applies OpenBindings draft revision 58b009c6503543e6e9529aa64a9f9580d684046a.
+Applies OpenBindings draft revision d5649f2481228d53e819a565bca3863d5c16a4bd.
 Public package behavior is bounded by the declared core or companion scope.
 The bundled JSON Schema draft-07, 2019-09 and 2020-12 meta-schemas are the JSON Schema Specification
 Authors' work under the BSD 3-Clause License or the Academic Free License 3.0;

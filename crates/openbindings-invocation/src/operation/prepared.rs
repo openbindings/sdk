@@ -45,7 +45,7 @@ impl fmt::Debug for BindingChoice {
 /// use openbindings_invocation::OperationPreparationFailure;
 /// fn classify(value: OperationPreparationFailure) {
 ///     match value {
-///         OperationPreparationFailure::Resolution(_) => (),
+///         OperationPreparationFailure::Identification(_) => (),
 ///         OperationPreparationFailure::Schema(_) => (),
 ///         OperationPreparationFailure::Cancelled => (),
 ///     }
@@ -54,8 +54,8 @@ impl fmt::Debug for BindingChoice {
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum OperationPreparationFailure {
-    /// The named operation could not be resolved.
-    Resolution(InvocationError),
+    /// The name identifies no operation.
+    Identification(InvocationError),
     /// A declared direction could not be prepared, with original typed evidence.
     Schema(ValidationFailure),
     /// Cancellation outside a direction's schema preparation, including no schemas.
@@ -64,7 +64,7 @@ pub enum OperationPreparationFailure {
 impl fmt::Display for OperationPreparationFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Resolution(_) => "operation preparation name resolution failed",
+            Self::Identification(_) => "operation preparation failed to identify the operation",
             Self::Schema(_) => "operation schema preparation failed",
             Self::Cancelled => "operation preparation cancelled",
         })
@@ -73,7 +73,7 @@ impl fmt::Display for OperationPreparationFailure {
 impl std::error::Error for OperationPreparationFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Resolution(error) => Some(error),
+            Self::Identification(error) => Some(error),
             Self::Schema(error) => match error.evidence() {
                 ValidationEvidence::Preparation(error) => Some(error),
                 ValidationEvidence::Evaluation(_) => None,
@@ -110,12 +110,12 @@ impl<V: SchemaValidator + Clone> Clone for PreparedOperation<V> {
     }
 }
 impl<P: BindingInvoker, E: SchemaEvaluator> DefaultOperationInvoker<P, E> {
-    /// Resolve one operation key or alias and prepare its declared directions.
+    /// Identify an operation by its key or alias and prepare its declared directions.
     /// The returned owner retains no provider, evaluator or borrowed configuration.
     /// No binding is selected and no provider work starts.
     /// # Errors
-    /// Distinguishes operation resolution, schema preparation and cancellation
-    /// outside a schema. Any name, the empty string included, is resolved. A failed attempt does not poison later ones.
+    /// Distinguishes operation identification, schema preparation and cancellation
+    /// outside a schema. Any name, the empty string included, is looked up. A failed attempt does not poison later ones.
     pub fn prepare(
         &self,
         interface: ConformantDocument,
@@ -125,8 +125,8 @@ impl<P: BindingInvoker, E: SchemaEvaluator> DefaultOperationInvoker<P, E> {
         if control.is_cancelled() {
             return Err(OperationPreparationFailure::Cancelled);
         }
-        let operation = interface.resolve_operation(name).ok_or_else(|| {
-            OperationPreparationFailure::Resolution(error("ERR_OPERATION_NOT_FOUND"))
+        let operation = interface.operation_identified_by(name).ok_or_else(|| {
+            OperationPreparationFailure::Identification(error("ERR_OPERATION_NOT_FOUND"))
         })?;
         let schemas = [operation.input(), operation.output()];
         let mut prepared = [None, None];

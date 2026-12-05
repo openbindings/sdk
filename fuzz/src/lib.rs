@@ -176,7 +176,7 @@ fn prepare(schema: &str) -> Option<PreparedSchema<DefaultValidator>> {
         .unwrap()
         .conformant()
         .unwrap()
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .unwrap()
         .input()
         .unwrap()

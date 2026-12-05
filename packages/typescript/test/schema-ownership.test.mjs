@@ -18,7 +18,7 @@ test("named and operation schemas retain the original document after disposal an
   assert.equal(assessment.status, "conformant");
   const proof = assessment.document;
   const named = proof.schema("value");
-  const operation = proof.resolveOperation("read");
+  const operation = proof.operationIdentifiedBy("read");
   const input = proof.inputSchema(operation.key);
   const changed = original.set("/schemas/value", { type: "string" });
 

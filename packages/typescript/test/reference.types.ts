@@ -62,7 +62,7 @@ export async function referenceExample(wasmBytes: Uint8Array, source: string) {
   if (proof.status !== "conformant") return proof;
   using validated = proof.document;
   using publication = new DiscoveryPublication(validated);
-  const operation = validated.resolveOperation("run"); // primary name or alias
+  const operation = validated.operationIdentifiedBy("run"); // primary name or alias
   if (!operation) return { status: "operation-missing" as const };
   using input = validated.inputSchema(operation.key);
   if (!input) return { status: "no-schema" as const };

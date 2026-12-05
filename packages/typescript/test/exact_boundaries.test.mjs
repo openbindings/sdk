@@ -440,7 +440,7 @@ test("canonical fields are narrow/frozen/lexical and exact children outlive the 
   const binding = source.binding("constructor"),
     sourceView = source.source("toString"),
     dependency = source.dependency("__proto__"),
-    operation = source.resolveOperation("alias"),
+    operation = source.operationIdentifiedBy("alias"),
     example = source.example(operation.key, "constructor");
   try {
     const operations = source.operations(),

@@ -21,7 +21,7 @@ fn contract(
     resources: &ExternalSchemas,
 ) -> PreparedSchema<openbindings_json_schema_evaluator::DefaultValidator> {
     document
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .unwrap()
         .input()
         .unwrap()
@@ -281,7 +281,7 @@ fn requests_locate_the_schema_nodes_an_evaluator_was_given() {
     let document = document(r#"{"properties": {"a": {"type": "string"}}}"#);
     let capture = Capture::default();
     document
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .unwrap()
         .input()
         .unwrap()
@@ -309,7 +309,7 @@ fn requests_locate_the_schema_nodes_an_evaluator_was_given() {
     assert_eq!(at.pointer.to_string(), "/$defs/\\ud800");
     assert_eq!(resources.locate(at), Some(node.value().view().location()));
     let other = document
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .unwrap()
         .input()
         .unwrap()

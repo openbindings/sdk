@@ -40,12 +40,12 @@ export function observe(sdk, request) {
     const validation = doc.validate();
     if (validation.status !== "conformant") throw new Error("Fixture document lacks conformance proof");
     const conformant = own(validation.document);
-    if (request.action === "resolve-operation") {
-      const op = conformant.resolveOperation(given.name);
+    if (request.action === "identify-operation") {
+      const op = conformant.operationIdentifiedBy(given.name);
       if (!op) return { ...output, outcome: "not-found" };
       return {
         ...output,
-        outcome: "resolved",
+        outcome: "identified",
         operationKey: op.key,
         bindingKeys: conformant.operationBindings(op.key).map(binding => binding.key),
       };
@@ -68,7 +68,7 @@ export function observe(sdk, request) {
     const prepare = (name, side) => {
       if (side !== "input" && side !== "output")
         throw new Error("Unknown operation side: " + side);
-      const operation = conformant.resolveOperation(name);
+      const operation = conformant.operationIdentifiedBy(name);
       if (!operation) return { status: "operation-missing" };
       const contract = own(side === "input" ? conformant.inputSchema(operation.key) : conformant.outputSchema(operation.key));
       if (!contract) return { status: "no-contract" };
@@ -97,7 +97,7 @@ export function observe(sdk, request) {
       };
     }
     if (request.action === "check-examples") {
-      const op = conformant.resolveOperation(given.operation);
+      const op = conformant.operationIdentifiedBy(given.operation);
       if (!op) throw new Error("Example operation missing");
       const examples = conformant.examples(op.key);
       const results = [];

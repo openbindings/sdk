@@ -1,6 +1,6 @@
 {
   "format": "openbindings.rust-migration-cases@1",
-  "spec_commit": "58b009c6503543e6e9529aa64a9f9580d684046a",
+  "spec_commit": "d5649f2481228d53e819a565bca3863d5c16a4bd",
   "count": 508,
   "ids": [
     "CONFORMANCE-01",

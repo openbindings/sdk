@@ -295,7 +295,7 @@ pub fn check_interface_with_control(
                     .saturating_mul(height)
                     .saturating_mul(12),
             )?;
-            if let Some(operation) = provided.resolve_operation(name) {
+            if let Some(operation) = provided.operation_identified_by(name) {
                 let bytes = operation.key().len().saturating_add(512);
                 attempt.allocate(bytes)?;
                 match_bytes += bytes;

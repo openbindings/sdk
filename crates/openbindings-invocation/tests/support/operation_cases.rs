@@ -1435,7 +1435,7 @@ async fn empty_operation_addresses_resolve_as_absent_names() {
     }
     assert!(matches!(
         client.prepare(document("{}"), "", &control()),
-        Err(OperationPreparationFailure::Resolution(error)) if error.code() == "ERR_OPERATION_NOT_FOUND"
+        Err(OperationPreparationFailure::Identification(error)) if error.code() == "ERR_OPERATION_NOT_FOUND"
     ));
     assert_eq!(provider.calls.load(Ordering::Relaxed), 0);
 }

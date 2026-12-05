@@ -30,7 +30,7 @@ export class DocumentEditor {
       if (checked.status !== "conformant") return checked;
       proof = checked.document;
       const operations = proof.operations(); // safe to keep after proof disposal
-      operation = proof.resolveOperation("find");
+      operation = proof.operationIdentifiedBy("find");
       if (!operation) return { status: "operation-missing" };
       schema = proof.inputSchema(operation.key);
       if (!schema) return { status: "no-schema" };

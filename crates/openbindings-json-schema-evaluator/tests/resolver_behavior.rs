@@ -53,7 +53,7 @@ fn encoded_plain_names_resolve_in_each_original_resource() {
                 .iter()
                 .find(|r| r.location.pointer == "/operations/op/input/$ref")
                 .unwrap();
-            let operation = proof.resolve_operation("op").expect("declared operation");
+            let operation = proof.operation_identified_by("op").expect("declared operation");
             let prepared = operation
                 .input()
                 .expect("declared input")

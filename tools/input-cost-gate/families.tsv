@@ -20,7 +20,7 @@ validate-duplicates	validation	8,32,128,512,2048,8192	Document::validate	distinc
 validate-findings	validation	8,32,128,512,2048,4096,4097,8192	Document::validate_with_limits	invalid operation values in source order
 edit-batch	edit	2,8,32,128,256	Document::edit	sibling operation insertions in one transaction
 edit-replace	edit	8,32,128,512,2048,8192	Document::set	one replacement after a wide operations map
-doc-lookup	lookup	8,32,128,512,2048,8192	ConformantDocument::resolve_operation	cold lookup of the final operation alias
+doc-lookup	lookup	8,32,128,512,2048,8192	ConformantDocument::operation_identified_by	cold lookup of the final operation alias
 references-chain	references	8,32,128,512,2048,8192	Document::references_with_resources_and_limits	flat, local forward references ending in a Boolean
 references-cycle	references	8,32,128,512,2048,8192	Document::references_with_resources_and_limits	independent pairs of mutually referring schemas
 references-report-limit	references	8,32,128,512,2048,8192	Document::references_with_resources_and_limits	local references with 256 retained-text bytes

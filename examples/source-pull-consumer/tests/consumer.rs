@@ -183,7 +183,7 @@ fn no_data_kind_projects_before_destination_identity_and_does_not_adapt_to_confl
             "reused" => {
                 let added = result.report().added().next().unwrap();
                 assert!(added.reused());
-                let operation = original.resolve_operation("echo").unwrap();
+                let operation = original.operation_identified_by("echo").unwrap();
                 assert_eq!(added.operation().as_str(), Some(operation.key()));
                 assert_eq!(
                     result

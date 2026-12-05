@@ -129,7 +129,7 @@ fn source_projection_and_owned_core_schema_consumers_keep_their_own_roots() {
     let existing = {
         let document=openbindings::validate_document(br##"{"openbindings":"0.2.0","operations":{"read":{"input":{"$ref":"#/schemas/Input"}}},"schemas":{"Input":{"type":"integer"}}}"##).unwrap();
         let proof = document.conformant().unwrap();
-        let schema = proof.resolve_operation("read").unwrap().input().unwrap();
+        let schema = proof.operation_identified_by("read").unwrap().input().unwrap();
         SchemaInput::from(&schema)
     };
     assert_eq!(

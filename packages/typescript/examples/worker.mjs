@@ -49,7 +49,7 @@ self.onmessage = async ({ data }) => {
       return;
     }
     proof = checked.document;
-    selected = proof.resolveOperation(operation); // primary name or alias
+    selected = proof.operationIdentifiedBy(operation); // primary name or alias
     if (!selected) {
       self.postMessage({ id, status: "operation-missing", operation });
       return;

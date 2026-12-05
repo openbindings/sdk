@@ -1,7 +1,7 @@
 # Pinned schema-comparison test inputs
 
 Interface-derived inputs target revision
-`fccce0c9e245c1d38b79b09070d03f0aaa699a91`. The crate's tests and guide state the
+`c86799a3994aea2dd6bb722816f9573a41d37d20`. The crate's tests and guide state the
 supported interface/profile scope. All copied inputs retain the publication's bytes.
 Additional SDK controls are identified below;
 they are test evidence, not replacements for the pinned publication.

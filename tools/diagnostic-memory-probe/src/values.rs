@@ -37,7 +37,7 @@ pub fn run(only: Option<&str>) {
         let document = Document::parse(text).unwrap();
         let validation = document.validate().unwrap();
         let proof = validation.conformant().expect("conformant fixture");
-        let Some(contract) = proof.resolve_operation("check").and_then(|operation| {
+        let Some(contract) = proof.operation_identified_by("check").and_then(|operation| {
             operation
                 .input()?
                 .prepare(evaluator, &openbindings::ExternalSchemas::default())

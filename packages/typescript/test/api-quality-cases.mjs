@@ -131,7 +131,7 @@ export async function apiQualityCases(sdk, http) {
       '{"openbindings":"0.2.0","operations":{"run":{"aliases":["execute"],"input":{"type":"integer"}},"empty":{},"never":{"input":false},"object":{"input":{"const":{"n":9007199254740993}}},"remote":{"input":{"$ref":"https://schema.test/id"}}}}',
     );
     const inspected = own(document.validate().document);
-    const operation = inspected.resolveOperation("execute");
+    const operation = inspected.operationIdentifiedBy("execute");
     check(Object.isFrozen(operation), "frozen canonical selected operation");
     check(operation.aliases === operation.aliases, "stable frozen array field");
     throws(
@@ -142,7 +142,7 @@ export async function apiQualityCases(sdk, http) {
       "runtime readonly",
     );
     check(
-      inspected.resolveOperation("missing") === undefined,
+      inspected.operationIdentifiedBy("missing") === undefined,
       "missing selection",
     );
     const ambiguous = parsed(
@@ -199,7 +199,7 @@ export async function apiQualityCases(sdk, http) {
       "absent contract setup",
     );
     check(
-      conformant.resolveOperation("missing") === undefined,
+      conformant.operationIdentifiedBy("missing") === undefined,
       "missing operation setup",
     );
     check(

@@ -606,7 +606,7 @@ fn qualified_heap(id: &str, n: usize) -> Value {
     opts.evaluation_sdk_work_units = (id == "heap-capped").then_some(1000);
     let bytes = serde_json::to_vec(&document(json!({"check":{"input":schema}}))).unwrap();
     let owner = proof(&bytes)
-        .resolve_operation("check")
+        .operation_identified_by("check")
         .unwrap()
         .input()
         .unwrap()

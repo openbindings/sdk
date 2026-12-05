@@ -24,7 +24,7 @@ fn observe(case: &Value) -> Value {
         .unwrap();
     let limits: Limits =
         serde_json::from_value(case.get("limits").cloned().unwrap_or(json!({}))).unwrap();
-    let operation = proof.resolve_operation("op").expect("declared operation");
+    let operation = proof.operation_identified_by("op").expect("declared operation");
     let contract = operation.input().expect("declared input");
     let (stage, result) = match contract.prepare(&DefaultEvaluator::with_limits(limits), &supplied)
     {
@@ -108,7 +108,7 @@ fn preparation_and_validation_honor_cancellation() {
     let proof = validation.conformant().unwrap();
     let evaluator = DefaultEvaluator::new();
     let cancelled = AtomicBool::new(true);
-    let defective = proof.resolve_operation("op").unwrap();
+    let defective = proof.operation_identified_by("op").unwrap();
     let unprepared = defective.input().unwrap();
     assert!(
         matches!(unprepared.prepare_with_control(&evaluator, &ExternalSchemas::default(), &openbindings::PreparationLimits::default(), &cancelled), Err(detail) if detail.kind == PreparationFailureKind::Cancelled)
@@ -119,7 +119,7 @@ fn preparation_and_validation_honor_cancellation() {
     assert!(
         matches!(prepared.evaluate(&JsonValue::null()), ValueOutcome::NoVerdict { detail } if detail.reason == NoVerdictReason::ResourceUnavailable)
     );
-    let operation = proof.resolve_operation("ok").unwrap();
+    let operation = proof.operation_identified_by("ok").unwrap();
     let Ok(contract) = operation
         .input()
         .unwrap()
@@ -158,7 +158,7 @@ fn values_reaching_a_missing_resource_give_no_verdict_naming_it() {
     let parsed = Document::parse(document(r#"{"b":{"$ref":"https://missing.test/b"}}"#)).unwrap();
     let validation = parsed.validate().unwrap();
     let proof = validation.conformant().unwrap();
-    let operation = proof.resolve_operation("op").unwrap();
+    let operation = proof.operation_identified_by("op").unwrap();
     let contract = operation
         .input()
         .unwrap()
@@ -192,7 +192,7 @@ fn values_reaching_a_missing_resource_give_no_verdict_naming_it() {
     .unwrap();
     let proof = parsed.validate().unwrap().conformant().unwrap();
     let prepared = proof
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .unwrap()
         .input()
         .unwrap()

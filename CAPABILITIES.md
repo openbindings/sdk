@@ -7,7 +7,7 @@ Start with a working example in the [Rust guide](docs/rust-first-use.md) or
 
 ## Documents and exact values
 
-The SDK applies OpenBindings `release/0.2` at `58b009c6503543e6e9529aa64a9f9580d684046a`.
+The SDK applies OpenBindings `release/0.2` at `d5649f2481228d53e819a565bca3863d5c16a4bd`.
 It checks the document rules and reports met, violated or
 inconclusive evidence where applicable. A parsed document keeps its exact bytes
 and supports immutable edits that return a new revision; validation that establishes every rule yields a
@@ -133,7 +133,7 @@ qualification scopes are recorded in [performance boundaries](docs/performance-b
 The optional [comparison companion](crates/openbindings-schema-comparison/README.md)
 implements normalized identity, directional compatibility and interface checking
 from `OB-2020-12` profile 0.1 at interfaces revision
-`fccce0c9e245c1d38b79b09070d03f0aaa699a91`. It preserves optional
+`c86799a3994aea2dd6bb722816f9573a41d37d20`. It preserves optional
 slots, exact numbers/strings, opaque keyword values and union multiplicity. Comparison resolves references under OpenBindings §7 with caller-supplied roots,
 bases and resources. The comparison code handles `$id` independently of the
 document validator and performs neither fetching nor value evaluation. Its identity answer

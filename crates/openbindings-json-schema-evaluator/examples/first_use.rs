@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("corrected document is conformant");
     // Primary names and aliases use the same selection API.
     let operation = proof
-        .resolve_operation("find")
+        .operation_identified_by("find")
         .ok_or("operation is missing")?;
     println!("{:?}: {:?}", operation.key(), operation.description());
     let input_schema = operation.input().ok_or("operation has no input schema")?;

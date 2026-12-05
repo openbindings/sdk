@@ -34,7 +34,7 @@ fn prepare_scoped(
         .conformant()
         .expect("conformant document");
     proof
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .expect("declared operation")
         .input()
         .expect("declared input")

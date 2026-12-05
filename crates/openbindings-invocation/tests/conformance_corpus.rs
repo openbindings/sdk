@@ -158,7 +158,7 @@ async fn published_selection_cases_resolve_through_invocation_preparation_and_pr
             if let Ok(binding) = &selected {
                 assert_eq!(
                     binding.operation().key(),
-                    interface.resolve_operation(name).unwrap().key()
+                    interface.operation_identified_by(name).unwrap().key()
                 );
                 assert_eq!(
                     binding.source().key(),

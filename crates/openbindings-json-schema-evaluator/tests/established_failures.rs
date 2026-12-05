@@ -59,7 +59,7 @@ fn prepared(
         .conformant()
         .expect("conformant document");
     let operation = document
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .expect("declared operation");
     let contract = operation
         .input()

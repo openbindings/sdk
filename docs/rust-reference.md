@@ -18,7 +18,7 @@ A report can be conformant, non-conformant or undetermined. Only established
 conformance yields a `ConformantDocument`. Its typed field reads are infallible;
 raw editor reads retain the exact draft. `operations()` returns typed `Operation`
 owners in lexical key order. `key()` returns the operation's key and `aliases()` is optional.
-`operation(key)` takes an operation key; `resolve_operation(name)` also accepts
+`operation(key)` takes an operation key; `operation_identified_by(name)` also accepts
 aliases. Both return `None` when absent. Binding/source/dependency relations retain
 the same conformant snapshot, and operation bindings are unranked.
 

@@ -242,7 +242,7 @@ authority to query a disposed proof.
 | --- | --- |
 | `operations()` | Operations in lexical key order. |
 | `operation(key)` | Exact operation key lookup. |
-| `resolve_operation(name)` / `resolveOperation(name)` | Operation key or declared alias in the proved shared namespace. |
+| `operation_identified_by(name)` / `operationIdentifiedBy(name)` | Operation key or declared alias in the proved shared namespace. |
 | `bindings()`, `sources()`, `dependencies()` | Optional collections in lexical key order. Absence differs from present-empty. |
 | `binding(key)`, `source(key)`, `dependency(key)` | Exact map key lookup. |
 | `schemas()`, `schema(key)` | Contextual named schema owners; reading performs no preparation. |
@@ -293,13 +293,13 @@ export declare function acceptsKind(dependency: Dependency, kind: string): boole
 `acceptsKind` is pure and needs neither initialization nor a live proof. Without `kinds`, it accepts any string, including an unpaired UTF-16 unit.
 With `kinds`, it compares the string to each listed kind using exact equality. Non-string kinds throw `TypeError`.
 
-The emitted `ConformantDocument` class includes these signatures. `resolveOperation` takes an operation key or alias.
+The emitted `ConformantDocument` class includes these signatures. `operationIdentifiedBy` takes an operation key or alias.
 Other lookups take map keys. Example keys are local to the named operation. All queries require a live proof and reject invalid scalar strings.
 
 ```ts
 operations(): readonly Operation[];
 operation(key: string): Operation | undefined;
-resolveOperation(name: string): Operation | undefined;
+operationIdentifiedBy(name: string): Operation | undefined;
 bindings(): readonly Binding[] | undefined;
 binding(key: string): Binding | undefined;
 sources(): readonly Source[] | undefined;
@@ -736,7 +736,7 @@ TypeScript facade carries no context, so it has no context admission path.
 Context admission is SDK policy: every object in context, including objects
 inside arrays, must have unique decoded member names. The pinned context
 document is silent on duplicates. This follows the parser-differential reason
-in [OBI-01](https://github.com/openbindings/spec/blob/58b009c6503543e6e9529aa64a9f9580d684046a/openbindings.md#10-conformance):
+in [OBI-01](https://github.com/openbindings/spec/blob/d5649f2481228d53e819a565bca3863d5c16a4bd/openbindings.md#10-conformance):
 the same bytes can yield different values across parsers. The SDK refuses
 ambiguity without interpreting members, using the exact JSON's existing index.
 

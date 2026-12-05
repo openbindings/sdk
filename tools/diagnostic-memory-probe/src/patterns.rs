@@ -26,7 +26,7 @@ fn prepare(
 ) -> Result<PreparedSchema<openbindings_json_schema_evaluator::DefaultValidator>, PreparationFailure>
 {
     proof
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .expect("declared operation")
         .input()
         .expect("declared input")
@@ -64,7 +64,7 @@ fn form_bytes(pattern: &str) -> usize {
     let (mut refused, mut admitted) = (0, Limits::default().total_pattern_bytes);
     assert!(prepare(&proof, Limits::default()).is_ok());
     let limited = proof
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .unwrap()
         .input()
         .unwrap()

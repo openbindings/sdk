@@ -751,12 +751,12 @@ impl WasmConformantDocument {
                 value: entry.value().to_owned(),
             }))
     }
-    #[wasm_bindgen(js_name=resolveOperation)]
-    pub fn resolve_operation(&self, name: &str) -> Result<String, JsValue> {
+    #[wasm_bindgen(js_name=operationIdentifiedBy)]
+    pub fn operation_identified_by(&self, name: &str) -> Result<String, JsValue> {
         let entry = self
             .handle
             .proof("document-conformance")?
-            .resolve_operation(name);
+            .operation_identified_by(name);
         Ok(encoded(entry.as_ref().map(operation_metadata)))
     }
     #[wasm_bindgen(js_name=operationBindings)]

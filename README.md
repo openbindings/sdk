@@ -22,7 +22,7 @@ let validation = validate_document(
 )?;
 assert_eq!(validation.report().conclusion, Conformance::Conformant);
 let conformant = validation.conformant().ok_or("document is not conformant")?;
-let operation = conformant.resolve_operation("find").ok_or("operation is missing")?;
+let operation = conformant.operation_identified_by("find").ok_or("operation is missing")?;
 assert_eq!(operation.key(), "lookup");
 for operation in conformant.operations() {
     // Each view is one operation, in key order; aliases are None when absent.
@@ -93,7 +93,7 @@ The Rust interface APIs are provisional. TypeScript does not expose these APIs.
 - [Evaluator integration](docs/schema-evaluators.md)
 
 This SDK applies the OpenBindings `release/0.2` working draft.
-Applied specification revision: `58b009c6503543e6e9529aa64a9f9580d684046a`.
+Applied specification revision: `d5649f2481228d53e819a565bca3863d5c16a4bd`.
 Package and specification versions are independent.
 
 Repository build and verification instructions are in

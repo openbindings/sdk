@@ -15,7 +15,7 @@ The SDK supplies checked calls and exact JSON. Applications supply kind-specific
 transports, credential storage and routing, and decide retries.
 
 This page targets the current unpublished `0.2.0-alpha.1` SDK and its interface
-revision `fccce0c9e245c1d38b79b09070d03f0aaa699a91`. The document model is
+revision `c86799a3994aea2dd6bb722816f9573a41d37d20`. The document model is
 OpenBindings 0.2. The [example crate](../examples/kind-adapter/README.md) contains
 every Rust block below, with tests. Its fictional in-memory protocol needs no
 network. It builds for native Rust and `wasm32-unknown-unknown`.
@@ -416,7 +416,7 @@ for each existing binding of the pulled source. A recognized binding with
 added Boolean operation schemas is stale
 and gets a removal proposal. Unrecognized binding data is unmatched.
 
-In the [Report contract](https://github.com/openbindings/interfaces/blob/fccce0c9e245c1d38b79b09070d03f0aaa699a91/source-puller/README.md#report),
+In the [Report contract](https://github.com/openbindings/interfaces/blob/c86799a3994aea2dd6bb722816f9573a41d37d20/source-puller/README.md#report),
 omitted `item` labels are `operations/<key>` or `schemas/<key>` using offered
 keys; `existing` uses document keys in those forms, or
 `operations/<key>/input` or `operations/<key>/output` for identifier declarations. A conflict
@@ -505,7 +505,7 @@ fn pull(request: &PullRequest) -> Result<PullResult, AdapterError> {
     let mut added = Vec::new();
     let mut omitted = Vec::new();
     if !bound {
-        let operation = interface.resolve_operation("echo");
+        let operation = interface.operation_identified_by("echo");
         if let Some(operation) = &operation
             && !comparable(operation)
         {
@@ -658,7 +658,7 @@ See also the [API reference](api-reference.md).
 An OpenAPI, AsyncAPI or MCP artifact is not itself a JSON Schema resource.
 A reference such as `https://example.test/openapi.json#/components/schemas/Node`
 has undefined results under
-[specification section 7.5](https://github.com/openbindings/spec/blob/58b009c6503543e6e9529aa64a9f9580d684046a/openbindings.md#75-notes-and-examples-informative).
+[specification section 7.5](https://github.com/openbindings/spec/blob/d5649f2481228d53e819a565bca3863d5c16a4bd/openbindings.md#75-notes-and-examples-informative).
 Extract and translate the schema before the SDK evaluates or references it.
 Two routes are shown in the compiled
 [schema placement example](../examples/kind-adapter/tests/exact_data.rs):
@@ -729,14 +729,14 @@ object-form schema for the next attempt's context; mark secret properties
 `writeOnly`. The challenge is a request, not permission to release credentials.
 Use titled `oneOf` branches for alternatives and the optional `oauth2` annotation
 on an access-token property, as the pinned context interface defines in
-[the challenge](https://github.com/openbindings/interfaces/blob/fccce0c9e245c1d38b79b09070d03f0aaa699a91/context/README.md#the-challenge)
-and [the annotation](https://github.com/openbindings/interfaces/blob/fccce0c9e245c1d38b79b09070d03f0aaa699a91/context/README.md#the-oauth2-annotation).
+[the challenge](https://github.com/openbindings/interfaces/blob/c86799a3994aea2dd6bb722816f9573a41d37d20/context/README.md#the-challenge)
+and [the annotation](https://github.com/openbindings/interfaces/blob/c86799a3994aea2dd6bb722816f9573a41d37d20/context/README.md#the-oauth2-annotation).
 The application acquires values, decides whether to disclose them and starts a
 new attempt. The SDK never acquires context or retries for you.
 
 A provider that makes no prediction can use the one-line body
 `ready(Ok(None))` with `Ready<Result<Option<ContextChallenge>, InvocationError>>`.
-The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/fccce0c9e245c1d38b79b09070d03f0aaa699a91/binding-invoker/README.md)
+The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/c86799a3994aea2dd6bb722816f9573a41d37d20/binding-invoker/README.md)
 states that `null` is always conformant, even when invocation will need context.
 `None` means no prediction; it does not promise that invocation will proceed.
 
@@ -1487,7 +1487,7 @@ Run both native and Wasm builds and exercise any actual host transport separatel
 - Build for Wasm, then verify the host imports and local-future requirements.
 
 For the full current contracts, read the pinned
-[binding invocation](https://github.com/openbindings/interfaces/blob/fccce0c9e245c1d38b79b09070d03f0aaa699a91/binding-invoker/README.md),
-[kind description](https://github.com/openbindings/interfaces/blob/fccce0c9e245c1d38b79b09070d03f0aaa699a91/kind-descriptor/README.md) and
-[source pull](https://github.com/openbindings/interfaces/blob/fccce0c9e245c1d38b79b09070d03f0aaa699a91/source-puller/README.md)
+[binding invocation](https://github.com/openbindings/interfaces/blob/c86799a3994aea2dd6bb722816f9573a41d37d20/binding-invoker/README.md),
+[kind description](https://github.com/openbindings/interfaces/blob/c86799a3994aea2dd6bb722816f9573a41d37d20/kind-descriptor/README.md) and
+[source pull](https://github.com/openbindings/interfaces/blob/c86799a3994aea2dd6bb722816f9573a41d37d20/source-puller/README.md)
 publications. Interface and SDK versions are independent.

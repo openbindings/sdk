@@ -209,7 +209,7 @@ fn contract(
     .conformant()
     .unwrap();
     proof
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .unwrap()
         .input()
         .unwrap()

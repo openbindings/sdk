@@ -15,7 +15,7 @@ For a complete protocol implementation walkthrough, read
 [writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
 
 `BindingInvoker` runs one binding of an owned conformant document.
-`OperationInvoker` resolves operations, selects bindings and validates values.
+`OperationInvoker` identifies operations, selects bindings and validates values.
 `DefaultOperationInvoker<P,E>` supplies that implementation using a binding invoker,
 an evaluator and external schemas. The SDK chooses
 no async runtime, registry, transport, credential store or retry policy.
@@ -34,7 +34,7 @@ Both implement `BindingInvoker` and `InvocationSupport`, so checked calls and
 `DefaultOperationInvoker` work over them; each call allocates its future once.
 
 This implementation targets the binding-invoker and operation-invoker **0.1**
-interfaces at revision `fccce0c9e245c1d38b79b09070d03f0aaa699a91`, independently of
+interfaces at revision `c86799a3994aea2dd6bb722816f9573a41d37d20`, independently of
 OpenBindings **0.2** and the package version.
 
 ```rust

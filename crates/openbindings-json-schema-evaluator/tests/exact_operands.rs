@@ -21,7 +21,7 @@ fn prepare(schema: &str, mode: Detail, resources: ExternalSchemas) -> Checked {
     .unwrap();
     let validation = document.validate().unwrap();
     let proof = validation.conformant().expect("conformant schema");
-    let operation = proof.resolve_operation("op").expect("declared operation");
+    let operation = proof.operation_identified_by("op").expect("declared operation");
     let contract = operation.input().expect("declared input");
     match contract.prepare(&DefaultEvaluator::new(), &resources) {
         Ok(contract) => Checked {

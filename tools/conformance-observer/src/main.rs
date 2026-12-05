@@ -37,16 +37,16 @@ fn observe(request: &Value) -> String {
                 out["refusal"] = json!(error);
             }
         },
-        "resolve-operation" => {
+        "identify-operation" => {
             let doc = Document::parse(&data).unwrap();
             let proof = doc
                 .validate()
                 .unwrap()
                 .conformant()
                 .expect("conformant fixture");
-            match proof.resolve_operation(given["name"].as_str().unwrap()) {
+            match proof.operation_identified_by(given["name"].as_str().unwrap()) {
                 Some(op) => {
-                    out["outcome"] = json!("resolved");
+                    out["outcome"] = json!("identified");
                     out["bindingKeys"] =
                         json!(op.bindings().iter().map(Binding::key).collect::<Vec<_>>());
                     out["operationKey"] = json!(op.key());
@@ -109,7 +109,7 @@ fn observe(request: &Value) -> String {
                 );
             } else {
                 let op = proof
-                    .resolve_operation(operation)
+                    .operation_identified_by(operation)
                     .expect("fixture operation must resolve");
                 let mut results = Vec::new();
                 if let Some(examples) = op.examples() {
@@ -231,7 +231,7 @@ fn prepare(
     evaluator: &openbindings_json_schema_evaluator::DefaultEvaluator,
     resources: &ExternalSchemas,
 ) -> Preparation {
-    let Some(operation) = proof.resolve_operation(operation) else {
+    let Some(operation) = proof.operation_identified_by(operation) else {
         return Preparation::OperationMissing;
     };
     let contract = if side == "input" {

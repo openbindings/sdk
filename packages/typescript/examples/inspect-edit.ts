@@ -14,7 +14,7 @@ export function inspectBindings(text: string, operationName: string) {
   const checked = document.validate();
   if (checked.status !== "conformant") return checked;
   using proof = checked.document;
-  const operation = proof.resolveOperation(operationName);
+  const operation = proof.operationIdentifiedBy(operationName);
   if (!operation) return { status: "missing" as const };
   const rows = [];
   for (const binding of proof.operationBindings(operation.key)!) {

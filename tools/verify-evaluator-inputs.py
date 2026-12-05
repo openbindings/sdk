@@ -78,8 +78,8 @@ def check(data):
 
 def load(directory):
     manifest = json.loads((directory / 'alignment.json').read_text())
-    assert manifest['spec_revision'] == '58b009c6503543e6e9529aa64a9f9580d684046a'
-    assert manifest['interfaces_revision'] == 'fccce0c9e245c1d38b79b09070d03f0aaa699a91'
+    assert manifest['spec_revision'] == 'd5649f2481228d53e819a565bca3863d5c16a4bd'
+    assert manifest['interfaces_revision'] == 'c86799a3994aea2dd6bb722816f9573a41d37d20'
     data = {'_manifest': manifest}
     for name, expected in manifest['sha256'].items():
         raw = (directory / name).read_bytes()

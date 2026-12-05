@@ -224,7 +224,7 @@ fn pull(request: &PullRequest) -> Result<PullResult, AdapterError> {
     let mut added = Vec::new();
     let mut omitted = Vec::new();
     if !bound {
-        let operation = interface.resolve_operation("echo");
+        let operation = interface.operation_identified_by("echo");
         if let Some(operation) = &operation
             && !comparable(operation)
         {

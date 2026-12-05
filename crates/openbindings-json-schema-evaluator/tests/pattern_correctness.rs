@@ -24,7 +24,7 @@ fn prepare_with_limits(
         .unwrap()
         .conformant()
         .expect("conformant document")
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .expect("declared operation")
         .input()
         .expect("declared input")

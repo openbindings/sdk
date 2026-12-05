@@ -272,7 +272,7 @@ pub fn run<E: SchemaEvaluator + ?Sized>(evaluator: &E) -> Report {
         let prepared = if let Some(uri) = uri {
             resources.prepare(uri, evaluator)
         } else {
-            let operation = validated.resolve_operation("op");
+            let operation = validated.operation_identified_by("op");
             let Some(input) = operation.as_ref().and_then(|operation| operation.input()) else {
                 report.configuration_failures.push(format!(
                     "{}: expected an input schema on operation op",

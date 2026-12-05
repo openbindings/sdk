@@ -27,7 +27,7 @@ fn prepare(
 ) -> Result<PreparedSchema<openbindings_json_schema_evaluator::DefaultValidator>, PreparationFailure>
 {
     conformant(document)
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .expect("declared operation")
         .input()
         .expect("declared input")
@@ -109,15 +109,15 @@ fn draft_metadata_and_semantic_setup_partitions_remain_distinct() {
     )
     .unwrap();
     let proof = conformant(&doc);
-    assert!(proof.resolve_operation("missing").is_none());
+    assert!(proof.operation_identified_by("missing").is_none());
     assert!(
         proof
-            .resolve_operation("other")
+            .operation_identified_by("other")
             .expect("declared operation")
             .input()
             .is_none()
     );
-    let operation = proof.resolve_operation("op").expect("declared operation");
+    let operation = proof.operation_identified_by("op").expect("declared operation");
     let Ok(contract) = operation.input().expect("declared input").prepare(
         &DefaultEvaluator::new(),
         &openbindings::ExternalSchemas::default(),
@@ -428,7 +428,7 @@ fn edit_name(reason: EditError) -> &'static str {
 fn external_evaluator_construction_and_matching_stay_supported() {
     let calls = Arc::new(AtomicUsize::new(0));
     let proof = conformant(&document(serde_json::json!(true)));
-    let operation = proof.resolve_operation("op").expect("declared operation");
+    let operation = proof.operation_identified_by("op").expect("declared operation");
     let state = operation.input().expect("declared input").prepare(
         &Custom(calls.clone()),
         &openbindings::ExternalSchemas::default(),

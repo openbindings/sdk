@@ -55,7 +55,7 @@ async function caller(
     const proof = document.validate();
     if (proof.status !== "conformant") return undefined;
     using validated = proof.document;
-    const operation = validated.resolveOperation("run");
+    const operation = validated.operationIdentifiedBy("run");
     using contract = operation
       ? validated.inputSchema(operation.key)
       : undefined;
@@ -204,7 +204,7 @@ const untypedExplanation: ValueOutcome = preparedSchema.explain(untyped);
 const exactExplanation: ValueOutcome = preparedSchema.explain(exactInput);
 void [untypedOutcome, untypedExplanation, exactExplanation];
 // @ts-expect-error Raw drafts expose exact JSON, not partially interpreted operations.
-parsedOnly.resolveOperation("run");
+parsedOnly.operationIdentifiedBy("run");
 using batchResources = new ExternalSchemas([
   ["https://schema.test", exactInput] as const,
 ]);
@@ -277,7 +277,7 @@ function roundOneTypes(proof: ConformantDocument) {
     copied.sourceKey satisfies string;
   }
   if (dependency) dependency.kinds satisfies readonly string[] | undefined;
-  const operation = proof.resolveOperation("run");
+  const operation = proof.operationIdentifiedBy("run");
   const example = operation
     ? proof.example(operation.key, "example")
     : undefined;
@@ -390,7 +390,7 @@ function validatedReads(proof: ConformantDocument, parsed: Document) {
   for (const value of schemas?.values() ?? []) value.dispose();
   using editor = proof.asDocument();
   // Conformance excludes ambiguity: selection is the view or undefined.
-  const conformantOperation = proof.resolveOperation("run");
+  const conformantOperation = proof.operationIdentifiedBy("run");
   using retainedProof = proof.retain();
   const record =
     conformantOperation && retainedProof.operation(conformantOperation.key);

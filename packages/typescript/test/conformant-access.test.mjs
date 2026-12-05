@@ -12,7 +12,7 @@ const text = String.raw`{"openbindings":"0.2.0","name":"\ud800\udc00","version":
 
 test("Rust proof transfer is single-use and unavailable to parsed or forged handles", () => {
   const parsed = bridge.WasmDocument.parseBytes(new TextEncoder().encode(text));
-  assert.equal(typeof parsed.resolveOperation, "undefined");
+  assert.equal(typeof parsed.operationIdentifiedBy, "undefined");
   const rawDocument = parsed.value(),
     plainInput = rawDocument.at("/operations/run/input");
   assert.ok(plainInput instanceof bridge.WasmJson);
@@ -29,7 +29,7 @@ test("Rust proof transfer is single-use and unavailable to parsed or forged hand
   const retained = proof.retain();
   proof.free();
   const resources = new bridge.WasmResources();
-  const operation = JSON.parse(retained.resolveOperation("go"));
+  const operation = JSON.parse(retained.operationIdentifiedBy("go"));
   assert.equal(operation.key, "run");
   const contract = retained.inputSchema(operation.key);
   assert.ok(contract instanceof bridge.WasmSchema);
@@ -53,7 +53,7 @@ test("Rust proof transfer is single-use and unavailable to parsed or forged hand
     unproven.free();
   }
   const unproven = sdk.Document.parse(text).value;
-  assert.equal(typeof unproven.resolveOperation, "undefined");
+  assert.equal(typeof unproven.operationIdentifiedBy, "undefined");
   const rawValue = unproven.value(),
     exactInput = rawValue.at("/operations/run/input");
   assert.ok(exactInput instanceof sdk.ExactJson);
@@ -61,10 +61,10 @@ test("Rust proof transfer is single-use and unavailable to parsed or forged hand
   exactInput.dispose();
   rawValue.dispose();
   assert.throws(() =>
-    sdk.ConformantDocument.prototype.resolveOperation.call(unproven, "go"),
+    sdk.ConformantDocument.prototype.operationIdentifiedBy.call(unproven, "go"),
   );
   assert.throws(() =>
-    sdk.ConformantDocument.prototype.resolveOperation.call(
+    sdk.ConformantDocument.prototype.operationIdentifiedBy.call(
       Object.create(sdk.ConformantDocument.prototype),
       "go",
     ),
@@ -100,7 +100,7 @@ test("raw document receiver substitution rechecks proof at every authority entry
         for (const receiver of [parsed, transfer]) {
           assert.throws(
             () =>
-              bridge.WasmConformantDocument.prototype.resolveOperation.call(
+              bridge.WasmConformantDocument.prototype.operationIdentifiedBy.call(
                 receiver,
                 "op",
               ),
@@ -165,7 +165,7 @@ test("raw document receiver substitution rechecks proof at every authority entry
       undefined,
     );
     const operation =
-      bridge.WasmConformantDocument.prototype.resolveOperation.call(
+      bridge.WasmConformantDocument.prototype.operationIdentifiedBy.call(
         parsed,
         "op",
       );
@@ -219,7 +219,7 @@ test("raw draft inspection preserves malformed fields, exact text and absence", 
         value.dispose();
       }
       assert.equal(doc.validate().status, "report");
-      assert.equal(typeof doc.resolveOperation, "undefined");
+      assert.equal(typeof doc.operationIdentifiedBy, "undefined");
     } finally {
       root.dispose();
       doc.dispose();
@@ -257,7 +257,7 @@ test("validated text and detached reads preserve decoded text and presence", () 
     assert.ok(Object.isFrozen(entry));
   const schemas = proof.schemas();
   assert.deepEqual([...schemas.keys()], ["f", "o", "t"]);
-  const operation = proof.resolveOperation("go");
+  const operation = proof.operationIdentifiedBy("go");
   const example = proof.example(operation.key, "e");
   const inputContract = proof.inputSchema(operation.key),
     outputContract = proof.outputSchema(operation.key);
@@ -373,6 +373,6 @@ test("undetermined admission evidence cannot produce a proof through Rust/Wasm o
   assert.equal(result.report.conclusion, "undetermined");
   assert.equal(sdk.Document.parse(bytes).status, "input-error");
   assert.throws(() =>
-    sdk.ConformantDocument.prototype.resolveOperation.call(result, "run"),
+    sdk.ConformantDocument.prototype.operationIdentifiedBy.call(result, "run"),
   );
 });

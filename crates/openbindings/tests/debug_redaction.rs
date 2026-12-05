@@ -77,7 +77,7 @@ fn evaluator_requests_and_resources_redact_original_snapshots_and_identifiers() 
     redacted(&resource);
     let resources = ExternalSchemas::new([resource]).unwrap();
     redacted(&resources);
-    let operation = document.resolve_operation("op").unwrap();
+    let operation = document.operation_identified_by("op").unwrap();
     let contract = operation.input().unwrap();
     redacted(&contract);
     assert!(

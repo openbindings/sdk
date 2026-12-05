@@ -12,7 +12,7 @@ fn prepare(schema: &str, steps: Option<usize>) -> PreparedSchema<DefaultValidato
     .unwrap()
     .conformant()
     .unwrap()
-    .resolve_operation("op")
+    .operation_identified_by("op")
     .unwrap()
     .input()
     .unwrap()

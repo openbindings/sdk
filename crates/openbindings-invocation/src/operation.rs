@@ -287,7 +287,7 @@ fn select<P: InvocationSupport>(
             .ok_or_else(InvocationError::binding_not_found),
         OperationAddress::Operation { name, selection } => {
             let operation = interface
-                .resolve_operation(name)
+                .operation_identified_by(name)
                 .ok_or_else(|| error("ERR_OPERATION_NOT_FOUND"))?;
             let binding = match selection {
                 Some(keys) => {

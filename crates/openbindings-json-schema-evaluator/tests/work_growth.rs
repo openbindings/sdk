@@ -26,7 +26,7 @@ fn evaluator_enum_membership_work_grows_no_faster_than_n_log_n() {
         .unwrap();
         let completes = |work| {
             let prepared = doc
-                .resolve_operation("op")
+                .operation_identified_by("op")
                 .unwrap()
                 .input()
                 .unwrap()

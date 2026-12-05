@@ -71,7 +71,7 @@ function checkInput(input: JsonInput) {
   if (checked.status !== "conformant") return checked;
   using proof = checked.document;
   const operations = proof.operations(); // detached frozen records, safe to return
-  const operation = proof.resolveOperation("find"); // operation key or alias
+  const operation = proof.operationIdentifiedBy("find"); // operation key or alias
   if (!operation) return { status: "operation-missing" } as const;
   using schema = proof.inputSchema(operation.key);
   if (!schema) return { status: "no-input-schema" } as const;
@@ -120,7 +120,7 @@ function checkInput(input) {
     const checked = parsed.value.validate();
     if (checked.status !== "conformant") return checked;
     proof = checked.document;
-    operation = proof.resolveOperation("find");
+    operation = proof.operationIdentifiedBy("find");
     if (!operation) return { status: "operation-missing" };
     schema = proof.inputSchema(operation.key);
     if (!schema) return { status: "no-input-schema" };

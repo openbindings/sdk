@@ -57,7 +57,7 @@ fn prepare_document<E: SchemaEvaluator<Validator = DefaultValidator>>(
         .unwrap()
         .conformant()
         .expect("conformant qualification input")
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .unwrap()
         .input()
         .unwrap();

@@ -41,7 +41,7 @@ fn check_rows(rows: Vec<Row>, expected: usize) {
 fn debug_redacts_caller_text_at_every_boundary() {
     let parsed = Document::parse(serde_json::json!({"openbindings":"0.2.0", "operations":{"op":{"input":{"properties":{SECRET:{"type":"string"}}}}}}).to_string()).unwrap();
     let validated = parsed.validate().unwrap().conformant().unwrap();
-    let operation = validated.resolve_operation("op").unwrap();
+    let operation = validated.operation_identified_by("op").unwrap();
     let mut rows = Vec::new();
     for detail in [Detail::Outcome, Detail::Explain] {
         let unprepared = operation.input().unwrap();
@@ -84,7 +84,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
         .unwrap()
         .conformant()
         .unwrap();
-        let operation = document.resolve_operation("op").unwrap();
+        let operation = document.operation_identified_by("op").unwrap();
         let Ok(contract) = operation.input().unwrap().prepare(
             &DefaultEvaluator::new(),
             &openbindings::ExternalSchemas::default(),

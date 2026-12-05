@@ -38,7 +38,7 @@ fn evaluator(document: &str, resources: &ExternalSchemas) -> bool {
     let Some(proof) = checked.conformant() else {
         return false;
     };
-    let operation = proof.resolve_operation("o").unwrap();
+    let operation = proof.operation_identified_by("o").unwrap();
     match operation
         .input()
         .unwrap()

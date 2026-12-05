@@ -11,7 +11,7 @@ fn evaluate(
         .unwrap()
         .conformant()
         .expect("conformant document");
-    let operation = proof.resolve_operation("op").expect("declared operation");
+    let operation = proof.operation_identified_by("op").expect("declared operation");
     let input = operation.input().expect("declared input");
     let schema = input.prepare(&DefaultEvaluator::new(), &resources)?;
     Ok(schema.evaluate(&JsonValue::integer(7)))

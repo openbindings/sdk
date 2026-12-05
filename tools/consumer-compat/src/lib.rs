@@ -112,7 +112,7 @@ mod tests {
                 .unwrap()
                 .conformant()
                 .expect("conformant case");
-            let operation = proof.resolve_operation("t").unwrap();
+            let operation = proof.operation_identified_by("t").unwrap();
             let contract = operation.input().unwrap();
             let values: Vec<JsonValue> = case["values"]
                 .as_array()
@@ -293,7 +293,7 @@ mod tests {
             .unwrap()
             .conformant()
             .expect("conformant document");
-        let operation = proof.resolve_operation("read").expect("declared operation");
+        let operation = proof.operation_identified_by("read").expect("declared operation");
         let input: Schema = operation.input().expect("declared input");
         let contract: PreparedSchema<Prepared> = input
             .prepare(&ExactConstant, &openbindings::ExternalSchemas::default())

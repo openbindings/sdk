@@ -18,7 +18,7 @@ test("owned preparation wrappers release untaken children on decode/take failure
   ).value;
   const checked = document.validate();
   assert.equal(checked.status, "conformant");
-  const operation = checked.document.resolveOperation("run");
+  const operation = checked.document.operationIdentifiedBy("run");
   const contract = checked.document.inputSchema(operation.key);
   checked.document.dispose();
   try {

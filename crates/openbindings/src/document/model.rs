@@ -160,7 +160,7 @@ impl ConformantDocument {
             })
     }
     /// Select by the shared operation-key/alias namespace established by conformance.
-    pub fn resolve_operation(&self, name: &str) -> Option<Operation> {
+    pub fn operation_identified_by(&self, name: &str) -> Option<Operation> {
         let key = self.operations_index().names.get(name)?;
         self.operation(key)
     }

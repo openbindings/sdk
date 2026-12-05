@@ -595,14 +595,14 @@ fn contextual_schemas_and_prepared_validators_own_their_inputs() {
             Document::parse(r#"{"openbindings":"0.2.0","operations":{"read":{"input":false}}}"#)
                 .unwrap();
         let proof = document.validate().unwrap().conformant().unwrap();
-        proof.resolve_operation("read").unwrap().input().unwrap()
+        proof.operation_identified_by("read").unwrap().input().unwrap()
     };
     assert_eq!(schema.json().text(), "false");
     assert_eq!(
         schema.location().pointer.as_str(),
         Some("/operations/read/input")
     );
-    assert!(schema.document().resolve_operation("read").is_some());
+    assert!(schema.document().operation_identified_by("read").is_some());
 }
 
 #[test]

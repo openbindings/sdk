@@ -194,7 +194,7 @@ impl Context {
     // Selects the operation by name on every preparation, as the prior context did.
     #[inline(always)]
     pub fn prepare_input(&self) -> Prepared {
-        let operation = self.document.resolve_operation("op").unwrap();
+        let operation = self.document.operation_identified_by("op").unwrap();
         Prepared(
             operation
                 .input()

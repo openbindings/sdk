@@ -8,7 +8,7 @@ fn env(document: &str, resources: &[(&str, &str)]) -> SchemaEnvironment {
         .unwrap()
         .conformant()
         .unwrap();
-    let schema = doc.resolve_operation("op").unwrap().input().unwrap();
+    let schema = doc.operation_identified_by("op").unwrap().input().unwrap();
     let external = ExternalSchemas::new(resources.iter().map(|(uri, s)| ExternalSchema {
         uri: (*uri).into(),
         document: JsonValue::parse(s).unwrap(),

@@ -695,9 +695,9 @@ export class ConformantDocument extends DocumentSnapshot {
     return raw ? new ExactJson(raw) : undefined;
   }
   /** Read detached frozen operation metadata by operation key or alias in the proved shared namespace. */
-  resolveOperation(name: string): Operation | undefined {
+  operationIdentifiedBy(name: string): Operation | undefined {
     return metadata<Operation>(
-      sdkCall(() => conformantRaw(this).resolveOperation(scalar(name))),
+      sdkCall(() => conformantRaw(this).operationIdentifiedBy(scalar(name))),
     );
   }
   /** Read detached frozen bindings for an operation key, in lexical order without ranking. Undefined for a missing operation; an empty array when it has no bindings. */

@@ -56,7 +56,7 @@ test("all 32 domain fields and their relationships match the Rust fixture", () =
       ["a", "z"],
     );
     assert.equal(document.operation("alias"), undefined);
-    const operation = document.resolveOperation("alias");
+    const operation = document.operationIdentifiedBy("alias");
     assert.ok(Object.isFrozen(operation));
     assert.equal(operation.key, "z");
     assert.equal(operation.description, "operation");

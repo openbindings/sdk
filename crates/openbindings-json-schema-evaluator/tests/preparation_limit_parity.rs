@@ -8,7 +8,7 @@ fn refuses(case: usize, limits: PreparationLimits) {
         serde_json::from_str(include_str!("fixtures/preparation-limit-parity.json")).unwrap();
     let document = Document::parse(fixture["document"].as_str().unwrap()).unwrap();
     let proof = document.validate().unwrap().conformant().unwrap();
-    let schema = proof.resolve_operation("run").unwrap().input().unwrap();
+    let schema = proof.operation_identified_by("run").unwrap().input().unwrap();
     let uri = fixture["uri"].as_str().unwrap();
     let external = ExternalSchema {
         uri: uri.into(),

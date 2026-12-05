@@ -7,7 +7,7 @@ with an in-process adapter.
 `BindingInvoker` runs an explicitly named binding from an owned conformant
 interface. Import `BindingInvokerExt` to call its checked methods directly.
 `OperationInvoker` describes operation invocation; `DefaultOperationInvoker<P,E>`
-provides the SDK implementation. It resolves operation keys/aliases, applies the
+provides the SDK implementation. It identifies operation keys/aliases, applies the
 caller's binding choice, and evaluates values against each declared input/output schema. Both return
 an invocation with separate input, output and control handles.
 
@@ -21,7 +21,7 @@ invalid limits are local `BoundaryFailureKind::InvalidLimits` failures.
 Third-party `OperationInvoker` implementations can construct an `Invocation` with
 `Invocation::new(limits, control, start)`. The closure receives connected `ProviderIo`
 and local cancellation only when output is first polled. The constructor handles
-streaming lifecycle, not operation resolution or schema validation; those remain
+streaming lifecycle, not operation identification or schema validation; those remain
 the implementation's responsibility. `OperationRequest::admit` checks address shape
 without serialization. The full handle and its input/output/control split are retained.
 
@@ -211,7 +211,7 @@ advisory future when the provider supports it.
 
 The portable `InvocationError` carries only code and optional exact data, preserving
 absence versus null. Only current interface/kind-owned codes have portable meaning.
-Provider-supplied operation-layer resolution/validation codes are rejected at the
+Provider-supplied operation-layer identification/validation codes are rejected at the
 provider boundary; `ERR_BINDING_NOT_FOUND` belongs to the binding interface and is
 allowed. Local evidence and resource-policy findings never become portable data.
 

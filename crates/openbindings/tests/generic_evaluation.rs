@@ -12,7 +12,7 @@ fn selected() -> Schema {
         .unwrap()
         .conformant()
         .unwrap()
-        .resolve_operation("run")
+        .operation_identified_by("run")
         .unwrap()
         .input()
         .unwrap()

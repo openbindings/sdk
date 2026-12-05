@@ -235,7 +235,7 @@ fn reconcile(request: &PullRequest, observed: Observation) -> Result<PullResult,
         );
         let mut identified = Vec::new();
         for identifier in identifiers {
-            if let Some(operation) = request.interface().resolve_operation(identifier)
+            if let Some(operation) = request.interface().operation_identified_by(identifier)
                 && !identified.contains(&operation.key().to_owned())
             {
                 identified.push(operation.key().to_owned());

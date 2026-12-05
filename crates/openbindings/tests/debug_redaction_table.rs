@@ -65,7 +65,7 @@ fn preparation_refusals_redact_payloads_like_no_verdict() {
             .unwrap()
             .conformant()
             .unwrap();
-    let operation = document.resolve_operation("op").unwrap();
+    let operation = document.operation_identified_by("op").unwrap();
     let contract = operation.input().unwrap();
     let mut rows = vec![row("Schema", &contract)];
     for code in [
@@ -413,7 +413,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
         row("ExternalSchemas", &resources),
     ]);
     let capture = Capture::default();
-    let operation = validated.resolve_operation("op").unwrap();
+    let operation = validated.operation_identified_by("op").unwrap();
     let contract = operation.input().unwrap();
     rows.push(row("Schema", &contract));
     let captured = contract.prepare(&capture, &resources);

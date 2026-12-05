@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let aliases: Vec<&str> = operation.aliases().into_iter().flatten().collect();
         println!("operation {} (aliases {aliases:?})", operation.key());
     }
-    let operation = proof.resolve_operation("lookup").ok_or("operation is missing")?;
+    let operation = proof.operation_identified_by("lookup").ok_or("operation is missing")?;
     let input = operation
         .input()
         .ok_or("operation has no input schema")?

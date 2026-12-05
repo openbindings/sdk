@@ -198,10 +198,10 @@ test("retained contracts and metadata support repeated native-feeling caller use
     const entries = checked.document.operations();
     assert.ok(Object.isFrozen(entries));
     for (const entry of entries) assert.ok(Object.isFrozen(entry));
-    const op = checked.document.resolveOperation("execute");
+    const op = checked.document.operationIdentifiedBy("execute");
     assert.equal(op.key, "run");
     assert.deepEqual(checked.document.operationBindings(op.key), []);
-    const run = checked.document.resolveOperation("run");
+    const run = checked.document.operationIdentifiedBy("run");
     const contract = checked.document.inputSchema(run.key);
     const input = ready(contract.prepare());
     const output = checked.document.outputSchema(run.key);
@@ -416,7 +416,7 @@ test("explicit resources, evaluator limits and pre-cancellation keep their disti
   control.abort();
   const checked = document.validate();
   assert.equal(checked.status, "conformant");
-  const operation = checked.document.resolveOperation("run");
+  const operation = checked.document.operationIdentifiedBy("run");
   const contract = checked.document.inputSchema(operation.key);
   checked.document.dispose();
   const cancelled = contract.prepare({ resources, signal: control.signal });
@@ -542,7 +542,7 @@ test("canonical records outlive proofs while contracts retain their context inde
   assert.equal(checked.status, "conformant");
   const proof = checked.document,
     retained = proof.retain();
-  const original = proof.resolveOperation("execute"),
+  const original = proof.operationIdentifiedBy("execute"),
     record = retained.operation(original.key);
   assert.ok(Object.isFrozen(record));
   assert.notEqual(record, original);

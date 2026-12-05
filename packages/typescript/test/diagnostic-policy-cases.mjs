@@ -123,7 +123,7 @@ export function diagnosticPolicyCases(sdk) {
     check(validated.status === "conformant", "conformant document has proof");
     const proof = own(validated.document);
     check(
-      proof.resolveOperation("missing") === undefined,
+      proof.operationIdentifiedBy("missing") === undefined,
       "missing operation is a selection outcome",
     );
     check(

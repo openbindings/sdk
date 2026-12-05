@@ -21,7 +21,7 @@ instead of returning a result, as does a key, name or URL holding one; write suc
 a unit as a JSON `\u` escape or pass exact bytes. `operations()` returns detached, runtime-frozen `Operation`
 records in lexical key order. Fields such as `key`, `aliases` and `tags` are direct reads;
 optional fields preserve absence as `undefined`. `operation(key)` selects an exact
-operation key; `resolveOperation(name)` also accepts aliases. Both return `undefined`
+operation key; `operationIdentifiedBy(name)` also accepts aliases. Both return `undefined`
 when absent. `proof.inputSchema(operation.key)` and `proof.outputSchema(operation.key)`
 acquire contextual `Schema` owners when declared. `prepare()` returns an owned `PreparedSchema` or a structured preparation
 refusal. Handle each result before
@@ -108,7 +108,7 @@ Edit a `Document` through `set(pointer, value)`, `remove(pointer)` or an atomic
 RFC 6901 and address the revision before the batch. `set` at an existing path
 replaces the whole member; it does not merge fields or refuse an occupied key.
 Before adding an operation, check its proposed key and each proposed
-alias against existing keys and aliases with `proof.resolveOperation(name)`,
+alias against existing keys and aliases with `proof.operationIdentifiedBy(name)`,
 then edit that same document revision. Each edit returns a new `Document`; the original stays unchanged. Dispose each acquired owner independently. A path may hold an unpaired
 UTF-16 unit, so a finding's pointer addresses the member it reports. A batch crosses the bridge
 once, including nested exact values, splices once and reads the result once. `parseJson` values

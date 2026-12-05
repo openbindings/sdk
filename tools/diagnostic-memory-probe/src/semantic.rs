@@ -35,7 +35,7 @@ pub(super) fn run() {
                 .conformant()
                 .unwrap();
             let prepared = proof
-                .resolve_operation("op")
+                .operation_identified_by("op")
                 .unwrap()
                 .input()
                 .unwrap()

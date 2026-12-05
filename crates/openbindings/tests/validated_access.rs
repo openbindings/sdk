@@ -41,7 +41,7 @@ fn decoded_text_and_exact_tokens_survive_in_retained_domain_entries() {
         document.schema("z").unwrap().json().view().as_bool(),
         Some(false)
     );
-    let operation = document.resolve_operation("go").unwrap();
+    let operation = document.operation_identified_by("go").unwrap();
     let binding = document.binding("b").unwrap();
     let source = document.source("s").unwrap();
     let dependency = document.dependency("d").unwrap();
@@ -118,8 +118,8 @@ fn canonical_presence_and_invalid_draft_fields_remain_distinct() {
     assert!(absent.bindings().is_none());
     assert!(absent.sources().is_none());
     assert!(absent.dependencies().is_none());
-    assert!(absent.resolve_operation("missing").is_none());
-    let op = absent.resolve_operation("run").unwrap();
+    assert!(absent.operation_identified_by("missing").is_none());
+    let op = absent.operation_identified_by("run").unwrap();
     assert!(op.tags().is_none());
     assert!(op.aliases().is_none());
     assert!(op.deprecated().is_none());
@@ -134,7 +134,7 @@ fn canonical_presence_and_invalid_draft_fields_remain_distinct() {
     assert!(empty.bindings().unwrap().is_empty());
     assert!(empty.sources().unwrap().is_empty());
     assert!(empty.dependencies().unwrap().is_empty());
-    let op = empty.resolve_operation("run").unwrap();
+    let op = empty.operation_identified_by("run").unwrap();
     assert_eq!(op.input().unwrap().json().kind(), JsonKind::Object);
     assert_eq!(op.tags().unwrap().len(), 0);
     assert_eq!(op.aliases().unwrap().len(), 0);
@@ -230,7 +230,7 @@ fn every_conformant_text_read_decodes_escapes_and_preserves_original_locations()
     ] {
         let json = r#"{"openbindings":"0.2.0","name":$text,"version":$text,"description":$text,"operations":{"op":{"description":$text,"tags":[$text],"examples":{"e":{"description":$text}}}},"sources":{"s":{"kind":$text,"description":$text}},"bindings":{"b":{"operation":"op","source":"s","description":$text}},"dependencies":{"d":{"operation":"op","description":$text,"kinds":[$text]}}}"#.replace("$text", token);
         let doc = proof(&json);
-        let op = doc.resolve_operation("op").unwrap();
+        let op = doc.operation_identified_by("op").unwrap();
         let binding = doc.binding("b").unwrap();
         let source = doc.source("s").unwrap();
         let dep = doc.dependency("d").unwrap();

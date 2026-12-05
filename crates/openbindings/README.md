@@ -12,7 +12,7 @@ let validation = validate_document(
 )?;
 assert_eq!(validation.report().conclusion, Conformance::Conformant);
 let conformant = validation.conformant().ok_or("document is not conformant")?;
-let operation = conformant.resolve_operation("find").ok_or("operation is missing")?;
+let operation = conformant.operation_identified_by("find").ok_or("operation is missing")?;
 assert_eq!(operation.key(), "lookup");
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```

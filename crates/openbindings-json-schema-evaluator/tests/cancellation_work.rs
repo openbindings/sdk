@@ -56,7 +56,7 @@ fn large_schema_preparation_returns_cancelled_with_bounded_extra_polls() {
             let doc = document(&schema);
             let control = CancelOnPoll::new(k);
             let result = doc
-                .resolve_operation("op")
+                .operation_identified_by("op")
                 .unwrap()
                 .input()
                 .unwrap()
@@ -81,7 +81,7 @@ fn large_value_evaluation_returns_cancelled_with_bounded_extra_polls() {
         let doc = document(&format!(r#"{{"const":{}}}"#, value.text()));
         for work in [None, Some(usize::MAX)] {
             let prepared = doc
-                .resolve_operation("op")
+                .operation_identified_by("op")
                 .unwrap()
                 .input()
                 .unwrap()

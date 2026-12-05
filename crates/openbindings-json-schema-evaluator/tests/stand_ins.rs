@@ -36,7 +36,7 @@ fn prepare(
         .unwrap()
         .conformant()
         .expect("conformant document")
-        .resolve_operation("op")
+        .operation_identified_by("op")
         .unwrap()
         .input()
         .unwrap()

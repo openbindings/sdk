@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         br#"{"openbindings":"0.2.0","operations":{"lookup":{"input":{"type":"string"}}}}"#,
     )?;
     let proof = checked.conformant().ok_or("document is not conformant")?;
-    let schema = proof.resolve_operation("lookup")
+    let schema = proof.operation_identified_by("lookup")
         .ok_or("operation is missing")?.input().ok_or("input schema is absent")?;
     let prepared = schema.prepare(&DefaultEvaluator::new(), &ExternalSchemas::default())?;
     let value = JsonValue::parse("7")?;

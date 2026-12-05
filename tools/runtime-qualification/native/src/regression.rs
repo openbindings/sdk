@@ -10,7 +10,7 @@ fn prepare(source: &str) -> PreparedSchema<openbindings_json_schema_evaluator::D
         .unwrap()
         .conformant()
         .expect("conformant document");
-    let operation = proof.resolve_operation("run").expect("declared operation");
+    let operation = proof.operation_identified_by("run").expect("declared operation");
     let input = operation.input().expect("declared input");
     input
         .prepare(

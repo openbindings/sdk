@@ -121,7 +121,7 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
         .conformant()
         .ok_or_else(|| format!("document conformance: {:?}", checked.report().conclusion))?;
     let operation = interface
-        .resolve_operation("repeat")
+        .operation_identified_by("repeat")
         .ok_or("operation is missing")?;
     let adapter = Echo;
     let invoker = DefaultOperationInvoker::new(
@@ -135,8 +135,8 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
     let prepared = invoker
         .prepare(interface, operation.key(), &control)
         .map_err(|e| match e {
-            OperationPreparationFailure::Resolution(cause) => {
-                format!("operation resolution: {cause}")
+            OperationPreparationFailure::Identification(cause) => {
+                format!("operation identification: {cause}")
             }
             OperationPreparationFailure::Cancelled => "preparation cancelled".to_owned(),
             OperationPreparationFailure::Schema(failure) => match failure.evidence() {
@@ -229,7 +229,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
-`prepare` resolves the selected operation and prepares its declared input and
+`prepare` identifies the selected operation and prepares its declared input and
 output schemas without selecting a binding or running the adapter. Keep the
 prepared owner for reuse; clone it for each attempt when its validator is
 cloneable. `BindingChoice::Sole` requires exactly one supported binding.

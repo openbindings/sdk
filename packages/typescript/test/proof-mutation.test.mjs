@@ -36,7 +36,7 @@ test("runtime-private edit helpers cannot expose or mutate a proof's revision", 
   assert.deepEqual(proof.toBytes(), before);
   assert.equal(proof.name, "certified");
   assert.equal(proof.disposed, false);
-  assert.equal(proof.resolveOperation("absent"), undefined);
+  assert.equal(proof.operationIdentifiedBy("absent"), undefined);
   proof.dispose();
   document.dispose();
 });
@@ -118,7 +118,7 @@ test("every canonical Wasm query checks proof authority before borrowed reads", 
   const reads = [
     ["operations", []],
     ["operation", ["op", "op"]],
-    ["resolveOperation", ["op"]],
+    ["operationIdentifiedBy", ["op"]],
     ["bindings", []],
     ["binding", ["b"]],
     ["sources", []],

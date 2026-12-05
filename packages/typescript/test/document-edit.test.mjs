@@ -31,12 +31,12 @@ test("proof constructors and plain-object forgeries cannot grant authority", () 
   );
   const forged = Object.create(sdk.ConformantDocument.prototype);
   assert.throws(
-    () => forged.resolveOperation("run"),
+    () => forged.operationIdentifiedBy("run"),
     (e) => e.code === "disposed-handle",
   );
   assert.throws(
     () =>
-      sdk.ConformantDocument.prototype.resolveOperation.call(document, "run"),
+      sdk.ConformantDocument.prototype.operationIdentifiedBy.call(document, "run"),
     (e) => e.code === "document-conformance",
   );
   const proof = document.validate().document;
@@ -50,7 +50,7 @@ test("proof constructors and plain-object forgeries cannot grant authority", () 
     "setDescription",
   ])
     assert.equal(proof[method], undefined);
-  assert.equal(typeof document.resolveOperation, "undefined");
+  assert.equal(typeof document.operationIdentifiedBy, "undefined");
   const root = document.value(),
     exactInput = root.at("/operations/run/input");
   assert.ok(exactInput instanceof sdk.ExactJson);
@@ -79,7 +79,7 @@ test("consuming proof revokes all aliases while retained proofs and editable cop
     () => alias.operations(),
     () => alias.toBytes(),
     () => alias.value(),
-    () => alias.resolveOperation("run"),
+    () => alias.operationIdentifiedBy("run"),
     () => alias.asDocument(),
     () => alias.intoDocument(),
   ])

@@ -47,7 +47,7 @@ fn prepare_with(
     evaluator: &dyn SchemaEvaluator<Validator = ProbeValidator>,
 ) -> Result<PreparedSchema<ProbeValidator>, PreparationFailure> {
     proof
-        .resolve_operation(operation)
+        .operation_identified_by(operation)
         .unwrap_or_else(|| panic!("declared operation {operation}"))
         .input()
         .expect("declared input")
@@ -265,7 +265,7 @@ fn resource_identity_and_edited_binding_data_keep_value_contracts() {
                 &local
             };
             let operation = proof
-                .resolve_operation(case["operation"].as_str().unwrap())
+                .operation_identified_by(case["operation"].as_str().unwrap())
                 .unwrap_or_else(|| panic!("{} edited={edited}: missing operation", case["id"]));
             let contract = if case["side"] == "input" {
                 operation.input()
@@ -292,7 +292,7 @@ fn resource_identity_and_edited_binding_data_keep_value_contracts() {
             .unwrap()
             .to_owned();
         let run_job = proof
-            .resolve_operation("run_job")
+            .operation_identified_by("run_job")
             .expect("declared operation");
         for (resources, expected) in [
             (&supplied, "satisfies"),
@@ -821,7 +821,7 @@ fn selected_anchor_kind_preserves_dynamic_dispatch_and_retained_ownership() {
 }
 fn assert_opaque_namespace(doc: &Document, supplied: &ExternalSchemas, operation: &str, uri: &str) {
     let proof = conformant(doc);
-    let input = proof.resolve_operation(operation).unwrap().input().unwrap();
+    let input = proof.operation_identified_by(operation).unwrap().input().unwrap();
     let environment = input
         .environment(
             supplied,
@@ -914,7 +914,7 @@ fn selected_original_resource_controls_dialect_and_namespace_certification() {
             &ready(&proof, &supplied, operation),
             &[("2", "satisfies"), (r#""x""#, "fails")],
         );
-        let input = proof.resolve_operation(operation).unwrap().input().unwrap();
+        let input = proof.operation_identified_by(operation).unwrap().input().unwrap();
         let environment = input
             .environment(
                 &supplied,
@@ -1093,7 +1093,7 @@ fn precancelled_identity_queries_allow_healthy_independent_retries() {
     let doc = one(owner(), json!({"$ref":U}));
     let supplied = resources(&[(U, json!(false))]);
     let proof = conformant(&doc);
-    let operation = proof.resolve_operation("op").expect("declared operation");
+    let operation = proof.operation_identified_by("op").expect("declared operation");
     let control = std::sync::atomic::AtomicBool::new(false);
     control.store(true, std::sync::atomic::Ordering::Release);
     assert_eq!(

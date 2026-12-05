@@ -103,7 +103,7 @@ What each step does:
 
 1. `validate()` refuses only an unsupported version. Any other problem is a
    finding in the report, and only a conformant document can be called.
-2. `prepare` resolves the operation by name or alias and prepares its declared
+2. `prepare` identifies the operation by name or alias and prepares its declared
    schemas. Keep the prepared operation to call it again.
 3. The input is checked against the input schema before the adapter receives it,
    and each output against the output schema before you receive it.

@@ -50,7 +50,7 @@ fn dynamic_references_follow_each_paths_scope_through_reference_cycles() {
             .conformant()
             .expect("current fixture");
         let contract = proof
-            .resolve_operation("op")
+            .operation_identified_by("op")
             .unwrap()
             .input()
             .unwrap()

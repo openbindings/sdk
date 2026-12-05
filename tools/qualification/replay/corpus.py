@@ -99,7 +99,7 @@ def judge(case,actual,profile=PROFILE):
         if want['outcome']=='not-assessed': return result=='not-assessed'
         if want['outcome']=='conformant': return result=='conformant' or result=='undetermined' and unsupported
         return result=='non-conformant' and all(actual['rules'].get(r)=='violated' for r in required) and all(actual['rules'].get(r)!='violated' for r in forbidden)
-    if action=='resolve-operation':
+    if action=='identify-operation':
         return actual['outcome']==want['outcome'] and (want['outcome']=='not-found' or actual['operationKey']==want['operationKey'] and sorted(actual['bindingKeys'])==sorted(want.get('bindingKeys',[])))
     if action=='check-dependency-kind': return actual['outcome']==want['outcome']
     if action=='validate-operation-values':

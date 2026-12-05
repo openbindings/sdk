@@ -43,7 +43,7 @@ fn cheap_property_name_failures_do_not_request_diagnostics() {
             .conformant()
             .expect("conformant document");
         let operation = document
-            .resolve_operation("op")
+            .operation_identified_by("op")
             .expect("declared operation");
         let evaluator = openbindings_json_schema_evaluator::DefaultEvaluator::with_limits(
             openbindings_json_schema_evaluator::Limits::default(),
