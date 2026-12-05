@@ -626,6 +626,13 @@ Parse failures expose `InputError::line()` and `byte_column()` in Rust and
 `InputFailure.error.line` and `byteColumn` in TypeScript. Lines and UTF-8 byte
 columns are one-based. They are computed once on failure; nothing changes on success.
 
+`ProviderIo::report_diagnostic` accepts an `Arc<dyn std::error::Error + Send + Sync + 'static>`.
+Both `ProviderInput` and `ProviderOutput` expose the same method after a split.
+Read `InvocationControl::diagnostic()` on a binding or operation invocation for
+an owned snapshot of the latest report. It returns `None` until the provider
+reports. Settlement freezes the diagnostic, which stays readable through the
+control. Frames and outcomes carry only their portable fields.
+
 Binding preflight returns `Option<ContextChallenge>`. Operation preflight returns
 `OperationPreflightResult` with the selected `binding` and the optional `challenge`.
 `None` means no prediction. Read `InvocationOutput::next_frame` for the binding on
