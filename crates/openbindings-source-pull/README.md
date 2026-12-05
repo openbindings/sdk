@@ -8,7 +8,7 @@ For a complete protocol implementation walkthrough, read
 [writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
 
 This unpublished companion implements source-puller version
-0.1 at interfaces revision `5d0d30d907a0941c4055776f0a3fc586c43f5c79`.
+0.1 at interfaces revision `fe8631b23a53ac5abfc39e85e77712e03241e749`.
 It carries additions to one original document and the report for the
 pulled source. Kind implementations own source interpretation and projection.
 A report is a producer claim, not proof of live availability or fidelity.
@@ -16,7 +16,7 @@ A report is a producer claim, not proof of live availability or fidelity.
 The carriers preserve exact JSON, allowed output metadata and absence versus null.
 `OmittedEntry` borrows `item`, `existing`, `also_identifies`, `offered`, `through`
 and `identifier` through accessors using the pinned
-[Report contract's label forms](https://github.com/openbindings/interfaces/blob/5d0d30d907a0941c4055776f0a3fc586c43f5c79/source-puller/README.md#report); absent
+[Report contract's label forms](https://github.com/openbindings/interfaces/blob/fe8631b23a53ac5abfc39e85e77712e03241e749/source-puller/README.md#report); absent
 members stay `None`. A proposal carries only fields the kind owns. Unknown metadata does not propose an edit. No TypeScript interface API is implied.
 
 On an `unassessed` entry, `ExistingEntry::judged_parts_current()` reads the

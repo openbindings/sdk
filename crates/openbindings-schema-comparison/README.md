@@ -5,7 +5,7 @@ unknown issue as a refusal or propagate it rather than infer compatibility.
 
 Compare schemas by normalized identity or directional compatibility under profile
 `OB-2020-12` version `0.1`, pinned at interfaces revision
-`5d0d30d907a0941c4055776f0a3fc586c43f5c79`. This unpublished companion is independent
+`fe8631b23a53ac5abfc39e85e77712e03241e749`. This unpublished companion is independent
 of OpenBindings document conformance and the value evaluator. It implements the profile's
 directional rules and the source puller's reference
 rule for reuse and existing-entry identity.

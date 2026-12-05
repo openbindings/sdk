@@ -1,7 +1,7 @@
 {
   "format": "openbindings.sdk-evaluator-alignment@1",
   "spec_revision": "d5649f2481228d53e819a565bca3863d5c16a4bd",
-  "interfaces_revision": "5d0d30d907a0941c4055776f0a3fc586c43f5c79",
+  "interfaces_revision": "fe8631b23a53ac5abfc39e85e77712e03241e749",
   "historical_cases": 1566,
   "value_cases": 1546,
   "value_groups": 486,
