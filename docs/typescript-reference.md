@@ -237,6 +237,8 @@ if (setup.status === "ready") {
 ```
 
 Each successful preparation owns one dedicated browser Worker or Node worker thread.
+A host that cannot start one, such as Cloudflare Workers, gets the preparation refusal
+`implementation`; there, choose `defaultEvaluator`.
 The application supplies the executable module URL. Schema references only consult
 immutable registered resources and packaged schemas. The worker's `root` exposes original
 text, dialect, base, origin, and asynchronous `subschema`, `resolve` and `dynamicAnchor`
