@@ -1,8 +1,8 @@
 //! Boxed twins of the binding invoker role, for a host that holds several kinds'
 //! invokers behind one type.
 use crate::{
-    BindingInvoker, BindingRequest, CancellationToken, ContextChallenge, InvocationError,
-    CanActOnKind, ProviderIo,
+    BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, ContextChallenge,
+    InvocationError, ProviderIo,
 };
 use std::{fmt, future::Future, pin::Pin};
 

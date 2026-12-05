@@ -454,7 +454,7 @@ async fn drive<F: Future<Output = Result<(), InvocationError>>>(
     .await
 }
 
-/// Invoke an operation with resolution, selection and schema validation.
+/// Invoke an operation with identification, binding selection and schema validation.
 /// Implementers return the full lazy invocation and own these interface semantics.
 /// [`Invocation::new`] supplies lifecycle/framing for third-party implementations;
 /// [`DefaultOperationInvoker`] supplies the SDK implementation over a binding invoker.

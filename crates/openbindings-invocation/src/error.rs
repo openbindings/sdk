@@ -1,6 +1,9 @@
 //! Portable failures and value-free local boundary diagnostics.
 
-use crate::boundary::{BoundaryFailure, BoundaryFailureKind, encode, failure, object, string};
+use crate::CarrierErrorKind;
+use crate::boundary::{
+    BoundaryFailure, BoundaryFailureKind, encode, failure, nested_shape, object, shape, string,
+};
 use openbindings::{Binding, JsonLimits, JsonRef, JsonValue};
 use openbindings_context::ContextChallenge;
 use serde::{Serialize, Serializer, ser::SerializeMap};
@@ -10,7 +13,7 @@ use std::fmt;
 ///
 /// Codes are nonempty Rust strings, so only Unicode scalar values are supported;
 /// decoding a code with an unpaired surrogate returns
-/// [`BoundaryFailureKind::UnpairedString`]. Unknown codes in this domain remain
+/// [`CarrierErrorKind::UnpairedString`]. Unknown codes in this domain remain
 /// unchanged. Absent data and present JSON null
 /// are distinct. Data must be governed portable application data, not raw native
 /// errors, credentials, protocol envelopes, stacks, or debugging evidence.
@@ -37,14 +40,14 @@ impl InvocationError {
     pub fn new(code: impl Into<String>, data: Option<JsonValue>) -> Result<Self, BoundaryFailure> {
         let code = code.into();
         if code.is_empty() {
-            return Err(failure(BoundaryFailureKind::EmptyString, "/code"));
+            return Err(shape(CarrierErrorKind::EmptyString("code"), "/code"));
         }
         if code == "CONTEXT_REQUIRED" {
             let value = data
                 .as_ref()
-                .ok_or_else(|| failure(BoundaryFailureKind::MissingMember, "/data"))?;
+                .ok_or_else(|| shape(CarrierErrorKind::MissingField("data"), "/data"))?;
             ContextChallenge::try_from(value.clone())
-                .map_err(|_| failure(BoundaryFailureKind::InvalidChallenge, "/data"))?;
+                .map_err(|error| nested_shape(error, "/data"))?;
         }
         Ok(Self { code, data })
     }
@@ -68,7 +71,7 @@ impl InvocationError {
         object(value, &["code", "data"], "")?;
         let code = value
             .get("code")
-            .ok_or_else(|| failure(BoundaryFailureKind::MissingMember, "/code"))?;
+            .ok_or_else(|| shape(CarrierErrorKind::MissingField("code"), "/code"))?;
         Self::new(
             string(code, "/code")?,
             value.get("data").map(JsonRef::to_owned),

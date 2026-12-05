@@ -473,3 +473,9 @@ y
 pattern-search-work-limit
 pattern_search_work_units
 admits anyOf common const constrained coverage does eligible endpoint enum establish every exclude finite flowing inclusion integer interval most number pairwise receiver receiving restriction union unresolved variant
+Carrier
+routing
+unpaired
+surrogate
+give
+valid

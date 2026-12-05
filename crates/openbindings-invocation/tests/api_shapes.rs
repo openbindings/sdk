@@ -7,8 +7,8 @@ use openbindings::{
 use openbindings_invocation::ContextChallenge;
 use openbindings_invocation::{
     BindingInvoker, BindingInvokerExt, BindingRequest, BoundaryFailure, BoundaryFailureKind,
-    CancellationToken, DefaultOperationInvoker, Invocation, InvocationError, InvocationLimits,
-    CanActOnKind, OperationAddress, OperationInvoker, OperationPreflightResult,
+    CanActOnKind, CancellationToken, DefaultOperationInvoker, Invocation, InvocationError,
+    InvocationLimits, OperationAddress, OperationInvoker, OperationPreflightResult,
     OperationRequest, OutputEvent, ProviderIo,
 };
 use std::{

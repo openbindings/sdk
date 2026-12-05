@@ -135,7 +135,7 @@ mod tests {
                         assert!(
                             matches!(
                                 refusal.kind,
-                                openbindings::PreparationFailureKind::Limit { .. }
+                                openbindings::PreparationFailureKind::LimitExceeded { .. }
                             ),
                             "{id}"
                         );

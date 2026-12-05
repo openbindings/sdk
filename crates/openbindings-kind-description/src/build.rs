@@ -2,8 +2,8 @@
 //! carrier's JSON and admits it with the carrier's own `from_json`, so a built
 //! carrier passes exactly the checks a decoded one does.
 use crate::{
-    CarrierError, CarrierErrorKind, CheckDescription, CheckRejection, SourceEntry,
-    InvokeDescription, KindDescription, KindSummary, PullDescription,
+    CarrierError, CarrierErrorKind, CheckDescription, CheckRejection, InvokeDescription,
+    KindDescription, KindSummary, PullDescription, SourceEntry,
 };
 use openbindings::{JsonLimits, JsonValue};
 use std::fmt;

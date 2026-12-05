@@ -11,6 +11,12 @@ use std::fmt;
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CarrierErrorKind {
+    /// A routing name or code contains an unpaired UTF-16 unit.
+    UnpairedString,
+    /// A required nonempty array is empty.
+    EmptyArray,
+    /// The operation and binding fields do not form one address.
+    InvalidAddress,
     /// An object carrier was required.
     ExpectedObject,
     /// A carrier repeats a decoded member name, or an object anywhere in a context
@@ -50,6 +56,9 @@ pub enum CarrierErrorKind {
 impl fmt::Debug for CarrierErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::UnpairedString => "UnpairedString",
+            Self::EmptyArray => "EmptyArray",
+            Self::InvalidAddress => "InvalidAddress",
             Self::ExpectedObject => "ExpectedObject",
             Self::DuplicateMember => "DuplicateMember",
             Self::UnexpectedMember => "UnexpectedMember",
@@ -72,6 +81,11 @@ impl fmt::Debug for CarrierErrorKind {
 impl fmt::Display for CarrierErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::UnpairedString => "a routing name or code contains an unpaired surrogate",
+            Self::EmptyArray => "a carrier array must not be empty",
+            Self::InvalidAddress => {
+                "the carrier does not give one valid operation or binding address"
+            }
             Self::ExpectedObject => "expected an object carrier",
             Self::DuplicateMember => "a carrier member is repeated",
             Self::UnexpectedMember => "the carrier contains an unexpected member",

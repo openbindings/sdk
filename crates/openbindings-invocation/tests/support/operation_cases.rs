@@ -5,9 +5,9 @@ use openbindings::{
     SchemaValidator, ValueOutcome, WorkControl,
 };
 use openbindings_invocation::{
-    BindingInvoker, BindingInvokerExt, BindingRequest, BoundaryFailureKind, CancellationToken,
-    Context, ContextChallenge, DefaultOperationInvoker, Direction, InvocationError,
-    InvocationLimits, CanActOnKind, OperationRequest, OutputEvent, ProviderIo,
+    BindingInvoker, BindingInvokerExt, BindingRequest, BoundaryFailureKind, CanActOnKind,
+    CancellationToken, CarrierErrorKind, Context, ContextChallenge, DefaultOperationInvoker,
+    Direction, InvocationError, InvocationLimits, OperationRequest, OutputEvent, ProviderIo,
     ValidationEvidence,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
@@ -180,13 +180,13 @@ async fn binding_is_lazy_owned_exact_and_descriptorless() {
 async fn missing_binding_is_terminal_but_empty_key_is_local() {
     let provider = Provider::new(Mode::Empty);
     let client = &provider;
-    assert_eq!(
+    assert!(matches!(
         client
             .invoke(BindingRequest::new(document("{}"), ""), control())
             .unwrap_err()
             .kind(),
-        BoundaryFailureKind::EmptyString
-    );
+        BoundaryFailureKind::Carrier(error) if error.kind() == CarrierErrorKind::EmptyString("binding")
+    ));
     let (_, mut output) = client
         .invoke(BindingRequest::new(document("{}"), "missing"), control())
         .unwrap()
@@ -1210,7 +1210,7 @@ fn explicit_preparation_distinguishes_absence_missing_name_and_declared_refusal(
     );
     assert_eq!(
         error.to_string(),
-        "operation preparation name resolution failed"
+        "operation preparation failed to identify the operation"
     );
     assert_eq!(preps.get(), 0);
     assert_eq!(evaluations.get(), 0);
@@ -1239,8 +1239,11 @@ async fn prepared_choice_admission_and_complete_membership_checks_precede_suppor
     );
     let prepared = client.prepare(document("{}"), "echo", &control()).unwrap();
     for (choice, kind) in [
-        (vec![], BoundaryFailureKind::EmptyArray),
-        (vec![String::new()], BoundaryFailureKind::EmptyString),
+        (vec![], CarrierErrorKind::EmptyArray),
+        (
+            vec![String::new()],
+            CarrierErrorKind::EmptyString("selection"),
+        ),
     ] {
         assert_eq!(
             prepared
@@ -1249,14 +1252,14 @@ async fn prepared_choice_admission_and_complete_membership_checks_precede_suppor
                 .code(),
             "ERR_BINDING_NOT_FOUND"
         );
-        assert_eq!(
+        assert!(matches!(
             prepared
                 .clone()
                 .invoke(&provider, BindingChoice::Selection(choice), None, control())
                 .unwrap_err()
                 .kind(),
-            kind
-        );
+            BoundaryFailureKind::Carrier(error) if error.kind() == kind
+        ));
     }
     for bad in ["other", "missing"] {
         let choice = BindingChoice::Selection(vec!["a".into(), bad.into()]);

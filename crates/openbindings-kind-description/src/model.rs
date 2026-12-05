@@ -532,9 +532,7 @@ impl CheckResult {
         }
         match (view.get("rejection"), view.get("challenge")) {
             (Some(_), None) => crate::CheckRejection::from_json(value).map(Self::Rejected),
-            (None, Some(_)) => {
-                crate::ContextChallengeResult::from_json(value).map(Self::Challenge)
-            }
+            (None, Some(_)) => crate::ContextChallengeResult::from_json(value).map(Self::Challenge),
             (None, None) => SourceEntry::from_json(value).map(Self::Checked),
             (Some(_), Some(_)) => Err(at_object(CarrierErrorKind::UnexpectedMember)),
         }

@@ -6,7 +6,7 @@ use openbindings_internal_cancellation::CancellationToken;
 use std::future::Future;
 
 /// Provider of kind listings and descriptions. Queries perform no operation under a kind.
-/// See [writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md)
+/// See [writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md)
 /// for a complete implementation and support disclosures.
 pub trait KindDescriptor {
     /// Provider-defined query failure; the interface does not prescribe a query error record.
@@ -29,7 +29,7 @@ pub trait KindDescriptor {
     ) -> Self::Describe<'_>;
 }
 /// The kind descriptor's `checkSource` operation checks a proposed source entry under its kind.
-/// See [writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md)
+/// See [writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md)
 /// for source-data ownership, context challenges and checked calls.
 pub trait SourceChecker {
     /// Native transport, decoding or admission failure, distinct from a kind rejection.

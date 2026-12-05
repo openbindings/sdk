@@ -12,7 +12,7 @@ for schema gates, every failure and typed output, read
 [handle every outcome](https://github.com/openbindings/sdk/blob/main/docs/document-to-typed-result.md).
 
 For a complete protocol implementation walkthrough, read
-[writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
+[writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
 
 `BindingInvoker` runs one binding of an owned conformant document.
 `OperationInvoker` identifies operations, selects bindings and validates values.
@@ -21,7 +21,7 @@ an evaluator and external schemas. The SDK chooses
 no async runtime, registry, transport, credential store or retry policy.
 
 Implement `handle_invoke` and `handle_preflight`, then import `BindingInvokerExt`
-to call the checked `invoke` and `preflight` methods directly on your adapter.
+to call the checked `invoke` and `preflight` methods directly on your kind implementation.
 These SDK-owned methods perform admission, cancellation and result checks;
 calling a `handle_*` method explicitly bypasses those checks. Custom handoff
 limits are arguments to `invoke_with_limits` and `preflight_with_limits`.
@@ -184,7 +184,7 @@ preparation refusal from the original per-value outcome. This evidence stays loc
 portable validation errors have code only.
 
 Applications can route to several binding invokers by implementing the two
-`handle_*` methods and forwarding the same `ProviderIo` to the chosen adapter.
+`handle_*` methods and forwarding the same `ProviderIo` to the chosen kind implementation.
 Use the child's `handle_*` methods there so a second invocation is not created.
 Implement `CanActOnKind` when invoking or preflighting through that router
 with `DefaultOperationInvoker`.
@@ -217,7 +217,7 @@ parsed values. Set `Some(bytes)` for a delivery policy; `Some(0)` refuses every
 value. The check does not bound parsing allocations or retained parent JSON arenas.
 JSON parsing retains its independent 32 MiB default byte limit. `InvocationError`
 codes are nonempty Rust strings and therefore contain only Unicode scalar values;
-decoding a code with an unpaired surrogate returns `BoundaryFailureKind::UnpairedString`.
+decoding a code with an unpaired surrogate returns `CarrierErrorKind::UnpairedString`.
 Unknown codes in that domain and exact error data remain unchanged, subject to
 finite encoding limits and reserved-code admission. Providers
 own the no-output/no-operation-effect guarantee of `CONTEXT_REQUIRED`; the SDK

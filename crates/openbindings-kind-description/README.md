@@ -7,7 +7,7 @@ the one shape error of every interface carrier, are re-exported with `Context`
 and `ContextChallenge`. Checks also use the shared `ContextChallengeResult`.
 
 For a complete protocol implementation walkthrough, read
-[writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
+[writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
 
 Exact carriers and directly callable implementations of the kind-descriptor interface:
 listed kinds, kind descriptions, check disclosures, proposed sources and checked

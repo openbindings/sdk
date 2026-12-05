@@ -13,8 +13,8 @@ pub use erased::{
 };
 pub use error::{CheckFailure, CheckRejection, KindError};
 pub use model::{
-    CheckDescription, CheckResult, CheckSourceRequest, SourceEntry, DescribeKindRequest,
-    InvokeDescription, KindDescription, KindSummary, PullDescription,
+    CheckDescription, CheckResult, CheckSourceRequest, DescribeKindRequest, InvokeDescription,
+    KindDescription, KindSummary, PullDescription, SourceEntry,
 };
 pub use openbindings_context::{
     CarrierError, CarrierErrorKind, Context, ContextChallenge, ContextChallengeResult,

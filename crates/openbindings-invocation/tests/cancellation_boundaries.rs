@@ -7,8 +7,8 @@ mod tests {
         SchemaValidator, ValueOutcome, WorkControl,
     };
     use openbindings_invocation::{
-        BindingInvoker, BindingInvokerExt, BindingRequest, CancellationToken, ContextChallenge,
-        DefaultOperationInvoker, InvocationError, CanActOnKind, OperationRequest, OutputEvent,
+        BindingInvoker, BindingInvokerExt, BindingRequest, CanActOnKind, CancellationToken,
+        ContextChallenge, DefaultOperationInvoker, InvocationError, OperationRequest, OutputEvent,
         ProviderInput, ProviderIo, ProviderOutput,
     };
     use std::{

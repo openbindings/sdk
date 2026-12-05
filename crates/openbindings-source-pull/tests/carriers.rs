@@ -464,7 +464,7 @@ fn a_field_name_several_carriers_share_says_which_one() {
             .kind(),
         CarrierErrorKind::FieldType("existing/details")
     );
-    // The same message from a whole result, as an adapter's author would see it.
+    // The same message from a whole result, as the kind implementer would see it.
     let error = PullResult::from_json(json(
         r#"{"additions":{},"report":{"exhaustive":true,"added":[],"existing":[{"binding":"b","status":"unassessed","reasonCode":"r"}]}}"#,
     ))

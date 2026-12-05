@@ -1,4 +1,4 @@
-# Writing a binding kind adapter
+# Writing a kind implementation
 
 OpenBindings describes operations in a JSON interface document. An operation
 says what input and output values mean. A binding declares one
@@ -7,8 +7,9 @@ identifies the rules for interpreting the source's and binding's `data`.
 A kind can describe a protocol, an embedded catalog, or a fixed local inventory.
 A kind is an exact, opaque, non-empty string, such as `example.memory@1`.
 
-An adapter crate is a Rust library that implements those rules using the SDK's
-optional interface traits. It supplies protocol behavior. The application
+A Rust kind implementation supplies the protocol behavior through the SDK's
+optional interface traits. The project calls packaged kind implementations kind
+adapters, such as the OpenAPI kind adapter. The application
 constructs it with host configuration, chooses which binding to invoke or source
 to pull, supplies runtime context, and decides which document edits to adopt.
 The SDK supplies checked calls and exact JSON. Applications supply kind-specific
@@ -22,10 +23,10 @@ network. It builds for native Rust and `wasm32-unknown-unknown`.
 
 ## Choose the interfaces
 
-Implement only the interfaces your adapter supports. Invocation alone does not
+Implement only the interfaces your kind implementation supports. Invocation alone does not
 require a descriptor, checker or puller. A catalog may describe kinds without
 invoking anything. Each trait uses associated future types that can borrow the
-adapter; none requires an async runtime, `Send` or `Sync`.
+kind implementation; none requires an async runtime, `Send` or `Sync`.
 
 | Implement | Hooks | Application imports and calls |
 | --- | --- | --- |
@@ -37,17 +38,17 @@ adapter; none requires an async runtime, `Send` or `Sync`.
 The extension traits have SDK-owned blanket implementations. Applications use
 them for admission, cancellation and result checks. Calling a hook directly
 bypasses those checks. A router forwarding an already checked invocation to a
-selected adapter calls its hook with the same `ProviderIo`, avoiding a second
+selected kind implementation calls its hook with the same `ProviderIo`, avoiding a second
 invocation channel.
 
 Every checked call also has a `*_with_limits` form, with limits as its last
 argument. Invocation uses `InvocationLimits`, pull uses `PullLimits`, and
 queries and source checks use `DescriptionLimits`. These bound SDK handoffs
 and checks, not protocol work, transport buffering or all memory held by a call.
-Choose separate bounds for those in the adapter and host. Parse incoming JSON
+Choose separate bounds for those in the kind implementation and host. Parse incoming JSON
 with explicit `JsonLimits` when the default admission policy is unsuitable;
 limits on an already constructed request cannot undo its parsing allocations.
-Default JSON admission allows 10,000 container levels; a recursive adapter decoder
+Default JSON admission allows 10,000 container levels; a recursive kind implementation decoder
 or schema walker needs its own depth bound (or an iterative traversal).
 
 `DescriptionLimits` bounds request and response bytes and the listed-kind count.
@@ -102,7 +103,7 @@ openbindings-kind-description = { path = "../sdk/crates/openbindings-kind-descri
 
 The following blocks build one `src/lib.rs` in order. The small construction
 helpers use checked exact JSON composition. Their `expect` calls suit this
-bounded demonstration. An adapter accepting arbitrary external content should
+bounded demonstration. A kind implementation accepting arbitrary external content should
 propagate parse, conversion and carrier admission failures through its native
 error type instead of panicking.
 
@@ -133,7 +134,7 @@ impl fmt::Debug for AdapterError {
 }
 impl fmt::Display for AdapterError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("kind adapter could not complete")
+        f.write_str("kind implementation could not complete")
     }
 }
 impl std::error::Error for AdapterError {}
@@ -162,7 +163,7 @@ fn source_ok(source: &openbindings::Source) -> bool {
 ```
 
 A conformant document satisfies the field and relationship rules in OpenBindings. It does not prove
-that an adapter understands the kind or its data. Inspect the binding, its
+that a kind implementation understands the kind or its data. Inspect the binding, its
 source and their data, and reject unsupported forms before doing work. The
 binding invoker must not infer adaptation from an operation declaration. If a
 kind needs operation schemas for adaptation, its binding data must express the
@@ -308,7 +309,7 @@ impl KindDescriptor for Memory {
 }
 ```
 
-This example host requires its adapter to list and describe every kind it can
+This example host requires its kind implementation to list and describe every kind it can
 invoke. The test checks that host policy through the public APIs. It includes
 the host's known kinds and one unknown kind.
 
@@ -323,7 +324,7 @@ async fn routing_agrees_with_published_invocation_support() {
     use openbindings_invocation::INVOKE_BINDING as INVOKE;
     let adapter = Memory; // One configuration for all three queries.
     let kinds = adapter.list_kinds(CancellationToken::new()).await.unwrap();
-    // Include the adapter's known routing kind even if a broken listing omits it,
+    // Include the implementation's known routing kind even if a broken listing omits it,
     // and a negative case outside its inventory.
     for kind in kinds
         .iter()
@@ -445,7 +446,7 @@ impl SourcePuller for Memory {
 
 fn comparable(operation: &openbindings::Operation) -> bool {
     // Full profile normalization can fail even when the offered slot is absent.
-    // This small adapter compares only absent or Boolean schemas.
+    // This kind implementation compares only absent or Boolean schemas.
     operation
         .input()
         .into_iter()
@@ -484,7 +485,7 @@ fn pull(request: &PullRequest) -> Result<PullResult, AdapterError> {
             entry.insert("reasonCode", string("example.memory.object-schema"));
             entry.insert(
                 "message",
-                string("This adapter does not compare object schemas."),
+                string("This kind implementation does not compare object schemas."),
             );
             "unassessed"
         } else if remove.is_empty() {
@@ -514,7 +515,7 @@ fn pull(request: &PullRequest) -> Result<PullResult, AdapterError> {
                 ("reasonCode", string("example.memory.object-schema")),
                 (
                     "message",
-                    string("This adapter does not compare object schemas."),
+                    string("This kind implementation does not compare object schemas."),
                 ),
                 ("item", string("operations/echo")),
                 (
@@ -587,7 +588,7 @@ fn pull(request: &PullRequest) -> Result<PullResult, AdapterError> {
 ```
 
 This example fails the pull with a native error if its generated binding key
-is occupied. A larger adapter needs a naming policy that can represent such
+is occupied. A larger kind implementation needs a naming policy that can represent such
 cases. The fixed operation name comes from the source's inventory, never from
 the destination document. `openbindings::is_valid_name` checks names before you author
 them; a protocol method such as `math/add` is not a valid operation key. Define
@@ -706,7 +707,7 @@ kind or unreadable data if the kind needs them. There is no universal wrong-kind
 or invalid-kind-data code. This example uses `example.memory.invalid-data`.
 Use `ERR_EXECUTION_FAILED` when no more specific governed meaning applies.
 
-| Code | Adapter obligation |
+| Code | kind implementation obligation |
 | --- | --- |
 | `CONTEXT_REQUIRED` | Supply a valid challenge, before every output and every observable effect of the requested operation. |
 | `ERR_REFUSED` | Assert no observable operation effect occurred. Use `InvocationError::refused()` only when that is true. It may carry a reason whose shape the source's kind defines, using `InvocationError::new("ERR_REFUSED", Some(reason))`. |
@@ -716,11 +717,11 @@ Use `ERR_EXECUTION_FAILED` when no more specific governed meaning applies.
 | `ERR_FRAME_PROTOCOL` | Report a malformed or invalid invocation frame sequence. |
 | `ERR_BINDING_NOT_FOUND` | The named binding is absent; the checked call handles this. |
 
-A binding adapter must not return the operation-invoker-owned codes
+A kind implementation must not return the operation-invoker-owned codes
 `ERR_OPERATION_NOT_FOUND`, `ERR_BINDING_SELECTION_REQUIRED`,
 `ERR_OPERATION_VALIDATION_FAILED` or `ERR_SCHEMA_UNRESOLVED`. Checked invocation
 replaces these with `ERR_EXECUTION_FAILED` and records a local boundary finding.
-The SDK cannot prove a no-effects claim. It also does not reject an adapter's
+The SDK cannot prove a no-effects claim. It also does not reject a kind implementation's
 unsupported claim of cancellation, so test that your mapping is truthful.
 
 Use `ContextChallenge::try_from` on an exact `{message, schema}` object and
@@ -743,7 +744,7 @@ states that `null` is always conformant, even when invocation will need context.
 Preflight returns `Ok(Some(challenge))` when it predicts
 context requirements. Returning a `CONTEXT_REQUIRED` error there is invalid and
 becomes `ERR_EXECUTION_FAILED`. Checked invocation similarly rejects a challenge
-after output. The adapter must enforce the before-effects guarantee itself.
+after output. The kind implementation must enforce the before-effects guarantee itself.
 
 Native transport errors, exception text, stacks, headers, protocol envelopes and
 raw debugging evidence stay outside portable invocation error data unless a
@@ -783,12 +784,12 @@ stream before sending it. A pending send dropped before commitment does not
 commit its value. Late failure leaves already delivered outputs in place. Only
 the terminal `Complete` establishes success; `Error` establishes failure.
 
-On the application side, only the output handle drives adapter and validation
+On the application side, only the output handle drives kind implementation and validation
 work. Poll input submission and output consumption concurrently. Awaiting a send
 while leaving output unpolled can stall the call. Closing input drains accepted
 values; dropping output cancels the attempt. A successful input send means queue
 acceptance, not processing. `InvocationControl::undelivered_inputs()` reports
-accepted inputs never received by the adapter after settlement.
+accepted inputs never received by the kind implementation after settlement.
 
 Default `InvocationLimits` allow one queued input, four queued outputs and
 64 KiB for an encoded terminal error or advisory challenge. `max_value_bytes`
@@ -800,12 +801,12 @@ Set it explicitly when needed. An oversized error becomes
 
 ## Cancellation and cleanup
 
-When a checked call observes cancellation, the adapter future is dropped and
+When a checked call observes cancellation, the kind implementation future is dropped and
 never polled again. The SDK owns that race; the hook does not need to race its
 token around each await. Async cleanup inside that future cannot run afterward.
 Do not await `control.cancelled()` and then expect to await a cancel message or
 flush a transport there. Synchronous `Drop` can release resources held by the
-future. Dropping invocation output also releases the driver and adapter future.
+future. Dropping invocation output also releases the driver and kind implementation future.
 Pull, description, check and preflight calls follow the same future-drop model.
 
 The token passed to a hook belongs to that attempt. Invocation, preflight, pull,
@@ -843,14 +844,14 @@ drain; cancellation does not turn into `Complete`.
 
 ## Send and Wasm hosts
 
-The interface traits impose no `Send` or `Sync` requirement on adapters, errors
+The interface traits impose no `Send` or `Sync` requirement on kind implementations, errors
 or associated futures. This example chooses a boxed `+ Send` invocation future
 on native targets and a local box on `wasm32`.
-Concrete checked calls preserve `Send` when their captured adapter, future and
+Concrete checked calls preserve `Send` when their captured kind implementation, future and
 other state allow it. A thread executor may additionally require `Send` and
 `'static`; satisfy those through ownership and composition, not a new SDK bound.
 
-A local adapter can hold `Rc`, browser handles or other `!Send` state and use
+A local kind implementation can hold `Rc`, browser handles or other `!Send` state and use
 `Pin<Box<dyn Future<Output = ...> + 'a>>`, without `+ Send`, for its associated
 future. Poll it on a local executor. That choice erases `Send` even when a
 particular native transport happens to be thread-safe. There are three useful
@@ -863,7 +864,7 @@ host forces that host's shared future type to be local as well.
 The compiled [generic transport example](../examples/kind-adapter/tests/transport.rs)
 shows both shapes:
 
-- `Transport::Exchange<'a>` borrows its transport under `Self: 'a`. The adapter's
+- `Transport::Exchange<'a>` borrows its transport under `Self: 'a`. The kind implementation's
   named `Exchange<T::Exchange<'a>>` future preserves conditional `Send` from its
   fields, with no `T: 'static` or separate `Fut: 'static` requirement.
 - `Callback<S>` with `S: Fn(ProviderIo, CancellationToken) -> Fut` needs
@@ -874,22 +875,22 @@ shows both shapes:
 
 For a host that spawns across threads, choose the named future with Send
 transport state, or require Send at the boxed transport boundary and throughout
-the adapter. Pass owned providers (often `Arc`) into spawned work to satisfy the
+the kind implementation. Pass owned providers (often `Arc`) into spawned work to satisfy the
 executor's lifetime requirements. For a Worker with local host handles, use the
 same lifetime-generic seam with a local transport future, or a local box when
 conditional Send is unnecessary. A target-specific alias that adds `Send` on
 native targets and omits it on `wasm32` is another explicit policy; neither the
 SDK nor the Wasm target chooses that policy for you. See `InvokeFuture` in the
-[compiled adapter](../examples/kind-adapter/src/lib.rs).
+[compiled kind implementation](../examples/kind-adapter/src/lib.rs).
 
-`wasm32-unknown-unknown` does not itself require a `!Send` adapter. The plain
+`wasm32-unknown-unknown` does not itself require a `!Send` kind implementation. The plain
 in-memory example could keep its `+ Send` future there. A browser or Workers transport
-can use local futures for its host handles. Supply that transport through adapter
+can use local futures for its host handles. Supply that transport through kind implementation
 configuration, for example a generic transport type or host callback that
-returns a local future. The adapter translates protocol requests and values;
+returns a local future. The kind implementation translates protocol requests and values;
 the host performs permitted I/O. Assume no threads, native sockets or file
 system. The SDK chooses no host transport or task-spawning mechanism.
-An adapter generic over a transport documents which peer-response bounds its
+a kind implementation generic over a transport documents which peer-response bounds its
 transports must enforce, since only the transport can bound what it receives.
 
 A Wasm build alone does not establish that an artifact will instantiate in a
@@ -901,7 +902,7 @@ This example's check builds Wasm but does not run browser or Workers transport.
 ## A host with two kinds
 
 The [two-kind host](../examples/kind-adapter/tests/two_kinds.rs) registers the
-memory adapter and a second local notice kind, then describes, checks, pulls,
+memory kind implementation and a second local notice kind, then describes, checks, pulls,
 preflights and invokes through public checked APIs. It includes:
 
 - The SDK's boxed role twins, one slot type for every kind:
@@ -917,7 +918,7 @@ preflights and invokes through public checked APIs. It includes:
   `Error` with fixed formatting and `source()` pointing to the native error. A twin
   takes the function that maps each kind's native error to the host's, here
   `KindFault::new`. `Box<dyn Error>` itself does not implement `Error` for the
-  generic wrapper bounds. The test follows the source chain back to the adapter's
+  generic wrapper bounds. The test follows the source chain back to the kind implementation's
   error.
 - A [registry and router](../examples/kind-adapter/tests/host/registry.rs) keyed
   by exact kind string. This host requires listing and description `supports`
@@ -932,7 +933,7 @@ preflights and invokes through public checked APIs. It includes:
   entry; arbitrary document edits must not do so.
 
 This is example host policy, not an SDK registry. Its local future type accepts
-local adapters; a host that spawns across threads needs Send twins and bounds on
+local kind implementations; a host that spawns across threads needs Send twins and bounds on
 each forwarded associated future, as described above.
 
 ## Pull reports beyond the example
@@ -1052,7 +1053,7 @@ every addition, where references resolve, and its `references` report follows
 `$id` and anchors.
 
 The three recipes below form one module of the application, separate from the
-adapter above, and need these imports:
+kind implementation above, and need these imports:
 
 <!-- guide:prelude -->
 ```rust
@@ -1374,7 +1375,7 @@ binding or overwrite unrelated author fields.
 ## Run the application and tests
 
 This test is a complete application flow. It chooses all additions, then invokes
-the added binding. It uses Tokio only as a test executor; the adapter itself has
+the added binding. It uses Tokio only as a test executor; the kind implementation itself has
 no runtime dependency.
 
 <!-- guide:application -->
@@ -1453,10 +1454,10 @@ lockfile. Native tests cover exact values, repeat pull, alias reuse, conflicts,
 removal proposals, errors, preflight, cancellation and limits. They also stream
 1,000 values past queue capacity and exercise a local future containing `Rc`:
 cancellation drops its guard without resuming async cleanup. Native compile checks
-retain `Send` for the plain adapter's invocation and pull futures.
+retain `Send` for the plain kind implementation's invocation and pull futures.
 
-There is no public adapter conformance kit today. The evaluator test-support
-crate tests schema evaluators, not kind adapters. `Invocation::new` gives an
+There is no public kind implementation conformance kit today. The evaluator test-support
+crate tests schema evaluators, not kind implementations. `Invocation::new` gives an
 operation-invoker implementation the SDK's invocation lifecycle; it runs a
 provider, it does not check one. Use checked calls in your own tests and the pinned interface
 fixtures as shape/reference examples; passing carrier admission alone does not
@@ -1464,7 +1465,7 @@ prove behavior. Start with the [invocation tests](../crates/openbindings-invocat
 [pull tests](../crates/openbindings-source-pull/tests) and
 [description tests](../crates/openbindings-kind-description/tests).
 
-For a real adapter, test streamed input and output beyond queue capacity,
+For a real kind implementation, test streamed input and output beyond queue capacity,
 backpressure, late errors, abrupt transport closure and dropping pending work.
 Test challenges before output and effects, ordinary preflight failures,
 wrong-kind and malformed data, absent versus null, wide numbers and safe errors.

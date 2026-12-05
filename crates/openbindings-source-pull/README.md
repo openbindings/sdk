@@ -5,7 +5,7 @@ support claims. `CarrierError` and `CarrierErrorKind`, the one shape error of
 every interface carrier, are re-exported with `Context` and `ContextChallenge`.
 
 For a complete protocol implementation walkthrough, read
-[writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
+[writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
 
 This unpublished companion implements source-puller version
 0.1 at interfaces revision `c86799a3994aea2dd6bb722816f9573a41d37d20`.
@@ -42,7 +42,7 @@ the original JSON limits. `PullOutcome::Challenge` carries the source's
 `ContextChallengeResult` as an answer, before any addition or report checks. The original remains
 unchanged and stale proposals are never applied.
 Use `pull_source_with_limits(request, control, limits)` for caller-selected limits.
-The blanket implementation cannot be overridden by an adapter; explicit calls to
+The blanket implementation cannot be overridden by a kind implementation; explicit calls to
 `handle_pull_source` bypass its checks. Local checked failures are `PullError`.
 
 `SourcePuller` is not a trait object, because its future borrows the provider. A

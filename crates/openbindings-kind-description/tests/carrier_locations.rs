@@ -1,7 +1,7 @@
 use openbindings::{JsonValue, Pointer};
 use openbindings_kind_description::{
     CarrierError, CarrierErrorKind as Kind, CheckDescription, CheckRejection, CheckSourceRequest,
-    SourceEntry, InvokeDescription, KindDescription, KindSummary, PullDescription,
+    InvokeDescription, KindDescription, KindSummary, PullDescription, SourceEntry,
 };
 
 fn json(text: &str) -> JsonValue {

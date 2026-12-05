@@ -1,8 +1,8 @@
 //! Current-interface regressions preserve behavior while replacing obsolete APIs.
 use openbindings::{ConformantDocument, Document, ExternalSchemas, JsonValue};
 use openbindings_invocation::{
-    BindingInvoker, BindingInvokerExt, BindingRequest, CancellationToken, ContextChallenge,
-    DefaultOperationInvoker, InvocationError, CanActOnKind, OperationRequest, OutputEvent,
+    BindingInvoker, BindingInvokerExt, BindingRequest, CanActOnKind, CancellationToken,
+    ContextChallenge, DefaultOperationInvoker, InvocationError, OperationRequest, OutputEvent,
     ProviderIo, ProviderOutput,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;

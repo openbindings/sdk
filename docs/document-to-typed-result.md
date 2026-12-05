@@ -5,8 +5,8 @@ the reference behind it: the same call with every failure handled separately, th
 table of error codes, and output decoded into a Rust type.
 
 An operation describes caller-facing input and output. A binding declares one
-realization of the operation and names its source. The source's kind defines how an adapter interprets
-source and binding data. The SDK ships no kind adapters. This example defines
+realization of the operation and names its source. The source's kind defines how a kind implementation interprets
+source and binding data. The SDK ships no kind implementations. This example defines
 `example.echo@1`: absent data, local execution, every input echoed unchanged.
 
 The [external example crate](../examples/document-call/Cargo.toml) supplies all
@@ -230,11 +230,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
 ```
 
 `prepare` identifies the selected operation and prepares its declared input and
-output schemas without selecting a binding or running the adapter. Keep the
+output schemas without selecting a binding or running the kind implementation. Keep the
 prepared owner for reuse; clone it for each attempt when its validator is
 cloneable. `BindingChoice::Sole` requires exactly one supported binding.
 `BindingChoice::Binding("echo.local".into())` would address that binding directly,
-but currently still requires an adapter implementing `CanActOnKind`.
+but currently still requires a kind implementation implementing `CanActOnKind`.
 Input is checked before provider delivery and output before caller delivery.
 Only `Satisfies` passes a declared schema gate. An absent schema adds no check.
 

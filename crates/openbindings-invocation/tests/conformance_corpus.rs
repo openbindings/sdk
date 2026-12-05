@@ -2,8 +2,8 @@
 use openbindings::{Document, ExternalSchemas, JsonValue};
 use openbindings_invocation::ContextChallenge;
 use openbindings_invocation::{
-    BindingChoice, BindingInvoker, BindingRequest, CancellationToken, DefaultOperationInvoker,
-    InvocationError, CanActOnKind, OperationRequest, OutputEvent, ProviderIo,
+    BindingChoice, BindingInvoker, BindingRequest, CanActOnKind, CancellationToken,
+    DefaultOperationInvoker, InvocationError, OperationRequest, OutputEvent, ProviderIo,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use serde_json::Value;

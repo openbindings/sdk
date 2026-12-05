@@ -1,4 +1,4 @@
-//! Boxed twins of the kind descriptor and source checker roles, for a host that
+//! Boxed twins of the kind descriptor and its checkSource operation, for a host that
 //! holds several kinds' providers behind one type.
 use crate::{
     CheckFailure, CheckResult, CheckSourceRequest, DescribeKindRequest, KindDescription,

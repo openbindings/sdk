@@ -96,7 +96,7 @@ impl PullOutcome {
 }
 
 /// Explicit kind-owned source observation and projection; no source operation is invoked.
-/// See [writing a binding kind adapter](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md)
+/// See [writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md)
 /// for implementation, report obligations and checked calls.
 pub trait SourcePuller {
     /// Native operational error, including inability to produce a truthful report.

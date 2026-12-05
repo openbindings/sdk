@@ -6,8 +6,8 @@ use openbindings::{
 };
 use openbindings_invocation::ContextChallenge;
 use openbindings_invocation::{
-    BindingInvoker, BindingRequest, CancellationToken, DefaultOperationInvoker, InvocationError,
-    CanActOnKind, OperationRequest, OutputEvent, ProviderIo,
+    BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, DefaultOperationInvoker,
+    InvocationError, OperationRequest, OutputEvent, ProviderIo,
 };
 use std::{
     future::{Future, poll_fn},

@@ -2,7 +2,7 @@
 
 Start with [call an operation](first-call.md) for the shortest call, and
 [handle every outcome](document-to-typed-result.md) for a complete application
-with an in-process adapter.
+with an in-process kind implementation.
 
 `BindingInvoker` runs an explicitly named binding from an owned conformant
 interface. Import `BindingInvokerExt` to call its checked methods directly.
@@ -11,10 +11,10 @@ provides the SDK implementation. It identifies operation keys/aliases, applies t
 caller's binding choice, and evaluates values against each declared input/output schema. Both return
 an invocation with separate input, output and control handles.
 
-Binding adapters implement `handle_invoke` and `handle_preflight`. The checked
+kind implementations implement `handle_invoke` and `handle_preflight`. The checked
 methods belong to a blanket implementation and cannot be overridden. Calling the
 public hooks explicitly bypasses those checks. Routers forward hooks to their
-selected adapters with the same I/O, so checks and channels are not duplicated.
+selected kind implementations with the same I/O, so checks and channels are not duplicated.
 Custom binding limits are supplied to `invoke_with_limits` or `preflight_with_limits`;
 invalid limits are local `BoundaryFailureKind::InvalidLimits` failures.
 
@@ -27,7 +27,7 @@ without serialization. The full handle and its input/output/control split are re
 
 ## Call an operation
 
-The [complete walkthrough](document-to-typed-result.md) constructs an adapter,
+The [complete walkthrough](document-to-typed-result.md) constructs a kind implementation,
 prepares schemas, sends input, observes the terminal and decodes a typed output.
 For a lazy call, use `invoker.invoke(request, control)` instead of preparing first;
 it prepares each declared direction on its first value within that attempt.
@@ -85,7 +85,7 @@ retaining or polling provider work. Local cancellation affects only that attempt
 external cancellation synchronously revokes its shared handoffs. Dropping output
 cancels and releases its future. `InvocationControl::cancel` settles the attempt.
 The provider future is never polled again and is dropped at the output handle's next poll or when that handle
-is dropped. An adapter cannot await cancellation in that future
+is dropped. A kind implementation cannot await cancellation in that future
 and then run async cleanup. Synchronous `Drop` cleanup can release resources;
 work requiring async cleanup must be owned separately. The cancellation token is
 useful for detached work and for synchronous loops that check it cooperatively.

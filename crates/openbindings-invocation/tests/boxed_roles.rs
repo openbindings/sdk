@@ -1,8 +1,8 @@
 //! Boxed twins hold invokers of different types behind one type.
 use openbindings::{ConformantDocument, Document, JsonValue};
 use openbindings_invocation::{
-    BindingInvoker, BindingInvokerExt, BindingRequest, BoxBindingInvoker, CancellationToken,
-    ContextChallenge, InvocationError, CanActOnKind, LocalBoxBindingInvoker, OutputEvent,
+    BindingInvoker, BindingInvokerExt, BindingRequest, BoxBindingInvoker, CanActOnKind,
+    CancellationToken, ContextChallenge, InvocationError, LocalBoxBindingInvoker, OutputEvent,
     ProviderIo,
 };
 use std::{
