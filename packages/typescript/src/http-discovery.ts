@@ -15,7 +15,7 @@ import {
   adoptDocument,
   conformantRaw,
 } from "./document.js";
-import type { ValidationReport } from "./document.js";
+import type { ValidationReport, VersionRefusal } from "./document.js";
 import { Managed, freeRaw, handle } from "./ownership.js";
 
 /** Fixed discovery route. */
@@ -100,12 +100,7 @@ type DiscoveryBodyResult =
       /** Result discriminant; narrow this before reading branch-specific fields. */
       status: "version-refused";
       /** Declared/supported version refusal, distinct from normative evidence. */
-      refusal: {
-        /** Original unsupported declared version. */
-        declared: string;
-        /** Supported specification line. */
-        supportedLine: string;
-      };
+      refusal: VersionRefusal;
     };
 
 /** Finite discovery receipt. Only found carries normative proof. Origin discovery interprets a 404 as absent; 401/403 are gated. Other non-200 statuses are http-status, except that a 301, 302, 303, 307 or 308 with a visible Location is followed or refused: a refused destination, the eleventh redirect, or one a following host left unfollowed is a redirect-policy transport-error. Complete bounded 200 bytes can accompany refused/invalid documents; partial bodies are never returned. Dispose any returned document owner independently. */
