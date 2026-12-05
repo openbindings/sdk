@@ -8,9 +8,16 @@ replacing an existing dependency.
 | Environment | Supported path and qualification |
 | --- | --- |
 | Rust | MSRV 1.88, edition 2024; independent native/Wasm MSRV CI. Development toolchain 1.99; Linux, macOS, and Windows native CI. The document crate has no mandatory async runtime. |
-| Node | ESM on Node 22.23.0 or later in the 22 line, 24.17.0 or later in the 24 line, or 26.2.0 or later (`engines`: `^22.23.0 || ^24.17.0 || >=26.2.0`), the first releases whose bundled undici rejects a chunked body cut short as its connection closes ([nodejs/undici#5273](https://github.com/nodejs/undici/pull/5273)) instead of handing `discover` the prefix as a complete body. CI pins 22.23.0 and runs the TypeScript tests at the 24 and 26 floors too. Await `initialize()`; Node loads the packaged asset automatically. |
+| Node | ESM. CI tests the package at the supported floors of Node 22.23.0, 24.17.0 and 26.2.0. Await `initialize()` to load the packaged Wasm asset from disk. |
 | Browser | Desktop Chromium and WebKit with explicit initialization; use a Worker for potentially expensive work. Firefox, mobile devices, and particular framework/bundler versions require their own qualification. |
 | Worker service | Local workerd with a compiled Wasm module and initialization in an allowed request context: `initialize()` checks host entropy before seeding the engine's shared tables. The package's service example also validates and prepares inside the handler. Local workerd enforces neither isolate memory nor CPU limits; this is not evidence of deployed Cloudflare latency, quotas, or service availability. Set admission, preparation and evaluation limits using the [Workers guide](workers.md). |
+
+The optional `./http-discovery` entry sets the package's Node range
+(`^22.23.0 || ^24.17.0 || >=26.2.0`). Its client needs the bundled undici to
+reject a truncated chunked response so that `discover` cannot accept a partial
+document as complete. npm applies one `engines` range to every entry. Outside
+HTTP discovery, only the shared Wasm initializer calls `fetch`. It fetches URL,
+string and Request inputs, and the default browser asset. [nodejs/undici#5273](https://github.com/nodejs/undici/pull/5273)
 
 The current evaluator has Original and compiled execution paths. All Explain
 calls use Original; eligible Outcome checks may use the compiled backend, under

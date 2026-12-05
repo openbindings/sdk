@@ -4,7 +4,14 @@ This is a public-API caller harness for C1–C5 of the SDK adoption plan. It cha
 
 ## Inputs and reproducibility
 
-Use Node22.23.0+ (or 24.17.0+, 26.2.0+; earlier releases' bundled undici accepts a chunked body cut short as its connection closes, [nodejs/undici#5273](https://github.com/nodejs/undici/pull/5273)), Python3, Rust1.99.0, an unpacked `npm pack` archive, its original `.tgz`, and installed Chromium/WebKit plus their matching Playwright driver. The baseline used Playwright1.61.0 with Chromium revision1228/WebKit2311. Use real workerd and its matching `workerd.capnp`; no Node compatibility flag or mock workerd is used. All paths are supplied by the caller. Historical design directories are not runtime dependencies of these scripts.
+Use Node `^22.23.0 || ^24.17.0 || >=26.2.0`, Python 3, Rust 1.99.0, an unpacked
+`npm pack` archive, its original `.tgz`, and installed Chromium/WebKit with their
+matching Playwright driver. The `./http-discovery` client sets the package's Node
+floor because it needs undici to reject truncated chunked responses. Only Wasm
+loading uses `fetch` outside HTTP discovery. Node reads the default asset from
+disk. [nodejs/undici#5273](https://github.com/nodejs/undici/pull/5273)
+
+The baseline used Playwright1.61.0 with Chromium revision1228/WebKit2311. Use real workerd and its matching `workerd.capnp`; no Node compatibility flag or mock workerd is used. All paths are supplied by the caller. Historical design directories are not runtime dependencies of these scripts.
 
 ```sh
 python3 tools/runtime-qualification/fixtures.py /tmp/sdk-fixtures

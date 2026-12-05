@@ -6,11 +6,14 @@ starts in the [SDK README](../README.md).
 ## Build and verify
 
 Development uses Rust 1.99.0 with `wasm32-unknown-unknown`, wasm-bindgen-cli 0.2.129,
-Node 22.23.0/npm 10.9.8 (the first Node 22 release whose bundled undici rejects a
-chunked body cut short as its connection closes, [nodejs/undici#5273](https://github.com/nodejs/undici/pull/5273)) and
-Python 3.13+. Rust 1.88 is the declared MSRV. Use
-tracked dependency locks. Offline builds require the tools and dependencies to be
-cached already. [Source replay](REPLAY.md) describes acquisition and host setup.
+Node 22.23.0/npm 10.9.8 and Python 3.13+. Rust 1.88 is the declared MSRV.
+The `./http-discovery` client sets the package-wide Node floor because it
+needs undici to reject truncated chunked responses. The other entries use
+`fetch` only for shared Wasm loading. Node loads the default asset from disk.
+[nodejs/undici#5273](https://github.com/nodejs/undici/pull/5273)
+
+Use tracked dependency locks. Offline builds require the tools and dependencies
+to be cached already. [Source replay](REPLAY.md) describes acquisition and host setup.
 
 ```sh
 cargo test --locked --workspace --features openbindings-http-discovery/native

@@ -27,6 +27,8 @@
   default and its budgets from `@openbindings/sdk/json-schema-evaluator`, or
   pass an application module with `workerEvaluator` and a deadline. Core-only
   initialization loads the smaller Wasm asset.
+- Document why `./http-discovery` sets the Node floor for every TypeScript
+  entry and when the shared Wasm initializer uses `fetch`.
 
 ## 2026-12-04 recursive schema identity (unreleased)
 
