@@ -31,6 +31,9 @@
   entry and when the shared Wasm initializer uses `fetch`.
 - Name HTTP discovery in SDK guides and describe context as the opaque JSON
   object a caller provides on each attempt.
+- Document when a frame bridge or host uses `InvocationError::transport_closed`
+  and `InvocationError::frame_protocol`, and how a kind reports its own lost
+  connection.
 
 ## 2026-12-04 recursive schema identity (unreleased)
 
