@@ -61,7 +61,7 @@ fn retain<'a>(
     Ok(labels.insert((section, name), ()).is_none())
 }
 
-// These labels use primary keys, including when an offered operation was
+// These labels use map keys, including when an offered operation was
 // identified through an alias. Slot labels must name a slot actually present.
 fn input_target(
     label: &str,
@@ -224,7 +224,7 @@ impl<'a> Maps<'a> {
         attempt: &mut Attempt<'_>,
     ) -> Result<(), Failure> {
         // Original aliases also reserve names against newly added operation keys.
-        // Added aliases and their mutual collisions belong to prospective core validation.
+        // Added aliases and their mutual collisions are checked when validating the pulled document.
         let mut aliases = Labels::new();
         for operation in original.operations.values() {
             attempt.work(1)?;

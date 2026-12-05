@@ -190,7 +190,7 @@ impl<V: SchemaValidator> PreparedOperation<V> {
     pub fn interface(&self) -> &ConformantDocument {
         &self.interface
     }
-    /// Canonical operation key resolved when this owner was prepared.
+    /// Key of the operation identified during preparation.
     pub fn operation(&self) -> &str {
         &self.operation
     }

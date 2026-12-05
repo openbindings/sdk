@@ -241,9 +241,8 @@ assert_eq!(result.verdict(), Verdict::Compatible);
 
 Compatible proves inclusion. Incompatible follows the profile's conditional
 promise: a rule supplies a flowing value that is refused, subject to local
-vacuity and the stated failure guards. This is the SDK composition convention;
-the delegate-manager interface's separate established-contradiction requirement
-still requires its own evidence. Identity differences and missing operations do
+vacuity and the stated failure guards. This is the comparison profile's definition.
+The delegate-manager interface requires its own evidence for an established contradiction. Identity differences and missing operations do
 not promise a schema-value counterexample.
 
 Identity runs first. Non-identical oneOf, retained allOf and externally assigned
@@ -319,10 +318,10 @@ never `Both`. A slot with either schema absent is skipped.
 order of correspondences, output before input. `correspondence()` identifies the
 matched provided operation and role for each issue.
 
-Summary policy belongs to the caller. `Verdict::collapse` accepts verdicts only,
-using `incompatible > indeterminate > compatible`. Empty and entirely skipped
-checks collapse to compatible. The report and correspondence
-have no collapse method that interprets comparison failures.
+For an interface summary the profile counts a removed operation as incompatible
+and an added operation as compatible. Supply those verdicts to `Verdict::collapse`,
+which uses `incompatible > indeterminate > compatible`. Empty and entirely skipped
+checks collapse to compatible. The caller decides how to handle comparison failures.
 
 ```rust
 use openbindings::Document;

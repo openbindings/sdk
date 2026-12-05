@@ -121,15 +121,15 @@ without establishing support for evaluating that dialect.
 
 The default evaluator interprets standard draft-07, 2019-09 and 2020-12 external
 resources, plus supported 2020-12 vocabulary combinations. Draft-07 ignores
-assertion siblings of `$ref` during evaluation while keeping sibling schema
-positions, including `definitions`, addressable by JSON Pointer. Targets must
+assertion siblings of `$ref` during evaluation while keeping sibling subschemas,
+including entries in `definitions`, addressable by JSON Pointer. Targets must
 still be schema values; contained OBI schemas retain their fixed 2020-12 reading. A custom dialect is
 selected through its original meta-schema and that meta-schema's own standard
 2020-12 interpretation. Consumer schemas must satisfy the actual meta-schema,
 including its authored restrictions and referenced helpers. Required unknown
 vocabularies, unstable resource selection and cyclic admission obligations produce
-typed preparation failures. Optional known vocabularies remain active; omitted
-vocabularies do not turn their keywords into schema positions.
+typed preparation failures. Optional known vocabularies remain active; keywords from omitted
+vocabularies do not introduce subschemas.
 
 Required format assertion supports the 19 standard 2020-12 attributes. Optional
 format assertion remains annotation-only. An unknown required attribute refuses
@@ -184,11 +184,21 @@ the enclosing preparation Attempt, so either exhaustion can return a preparation
 Limit. Immutable pattern representation retains its separate limits. SDK work
 and reservation units do not count all dependency work or physical allocation.
 
-Implement OpenBindings' schema evaluation semantics, including its JSON Schema
-provisions and original-source locations. Declare unsupported capabilities with
-no-verdict. Neither an unsupported feature nor an exhausted budget establishes
-an undefined result. Return `ValueOutcome::Undefined { detail }` only with
-semantic provenance and disagreeing admissible completions. Build its
+Apply the four OpenBindings §5.5 provisions wherever evaluation of an operation's
+input or output schema reaches.
+
+- Treat `format` as an annotation where JSON Schema makes assertion optional.
+- Read `pattern` values and `patternProperties` names as ECMA-262 regular expressions with Unicode semantics (`u`).
+- Resolve references under §7 through `EvaluationRequest::environment`.
+- Read a schema document whose root omits `$schema` as JSON Schema 2020-12.
+
+Validity depends on an undefined result when it differs between two ways that
+result could come out. It depends on an external resource when it differs between
+two possible contents of that resource. In both tests, annotations follow each
+possibility (§5.5). Report unsupported features and exhausted budgets with
+no-verdict. Return `ValueOutcome::Undefined { detail }` when validity depends
+on an undefined result. If a resource is missing, this must hold whatever the
+resource contains. Build its
 `UndefinedResult` with `new(code, message)` and attach an established original
 schema location with `with_location(location)`. Refuse with
 `NoVerdict::new(reason, code, message)`, adding `with_location(location)` when

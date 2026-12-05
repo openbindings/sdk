@@ -27,7 +27,7 @@ field names and indices.
 Context admission is SDK policy: every object in context, including objects
 inside arrays, must have unique decoded member names. The pinned context
 document is silent on duplicates. This follows the parser-differential reason
-in [OBI-01](https://github.com/openbindings/spec/blob/e045514233b6c7ae33ef48f4fa8203b583168f23/openbindings.md#10-conformance):
+in [OBI-01](https://github.com/openbindings/spec/blob/58b009c6503543e6e9529aa64a9f9580d684046a/openbindings.md#10-conformance):
 the same bytes can yield different values across parsers, and context carries
 credentials and endpoints. The SDK refuses ambiguity without interpreting
 members, using the exact JSON's existing duplicate index. Every request decoder

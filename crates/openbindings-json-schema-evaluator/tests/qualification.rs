@@ -96,6 +96,41 @@ impl SchemaValidator for WrongPrepared {
         ValueOutcome::Satisfies
     }
 }
+// OpenBindings §5.5, corpus VALUES-70. The case supplies no external resource.
+fn qualifies_for_value_dependence(evaluator: &impl SchemaEvaluator) -> bool {
+    let document = br#"{"openbindings":"0.2.0","operations":{"op":{"input":{"oneOf":[
+        {"pattern":"(?i)x"},{"$ref":"https://absent.example.test/r.json"}
+    ]}}}}"#;
+    let proof = validate_document(document).unwrap().conformant().unwrap();
+    let schema = proof.operation("op").unwrap().input().unwrap();
+    let Ok(prepared) = schema.prepare(evaluator, &ExternalSchemas::default()) else {
+        // The corpus accepts a decline for either expectation, whatever its reason.
+        return true;
+    };
+    // For the string, validity depends on the invalid pattern whatever the resource
+    // holds. For the number, validity depends only on the resource's contents.
+    [(r#""y""#, "undefined"), ("5", "external")]
+        .into_iter()
+        .all(|(value, expected)| {
+            let value = JsonValue::parse(value).unwrap();
+            [prepared.evaluate(&value), prepared.explain(&value)]
+                .iter()
+                .all(|outcome| match outcome {
+                    ValueOutcome::Undefined { .. } => expected == "undefined",
+                    ValueOutcome::NoVerdict { .. } => true,
+                    ValueOutcome::Satisfies | ValueOutcome::Fails { .. } => false,
+                })
+        })
+}
+
+#[test]
+fn undefined_and_external_values_follow_the_corpus() {
+    assert!(qualifies_for_value_dependence(
+        &openbindings_json_schema_evaluator::DefaultEvaluator::new()
+    ));
+    assert!(!qualifies_for_value_dependence(&Wrong));
+}
+
 #[test]
 fn controls_exercise_real_runner_and_reject_wrong_answers() {
     let report = run(&Wrong);

@@ -58,7 +58,8 @@ impl Decision {
     /// `enum`, `anyOf`, `additionalProperties` or a bound such as `minimum` or
     /// `maxLength`; `properties` for a declared property the receiving side does not
     /// allow; `top` when an unconstrained flowing schema meets a constrained receiver;
-    /// and `outside-profile` where the profile has no rule for the difference.
+    /// `outside-profile` where the profile has no rule for the difference; and
+    /// `reference-cycle` where a reference closes a cycle at a non-identical position.
     pub fn keyword(&self) -> &'static str {
         self.keyword
     }
@@ -226,7 +227,8 @@ pub enum Unresolved {
     IntegerEndpoint,
     /// The flowing side's interval admits at most one number.
     SingletonInterval,
-    /// The receiving side's `const` or `enum` has no flowing value to fail.
+    /// Other flowing constraints, or a flowing type limited to null or boolean, may
+    /// exclude every value the receiving schema's `const` or `enum` refuses.
     NoEligibleValue,
     /// The authored value that fails may not be one that flows.
     AuthoredValue,

@@ -7,14 +7,15 @@ Start with a working example in the [Rust guide](docs/rust-first-use.md) or
 
 ## Documents and exact values
 
-The SDK applies OpenBindings `release/0.2` at `e045514233b6c7ae33ef48f4fa8203b583168f23`.
+The SDK applies OpenBindings `release/0.2` at `58b009c6503543e6e9529aa64a9f9580d684046a`.
 It checks the document rules and reports met, violated or
 inconclusive evidence where applicable. A parsed document keeps its exact bytes
 and supports immutable edits that return a new revision; validation that establishes every rule yields a
 conformant document. A single well-formed declaration outside the supported line
 yields a version refusal (the corpus outcome `not-assessed`). A repeated
-`openbindings` member declares no version and violates OBI-01. A document's conformance does not establish its author
-claims about examples, bindings, availability or dependencies.
+`openbindings` member declares no version and violates OBI-01. Conformance checks a document independently of the truth of its author claims
+about examples, binding realization and idempotence, dependency consumption, and
+correspondence. A binding makes no claim about availability.
 
 Exact JSON retains numeric tokens, escaped UTF-16, duplicate-member evidence,
 unknown fields and original source locations. Batched edits target exact JSON
@@ -74,8 +75,8 @@ without API advice. The [Rust reference](docs/rust-reference.md#validate-a-docum
 explains how to choose admission limits. Ordinary Rust Serde conversion has a 128-container
 ceiling. Document reports retain at most 4,096 findings and 8 MiB of pointers by
 default. `ValidationLimits` and `Document::validate_with_limits` select other
-retention allowances. Truncation leaves rule evidence intact. OBI-02 findings include fixed-schema
-keyword, origin and optional facts, as documented in the
+retention allowances. Truncation leaves rule evidence intact. OBI-02 findings include the failing keyword in the derived
+schema, its origin and optional facts, as documented in the
 [API reference](docs/api-reference.md#document-finding-codes).
 
 Reference inspection works on drafts, including missing or malformed version
@@ -133,9 +134,9 @@ The optional [comparison companion](crates/openbindings-schema-comparison/README
 implements normalized identity, directional compatibility and interface checking
 from `OB-2020-12` profile 0.1 at interfaces revision
 `fccce0c9e245c1d38b79b09070d03f0aaa699a91`. It preserves optional
-slots, exact numbers/strings, opaque keyword values and union multiplicity. Explicit
-caller roots, bases and resource records govern references; it performs no fetching
-and does not reuse OpenBindings `$id` interpretation or value evaluation. Its identity answer
+slots, exact numbers/strings, opaque keyword values and union multiplicity. Comparison resolves references under OpenBindings §7 with caller-supplied roots,
+bases and resources. The comparison code handles `$id` independently of the
+document validator and performs neither fetching nor value evaluation. Its identity answer
 is profile identity, not general schema equivalence or a verified reuse claim.
 
 The comparison fixture harness passes 72 ordinary and 15 JSON-text identity groups,

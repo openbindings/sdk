@@ -1,4 +1,4 @@
-//! Read-only schema positions in their original document and external sources.
+//! Read-only schemas in the document and in supplied resources.
 use crate::{schema::references::SchemaSpace, *};
 pub(crate) use openbindings_internal_schema::schema_index::{
     DIALECT, MetaChecks, SameDocument, SchemaIndex,
@@ -18,8 +18,8 @@ pub(crate) struct EnvironmentInner {
 pub struct SchemaEnvironment {
     pub(crate) inner: Arc<EnvironmentInner>,
 }
-/// An owned schema position in an environment. This can belong to a document,
-/// supplied source, or packaged meta-schema; it is never a projected schema.
+/// An owned schema in its original context. The document can contain it, or it
+/// can belong to a supplied resource or a packaged meta-schema.
 #[derive(Clone)]
 pub struct SchemaNode {
     pub(crate) environment: SchemaEnvironment,
@@ -49,7 +49,8 @@ impl std::hash::Hash for ResourceIdentity {
         std::hash::Hash::hash(&self.id, state);
     }
 }
-/// The reference-resolution base of a resource, distinct from its retrieval URI.
+/// The base used to resolve references in a resource (OpenBindings §7.2 and §7.4).
+/// The retrieval URI is recorded separately.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ResourceBase<'a> {
     /// The OpenBindings document resource has no publicly named base.

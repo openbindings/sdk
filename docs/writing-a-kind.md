@@ -1,11 +1,11 @@
 # Writing a binding kind adapter
 
 OpenBindings describes operations in a JSON interface document. An operation
-says what input and output values mean. A binding says how to reach one
-realization of that operation. Each binding names a source, whose `kind`
+says what input and output values mean. A binding declares one
+realization of that operation and names its source. The source's `kind`
 identifies the rules for interpreting the source's and binding's `data`.
 A kind can describe a protocol, an embedded catalog, or a fixed local inventory.
-Its exact identifier, such as `example.memory@1`, is part of those rules.
+A kind is an exact, opaque, non-empty string, such as `example.memory@1`.
 
 An adapter crate is a Rust library that implements those rules using the SDK's
 optional interface traits. It supplies protocol behavior. The application
@@ -52,7 +52,7 @@ or schema walker needs its own depth bound (or an iterative traversal).
 
 `DescriptionLimits` bounds request and response bytes and the listed-kind count.
 `PullLimits` also bounds indexed entries and uses labels, relationship work and
-relationship allocation reservations. Prospective core rebuilding uses the
+relationship allocation reservations. Building the pulled document uses the
 original document's JSON limits. See the [pull limits](../crates/openbindings-source-pull/README.md)
 for the current defaults and the scope of that accounting.
 
@@ -238,14 +238,12 @@ also exports `LIST_KINDS` and `DESCRIBE_KIND`; invocation exports
 `PREFLIGHT_BINDING`. A descriptor with no source checker
 makes no check claim and omits `check`.
 
-For a provider that both routes and describes, under one configuration,
-`can_invoke(kind)` must be true exactly for the kinds whose listing and
-description include `openbindings.binding-invoker.invokeBinding`. This is
-kind-level capability, not reachability or credentials, and it does not promise
-that every binding succeeds. `can_invoke` is the local synchronous routing fact;
-`supports` is the published claim. A descriptor is optional and its absence makes
-no claim, so selection must not consult it. The SDK does not reconcile the two
-answers for you; the test after the descriptor below checks them.
+A provider that lists `openbindings.binding-invoker.invokeBinding` for a kind
+claims it can attempt invocation for that kind. Under the same configuration,
+`can_invoke(kind)` should then return true. An omitted kind or support key makes
+no claim. A provider may invoke kinds it never lists or describes. Selection
+consults `can_invoke` directly. Whether a particular call succeeds also depends
+on the binding, reachability and credentials.
 
 The listing and description below share their support list. `pull` and `invoke`
 disclosures are present exactly when their operation keys are supported.
@@ -310,10 +308,9 @@ impl KindDescriptor for Memory {
 }
 ```
 
-Check that agreement through the public APIs: list the kinds, describe each,
-and compare both claims with `can_invoke`, including a kind the adapter does not
-know. Keep the known routing inventory in the test so a listing that omits a kind
-cannot silently remove coverage.
+This example host requires its adapter to list and describe every kind it can
+invoke. The test checks that host policy through the public APIs. It includes
+the host's known kinds and one unknown kind.
 
 <!-- guide:agreement -->
 ```rust
@@ -412,16 +409,16 @@ This small implementation compares absent or Boolean schema slots: absent
 equals absent and differs from a Boolean schema. It leaves object-schema
 comparison unsupported because profile normalization can fail, even when the
 other slot is absent. It resolves `echo` through aliases, reports the existing
-operation's primary key on reuse, and reports a conflict
+operation's key on reuse, and reports a conflict
 when that operation has Boolean schemas. Object schemas instead produce an
 implementation-unsupported omission or an unassessed existing entry. It accounts
-for each existing binding of the selected source. A recognized binding with
+for each existing binding of the pulled source. A recognized binding with
 added Boolean operation schemas is stale
 and gets a removal proposal. Unrecognized binding data is unmatched.
 
 In the [Report contract](https://github.com/openbindings/interfaces/blob/fccce0c9e245c1d38b79b09070d03f0aaa699a91/source-puller/README.md#report),
 omitted `item` labels are `operations/<key>` or `schemas/<key>` using offered
-keys; `existing` uses document primary keys in those forms, or
+keys; `existing` uses document keys in those forms, or
 `operations/<key>/input` or `operations/<key>/output` for identifier declarations. A conflict
 carries `offered`, the operation shape or schema at `existing`; when they read
 the same but differ behind references, `through` names `schemas/<key>` or
@@ -661,7 +658,7 @@ See also the [API reference](api-reference.md).
 An OpenAPI, AsyncAPI or MCP artifact is not itself a JSON Schema resource.
 A reference such as `https://example.test/openapi.json#/components/schemas/Node`
 has undefined results under
-[specification section 7.5](https://github.com/openbindings/spec/blob/e045514233b6c7ae33ef48f4fa8203b583168f23/openbindings.md#75-notes-and-examples-informative).
+[specification section 7.5](https://github.com/openbindings/spec/blob/58b009c6503543e6e9529aa64a9f9580d684046a/openbindings.md#75-notes-and-examples-informative).
 Extract and translate the schema before the SDK evaluates or references it.
 Two routes are shown in the compiled
 [schema placement example](../examples/kind-adapter/tests/exact_data.rs):
@@ -923,8 +920,8 @@ preflights and invokes through public checked APIs. It includes:
   generic wrapper bounds. The test follows the source chain back to the adapter's
   error.
 - A [registry and router](../examples/kind-adapter/tests/host/registry.rs) keyed
-  by exact kind string. Registration compares listing and description `supports`
-  with the registered roles and `can_invoke` before inserting. Invocation forwards
+  by exact kind string. This host requires listing and description `supports`
+  to match the registered roles and `can_invoke` before registration. Invocation forwards
   the selected hook with the existing `ProviderIo`.
 - A [context store](../examples/kind-adapter/tests/host/context.rs) keyed by
   `(source key, kind, exact source data)`, retaining the data handle and
@@ -947,8 +944,8 @@ report requires a `limitation` with nonempty `code` and `message`; an exhaustive
 one must omit it.
 
 Every added key must be new in its map. Operation keys must also avoid existing
-aliases. Added bindings name the selected source. Each has exactly one `added`
-report entry naming its binding and operation by primary key. `reused: true`
+aliases. Added bindings name the pulled source. Each has exactly one `added`
+report entry naming its binding and operation by key. `reused: true`
 means that operation existed and offered input and output compare identical
 under the schema-comparison profile. Check all offered identifiers against keys
 and aliases; more than one existing operation is a conflict. Do not rename an
@@ -1009,7 +1006,7 @@ can replace `data` or remove it with `remove: ["data"]`. A field cannot be set
 and removed in the same proposal. Omission leaves a field unchanged; `data:null`
 sets JSON null. Schema proposals carry `{schema}`. A proposal cannot
 overwrite author-owned descriptions, aliases, preferences, idempotence or other
-annotations. Retained unknown metadata has no edit authority.
+annotations. Unknown metadata does not propose an edit.
 
 `omitted` distinguishes `excluded` under an identified kind rule, `invalid`
 source content, `implementation-unsupported`, and `conflict`. An implementation
@@ -1161,7 +1158,7 @@ pub fn keep_part(
 This walk sets no work limits of its own, which suits a source you trust.
 
 When applying a proposal, copy its permitted fields and remove what `remove`
-names. Retaining unknown proposal metadata gives it no edit authority.
+names. Only fields the kind owns can propose edits.
 
 <!-- guide:proposals -->
 ```rust
@@ -1294,9 +1291,9 @@ turn. Follow those references to understand which changes reach the binding.
 `PullResult::from_json` checks carrier structure and local field relationships.
 `pull_source` then checks request/source existence, handoff and relationship
 limits, new keys, source attribution, added coverage, existing binding coverage,
-primary operation keys, reuse placement and uses labels. It also
-builds a prospective document with every addition and checks conformance to OpenBindings.
-It returns `(result, prospective)`, retaining that proof and the original JSON
+operation keys, reuse placement and uses labels. It also
+builds the pulled document with every addition and checks conformance to OpenBindings.
+It returns `(result, pulled)`, retaining that proof and the original JSON
 limits. The caller chooses whether to adopt it. The original remains unchanged
 and stale proposals are not applied.
 
@@ -1368,7 +1365,7 @@ proposal without an added binding. Keep the report and additions honest. The SDK
 conformance alone does not establish those kind-owned claims.
 
 `PullResult::validate_for` performs the same validation for a supplied result
-without dispatching a pull. It returns the prospective conformant document,
+without dispatching a pull. It returns the conformant pulled document,
 which the application may explicitly adopt. For partial adoption, insert only
 the selected entries and their required additions. Apply proposal fields through
 explicit document edits, then revalidate. Do not copy the entire proposal as a
@@ -1481,8 +1478,8 @@ Run both native and Wasm builds and exercise any actual host transport separatel
 - Do not compose exact values through ordinary floating-point JSON values.
 - Never use input-chosen content or its hashes as hash-table keys: wasm32 has
   no secret seed; use `BTreeMap`, `BTreeSet` or sorted sequences.
-- Use operation primary keys in reports, and `is_valid_name` for generated names.
-- Keep `can_invoke`, support lists and descriptions consistent.
+- Use operation keys in reports, and `is_valid_name` for generated names.
+- Check that `can_invoke` is true for each kind that claims `invokeBinding`.
 - Treat comparison inability as a gap, and a dropped schema as a removal proposal.
 - Read fixed SDK categories with `Display`; inspect fields and accessors explicitly
   for values. Apply your disclosure policy before printing native cause chains.

@@ -5,10 +5,11 @@ use serde::Serialize;
 pub const SUPPORTED_VERSIONS: &str = "0.2.x";
 /// Default declaration written by new documents, `0.2.0`.
 pub const AUTHORING_VERSION: &str = "0.2.0";
-/// Specification release whose document rules this build applies.
+/// Version of the applied OpenBindings text. Under §8.1 the 0.2 working draft
+/// at [`APPLIED_SPEC_REVISION`] stands in for release 0.2.0.
 pub const APPLIED_SPEC_RELEASE: &str = "0.2.0";
 /// Exact applied specification Git revision; identifies the rules behind validation.
-pub const APPLIED_SPEC_REVISION: &str = "e045514233b6c7ae33ef48f4fa8203b583168f23";
+pub const APPLIED_SPEC_REVISION: &str = "58b009c6503543e6e9529aa64a9f9580d684046a";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]

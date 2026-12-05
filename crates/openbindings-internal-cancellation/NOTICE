@@ -1,3 +1,3 @@
 OpenBindings Rust SDK
-Applies OpenBindings draft revision e045514233b6c7ae33ef48f4fa8203b583168f23.
+Applies OpenBindings draft revision 58b009c6503543e6e9529aa64a9f9580d684046a.
 Public package behavior is bounded by the declared core or companion scope.

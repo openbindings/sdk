@@ -105,7 +105,7 @@ pub trait SourcePuller {
     type Pull<'a>: Future<Output = Result<PullOutcome, PullFailure<Self::Error>>>
     where
         Self: 'a;
-    /// Observe the selected source and return additions/reports against the original document.
+    /// Observe the pulled source and return additions/reports against the original document.
     /// Context acquisition, retries and applying proposals belong to the caller.
     fn handle_pull_source(
         &self,
@@ -146,7 +146,7 @@ forward!(&P, Box<P>, std::sync::Arc<P>, std::rc::Rc<P>);
 pub enum PullError<E> {
     /// The provider reported an operational inability.
     Provider(PullFailure<E>),
-    /// Request handoff, result relationships or prospective conformance failed.
+    /// Request handoff, result relationships or conformance of the pulled document failed.
     Validation(PullValidationError),
     /// Local or provider cancellation; the original document remains unchanged.
     Cancelled,

@@ -153,7 +153,7 @@ carrier!(
 );
 impl BindingProposal {
     /// Admit an open proposal carrying data, input, output or remove. Known author-owned
-    /// fields are forbidden; retained unknown metadata gains no edit authority.
+    /// fields are forbidden. Unknown metadata does not propose an edit.
     pub fn from_json(value: JsonValue) -> Result<Self, CarrierError> {
         let object = carrier::object(value)?;
         if carrier::forbidden(
@@ -270,11 +270,11 @@ pub enum Proposal {
 /// One entry-specific existing-entry key, borrowed without normalization.
 #[derive(Clone, Copy)]
 pub enum ExistingTarget<'a> {
-    /// An existing binding naming the selected source.
+    /// An existing binding naming the pulled source.
     Binding(JsonStringRef<'a>),
     /// An existing schema offered under its current key.
     Schema(JsonStringRef<'a>),
-    /// The selected source itself.
+    /// The pulled source itself.
     Source(JsonStringRef<'a>),
 }
 impl fmt::Debug for ExistingTarget<'_> {
@@ -354,7 +354,7 @@ impl ExistingEntry {
     labels_accessor!(
         references,
         "references",
-        "Iterate `schemas/<key>` and `operations/<key>/input` or `/output` labels referenced by binding data. PullResult::validate_for checks primary keys and slot presence."
+        "Iterate `schemas/<key>` and `operations/<key>/input` or `/output` labels referenced by binding data. PullResult::validate_for checks keys and slot presence."
     );
     /// Read the exact entry type and key this observation addresses.
     pub fn target(&self) -> ExistingTarget<'_> {
@@ -511,15 +511,15 @@ See the pinned [Report contract](https://github.com/openbindings/interfaces/blob
         existing,
         "existing",
         "Borrow the input-document label touched by the omission; required on conflicts.
-Forms are `operations/<key>` or `schemas/<key>` using document primary keys;
+Forms are `operations/<key>` or `schemas/<key>` using document keys;
 an identifier declaration may use `operations/<key>/input` or `operations/<key>/output`.
-[`PullResult::validate_for`] checks primary keys and slot presence. See the pinned
+[`PullResult::validate_for`] checks keys and slot presence. See the pinned
 [Report contract](https://github.com/openbindings/interfaces/blob/fccce0c9e245c1d38b79b09070d03f0aaa699a91/source-puller/README.md#report)."
     );
     labels_accessor!(
         also_identifies,
         "alsoIdentifies",
-        "Borrow the additional identified operation labels by primary key, in their reported order."
+        "Borrow the additional identified operation labels by key, in their reported order."
     );
     /// Borrow the offered operation shape or schema; present on conflicts only.
     pub fn offered(&self) -> Option<JsonRef<'_>> {
@@ -528,7 +528,7 @@ an identifier declaration may use `operations/<key>/input` or `operations/<key>/
     labels_accessor!(
         through,
         "through",
-        "Borrow `schemas/<key>` or `operations/<key>/input` or `operations/<key>/output` labels through which a conflict differs when `existing` and `offered` read the same. [`PullResult::validate_for`] checks primary keys and slot presence."
+        "Borrow `schemas/<key>` or `operations/<key>/input` or `operations/<key>/output` labels through which a conflict differs when `existing` and `offered` read the same. [`PullResult::validate_for`] checks keys and slot presence."
     );
     optional_text!(
         identifier,
@@ -692,7 +692,7 @@ impl PullAdditions {
         }
         Ok(Self(object))
     }
-    /// Retain new operation carriers as JSON. The prospective document check
+    /// Retain new operation carriers as JSON. Validation of the pulled document
     /// establishes conformance when the operations are added.
     pub fn operations(&self) -> Option<JsonObject> {
         self.0

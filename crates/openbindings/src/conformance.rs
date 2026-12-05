@@ -82,8 +82,8 @@ pub enum Conformance {
     Undetermined,
 }
 #[derive(Clone, PartialEq, Eq, Serialize)]
-/// One explanatory normative-rule finding. OBI-02 carries the failed fixed-schema
-/// keyword, its published schema origin and optional [`ValueProblemDetails`].
+/// One explanatory normative-rule finding. OBI-02 carries the failing keyword in the derived
+/// schema, its location in that schema and optional [`ValueProblemDetails`].
 /// This assessment checks document conformance only, never example or caller values.
 /// Findings may be bounded; the report's independent rule evidence determines its conclusion. Serializes pointer fields as ordinary JSON strings, replacing unpaired UTF-16 units with U+FFFD; the stored [`Pointer`] stays exact for locating and editing.
 ///
@@ -118,11 +118,11 @@ pub struct Finding {
     pub location: Option<SourceLocation>,
     /// Human-facing explanation; display as text and use `rule`, `code` and `status` for logic.
     pub message: String,
-    /// Failed OBI-02 keyword in the published fixed schema. Absent for other rules
+    /// Failed OBI-02 keyword in the derived schema. Absent for other rules
     /// or when keyword guidance is unavailable. Failed unions name the applicator.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keyword: Option<&'static str>,
-    /// Keyword location in the published fixed schema, identified by its URI.
+    /// Keyword location in the derived schema, identified by its URI.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schema: Option<SchemaOrigin>,
     /// Complete schema facts using the value evaluator's vocabulary. Required
@@ -226,7 +226,8 @@ impl Default for ValidationLimits {
 /// name and match with `..`.
 #[non_exhaustive]
 pub struct ValidationReport {
-    /// Applied specification release, independent of package version.
+    /// Version of the applied OpenBindings text. The 0.2 working draft at `revision`
+    /// stands in for release 0.2.0 under §8.1.
     pub release: &'static str,
     /// Exact applied specification Git revision.
     pub revision: &'static str,
@@ -319,7 +320,7 @@ impl DocumentValidation {
     pub fn document(&self) -> Option<&Document> {
         self.document.as_ref()
     }
-    /// Return a retained proof only for a conformant report; nonconformant and undetermined reports return `None`.
+    /// Return a retained proof only for a conformant report; non-conformant and undetermined reports return `None`.
     pub fn conformant(&self) -> Option<ConformantDocument> {
         if self.report.conclusion == Conformance::Conformant {
             self.document
@@ -973,7 +974,7 @@ impl<'a> Checks<'a> {
     fn entry_references(&mut self, value: &'a JsonValue) {
         let operations = value.get("operations");
         let sources = value.get("sources");
-        // References name primary map keys, including keys whose values are
+        // References name map keys, including keys whose values are
         // independently malformed. A large map's lookup uses its member index, so
         // checking many references stays linear. Every string is scalar here.
         for (map, field, targets, rule) in [

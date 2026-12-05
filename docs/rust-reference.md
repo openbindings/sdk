@@ -16,9 +16,9 @@ the reached limit. To admit more, use `validate_document_with_limits` and raise
 `JsonLimits::max_bytes`, `max_depth` or `max_nodes`, respectively.
 A report can be conformant, non-conformant or undetermined. Only established
 conformance yields a `ConformantDocument`. Its typed field reads are infallible;
-raw editor reads retain the exact draft. `operations()` returns canonical `Operation`
-owners in lexical key order. `key()` is the primary name and `aliases()` is optional.
-`operation(key)` selects only a primary key; `resolve_operation(name)` also accepts
+raw editor reads retain the exact draft. `operations()` returns typed `Operation`
+owners in lexical key order. `key()` returns the operation's key and `aliases()` is optional.
+`operation(key)` takes an operation key; `resolve_operation(name)` also accepts
 aliases. Both return `None` when absent. Binding/source/dependency relations retain
 the same conformant snapshot, and operation bindings are unranked.
 
@@ -188,9 +188,8 @@ and removals are refused. The document's retained byte, node and depth limits ap
 byte preflight happens before replacement allocation.
 
 Construct operations, bindings, sources, dependencies and examples through exact
-JSON path edits. Set complete maps when namespaces are absent; edits do not create
-missing parents. Validate the resulting snapshot separately. Canonical domain
-entries come from that proof, not from detached authoring structures. Use
+JSON path edits. Set missing maps in full; edits do not create
+missing parents. Validate the resulting snapshot separately. Typed entries come from that proof, not from detached authoring structures. Use
 `openbindings::is_valid_name(name)` to check a proposed entry key or alias before
 editing; validating the document still checks namespace collisions and relationships.
 
@@ -215,8 +214,8 @@ Cancellation is cooperative. A cancelled preparation returns no validator; an
 interrupted evaluation leaves an existing validator available for another call.
 
 Document findings refer to the assessed revision using exact pointers, zero-based
-UTF-8 byte offsets and one-based lines and byte columns. Quote untrusted pointers for display. OBI-02 adds the failing `keyword`, a `schema` origin in the published
-fixed schema, and optional `ValueProblemDetails`: a missing required member,
+UTF-8 byte offsets and one-based lines and byte columns. Quote untrusted pointers for display. OBI-02 adds the failing `keyword`, a `schema` origin in the derived
+schema, and optional `ValueProblemDetails`: a missing required member,
 expected types or exact bounds. Disallowed members use the source pointer alone.
 Failed unions stay at `anyOf`/`oneOf` without speculative branch details.
 Facts never copy rejected document values. The pinned 0.2 schema's largest

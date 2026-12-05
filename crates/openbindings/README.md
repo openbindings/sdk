@@ -32,7 +32,7 @@ To author, create an OBI with `Document::new()` or parse exact JSON with
 editor drafts, and refuses text that is not JSON as an `InputError`;
 `Document::validate` then assesses that snapshot under its retained limits.
 Default parsing and direct validation use the same `JsonLimits::default()`. Edits borrow the original and return a new immutable snapshot: use RFC 6901
-`set` and `remove` with exact JSON values. Set a complete namespace when absent;
+`set` and `remove` with exact JSON values. Set a complete map when absent;
 editing does not fabricate intermediate containers.
 `edit(&[Edit])` commits one atomic batch with one splice and one parse. Sibling
 insertions coalesce in batch order; untouched bytes remain exact. The byte budget
@@ -42,7 +42,7 @@ A `ConformantDocument` has infallible reads and no mutable access. Use
 `document()` for exact draft reads, or consume it with `into_inner()` to keep the underlying snapshot. Clones, views, validation reports and proofs retain their own revision;
 editing another owner cannot change them. Positions refer to each revision's
 current bytes, available from `as_bytes()`. Duplicate-member input remains
-inspectable but is refused by editing and conformance proof. Canonical domain entries are acquired
+inspectable but is refused by editing and conformance proof. Typed entries are acquired
 only from a `ConformantDocument`.
 
 The [Rust first-use guide](https://github.com/openbindings/sdk/blob/main/docs/rust-first-use.md)
@@ -52,7 +52,8 @@ an exact opaque-member edit.
 
 ## Value schemas and limits
 
-Document validation applies the fixed schema checks required by OpenBindings.
+Document validation applies the derived JSON Schema (OBI-02) and the JSON Schema
+2020-12 meta-schemas (OBI-10).
 Operation value validation requires an explicit `SchemaEvaluator`, including for `true`, `false` and empty schemas.
 Select the optional `openbindings-json-schema-evaluator` or implement the trait.
 A conformant operation's `input()` and `output()` return its `Schema`s, or
@@ -170,7 +171,7 @@ errors and schema-instance value problems. Input limits emit inconclusive findin
 for all rules at the parser offset with no pointer. Their messages explain the
 reached limit without API advice. To admit more, use `validate_document_with_limits`
 with a larger `JsonLimits::max_bytes`, `max_depth` or `max_nodes`, respectively.
-A fixed-schema check that cannot finish emits one for its rule.
+An unfinished check against the derived schema or the meta-schemas emits an inconclusive finding for its rule.
 The other codes describe violations. Unsupported declared versions are separate
 refusals, not finding codes.
 
@@ -196,20 +197,20 @@ refusals, not finding codes.
 | `byte-limit` | OBI-01 through OBI-14 | The byte admission limit prevents assessment, at the parser offset. |
 | `depth-limit` | OBI-01 through OBI-14 | The container nesting admission limit prevents assessment, at the parser offset. |
 | `node-limit` | OBI-01 through OBI-14 | The JSON node admission limit prevents assessment, at the parser offset. |
-| `schema-mismatch` | OBI-02, OBI-10 | The document or a contained schema violates its fixed normative schema. |
-| `fixed-schema-limit-or-failure` | OBI-02, OBI-10 | A fixed normative schema check cannot establish a result. |
+| `schema-mismatch` | OBI-02, OBI-10 | The document violates the derived schema (OBI-02), or a contained schema violates the meta-schemas (OBI-10). |
+| `fixed-schema-limit-or-failure` | OBI-02, OBI-10 | The check against the derived schema (OBI-02) or the meta-schemas (OBI-10) cannot establish a result. |
 | `semver` | OBI-03 | The `openbindings` member is not a SemVer 2.0.0 string. |
 | `missing-version` | OBI-03 | The required `openbindings` member is absent. |
 | `name-grammar` | OBI-04 | An entry key, operation alias or example key violates the name grammar. |
-| `duplicate-operation-name` | OBI-05 | An operation alias duplicates a primary key or another alias. |
-| `unknown-operation` | OBI-06, OBI-08 | A binding or dependency operation reference does not name a primary operation key. |
+| `duplicate-operation-name` | OBI-05 | An operation alias duplicates an operation key or another alias. |
+| `unknown-operation` | OBI-06, OBI-08 | A binding or dependency operation reference does not name an operation key. |
 | `unknown-source` | OBI-07 | A binding source reference does not name a source key. |
 | `schema-dialect` | OBI-09 | A contained schema declares a dialect other than JSON Schema 2020-12. |
 | `absolute-schema-id` | OBI-11 | A schema `$id` at an OBI position is not an absolute URI. |
 | `reference-type` | OBI-11 | A document-resource schema reference is not a string. |
 | `reference-form` | OBI-11 | A document-resource reference is not a valid absolute or same-document URI-reference. |
 | `reference-target` | OBI-12 | A reference into the document or a contained resource identifies no contained schema. |
-| `duplicate-anchor` | OBI-13 | A plain anchor name is declared repeatedly in the document resource. |
+| `duplicate-anchor` | OBI-13 | A plain name is declared repeatedly in the document resource. |
 | `duplicate-schema-id` | OBI-13 | Contained schemas declare the same compared identifier. |
 | `document-dynamic-anchor` | OBI-14 | A dynamic anchor appears outside an identified schema resource. |
 

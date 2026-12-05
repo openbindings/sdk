@@ -21,7 +21,7 @@ instead of returning a result, as does a key, name or URL holding one; write suc
 a unit as a JSON `\u` escape or pass exact bytes. `operations()` returns detached, runtime-frozen `Operation`
 records in lexical key order. Fields such as `key`, `aliases` and `tags` are direct reads;
 optional fields preserve absence as `undefined`. `operation(key)` selects an exact
-primary key; `resolveOperation(name)` also accepts aliases. Both return `undefined`
+operation key; `resolveOperation(name)` also accepts aliases. Both return `undefined`
 when absent. `proof.inputSchema(operation.key)` and `proof.outputSchema(operation.key)`
 acquire contextual `Schema` owners when declared. `prepare()` returns an owned `PreparedSchema` or a structured preparation
 refusal. Handle each result before
@@ -107,7 +107,7 @@ Edit a `Document` through `set(pointer, value)`, `remove(pointer)` or an atomic
 `edit([{ op: "set", pointer, value }, { op: "remove", pointer }])` batch. Paths use
 RFC 6901 and address the revision before the batch. `set` at an existing path
 replaces the whole member; it does not merge fields or refuse an occupied key.
-Before adding an operation, check its proposed primary key and each proposed
+Before adding an operation, check its proposed key and each proposed
 alias against existing keys and aliases with `proof.resolveOperation(name)`,
 then edit that same document revision. Each edit returns a new `Document`; the original stays unchanged. Dispose each acquired owner independently. A path may hold an unpaired
 UTF-16 unit, so a finding's pointer addresses the member it reports. A batch crosses the bridge
@@ -139,15 +139,15 @@ All pointers address the original revision. JSON input can contain borrowed exac
 owners; callers retain and dispose them. `EditError.inputPointer` identifies a
 refused ordinary input inside the edit batch, without inventing source coordinates.
 The [inspection/editing example](../packages/typescript/examples/inspect-edit.ts) demonstrates exact edits
-and canonical reads after conformance. `Operation`, `Source`, `Binding`, `Dependency`
+and typed reads after conformance. `Operation`, `Source`, `Binding`, `Dependency`
 and `Example` are detached readonly record types. Follow relationships through the
 live proof, for example `proof.source(binding.sourceKey)` and
 `proof.operation(dependency.operationKey)`. `proof.operationBindings(operation.key)`
 and `proof.examples(operation.key)` return records too. Use the pure
-`acceptsKind(dependency, kind)` helper for kind filters. Exact payloads remain owners:
+`acceptsKind(dependency, kind)` helper to check a dependency's any-of constraint on kind. Exact payloads remain owners:
 `operationValue`, `bindingValue`, `sourceValue`, `dependencyValue`, `exampleValue`,
 `sourceData`, `bindingData`, `exampleInput` and `exampleOutput` are proof queries
-addressed by primary key (and an operation-local example key where needed).
+addressed by key (and an operation-local example key where needed).
 
 `ConformantDocument` is a separate class with infallible reads and no setters.
 `asDocument()` creates an independent immutable document owner. `intoDocument()` consumes the
@@ -378,7 +378,7 @@ ordinary Rust Serde instead replaces unpaired units with U+FFFD and can select
 a different draft member. Render
 pointers as text and convert byte offsets before selecting text in a JavaScript
 editor. OBI-02 findings carry `keyword`, `schema: SchemaOrigin` and optional
-`details: ValueProblemDetails` from the published fixed schema. Its `retrievalUri` is
+`details: ValueProblemDetails` from the derived schema. Its `retrievalUri` is
 `https://openbindings.com/schema/openbindings-0.2.0.json`; the pointer identifies
 the failing keyword. Required details name one missing member per finding in
 schema-array order, and type details list all expected types. Disallowed members

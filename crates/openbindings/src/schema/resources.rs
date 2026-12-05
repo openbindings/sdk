@@ -17,7 +17,7 @@ pub struct ExternalSchema {
     /// Exact resource JSON retained by its set; duplicate-member resources are refused.
     pub document: JsonValue,
 }
-/// Immutable caller-supplied resources. Separate sets can use the same URI
+/// Immutable caller-supplied resources for external references (OpenBindings §7.4). Separate sets can use the same URI
 /// for different snapshots; this is not a process-wide registry or an acquirer.
 /// Clones share storage, including the identity index built by [`Self::new`].
 /// [`EvaluationRequest::environment`] reads that index, and the resolution

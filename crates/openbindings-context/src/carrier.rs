@@ -40,7 +40,7 @@ pub enum CarrierErrorKind {
     ExistingTarget,
     /// A pull report row's status contradicts its accompanying fields.
     StatusFields,
-    /// A pull proposal carries a known field outside the kind's edit authority.
+    /// A pull proposal carries a known field the kind does not own.
     ProposalAuthority,
     /// A binding proposal carries none of data, input, output or remove.
     EmptyBindingProposal,

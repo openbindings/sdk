@@ -110,9 +110,9 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: openbindings/spec
-          ref: e045514233b6c7ae33ef48f4fa8203b583168f23
+          ref: 58b009c6503543e6e9529aa64a9f9580d684046a
           path: .ci-spec
-      - run: node tools/verify-spec.mjs . .ci-spec e045514233b6c7ae33ef48f4fa8203b583168f23 --self-test
+      - run: node tools/verify-spec.mjs . .ci-spec 58b009c6503543e6e9529aa64a9f9580d684046a --self-test
       - name: Remove temporary specification checkout before clean-candidate checks
         run: python -c "import shutil; shutil.rmtree('.ci-spec')"
       - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked

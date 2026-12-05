@@ -76,7 +76,7 @@ impl fmt::Debug for Document {
 #[derive(Clone, Debug)]
 /// Retained proof that a document revision met every applicable normative rule.
 ///
-/// Its canonical [`Operation`], [`Binding`], [`Source`], [`Dependency`] and
+/// Its typed [`Operation`], [`Binding`], [`Source`], [`Dependency`] and
 /// [`Example`] values retain this proof and their original entries. Field reads
 /// and declared relationships are infallible; no detached authoring model or
 /// partially interpreted draft is needed.
@@ -186,7 +186,7 @@ impl Document {
         self.value().original_source()
     }
     /// Assess every document rule, retaining findings at original source locations.
-    /// A supported version can still be nonconformant or undetermined; only
+    /// A supported version can still be non-conformant or undetermined; only
     /// [`DocumentValidation::conformant`] yields a conformance proof. An unsupported
     /// declared version is a separate refusal. Explanatory finding messages are
     /// human-readable guidance; use rule/code/evidence fields for program logic.

@@ -1,6 +1,6 @@
 # Pinned qualification fixtures
 
-The current specification corpus is copied from revision e045514233b6c7ae33ef48f4fa8203b583168f23: 373 document cases and 135 scenarios (508 total). The public-API observer and independent Python judge preserve exact text/base64 carriage and include deliberately wrong-result controls. Generated observations are ignored. The evaluator kit still carries its historical 1,566-case source; the migration adjudication assigns 1,546 value cases and 20 document-admission cases. Applying that adjudication to the evaluator runner is separate from this document-admission checkpoint.
+The current specification corpus is copied from revision 58b009c6503543e6e9529aa64a9f9580d684046a: 373 document cases and 135 scenarios (508 total). The public-API observer and independent Python judge preserve exact text/base64 carriage and include deliberately wrong-result controls. Generated observations are ignored. The evaluator kit still carries its historical 1,566-case source; the migration adjudication assigns 1,546 value cases and 20 document-admission cases. Applying that adjudication to the evaluator runner is separate from this document-admission checkpoint.
 
 For a specification re-pin, replace only the files already present in
 `inputs/spec/` with the same paths from the selected checkout. Remove any that the specification deleted. Rebuild

@@ -35,8 +35,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`evaluate` is the yes/no check whose failure carries no problems;
-use `explain` when you need failure diagnostics.
+`evaluate` reports satisfies, fails, undefined, or no verdict. A failure carries
+no problems. Use `explain` for available failure diagnostics.
 
 `Schema::prepare(&evaluator, &external)` uses default `PreparationLimits` and no
 cancellation and returns `Result<PreparedSchema<DefaultValidator>, PreparationFailure>`.
@@ -132,8 +132,8 @@ semantics; they may differ in ability to finish within their resource policies.
 ## Results and semantic dependence
 
 `Satisfies` and `Fails` are established validity results. `Undefined` means validity
-depends on a known undefined result under OpenBindings §5.5, with coherent opposing
-interpretations. Unsupported features, unavailable resources, exhausted budgets
+differs between two ways an undefined result could come out (OpenBindings §5.5).
+The annotations JSON Schema collects follow each way. Unsupported features, unavailable resources, exhausted budgets
 and cancellation alone do not establish undefinedness.
 
 The Original plan reasons over original schema locations, combining
@@ -165,7 +165,8 @@ contributes a local undefined result. An identifier establishes a base rather
 than an assertion: a malformed identifier affects validity through references
 that depend on that base, not merely by being present.
 
-After universal S/F proofs, a separate direct-entry certificate can establish U
+After checking whether the value satisfies or fails the schema in every case,
+a separate direct-entry certificate can establish an undefined result
 for a canonical negating self-cycle or a fully closed, strongly connected OR
 component. It inspects every original transparent wrapper, accepts only standard
 2020-12 interpretation with no effective dynamic scope, and requires complete
@@ -217,8 +218,8 @@ allocator requests, live heap or immutable pattern-program size.
 `PreparationLimits` bounds the original schema environment's footprint, schema
 nesting (`max_schema_depth`), cooperative SDK work (`max_sdk_work_units`) and
 explicit SDK storage reservations (`max_sdk_reservation_bytes`, 512 MiB by
-default). `max_schema_depth` counts schemas below the schema position or supplied
-resource root that holds them, 256 by default; a deeper reached schema refuses
+default). `max_schema_depth` counts schemas below the operation's input or output, named
+schema, or supplied resource root that holds them, 256 by default; a deeper reached schema refuses
 preparation with `schema-depth-limit`. `max_sdk_work_units` is
 optional and off by default (`None`). A time bound is the caller's choice through
 `WorkControl` cancellation or `Some(work_units)`; the dated

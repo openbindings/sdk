@@ -4,8 +4,8 @@
 the reference behind it: the same call with every failure handled separately, the
 table of error codes, and output decoded into a Rust type.
 
-An operation describes caller-facing input and output. A binding names one
-realization and its source; the source's kind defines how an adapter interprets
+An operation describes caller-facing input and output. A binding declares one
+realization of the operation and names its source. The source's kind defines how an adapter interprets
 source and binding data. The SDK ships no kind adapters. This example defines
 `example.echo@1`: absent data, local execution, every input echoed unchanged.
 
