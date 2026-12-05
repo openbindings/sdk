@@ -232,30 +232,31 @@ jobs:
           desc() { for c in $(pgrep -P "$1"); do echo "$c"; desc "$c"; done; }
           export NODE_OPTIONS="--report-on-signal --report-signal=SIGUSR2 --report-directory=/tmp/reports"
           hangs=0
-          for n in $(seq 1 15); do
+          for n in 1 2 3 4; do
             s=$(date +%s)
-            node --test test/wasm-artifacts.test.mjs > /tmp/probe-out.txt 2>&1 &
+            node --test test/*.test.mjs > /tmp/probe-out.txt 2>&1 &
             p=$!
-            for i in $(seq 1 60); do kill -0 $p 2>/dev/null || break; sleep 1; done
+            for i in $(seq 1 150); do kill -0 $p 2>/dev/null || break; sleep 1; done
             if kill -0 $p 2>/dev/null; then
               hangs=$((hangs+1))
-              echo "HANG run $n after 60s"
-              ps -eo pid,ppid,etimes,stat,wchan:24,args --forest | grep -E "node|PID" | grep -v grep
+              echo "HANG suite run $n after 150s; last passes:"
+              grep -E "^(✔|✖)" /tmp/probe-out.txt | tail -3
+              ps -eo pid,ppid,etimes,stat,wchan:24,args --forest | grep -E "node|PID" | grep -v grep | cut -c1-260
               for q in $p $(desc $p); do
-                echo "=== threads of $q"
-                for t in /proc/$q/task/*; do echo "$t $(cat $t/comm) $(cut -d' ' -f3 $t/stat) $(cat $t/wchan)"; sudo cat $t/stack | head -8; done
+                echo "=== process $q: $(tr '\0' ' ' < /proc/$q/cmdline | cut -c1-200)"
+                for t in /proc/$q/task/*; do echo "$t $(cat $t/comm) $(cut -d' ' -f3 $t/stat) $(cat $t/wchan)"; sudo cat $t/stack | head -10; done
                 kill -USR2 $q
               done
-              sleep 3
+              sleep 4
               for r in /tmp/reports/*.json; do echo "--- $r"; NODE_OPTIONS= node /tmp/print-report.cjs "$r"; done
               rm -f /tmp/reports/*.json
-              head -40 /tmp/probe-out.txt
               for q in $(desc $p) $p; do kill -KILL $q; done
+              sleep 2
             else
               wait $p
               c=$?
-              echo "run $n exit=$c $(( $(date +%s)-s ))s"
-              [ $c -ne 0 ] && tail -30 /tmp/probe-out.txt
+              echo "suite run $n exit=$c $(( $(date +%s)-s ))s passes=$(grep -c '^✔' /tmp/probe-out.txt)"
+              [ $c -ne 0 ] && grep -E "^✖|not ok" /tmp/probe-out.txt | head -20
             fi
           done
           echo "PROBE-DONE hangs=$hangs"
