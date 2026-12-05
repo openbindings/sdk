@@ -757,11 +757,14 @@ explicitly for a provider-defined code. Do not embed user values in codes.
 To explain a failure to the local host, call
 `io.report_diagnostic(Arc::new(reason))` before returning the portable error.
 The kind defines the type of `reason`. Implement `std::error::Error` and give
-its `Display` a sentence free of credentials and retrieved content (OpenAPI 3.1
-§13 and §14). Expose a native cause through `source()`. A host that knows the
-kind can use `downcast_ref` to read typed facts. If the kind supplies response
-content under OA31-134, bound it in a typed field and redact it before logging
-or sharing it.
+its `Display` a sentence for people that holds no credential and nothing the
+kind retrieved, so a host can show or log it. Expose a native cause through
+`source()`. A host that knows the kind can use `downcast_ref` to read typed
+facts. Keep anything the kind retrieved in a bounded, typed field that the host
+redacts before logging or sharing it. For example, the OpenAPI kinds let an
+implementation give its host a failed response's status, `Retry-After` value
+and bounded content (OA31-134); those facts belong to that kind's type, not to
+the SDK.
 
 After `io.split()`, either half can call `report_diagnostic`. Each report
 replaces the previous one until the attempt settles. The host can read it
