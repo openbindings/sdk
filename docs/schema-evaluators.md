@@ -24,8 +24,9 @@ Use `invoker.prepare(interface, name, &control)` when the application requires b
 stated schemas to prepare before invocation. The resulting `PreparedOperation`
 owns its validators and does not retain a provider or evaluator. See the
 [invocation lifecycle](invocation.md) for binding selection and prepared reuse.
-The TypeScript facade bundles
-the default evaluator; it does not expose custom evaluator callbacks.
+TypeScript callers pass `defaultEvaluator` from `@openbindings/sdk/json-schema-evaluator`
+or select an application module with `workerEvaluator`. Both accept original contained
+and supplied roots. See the [TypeScript examples](typescript-reference.md#evaluate-values).
 
 ## Read an explanation
 

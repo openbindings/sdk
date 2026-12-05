@@ -1,7 +1,5 @@
 /** Explicit host initialization for the Rust/Wasm engine. */
-import init from "./wasm/openbindings_wasm.js";
-import * as wasm from "./wasm/openbindings_wasm.js";
-import signature from "./wasm/openbindings_wasm_signature.js";
+import type * as Core from "./wasm/core/openbindings_wasm.js";
 import {
   SdkError,
   recovered,
@@ -10,6 +8,23 @@ import {
   wasmFailure,
 } from "./diagnostics.js";
 
+/** @internal Shared operations of the single initialized Wasm instance. */
+export let wasm: Pick<
+  typeof Core,
+  Exclude<keyof typeof Core, "default" | "initSync">
+>;
+let withEvaluator = false;
+
+/** @internal Select the asset for implicit initialization before the first call. */
+export function selectDefaultEvaluator(): void {
+  withEvaluator = true;
+}
+
+function asset(): URL {
+  return withEvaluator
+    ? new URL("./wasm/openbindings_wasm_bg.wasm", import.meta.url)
+    : new URL("./wasm/core/openbindings_wasm_bg.wasm", import.meta.url);
+}
 /** Host input for WebAssembly initialization. A compiled module or bytes avoids fetching; URL/string/Request inputs and the default initializer may use host loading. Schema interpretation and evaluation perform no resource I/O. */
 export type WasmInput =
   | BufferSource
@@ -38,7 +53,7 @@ export function initialize(
     // Always yield before changing the glue. A reentrant caller can request
     // recovery while a synchronous operation is still unwinding.
     let module = await (compiledModule ?? input ?? bootstrapRetry);
-    if (trapped) wasm.discardInstance();
+    if (trapped) wasm?.discardInstance();
     // Check before entering Rust: the engine's randomized hash tables require
     // host entropy, and some hosts only permit it inside a request handler.
     try {
@@ -60,13 +75,25 @@ export function initialize(
       const { readFile } = (await import(builtin)) as {
         readFile(path: URL): Promise<Uint8Array<ArrayBuffer>>;
       };
-      module = await readFile(
-        new URL("./wasm/openbindings_wasm_bg.wasm", import.meta.url),
-      );
+      module = await readFile(asset());
     }
     const compiled = compiledModule ?? (await packageModule(module));
+    const full = WebAssembly.Module.exports(compiled).some(
+      ({ name }) => name === "evaluatorLimits",
+    );
+    const [bindings, { default: signature }] = full
+      ? await Promise.all([
+          import("./wasm/openbindings_wasm.js"),
+          import("./wasm/openbindings_wasm_signature.js"),
+        ])
+      : await Promise.all([
+          import("./wasm/core/openbindings_wasm.js"),
+          import("./wasm/core/openbindings_wasm_signature.js"),
+        ]);
+    checkSignature(compiled, signature);
+    wasm = bindings;
     try {
-      await init({ module_or_path: compiled });
+      await bindings.default({ module_or_path: compiled });
       // Keep the public trap guard up until the replacement has host entropy.
       wasm.initializeRuntime();
     } catch (error) {
@@ -95,17 +122,14 @@ export function initialize(
 }
 
 /**
- * Compile initialization input and refuse a module that is not this package's.
- * Its imports and exports must be exactly those the bindings were generated
- * for. Loading mirrors the bindings' own: URL, string and
+ * Compile initialization input before selecting its matching bindings. URL, string and
  * Request inputs are fetched, and a Response compiles as a stream when served as
  * application/wasm.
  */
 async function packageModule(
   input: WasmInput | undefined,
 ): Promise<WebAssembly.Module> {
-  let source: WasmInput =
-    input ?? new URL("./wasm/openbindings_wasm_bg.wasm", import.meta.url);
+  let source: WasmInput = input ?? asset();
   if (
     typeof source === "string" ||
     source instanceof URL ||
@@ -125,6 +149,13 @@ async function packageModule(
         ? await WebAssembly.compileStreaming(source)
         : await WebAssembly.compile(await source.arrayBuffer());
   } else module = await WebAssembly.compile(source as BufferSource);
+  return module;
+}
+
+function checkSignature(
+  module: WebAssembly.Module,
+  signature: readonly (readonly string[])[],
+) {
   const entries = [
     ...WebAssembly.Module.imports(module).map(({ module, name, kind }) =>
       JSON.stringify(["import", kind, module, name]),
@@ -141,7 +172,6 @@ async function packageModule(
       "wasm-initialization",
       "the supplied module is not this package's: its imports and exports differ from those its bindings were generated for",
     );
-  return module;
 }
 
 /** @internal */

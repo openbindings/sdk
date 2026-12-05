@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import * as testing from "../dist/testing.js";
 import { prepareInput } from "./conformant-contracts.mjs";
 /** Public-API checks shared by repository and freshly installed host consumers. */
@@ -222,7 +223,9 @@ export async function apiQualityCases(sdk, http) {
     cancelled.abort();
     const runContract = own(conformant.inputSchema("run"));
     const beforeCancel = testing.liveStorageOwners();
-    const cancelledSetup = runContract.prepare({ signal: cancelled.signal });
+    const cancelledSetup = runContract.prepare(defaultEvaluator, {
+      signal: cancelled.signal,
+    });
     check(
       cancelledSetup.status === "refused" &&
         cancelledSetup.failure.kind === "cancelled",

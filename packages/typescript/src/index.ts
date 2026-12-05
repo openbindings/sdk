@@ -64,14 +64,20 @@ export {
   ReferenceLimits,
   referenceLimits,
   WorkOptions,
-  EvaluatorLimits,
   PreparationLimits,
   ResourceRegistrationOptions,
   PrepareOptions,
   ReferenceOptions,
-  evaluatorLimits,
   preparationLimits,
   ExternalSchemas,
   Schema,
   PreparedSchema,
 } from "./schema.js";
+export type { Evaluator } from "./schema.js";
+export type {
+  SchemaEvaluator,
+  EvaluatorSchemaNode,
+  SchemaQuery,
+  SchemaValidator,
+} from "./evaluator-contract.js";
+export { workerEvaluator, WorkerPreparedSchema } from "./worker-evaluator.js";

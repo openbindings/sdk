@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -51,7 +52,7 @@ for (const referenced of [false, true]) {
           },
         },
       ]) {
-        const prepared = schema.prepare(options);
+        const prepared = schema.prepare(defaultEvaluator, options);
         assert.equal(prepared.status, "ready");
         try {
           assert.equal(prepared.schema.evaluate(value).status, "fails");

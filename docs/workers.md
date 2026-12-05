@@ -8,6 +8,9 @@ A Worker written in Rust uses the crates directly; the
 [Rust Worker example](../examples/rust-worker/README.md) sets the limits below
 and is tested on a local workerd.
 
+A Worker isolate cannot start a dedicated worker, so `workerEvaluator` refuses preparation
+there with `implementation`. Choose the optional `defaultEvaluator`, which runs inside Wasm.
+
 The platform's **128 MB ceiling is per isolate**, shared by concurrent requests,
 JavaScript and Wasm. **Wasm linear memory only grows** within an instance.
 Its high-water mark lasts for that instance's life. Disposal lets its allocator reuse
@@ -98,8 +101,9 @@ const prepareOptions = {
 // parseJson(resourceText, { limits: jsonLimits })
 // new ExternalSchemas(entries, { limits: preparationLimits })
 // resources.with(uri, exactValue, { limits: preparationLimits })
-// schema.prepare({ ...prepareOptions, resources })
-// resources.prepare(uri, prepareOptions)
+// Import defaultEvaluator from "@openbindings/sdk/json-schema-evaluator".
+// schema.prepare(defaultEvaluator, { ...prepareOptions, resources })
+// resources.prepare(uri, defaultEvaluator, prepareOptions)
 // parseJson(valueText, { limits: jsonLimits })
 // prepared.evaluate(exactValue)
 ```

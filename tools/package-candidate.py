@@ -174,6 +174,7 @@ def self_test():
         contents = {"openbindings_wasm.js": f'import {{record}} from "./{snippet}";',
                     "openbindings_wasm_bg.wasm": "wasm", "openbindings_wasm_signature.js": "export default [];",
                     snippet: "export const record = Object.freeze({key: 'run'});"}
+        contents.update({"core/" + name: text for name, text in contents.items()})
         for name, text in contents.items():
             (wasm / name).parent.mkdir(parents=True, exist_ok=True)
             (wasm / name).write_text(text, encoding="utf-8")

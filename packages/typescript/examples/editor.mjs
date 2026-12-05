@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import { Document } from "../dist/index.js";
 import { createWorkerView } from "./worker-view.mjs";
 
@@ -34,7 +35,7 @@ export class DocumentEditor {
       if (!operation) return { status: "operation-missing" };
       schema = proof.inputSchema(operation.key);
       if (!schema) return { status: "no-schema" };
-      const setup = schema.prepare();
+      const setup = schema.prepare(defaultEvaluator);
       if (setup.status !== "ready") {
         if (
           setup.status === "refused" &&

@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -38,8 +39,11 @@ test("a resource URI past the identity allowance crosses only as its refusing pr
     const huge = "urn:" + "x".repeat(8 * MAX);
     assert.throws(() => new sdk.ExternalSchemas([[huge, value]]), limit);
     assert.throws(() => set.with(huge, value), limit);
-    const refused = set.prepare(huge);
-    assert.equal(refused.status, set.prepare("urn:" + "x".repeat(MAX)).status);
+    const refused = set.prepare(huge, defaultEvaluator);
+    assert.equal(
+      refused.status,
+      set.prepare("urn:" + "x".repeat(MAX), defaultEvaluator).status,
+    );
     assert.notEqual(refused.status, "ready");
     assert.equal(memory.buffer.byteLength, before);
     // The cut never splits a scalar character, and multibyte text is refused alike.

@@ -14,9 +14,10 @@ const timed = mode !== "check";
 const clock = timed ? () => performance.now() : () => 0;
 const setup = {};
 let start = clock();
-const sdk = await import(
-  pathToFileURL(path.resolve(packageRoot, "dist/index.js"))
-);
+const sdk = {
+  ...await import(pathToFileURL(path.resolve(packageRoot, "dist/index.js"))),
+  ...await import(pathToFileURL(path.resolve(packageRoot, "dist/json-schema-evaluator.js"))),
+};
 setup.moduleImport = clock() - start;
 start = clock();
 const wasm = await fs.readFile(

@@ -1,5 +1,6 @@
 /** Optional HTTP discovery and publication over the document core. */
-import * as wasm from "./wasm/openbindings_wasm.js";
+import type * as wasm from "./wasm/core/openbindings_wasm.js";
+import { wasm as bridge } from "./runtime.js";
 import { requireReady } from "./runtime.js";
 import {
   SdkError,
@@ -41,7 +42,7 @@ export function endpoint(
 ): string {
   requireReady();
   scalar(origin);
-  return sdkCall(() => wasm.endpoint(origin, options.allowHttp ?? false));
+  return sdkCall(() => bridge.endpoint(origin, options.allowHttp ?? false));
 }
 
 /** A local asynchronous Fetch callback; native function overloads are not required. Called once per hop with that hop's URL; it must scope any credentials it adds by that URL, because the SDK cannot strip headers the callback adds itself. */
@@ -267,7 +268,7 @@ export async function fetchDocument(
   requireReady();
   scalar(url);
   const requestedUrl = sdkCall(() =>
-    wasm.discoveryDocumentUrl(url, options.allowHttp ?? false),
+    bridge.discoveryDocumentUrl(url, options.allowHttp ?? false),
   );
   return retrieve(requestedUrl, options, false);
 }
@@ -502,7 +503,7 @@ async function retrieve(
     // The body is validated under limits that admit the bound, as in Rust; a
     // body within it cannot pass 4294967295 bytes of Wasm memory.
     const assessed = wasmCall(
-      () => new wasm.WasmDiscovery(body!, Math.min(limit, 0xffffffff)),
+      () => new bridge.WasmDiscovery(body!, Math.min(limit, 0xffffffff)),
     );
     try {
       const result = decode<DiscoveryBodyResult>(
@@ -606,7 +607,7 @@ export class Publication extends Managed {
     super(
       sdkCall(
         () =>
-          new wasm.WasmPublication(
+          new bridge.WasmPublication(
             conformantRaw(document, "publication-conformance"),
             allow,
           ),

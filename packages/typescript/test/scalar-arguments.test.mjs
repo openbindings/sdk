@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as sdk from "../dist/index.js";
@@ -10,7 +11,7 @@ test("wrong scalar argument types never reach Wasm string marshalling", () => {
   const proof = d.validate().document,
     operation = proof.operation("run"),
     schema = proof.inputSchema(operation.key);
-  const prepared = schema.prepare().schema,
+  const prepared = schema.prepare(defaultEvaluator).schema,
     value = sdk.parseJson('{"a":1}').value;
   const resources = new sdk.ExternalSchemas();
   const uses = [
@@ -42,7 +43,7 @@ test("wrong scalar argument types never reach Wasm string marshalling", () => {
     (x) => value.at(x),
     (x) => d.remove(x),
     (x) => sdk.checkVersion(x),
-    (x) => resources.prepare(x),
+    (x) => resources.prepare(x, defaultEvaluator),
     (x) => resources.with(x, value),
     (x) => new sdk.ExternalSchemas([[x, value]]),
   ];

@@ -21,7 +21,9 @@ await fs.copyFile(
 await fs.writeFile(
   path.join(runRoot, "worker.mjs"),
   `import module from 'asset';
-import * as sdk from 'sdk/index.js';
+import * as core from 'sdk/index.js';
+import {defaultEvaluator} from 'sdk/json-schema-evaluator.js';
+const sdk={...core,defaultEvaluator};
 import * as testing from 'sdk/testing.js';
 import {runTier,lifetime,prepare,parsed,describe,amplification,invalidSerializedBatch} from './workloads.mjs';
 let contract,valid,invalid;

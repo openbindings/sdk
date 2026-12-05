@@ -30,7 +30,7 @@ Document conformance, parsing, and operation value validation are distinct jobs.
 The optional built-in evaluator has a declared JSON Schema capability profile;
 unsupported capabilities return no-verdict. Rust applications can supply their
 own evaluator and qualify it with the evaluator test-support crate. TypeScript
-custom evaluator callbacks are not currently provided. The complete boundaries
+applications can use a worker evaluator or import the optional default. The complete boundaries
 are in [CAPABILITIES.md](../CAPABILITIES.md).
 
 For ordinary value validation, use `evaluate`, the outcome-only check. `explain`

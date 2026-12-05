@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as sdk from "../dist/index.js";
@@ -8,7 +9,7 @@ function prepare(text) {
   const source = sdk.parseJson(text).value;
   const resources = new sdk.ExternalSchemas([["urn:explain-json", source]]);
   try {
-    const result = resources.prepare("urn:explain-json");
+    const result = resources.prepare("urn:explain-json", defaultEvaluator);
     assert.equal(result.status, "ready");
     return result.schema;
   } finally {

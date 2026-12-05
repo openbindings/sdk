@@ -1,3 +1,7 @@
+import {
+  defaultEvaluator,
+  evaluatorLimits,
+} from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -25,7 +29,7 @@ test("a pattern charge above 2^32 needs a caller-selected work cap", () => {
       [{ limits: { evaluationSdkWorkUnits: null } }, "fails"],
       [{ limits: { evaluationSdkWorkUnits: 4_294_967_295 } }, "no-verdict"],
     ]) {
-      const setup = schema.prepare({
+      const setup = schema.prepare(defaultEvaluator, {
         limits: { patternSearchWorkUnits: null, ...options.limits },
       });
       assert.equal(setup.status, "ready");
@@ -70,7 +74,7 @@ test("hostile searches are refused by default and run with the ceiling removed",
     "^(?:a{1,200}){1,200}$",
   ]) {
     usingSchema(pattern, (schema) => {
-      const bounded = schema.prepare();
+      const bounded = schema.prepare(defaultEvaluator);
       assert.equal(bounded.status, "ready");
       try {
         for (const n of [2_000, 20_000, 50_000]) {
@@ -82,7 +86,7 @@ test("hostile searches are refused by default and run with the ceiling removed",
       } finally {
         bounded.schema.dispose();
       }
-      const unbounded = schema.prepare({
+      const unbounded = schema.prepare(defaultEvaluator, {
         limits: { patternSearchWorkUnits: null },
       });
       assert.equal(unbounded.status, "ready");
@@ -99,16 +103,16 @@ test("hostile searches are refused by default and run with the ceiling removed",
 });
 
 test("search ceiling uses Wasm defaults and the optional numeric limit contract", () => {
-  assert.equal(sdk.evaluatorLimits().patternSearchWorkUnits, 250_000_000);
+  assert.equal(evaluatorLimits().patternSearchWorkUnits, 250_000_000);
   usingSchema("^abc$", (schema) => {
     for (const cap of [
       null,
       24,
       25,
       4_294_967_295,
-      sdk.evaluatorLimits().patternSearchWorkUnits,
+      evaluatorLimits().patternSearchWorkUnits,
     ]) {
-      const prepared = schema.prepare({
+      const prepared = schema.prepare(defaultEvaluator, {
         limits: { patternSearchWorkUnits: cap },
       });
       assert.equal(prepared.status, "ready");
@@ -118,7 +122,9 @@ test("search ceiling uses Wasm defaults and the optional numeric limit contract"
         prepared.schema.dispose();
       }
     }
-    const prepared = schema.prepare({ limits: { patternSearchWorkUnits: 23 } });
+    const prepared = schema.prepare(defaultEvaluator, {
+      limits: { patternSearchWorkUnits: 23 },
+    });
     assert.equal(prepared.status, "ready");
     try {
       const outcome = prepared.schema.evaluate("abc");
@@ -130,7 +136,10 @@ test("search ceiling uses Wasm defaults and the optional numeric limit contract"
     }
     for (const cap of [-1, 0.5, 4_294_967_296, NaN, Infinity, "1", undefined]) {
       assert.throws(
-        () => schema.prepare({ limits: { patternSearchWorkUnits: cap } }),
+        () =>
+          schema.prepare(defaultEvaluator, {
+            limits: { patternSearchWorkUnits: cap },
+          }),
         (error) => error.code === "invalid-evaluator-limits",
       );
     }

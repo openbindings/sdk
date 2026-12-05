@@ -11,6 +11,7 @@ const output = process.argv[2];
 const entries = [
   "index.d.ts",
   "http-discovery.d.ts",
+  "json-schema-evaluator.d.ts",
   "testing.d.ts",
   "wasm-module.d.ts",
 ];

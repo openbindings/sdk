@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -80,7 +81,10 @@ test("supplied records register and evaluate within the guide allowances after a
         }),
       );
       for (const resources of sets) {
-        const result = schema.prepare({ ...prepareOptions, resources });
+        const result = schema.prepare(defaultEvaluator, {
+          ...prepareOptions,
+          resources,
+        });
         assert.equal(result.status, "ready");
         assert.equal(own(result.schema).evaluate(value).status, "satisfies");
       }

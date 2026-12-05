@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "@openbindings/sdk/json-schema-evaluator";
 // Application-owned service lifetime, shared by Node and workerd adapters.
 import { ExternalSchemas, Document, parseJson } from "@openbindings/sdk";
 
@@ -67,7 +68,11 @@ export function prepareService(documentBytes, entries = []) {
     if (!schema) return { status: "no-schema" };
     resources = new ExternalSchemas(entries, { limits: preparationLimits }); // borrowed schema owners
     // A ready result owns its prepared schema independently of setup locals.
-    return schema.prepare({ resources, preparationLimits, limits });
+    return schema.prepare(defaultEvaluator, {
+      resources,
+      preparationLimits,
+      limits,
+    });
   } finally {
     resources?.dispose();
     schema?.dispose();

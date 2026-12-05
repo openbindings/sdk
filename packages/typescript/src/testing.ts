@@ -1,7 +1,7 @@
 /** Optional testing entry for ownership assertions after SDK initialization. */
 import { wasmCall } from "./diagnostics.js";
 import { requireReady } from "./runtime.js";
-import { liveStorageOwners as liveOwners } from "./wasm/openbindings_wasm.js";
+import { wasm } from "./runtime.js";
 
 /**
  * Count live exact-JSON storage arenas in this initialized Wasm instance.
@@ -13,5 +13,5 @@ import { liveStorageOwners as liveOwners } from "./wasm/openbindings_wasm.js";
  */
 export function liveStorageOwners(): number {
   requireReady();
-  return wasmCall(() => liveOwners());
+  return wasmCall(() => wasm.liveStorageOwners());
 }

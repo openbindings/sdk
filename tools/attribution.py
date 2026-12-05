@@ -8,7 +8,7 @@ Rules inferred from the existing DEPENDENCIES.json / THIRD-PARTY-NOTICES.txt:
   workspace default features plus openbindings-http-discovery/native and all
   workspace members as roots, and holds the union of the platforms' closures,
   since target-specific dependencies differ between them. The
-  wasm32-unknown-unknown inventory uses workspace default features and
+  wasm32-unknown-unknown inventory includes the optional evaluator and uses
   openbindings-wasm as its sole root. Both use offline, locked Cargo metadata,
   filtered to one platform at a time.
 * Traverse every resolved normal (kind null) and build edge, even conservative
@@ -86,7 +86,7 @@ INVENTORIES = (
         "platforms": ["wasm32-unknown-unknown"],
         # The target label is the platform itself.
         "labelled": True,
-        "features": [],
+        "features": ["openbindings-wasm/json-schema-evaluator"],
         "root": "openbindings-wasm",
     },
 )

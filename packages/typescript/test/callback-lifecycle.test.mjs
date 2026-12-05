@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as sdk from "../dist/index.js";
@@ -9,7 +10,7 @@ function fixture() {
   const proof = doc.validate().document,
     operation = proof.operation("run"),
     schema = proof.inputSchema(operation.key),
-    prepared = schema.prepare().schema;
+    prepared = schema.prepare(defaultEvaluator).schema;
   const exact = sdk.parseJson("7").value,
     resources = new sdk.ExternalSchemas([["urn:input", exact]]);
   const sentinel = prepared.retain();
@@ -54,14 +55,14 @@ function reenter(dispose) {
 test("callback disposal is checked after options and ordinary conversion", () => {
   const cases = [
     (f) =>
-      f.schema.prepare({
+      f.schema.prepare(defaultEvaluator, {
         get limits() {
           f.schema.dispose();
           return {};
         },
       }),
     (f) =>
-      f.resources.prepare("urn:input", {
+      f.resources.prepare("urn:input", defaultEvaluator, {
         get limits() {
           f.resources.dispose();
           return {};

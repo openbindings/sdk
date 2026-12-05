@@ -19,6 +19,7 @@ globalThis.FinalizationRegistry = class {
     return true;
   }
 };
+const { defaultEvaluator } = await import("../dist/json-schema-evaluator.js");
 const sdk = await import("../dist/index.js");
 const http = await import("../dist/http-discovery.js");
 const bridge = await import("../dist/wasm/openbindings_wasm.js");
@@ -60,7 +61,7 @@ function acquire(word) {
   const { document: proof, report } = document.validate();
   const operation = proof.operation(word);
   const schema = proof.inputSchema(word);
-  const prepared = schema.prepare().schema;
+  const prepared = schema.prepare(defaultEvaluator).schema;
   const exact = sdk.parseJson(JSON.stringify({ [word]: [word] })).value;
   const cursor = exact.members();
   const member = cursor.next().value;
@@ -160,7 +161,7 @@ test("retired owners, borrowed operands and both finalizer layers cannot enter r
     () => old.document.set(null, old.exact),
     () => old.proof.intoDocument(),
     () => old.proof.operation(null),
-    () => old.schema.prepare(options),
+    () => old.schema.prepare(defaultEvaluator, options),
     () => old.prepared.evaluateJson("7"),
     () => old.prepared.explain(fresh.exact),
     () => old.exact.get(null),
@@ -169,7 +170,7 @@ test("retired owners, borrowed operands and both finalizer layers cannot enter r
     () => old.elements.next(),
     () => old.item.text,
     () => old.resources.with("urn:other", fresh.exact, options),
-    () => old.resources.prepare("urn:recovery"),
+    () => old.resources.prepare("urn:recovery", defaultEvaluator),
     () => old.publication.respond(request),
     () => new http.Publication(old.proof),
     () => new sdk.ExternalSchemas([["urn:recovery", old.exact]]),
@@ -177,7 +178,7 @@ test("retired owners, borrowed operands and both finalizer layers cannot enter r
     () => fresh.prepared.evaluate(old.exact),
     () => fresh.exact.equals(old.exact),
     () => fresh.document.set("/x", old.item),
-    () => fresh.schema.prepare({ resources: old.resources }),
+    () => fresh.schema.prepare(defaultEvaluator, { resources: old.resources }),
   ])
     assert.throws(call, isRetired);
   for (const owner of [sentinel, ...old.owners]) {
@@ -208,7 +209,10 @@ test("retired owners, borrowed operands and both finalizer layers cannot enter r
   assert.equal(fresh.proof.operation("old"), undefined);
   assert.equal(fresh.prepared.evaluate("old").status, "fails");
   assert.equal(fresh.prepared.evaluate("new").status, "satisfies");
-  const supplied = fresh.resources.prepare("urn:recovery").schema;
+  const supplied = fresh.resources.prepare(
+    "urn:recovery",
+    defaultEvaluator,
+  ).schema;
   assert.equal(supplied.evaluate("new").status, "satisfies");
   const checked = freshSentinel.validate();
   assert.equal(checked.report.conclusion, "conformant");

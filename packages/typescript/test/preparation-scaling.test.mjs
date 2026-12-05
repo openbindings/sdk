@@ -1,3 +1,4 @@
+import { evaluatorLimits } from "../dist/json-schema-evaluator.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -136,7 +137,7 @@ test("preparation keeps original schemas without projected dynamic copies throug
 });
 
 test("current evaluator policy rejects compiler knobs and keeps deep concrete values", () => {
-  const limits = sdk.evaluatorLimits();
+  const limits = evaluatorLimits();
   assert.equal(limits.evaluationSdkReservationBytes, 50331648);
   for (const key of ["evaluationDepth", "stackBytes", "compileJsonDepth"]) {
     assert.equal(key in limits, false);

@@ -1,5 +1,10 @@
 /** Original schemas, external resources, preparation and value evaluation. */
-import * as wasm from "./wasm/openbindings_wasm.js";
+import type {
+  WasmPrepared,
+  WasmJson as EvaluatorJson,
+} from "./wasm/openbindings_wasm.js";
+import type * as wasm from "./wasm/core/openbindings_wasm.js";
+import { wasm as bridge } from "./runtime.js";
 import {
   JsonEncodingError,
   SdkError,
@@ -25,7 +30,7 @@ import {
   scalar,
 } from "./json.js";
 import type { ExactInput, JsonInput } from "./json.js";
-import { Managed, adopt, freeRaw, handle } from "./ownership.js";
+import { Managed, freeRaw, handle } from "./ownership.js";
 
 /** A keyword or schema in an original schema source, by retrieval URI and exact pointer. retrievalUri null denotes the OpenBindings document; supplied URIs identify explicit resources and never initiate acquisition. Private evaluator projection identities are not exposed. Line and UTF-8 byte column come from the source's holder: ConformantDocument.locate() for the document and ExternalSchemas.locate() for a supplied resource; prepared schemas may retain immutable original sources needed for evaluation. Keep the corresponding document or external-schema owner when explicit coordinate lookup is needed. */
 export interface SchemaOrigin {
@@ -241,11 +246,11 @@ export type PreparationFailure = {
     }
 );
 
-/** Preparation transfers an owned PreparedSchema or a refusal that judges no instance. Ready means prepared, not decidable: evaluation may still return no-verdict. */
-export type SchemaPreparation =
+/** Preparation transfers an independently owned validator or a refusal that judges no instance. Ready means prepared, not decidable: evaluation may still return no-verdict. */
+export type SchemaPreparation<V = PreparedSchema> =
   | {
       /** Preparation succeeded; dispose the transferred schema. */ status: "ready";
-      /** Independent prepared schema owner. */ schema: PreparedSchema;
+      /** Independent prepared schema owner. */ schema: V;
     }
   | {
       /** Preparation failed before evaluating any instance. */ status: "refused";
@@ -365,7 +370,7 @@ export interface ReferenceLimits {
 export function referenceLimits(): Readonly<ReferenceLimits> {
   requireReady();
   return Object.freeze({
-    maxReportBytes: wasmCall(() => wasm.referenceLimits()),
+    maxReportBytes: wasmCall(() => bridge.referenceLimits()),
   });
 }
 
@@ -375,34 +380,53 @@ export interface WorkOptions {
   signal?: AbortSignal;
 }
 
-/** Built-in evaluator budgets. Each numeric value is a nonnegative 32-bit integer; evaluationSdkWorkUnits, patternSearchWorkUnits and schemaResources also accept null. Preparation exhaustion returns a preparation failure; evaluation exhaustion returns no-verdict. Exhausted diagnostics preserve an established failure with problemsComplete false. These budgets are not elapsed-time deadlines or total process-memory bounds. */
-export interface EvaluatorLimits {
-  /** Cooperative SDK evaluation work units; null (default) sets no caller-selected cap. Internal capability bounds still apply. These are SDK-defined debits, not CPU operations or a count of schema steps. */
-  evaluationSdkWorkUnits: number | null;
-  /** Maximum SDK work charged to one uncancellable pattern search; default 250,000,000. A larger charge returns pattern-search-work-limit: before a linear search, and when a backtracking search for lookaround or a backreference reaches it. null removes the ceiling. Every lane enforces it, and changing it selects no lane. This is not a deadline. */
-  patternSearchWorkUnits: number | null;
-  /** Maximum UTF-8 bytes in one schema pattern and its expanded form; default 1,048,576. */
-  patternBytes: number;
-  /** Caller-selected authored pattern group ceiling; default 32. The supported maximum remains 32 even when a larger value is requested. */
-  patternDepth: number;
-  /** Aggregate retained pattern-form bytes; default 4,194,304. Equivalent normalized forms share one immutable program across value patterns and property names. Expanded forms can be larger than their authored patterns. */
-  totalPatternBytes: number;
-  /** Immutable pattern-program footprint; default and supported maximum 67,108,864 bytes. Per-call search caches use evaluationSdkReservationBytes; this is not a process-memory measurement. */
-  totalPatternMemory: number;
-  /** Cumulative SDK evaluation storage reservations; default 50,331,648 bytes. Includes proof, memo, scratch, search-cache and diagnostic storage. These are SDK estimates, not allocator requests, peak live memory, immutable pattern-program size or a process-memory bound. */
-  evaluationSdkReservationBytes: number;
-  /** Reached schema-resource bound; null (default) sets no additional resource-count cap. Original-environment preparation keeps its own footprint and 512 MiB storage allowance, with no work cap by default. */
-  schemaResources: number | null;
+/** Resources, original-environment limits and cancellation for one preparation. */
+export interface PrepareOptions<L = never> extends WorkOptions {
+  /** Explicit immutable resources. Omission selects an empty set. */
+  resources?: ExternalSchemas;
+  /** Optional budgets specific to the selected evaluator. */
+  limits?: L;
+  /** Overrides for the original schema environment's preparation limits. */
+  preparationLimits?: Partial<PreparationLimits>;
 }
 
-/** Inputs for one bounded preparation with the built-in evaluator. Resources are explicit immutable inputs and are never fetched. The evaluator interprets the selected original schema profile, including supported external dialects and custom vocabularies. Missing content, local undefined effects and unsupported capabilities remain distinct: evaluation may establish a result through an independent branch, prove undefined dependence, or return a typed no-verdict. Evaluated annotations and bounded recursive reasoning participate in that decision. Pre-aborted work returns a cancelled preparation failure. */
-export interface PrepareOptions extends WorkOptions {
-  /** Explicit resources borrowed for this preparation; omitted means none. No URI is fetched and the passed owner remains caller-owned. */
+/** @internal */
+export interface PreparationRequest<L> {
+  root: Schema | string;
   resources?: ExternalSchemas;
-  /** Overrides for built-in evaluator budgets; unspecified entries use evaluatorLimits(). */
-  limits?: Partial<EvaluatorLimits>;
-  /** Overrides for original-environment preparation; unspecified entries use preparationLimits(). Separate from evaluator limits. */
-  preparationLimits?: Partial<PreparationLimits>;
+  limits?: L;
+  settings?: string;
+  signal?: AbortSignal;
+}
+
+declare const evaluatorTypes: unique symbol;
+
+/** Evaluator selected by the application. Its implementation determines its budgets and whether preparation is asynchronous. */
+export class Evaluator<L, R> {
+  /** Associates the selected budgets and preparation result in TypeScript. */
+  declare readonly [evaluatorTypes]: (limits: L) => R;
+  readonly #run: (request: PreparationRequest<L>) => R;
+  private constructor(run: (request: PreparationRequest<L>) => R) {
+    this.#run = run;
+  }
+  /** @internal */
+  static from<L, R>(
+    run: (request: PreparationRequest<L>) => R,
+  ): Evaluator<L, R> {
+    return new Evaluator(run);
+  }
+  /** @internal */
+  static prepare<L, R>(
+    evaluator: Evaluator<L, R>,
+    request: PreparationRequest<L>,
+  ): R {
+    if (!evaluator || typeof evaluator !== "object" || !(#run in evaluator))
+      throw new SdkError(
+        "invalid-evaluator",
+        "Choose a schema evaluator for preparation.",
+      );
+    return evaluator.#run(request);
+  }
 }
 
 /** Existing Rust preparation and registration budgets. Numbers are nonnegative 32-bit integers. These estimates are neither process-memory ceilings nor elapsed-time deadlines. */
@@ -429,7 +453,7 @@ export interface ResourceRegistrationOptions extends WorkOptions {
 export function preparationLimits(): Readonly<PreparationLimits> {
   requireReady();
   return Object.freeze(
-    decode<PreparationLimits>(wasmCall(() => wasm.preparationLimits())),
+    decode<PreparationLimits>(wasmCall(() => bridge.preparationLimits())),
   );
 }
 
@@ -499,53 +523,14 @@ export interface ReferenceOptions extends WorkOptions {
   resources?: ExternalSchemas;
 }
 
-/** Return a fresh frozen copy of default evaluator budgets. Requires initialization; values describe work/depth/retention units rather than elapsed-time deadlines. */
-export function evaluatorLimits(): Readonly<EvaluatorLimits> {
-  requireReady();
-  return Object.freeze(
-    decode<EvaluatorLimits>(wasmCall(() => wasm.evaluatorLimits())),
-  );
-}
-
-function encodedLimits(limits: Partial<EvaluatorLimits> = {}): string {
-  const defaults = evaluatorLimits();
-  const encoded: Record<string, number | null> = {};
-  for (const [key, value] of optionEntries(
-    limits,
-    "Evaluator limits",
-    "invalid-evaluator-limits",
-  )) {
-    // The per-search ceiling also accepts null to remove its finite default.
-    const budget =
-      typeof value === "number" &&
-      Number.isSafeInteger(value) &&
-      value >= 0 &&
-      value <= 0xffffffff;
-    if (
-      !Object.hasOwn(defaults, key) ||
-      !(
-        budget ||
-        (value === null &&
-          (key === "patternSearchWorkUnits" ||
-            defaults[key as keyof EvaluatorLimits] === null))
-      )
-    )
-      throw new SdkError(
-        "invalid-evaluator-limits",
-        "Evaluator limits must be known budgets, each a nonnegative integer no greater than 4294967295; evaluationSdkWorkUnits, patternSearchWorkUnits and schemaResources may also be null to remove their caps.",
-      );
-    encoded[key.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())] = value;
-  }
-  return JSON.stringify(encoded);
-}
-
 /** @internal */
 export const resourceRaw = (owner: ExternalSchemas) =>
   handle<wasm.WasmResources>(owner);
 
-function schemaRaw(owner: Schema): wasm.WasmSchema {
+/** @internal */
+export function schemaRaw(owner: Schema): wasm.WasmSchema {
   const raw = handle<wasm.WasmSchema>(owner);
-  if (!(raw instanceof wasm.WasmSchema))
+  if (!(raw instanceof bridge.WasmSchema))
     throw new SdkError(
       "document-conformance",
       "A schema retained from a conformant document is required.",
@@ -572,7 +557,7 @@ function resourceUri(uri: string, maxIdentityBytes?: number): string {
   return boundedText(
     uri,
     maxIdentityBytes ??
-      (identityBytes ??= wasmCall(() => wasm.identityByteLimit())),
+      (identityBytes ??= wasmCall(() => bridge.identityByteLimit())),
   );
 }
 
@@ -596,7 +581,7 @@ export class ExternalSchemas extends Managed {
       return;
     }
     if (entries === undefined && options === undefined) {
-      super(wasmCall(() => new wasm.WasmResources()));
+      super(wasmCall(() => new bridge.WasmResources()));
       return;
     }
     const settings = registrationOptions(
@@ -614,7 +599,7 @@ export class ExternalSchemas extends Managed {
         const bounded = resourceUri(uri, settings.maxIdentityBytes);
         registrationActive(settings.signal);
         sdkCall(() =>
-          (pending ??= new wasm.WasmResourceEntries(settings.encoded)).push(
+          (pending ??= new bridge.WasmResourceEntries(settings.encoded)).push(
             bounded,
             jsonRaw(document),
           ),
@@ -623,9 +608,9 @@ export class ExternalSchemas extends Managed {
       registrationActive(settings.signal);
       raw =
         !pending && settings.encoded === undefined
-          ? wasmCall(() => new wasm.WasmResources())
+          ? wasmCall(() => new bridge.WasmResources())
           : sdkCall(() =>
-              (pending ??= new wasm.WasmResourceEntries(
+              (pending ??= new bridge.WasmResourceEntries(
                 settings.encoded,
               )).build(false),
             );
@@ -676,34 +661,30 @@ export class ExternalSchemas extends Managed {
       ) ?? undefined
     );
   }
-  /** Prepare a resource in this set as its own JSON Schema root. uri is its retrieval identity for relative references and diagnostics; its own $id governs when present. Uses the same evaluator limits, preparationLimits and signal options as Schema.prepare, with this set supplying the resources. An unavailable URI returns a refused preparation, never a value outcome. Ready owns an independent disposable PreparedSchema; failures and cancellation leave this set usable for retries. */
-  prepare(
+  /** Prepare a resource in this set as its own JSON Schema root. uri is its retrieval identity for relative references and diagnostics; its own $id governs when present. Choose the evaluator as for Schema.prepare. This set supplies the resources. An unavailable URI returns a preparation refusal. A successful preparation owns an independent validator. Failures and cancellation leave this set usable for retries. */
+  prepare<L, R>(
     uri: string,
-    options: Omit<PrepareOptions, "resources"> = {},
-  ): SchemaPreparation {
+    evaluator: Evaluator<L, R>,
+    options: Omit<PrepareOptions<NoInfer<L>>, "resources"> = {},
+  ): R {
     requireReady();
     resourceRaw(this);
     optionsObject(options, "invalid-work-options", "Preparation options");
     const { limits, preparationLimits, ...work } = options;
     const signal = workSignal(work);
-    const encoded = limits === undefined ? undefined : encodedLimits(limits);
     const settings = preparationSettings(preparationLimits);
-    const bounded = resourceUri(uri, settings.maxIdentityBytes);
-    return takePreparation(
-      // Options can run caller code, so the handle is taken after them.
-      sdkCall(() =>
-        resourceRaw(this).prepare(
-          bounded,
-          encoded,
-          settings.encoded,
-          isAborted(signal),
-        ),
-      ),
-    );
+    const root = resourceUri(uri, settings.maxIdentityBytes);
+    return Evaluator.prepare(evaluator, {
+      root,
+      resources: this,
+      limits,
+      settings: settings.encoded,
+      signal,
+    });
   }
 }
 
-/** An original contextual schema, not yet prepared. Obtain it from ConformantDocument.inputSchema(), outputSchema(), or schema(); it retains its whole proved document until disposed or finalized, even after proof and document disposal. Each prepare() returns an independent prepared owner; retain the PreparedSchema for repeated evaluation. */
+/** An original contextual schema, not yet prepared. Obtain it from ConformantDocument.inputSchema(), outputSchema(), or schema(); it retains its whole proved document until disposed or finalized, even after proof and document disposal. Each successful preparation returns an independent validator that can evaluate multiple values. */
 export class Schema extends Managed {
   private constructor(raw: wasm.WasmSchema) {
     super(raw);
@@ -715,66 +696,29 @@ export class Schema extends Managed {
   json(): ExactJson {
     return new ExactJson(wasmCall(() => schemaRaw(this).json()));
   }
-  /** Prepare with the built-in evaluator. Ready transfers a disposable PreparedSchema independent of this owner and preserves its original reference environment; it does not promise every value is decidable. Missing external content or a locally undefined predicate is not a blanket refusal: each evaluation accounts for applicator dependence and evaluated annotations. Unsupported reasoning, exhausted limits and cancellation remain explicit failures or no-verdict outcomes. Supplying a different resource snapshot requires a new preparation; existing prepared owners keep their original meaning. Cancelled/transient failures do not poison retries. Pre-aborted work returns a cancelled preparation failure. */
-  prepare(options: PrepareOptions = {}): SchemaPreparation {
+  /** Prepare this original schema with the application's evaluator. A refusal judges no value. The validator owns what it needs after this schema and its resources are disposed. */
+  prepare<L, R>(
+    evaluator: Evaluator<L, R>,
+    options: PrepareOptions<NoInfer<L>> = {},
+  ): R {
     requireReady();
     schemaRaw(this);
-    // Options can run caller code, so the handle is taken after them.
-    const { resources, limits, preparationLimits, signal } =
-      prepareOptions(options);
-    // Omitted resources and limits cross the bridge as absent: the engine uses
-    // its shared empty set and default budgets without building either.
-    const encoded = limits === undefined ? undefined : encodedLimits(limits);
+    optionsObject(options, "invalid-work-options", "Preparation options");
+    const { resources, limits, preparationLimits, ...work } = options;
+    const signal = workSignal(work);
     const settings = preparationSettings(preparationLimits);
-    const preparation = sdkCall(() =>
-      resources === undefined
-        ? schemaRaw(this).prepare(encoded, settings.encoded, isAborted(signal))
-        : schemaRaw(this).prepareWith(
-            resourceRaw(resources),
-            encoded,
-            settings.encoded,
-            isAborted(signal),
-          ),
-    );
-    return takePreparation(preparation);
+    return Evaluator.prepare(evaluator, {
+      root: this,
+      resources,
+      limits,
+      settings: settings.encoded,
+      signal,
+    });
   }
   /** Return a NEW independently disposable owner of this original schema. */
   retain(): Schema {
     return Schema.fromRaw(wasmCall(() => schemaRaw(this).retain()));
   }
-}
-
-function takePreparation(preparation: wasm.WasmPreparation): SchemaPreparation {
-  try {
-    const result = decode<
-      Exclude<SchemaPreparation, { status: "ready" }> | { status: "ready" }
-    >(wasmCall(() => preparation.result()));
-    if (result.status !== "ready") {
-      if (result.status !== "refused")
-        throw new Error("Invalid preparation result.");
-      return result;
-    }
-    const prepared = wasmCall(() => preparation.takeSchema());
-    if (!prepared)
-      throw new Error("Preparation invariant: ready schema missing.");
-    return {
-      status: "ready",
-      schema: adopt(prepared, PreparedSchema.fromRaw),
-    };
-  } finally {
-    freeRaw(preparation);
-  }
-}
-
-function prepareOptions(options: PrepareOptions): {
-  resources?: ExternalSchemas;
-  limits?: Partial<EvaluatorLimits>;
-  preparationLimits?: Partial<PreparationLimits>;
-  signal?: AbortSignal;
-} {
-  optionsObject(options, "invalid-work-options", "Preparation options");
-  const { resources, limits, preparationLimits, ...work } = options;
-  return { resources, limits, preparationLimits, signal: workSignal(work) };
 }
 
 /** @internal */
@@ -799,7 +743,8 @@ export function referenceOptions(options: ReferenceOptions): {
   return { resources, maxReportBytes, aborted: isAborted(signal) };
 }
 
-function workSignal(options: WorkOptions): AbortSignal | undefined {
+/** @internal */
+export function workSignal(options: WorkOptions): AbortSignal | undefined {
   let signal: AbortSignal | undefined;
   for (const [key, value] of optionEntries(
     options,
@@ -823,7 +768,8 @@ function workSignal(options: WorkOptions): AbortSignal | undefined {
   return signal;
 }
 
-function isAborted(signal: AbortSignal | undefined): boolean {
+/** @internal */
+export function isAborted(signal: AbortSignal | undefined): boolean {
   if (signal === undefined) return false;
   // Use the host brand check, including valid signals from another browser realm.
   return Object.getOwnPropertyDescriptor(
@@ -832,7 +778,8 @@ function isAborted(signal: AbortSignal | undefined): boolean {
   )!.get!.call(signal) as boolean;
 }
 
-function cancelledValue(): ValueOutcome {
+/** @internal */
+export function cancelledValue(): ValueOutcome {
   return {
     status: "no-verdict",
     detail: {
@@ -846,10 +793,10 @@ function cancelledValue(): ValueOutcome {
 
 /** Disposable prepared schema that survives disposal of its document, external-schema, operation and original-schema handles. Its evaluator may retain immutable original sources. Repeated evaluation borrows exact input; ordinary inputs are admitted and temporary owners released within the call. No verdict here proves whole-document conformance. */
 export class PreparedSchema extends Managed {
-  private constructor(raw: wasm.WasmPrepared) {
+  private constructor(raw: WasmPrepared) {
     super(raw);
   }
-  /** @internal */ static fromRaw(raw: wasm.WasmPrepared): PreparedSchema {
+  /** @internal */ static fromRaw(raw: WasmPrepared): PreparedSchema {
     return new PreparedSchema(raw);
   }
   // Overload order matters: an untyped (any) argument takes the first
@@ -872,11 +819,11 @@ export class PreparedSchema extends Managed {
   /** Admit exact JSON text or UTF-8 bytes as parseJson does, under the default limits (32 MiB, 10,000 container levels and 1,000,000 nodes), then check it cheaply: evaluateJson("7") checks the number 7. Bytes past the byte limit, or text with more UTF-16 units than it, cross into Wasm only as the prefix that establishes the refusal. Every value outcome is returned, including undefined and no-verdict; input-error is admission failure only. Duplicate members yield no-verdict and numbers are never rounded. Wrong input types and literal unpaired UTF-16 text throw, as for parseJson; exact admission precedes cancellation observation. Use parseJson with larger limits to admit a value past the defaults. Then pass the resulting ExactJson to evaluate. Cancellation cannot preempt synchronous Wasm. */
   evaluateJson(input: ExactInput, options: WorkOptions = {}): JsonCheck {
     requireReady();
-    handle<wasm.WasmPrepared>(this);
+    handle<WasmPrepared>(this);
     const signal = workSignal(options);
     const data = exact(input);
     // Options can run caller code, so the handle is taken after them.
-    const prepared = handle<wasm.WasmPrepared>(this);
+    const prepared = handle<WasmPrepared>(this);
     try {
       return decode(
         typeof data === "string"
@@ -890,11 +837,11 @@ export class PreparedSchema extends Managed {
   /** Admit exact JSON text or UTF-8 bytes and return explain's diagnostics, with no input owner to dispose. Uses evaluateJson's default admission limits (32 MiB, 10,000 container levels and 1,000,000 nodes), errors and cancellation order. Numbers remain exact; duplicate members yield no-verdict. Expected admission failures return input-error; wrong input types and literal unpaired UTF-16 text throw. For custom admission limits or repeated checks, parseJson first, then explain and dispose the exact owner. Cancellation cannot preempt synchronous Wasm. */
   explainJson(input: ExactInput, options: WorkOptions = {}): JsonCheck {
     requireReady();
-    handle<wasm.WasmPrepared>(this);
+    handle<WasmPrepared>(this);
     const signal = workSignal(options);
     const data = exact(input);
     // Options can run caller code, so the handle is taken after them.
-    const prepared = handle<wasm.WasmPrepared>(this);
+    const prepared = handle<WasmPrepared>(this);
     try {
       return decode(
         typeof data === "string"
@@ -923,7 +870,7 @@ export class PreparedSchema extends Managed {
   /** Return a NEW independently disposable owner sharing prepared state; it remains valid after the prior prepared owner is disposed. */
   retain(): PreparedSchema {
     return PreparedSchema.fromRaw(
-      wasmCall(() => handle<wasm.WasmPrepared>(this).retain()),
+      wasmCall(() => handle<WasmPrepared>(this).retain()),
     );
   }
 }
@@ -935,7 +882,7 @@ function checkValue(
   explain: boolean,
 ): ValueCheck {
   requireReady();
-  handle<wasm.WasmPrepared>(schema);
+  handle<WasmPrepared>(schema);
   const exact = isExact(value) ? value : undefined;
   if (exact) jsonRaw(exact);
   const signal = workSignal(options);
@@ -943,8 +890,8 @@ function checkValue(
   // Options and ordinary conversion can run caller code, so both handles are
   // taken only where they are used.
   const run = (owner: ExactJson, cancelled: boolean): ValueOutcome => {
-    const prepared = handle<wasm.WasmPrepared>(schema);
-    const raw = jsonRaw(owner);
+    const prepared = handle<WasmPrepared>(schema);
+    const raw = jsonRaw(owner) as EvaluatorJson;
     return decode(
       explain
         ? wasmCall(() => prepared.explain(raw, cancelled))
@@ -952,40 +899,47 @@ function checkValue(
     );
   };
   if (exact) return run(exact, isAborted(signal));
-  let temporary: ExactJson | undefined;
+  const temporary = admitOrdinary(value);
+  if (!(temporary instanceof ExactJson)) return temporary;
   try {
-    let text: string;
-    try {
-      text = encodeOrdinary(value, {});
-    } catch (error) {
-      if (!(error instanceof JsonEncodingError)) throw error;
-      return {
-        status: "input-error",
-        error: {
-          code: error.code as ValueAdmissionFailure["code"],
-          instancePointer: error.inputPointer,
-          message: error.message,
-        },
-      };
-    }
-    try {
-      temporary = new ExactJson(wasm.WasmJson.parseText(text));
-    } catch (error) {
-      // Only known JSON admission limits can refuse text produced by the checked encoder.
-      const code = ordinaryLimitCode(error);
-      if (code === undefined) throw error;
-      return {
-        status: "input-error",
-        error: {
-          code,
-          instancePointer: null,
-          message: ORDINARY_LIMITS,
-        },
-      };
-    }
     if (isAborted(signal)) return cancelledValue();
     return run(temporary, false);
   } finally {
-    temporary?.dispose();
+    temporary.dispose();
+  }
+}
+
+/** @internal */
+export function admitOrdinary(
+  value: JsonInput,
+): ExactJson | Extract<ValueCheck, { status: "input-error" }> {
+  let text: string;
+  try {
+    text = encodeOrdinary(value, {});
+  } catch (error) {
+    if (!(error instanceof JsonEncodingError)) throw error;
+    return {
+      status: "input-error",
+      error: {
+        code: error.code as ValueAdmissionFailure["code"],
+        instancePointer: error.inputPointer,
+        message: error.message,
+      },
+    };
+  }
+  try {
+    return new ExactJson(bridge.WasmJson.parseText(text));
+  } catch (error) {
+    // Only known JSON admission limits can refuse text produced by the checked encoder.
+    const code = ordinaryLimitCode(error);
+    if (code === undefined) throw error;
+    return {
+      status: "input-error",
+      error: {
+        code,
+        instancePointer: null,
+        message: ORDINARY_LIMITS,
+      },
+    };
   }
 }

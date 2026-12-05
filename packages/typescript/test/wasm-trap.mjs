@@ -15,6 +15,7 @@ globalThis.FinalizationRegistry = class {
     return true;
   }
 };
+const { defaultEvaluator } = await import("../dist/json-schema-evaluator.js");
 const sdk = await import("../dist/index.js");
 const http = await import("../dist/http-discovery.js");
 const testing = await import("../dist/testing.js");
@@ -69,7 +70,7 @@ if (mode === "initialize") {
   const proof = document.validate().document;
   const operation = proof.operation("op");
   const schema = proof.inputSchema(operation.key);
-  const prepared = schema.prepare().schema;
+  const prepared = schema.prepare(defaultEvaluator).schema;
   const exact = sdk.parseJson('{"a":1}').value;
   const cursor = exact.members();
   const resources = new sdk.ExternalSchemas();
@@ -105,7 +106,7 @@ if (mode === "initialize") {
           throw error;
         }
       };
-      invoke = () => largeSchema.prepare();
+      invoke = () => largeSchema.prepare(defaultEvaluator);
       break;
     }
     case "parse":
@@ -150,7 +151,7 @@ if (mode === "initialize") {
       break;
     case "preparation-transfer":
       bridge.WasmPreparation.prototype.result = trap;
-      invoke = () => schema.prepare();
+      invoke = () => schema.prepare(defaultEvaluator);
       break;
     case "validation-transfer":
       bridge.WasmDocumentValidation.prototype.report = trap;
@@ -225,7 +226,7 @@ if (mode === "initialize") {
     () => exact.locate(null),
     () => exact.get(null),
     () => resources.with("https://trap.test/schema", exact, options),
-    () => schema.prepare(),
+    () => schema.prepare(defaultEvaluator),
     () => sdk.parseJson("0"),
     () => sdk.ExactJson.from(0),
     () => sdk.Document.create(),
@@ -236,7 +237,7 @@ if (mode === "initialize") {
     () => cursor.next(),
     () => proof.inputSchema(operation.key),
     () => resources.retain(),
-    () => resources.prepare("https://trap.test/schema"),
+    () => resources.prepare("https://trap.test/schema", defaultEvaluator),
     () => prepared.evaluate(0),
     () => prepared.explain(exact),
     () =>

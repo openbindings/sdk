@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import {
   parseJson,
   Document,
@@ -59,7 +60,7 @@ async function caller(
       ? validated.inputSchema(operation.key)
       : undefined;
     if (!contract) return undefined;
-    const prepared = contract.prepare({
+    const prepared = contract.prepare(defaultEvaluator, {
       resources,
       limits: { evaluationSdkWorkUnits: 2000000 },
       signal: new AbortController().signal,
@@ -68,20 +69,20 @@ async function caller(
     using input = prepared.schema;
     using value = ExactJson.from(7);
     input.evaluate(value) satisfies ValueOutcome;
-    contract.prepare({
+    contract.prepare(defaultEvaluator, {
       // @ts-expect-error unknown preparation options are rejected
       unknownPreparationOption: true,
     });
-    contract.prepare({
+    contract.prepare(defaultEvaluator, {
       limits: {
         evaluationSdkWorkUnits: null,
         evaluationSdkReservationBytes: 0,
       },
     });
     // @ts-expect-error Retired work name has no compatibility alias.
-    contract.prepare({ limits: { evaluationSteps: 1 } });
+    contract.prepare(defaultEvaluator, { limits: { evaluationSteps: 1 } });
     // @ts-expect-error Retired storage name has no compatibility alias.
-    contract.prepare({ limits: { programBytes: 1 } });
+    contract.prepare(defaultEvaluator, { limits: { programBytes: 1 } });
     const result: ValueOutcome = input.explain(value);
     if (result.status === "fails") {
       result.problems[0]!.instance satisfies string;
@@ -537,10 +538,14 @@ using removedSnapshot: Document = changedSnapshot.remove("/description");
 using emptySnapshot: Document = parsedOnly.edit([]);
 
 function suppliedRoot(resources: ExternalSchemas) {
-  const result = resources.prepare("https://example.test/root", {
-    limits: { patternBytes: 1024 },
-    signal: new AbortController().signal,
-  });
+  const result = resources.prepare(
+    "https://example.test/root",
+    defaultEvaluator,
+    {
+      limits: { patternBytes: 1024 },
+      signal: new AbortController().signal,
+    },
+  );
   if (result.status === "ready") {
     result.schema.evaluate({ value: 1 });
     result.schema.dispose();
@@ -548,8 +553,10 @@ function suppliedRoot(resources: ExternalSchemas) {
     const failure: string = result.failure.kind;
     void failure;
   }
-  // @ts-expect-error This owner supplies the resource set for preparation.
-  resources.prepare("https://example.test/root", { resources });
+  resources.prepare("https://example.test/root", defaultEvaluator, {
+    // @ts-expect-error This owner supplies the resource set for preparation.
+    resources,
+  });
 }
 void suppliedRoot;
 

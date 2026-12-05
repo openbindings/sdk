@@ -42,7 +42,7 @@ for (const name of ["worker.mjs", "worker-owner.mjs", "worker-view.mjs"]) {
   // Resolve the delivered example's bare package import exactly as a bundler would.
   files.set(
     "/examples/" + name,
-    raw.replaceAll('"@openbindings/sdk"', '"/dist/index.js"'),
+    raw.replaceAll('"@openbindings/sdk"', '"/dist/index.js"').replaceAll('"@openbindings/sdk/json-schema-evaluator"', '"/dist/json-schema-evaluator.js"'),
   );
 }
 files.set(
@@ -55,7 +55,7 @@ files.set(
 let sdk,testing; self.onmessage=async({data})=>{try {
  if(data.kind==='initialize') {
   const t=data.timed?()=>performance.now():()=>0; const setup={}; let s=t();
-  sdk=await import('/dist/index.js'); setup.moduleImport=t()-s;
+  sdk={...await import('/dist/index.js'), ...await import('/dist/json-schema-evaluator.js')}; setup.moduleImport=t()-s;
   s=t(); const bytes=await(await fetch('/dist/wasm/openbindings_wasm_bg.wasm')).arrayBuffer();setup.loopbackAssetFetch=t()-s;
   s=t(); const module=await WebAssembly.compile(bytes);setup.compile=t()-s;
   s=t();await sdk.initialize(module);setup.instantiateAndInitialize=t()-s;

@@ -180,49 +180,48 @@ console.log("Installed README discovery block compiled and ran verbatim with sim
     cwd: temporary,
     stdio: "inherit",
   });
-  copyFileSync(
-    join(root, "test/api-quality-cases.mjs"),
-    join(temporary, "api-quality-cases.mjs"),
-  );
-  copyFileSync(
-    join(root, "test/fixed-diagnostic-cases.mjs"),
-    join(temporary, "fixed-diagnostic-cases.mjs"),
-  );
-  copyFileSync(
-    join(root, "test/diagnostic-policy-cases.mjs"),
-    join(temporary, "diagnostic-policy-cases.mjs"),
-  );
-  copyFileSync(
-    join(root, "test/diagnostic-budget-cases.mjs"),
-    join(temporary, "diagnostic-budget-cases.mjs"),
-  );
-  copyFileSync(
-    join(root, "test/diagnostic-details-cases.mjs"),
-    join(temporary, "diagnostic-details-cases.mjs"),
-  );
-  copyFileSync(
-    join(root, "test/inspect-edit-example-cases.mjs"),
-    join(temporary, "inspect-edit-example-cases.mjs"),
-  );
-  copyFileSync(
-    join(root, "test/conformant-contracts.mjs"),
-    join(temporary, "conformant-contracts.mjs"),
-  );
   for (const name of [
-    "api-quality",
-    "fixed-diagnostic",
-    "diagnostic-details",
-    "inspect-edit-example",
+    "api-quality-cases.mjs",
+    "fixed-diagnostic-cases.mjs",
+    "diagnostic-policy-cases.mjs",
+    "diagnostic-budget-cases.mjs",
+    "diagnostic-details-cases.mjs",
+    "inspect-edit-example-cases.mjs",
+    "conformant-contracts.mjs",
   ]) {
-    const filename = join(temporary, name + "-cases.mjs");
+    const filename = join(temporary, name);
     writeFileSync(
       filename,
-      readFileSync(filename, "utf8").replaceAll(
-        "../dist/testing.js",
-        "@openbindings/sdk/testing",
-      ),
+      readFileSync(join(root, "test", name), "utf8")
+        .replaceAll("../dist/testing.js", "@openbindings/sdk/testing")
+        .replaceAll(
+          "../dist/json-schema-evaluator.js",
+          "@openbindings/sdk/json-schema-evaluator",
+        ),
     );
   }
+  writeFileSync(
+    join(temporary, "worker-evaluator.mjs"),
+    `
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { initialize, ExactJson, ExternalSchemas, workerEvaluator } from "@openbindings/sdk";
+await initialize(await readFile(new URL(import.meta.resolve("@openbindings/sdk/core.wasm"))));
+const module = new URL("./node_modules/@openbindings/sdk/examples/true-only.mjs", import.meta.url);
+const value = ExactJson.from(true);
+const resources = new ExternalSchemas([["urn:example", value]]);
+try {
+  const ready = await resources.prepare("urn:example", workerEvaluator(module, { timeoutMs: 5000 }));
+  assert.equal(ready.status, "ready");
+  try { assert.deepEqual(await ready.schema.evaluate(value), { status: "satisfies" }); }
+  finally { ready.schema.dispose(); }
+} finally { resources.dispose(); value.dispose(); }
+`,
+  );
+  execFileSync(process.execPath, [join(temporary, "worker-evaluator.mjs")], {
+    cwd: temporary,
+    stdio: "inherit",
+  });
   const declaration = readdirSync(join(installed, "dist"))
     .filter((name) => name.endsWith(".d.ts"))
     .sort()

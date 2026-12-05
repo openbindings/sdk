@@ -19,10 +19,14 @@ wasm-bindgen.workspace = true
 # Warm the engine's existing randomized hash seed at the explicit host boundary.
 ahash = "=0.8.12"
 
+[features]
+json-schema-evaluator = ["dep:openbindings-json-schema-evaluator"]
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies.openbindings-json-schema-evaluator]
+optional = true
 version = "=0.2.0-alpha.1"
 path = "../openbindings-json-schema-evaluator"
 

@@ -1,3 +1,4 @@
+import { defaultEvaluator } from "../dist/json-schema-evaluator.js";
 import { prepareInput } from "./conformant-contracts.mjs";
 /** Public diagnostic policy checks shared with a freshly installed package. */
 export function diagnosticPolicyCases(sdk) {
@@ -131,7 +132,7 @@ export function diagnosticPolicyCases(sdk) {
       "absent input declares no contract",
     );
     const declared = own(proof.inputSchema("op"));
-    const prepared = declared.prepare();
+    const prepared = declared.prepare(defaultEvaluator);
     check(
       prepared.status === "ready",
       "conformant document allows preparation",
@@ -146,7 +147,7 @@ export function diagnosticPolicyCases(sdk) {
       "ordinary input errors remain admission outcomes",
     );
     const error = thrown(() =>
-      declared.prepare({ unknownPreparationOption: true }),
+      declared.prepare(defaultEvaluator, { unknownPreparationOption: true }),
     );
     check(
       error instanceof sdk.SdkError &&

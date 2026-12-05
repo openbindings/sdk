@@ -10,6 +10,7 @@ const [packagePath, params] = process.argv.slice(2);
 const p = JSON.parse(params);
 const base = pathToFileURL(resolve(packagePath) + "/dist/");
 const sdk = await import(new URL("index.js", base));
+const { defaultEvaluator } = await import(new URL("json-schema-evaluator.js", base));
 await sdk.initialize(await readFile(new URL("wasm/openbindings_wasm_bg.wasm", base)));
 const bridge = await import(new URL("wasm/openbindings_wasm.js", base));
 const wasm = await bridge.default();
@@ -73,7 +74,7 @@ function prepare() {
       assert.equal(e.code, "resource");
       const afterBytes = memory(), ms = performance.now() - registrationStart;
       const small = own(new sdk.ExternalSchemas([["urn:retry", parsed(sdk.parseJson("true"))]]));
-      assert.equal(own(small.prepare("urn:retry").schema).evaluate(7).status, "satisfies");
+      assert.equal(own(small.prepare("urn:retry", defaultEvaluator).schema).evaluate(7).status, "satisfies");
       return { status: "refused", stage: "register", code: e.code, beforeBytes: registrationBefore,
         afterBytes, growthBytes: afterBytes - registrationBefore, ms };
     }
@@ -81,7 +82,7 @@ function prepare() {
   }
   const beforeBytes = memory();
   const start = performance.now();
-  const result = schema.prepare({ resources, preparationLimits: p.preparationLimits, limits: p.limits });
+  const result = schema.prepare(defaultEvaluator, { resources, preparationLimits: p.preparationLimits, limits: p.limits });
   const ms = performance.now() - start;
   const afterBytes = memory();
   let outcome = null, code = result.failure?.details?.resource ?? null, evaluateMs = null;
@@ -100,7 +101,7 @@ function prepare() {
   const highWaterBytes = memory();
   // A refusal is recoverable, unlike an allocation trap.
   const small = own(new sdk.ExternalSchemas([["urn:small", parsed(sdk.parseJson('{"type":"integer"}'))]]));
-  const retry = small.prepare("urn:small");
+  const retry = small.prepare("urn:small", defaultEvaluator);
   assert.equal(retry.status, "ready");
   assert.equal(own(retry.schema).evaluate(7).status, "satisfies");
   return { status: result.status, code, outcome, beforeBytes, afterBytes,
@@ -111,7 +112,7 @@ function hostile() {
   const doc = parsed(sdk.Document.parse(JSON.stringify({ openbindings: "0.2.0",
     operations: { op: { input: { type: "string", pattern: "^(?:a{1,200}){1,200}$" } } } })));
   const schema = own(proof(doc).inputSchema("op"));
-  const result = schema.prepare({ limits: p.limits });
+  const result = schema.prepare(defaultEvaluator, { limits: p.limits });
   assert.equal(result.status, "ready");
   const prepared = own(result.schema);
   const controller = new AbortController();
@@ -165,7 +166,7 @@ function recipe() {
   const schema = proof.inputSchema(key) ?? (p.kind === "ids" ? proof.schema("s") : undefined);
   if (schema) own(schema);
   const options = { ...prepareOptions, limits: { ...prepareOptions.limits, ...p.limits }, preparationLimits: limits };
-  const prepared = timed("prepare", () => schema ? schema.prepare({ ...options, resources }) : resources.prepare(uri, options));
+  const prepared = timed("prepare", () => schema ? schema.prepare(defaultEvaluator, { ...options, resources }) : resources.prepare(uri, defaultEvaluator, options));
   if (prepared.status !== "ready") return finish(prepared.status, prepared.failure?.details?.resource);
   const ready = own(prepared.schema);
   const valueText = p.kind === "records" ? JSON.stringify(recordsValue(p.n, p.distinct))

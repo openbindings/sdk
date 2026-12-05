@@ -3,6 +3,7 @@
 #![warn(clippy::return_self_not_must_use)]
 #![forbid(unsafe_code)]
 use openbindings::*;
+#[cfg(feature = "json-schema-evaluator")]
 use openbindings_json_schema_evaluator::{DefaultEvaluator, DefaultValidator, Limits};
 use serde_json::json;
 use std::cell::Cell;
@@ -34,6 +35,7 @@ macro_rules! object {
         text
     }};
 }
+mod evaluator_context;
 mod exact;
 mod limits;
 
@@ -97,6 +99,7 @@ fn limit_values(limits: JsonLimits) -> Vec<u32> {
         .to_vec()
 }
 // Absent limits mean the defaults, so ordinary preparation parses nothing.
+#[cfg(feature = "json-schema-evaluator")]
 fn evaluator(limits: Option<String>) -> Result<DefaultEvaluator, JsValue> {
     let limits: Limits = match limits {
         Some(text) => serde_json::from_str(&text).map_err(|_| {
@@ -1096,6 +1099,7 @@ impl WasmResources {
         )))
     }
     /// Prepare one resource at its retrieval URI as its own schema root.
+    #[cfg(feature = "json-schema-evaluator")]
     pub fn prepare(
         &self,
         uri: &str,
@@ -1218,6 +1222,7 @@ impl std::fmt::Debug for WasmSchema {
         f.debug_struct("WasmSchema").finish_non_exhaustive()
     }
 }
+#[cfg(feature = "json-schema-evaluator")]
 impl WasmSchema {
     fn prepare_in(
         &self,
@@ -1245,6 +1250,7 @@ impl WasmSchema {
         }
     }
     /// Prepare without supplied resources, sharing one empty set.
+    #[cfg(feature = "json-schema-evaluator")]
     pub fn prepare(
         &self,
         limits: Option<String>,
@@ -1259,6 +1265,7 @@ impl WasmSchema {
             cancelled,
         )
     }
+    #[cfg(feature = "json-schema-evaluator")]
     #[wasm_bindgen(js_name=prepareWith)]
     pub fn prepare_with(
         &self,
@@ -1277,16 +1284,19 @@ impl WasmSchema {
     }
 }
 /// A private transfer wrapper. Dropping it drops any untaken prepared schema.
+#[cfg(feature = "json-schema-evaluator")]
 #[wasm_bindgen]
 pub struct WasmPreparation {
     preparation: Option<Result<PreparedSchema<DefaultValidator>, PreparationFailure>>,
 }
+#[cfg(feature = "json-schema-evaluator")]
 impl std::fmt::Debug for WasmPreparation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WasmPreparation").finish_non_exhaustive()
     }
 }
 
+#[cfg(feature = "json-schema-evaluator")]
 #[wasm_bindgen]
 impl WasmPreparation {
     pub fn result(&self) -> String {
@@ -1304,16 +1314,19 @@ impl WasmPreparation {
         }
     }
 }
+#[cfg(feature = "json-schema-evaluator")]
 #[wasm_bindgen]
 pub struct WasmPrepared {
     prepared: PreparedSchema<DefaultValidator>,
 }
+#[cfg(feature = "json-schema-evaluator")]
 impl std::fmt::Debug for WasmPrepared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WasmPrepared").finish_non_exhaustive()
     }
 }
 
+#[cfg(feature = "json-schema-evaluator")]
 #[wasm_bindgen]
 impl WasmPrepared {
     pub fn evaluate(&self, value: &WasmJson, cancelled: bool) -> String {
@@ -1428,6 +1441,7 @@ pub fn validation_limits_bridge() -> Vec<usize> {
     let limits = ValidationLimits::default();
     vec![limits.max_findings, limits.max_pointer_bytes]
 }
+#[cfg(feature = "json-schema-evaluator")]
 #[wasm_bindgen(js_name=evaluatorLimits)]
 pub fn evaluator_limits() -> String {
     encoded(Limits::default())
