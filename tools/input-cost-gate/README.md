@@ -23,7 +23,7 @@ report a calibration difference as a regression.
 entry point it measures and a grid of sizes along one input dimension: JSON
 depth, keys and escapes, prefix and sequence framing, documents, validation and
 edits, schema registration, preparation, evaluation, explanation and
-comparison, source pull, kind description, invocation and discovery bodies. The
+comparison, source pull, kind description, invocation and HTTP discovery bodies. The
 `cost-sample` executable builds one family at one size in a fresh process and
 measures the public call three times.
 

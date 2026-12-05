@@ -43,10 +43,11 @@ JSON remains an `input-error` even when the signal is already aborted.
 
 ## Initialization
 
-The package runs on Node `^22.23.0 || ^24.17.0 || >=26.2.0`, the first releases whose bundled
-undici rejects a chunked body cut short as its connection closes
-([nodejs/undici#5273](https://github.com/nodejs/undici/pull/5273)) instead of handing `discover` the prefix
-as a complete body.
+The `./http-discovery` entry sets the package-wide Node range
+`^22.23.0 || ^24.17.0 || >=26.2.0`. Its client needs undici to reject
+truncated chunked responses. Outside HTTP discovery, only the shared Wasm
+initializer calls `fetch`, for URL, string and Request inputs and the default
+browser asset. [nodejs/undici#5273](https://github.com/nodejs/undici/pull/5273)
 
 Call and await `initialize()` before using the SDK. In Node ESM it reads the
 installed package's Wasm asset independently of the working directory. Browser

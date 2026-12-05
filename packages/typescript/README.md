@@ -20,8 +20,11 @@ settings.
 This `0.2.0-alpha.1` package is unpublished. Install a locally built archive;
 registry releases use the legacy API. Build the archive from a checkout of this
 repository with Rust 1.99.0 and its `wasm32-unknown-unknown` target,
-wasm-bindgen-cli 0.2.129 and a Node version in `^22.23.0 || ^24.17.0 || >=26.2.0` ([source replay](https://github.com/openbindings/sdk/blob/main/docs/REPLAY.md)
-lists the toolchain):
+wasm-bindgen-cli 0.2.129 and Node `^22.23.0 || ^24.17.0 || >=26.2.0`.
+The `./http-discovery` client sets this range for the whole package. It needs
+Node's bundled undici to reject truncated chunked responses. Outside HTTP
+discovery, only the shared Wasm initializer calls `fetch`. Node reads the default
+asset from disk. [Source replay](https://github.com/openbindings/sdk/blob/main/docs/REPLAY.md)
 
 ```sh
 cd packages/typescript
@@ -191,8 +194,8 @@ owners but does not promise shrinking process memory or Wasm capacity.
 ## Initialization
 
 Call and await `initialize()` once before any other SDK call, as the examples
-above do. The package runs on Node `^22.23.0 || ^24.17.0 || >=26.2.0` and in
-browsers and Workers. Hosts that allow entropy only during a request, such as
+above do. The package runs on the Node versions listed above and in browsers
+and Workers. Hosts that allow entropy only during a request, such as
 Cloudflare Workers, initialize inside a request; follow the
 [Workers guide](https://github.com/openbindings/sdk/blob/main/docs/workers.md).
 After an `SdkError` with code `wasm-trap`, return from the failed operation and

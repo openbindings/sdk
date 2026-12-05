@@ -28,9 +28,11 @@ Context admission is SDK policy: every object in context, including objects
 inside arrays, must have unique decoded member names. The pinned context
 document is silent on duplicates. This follows the parser-differential reason
 in [OBI-01](https://github.com/openbindings/spec/blob/d5649f2481228d53e819a565bca3863d5c16a4bd/openbindings.md#10-conformance):
-the same bytes can yield different values across parsers, and context carries
-credentials and endpoints. The SDK refuses ambiguity without interpreting
-members, using the exact JSON's existing duplicate index. Every request decoder
+the same bytes can yield different values across parsers. Context is an opaque
+JSON object the caller provides by value on each attempt. It can carry a
+credential, an approval or a configuration value the artifact does not supply.
+The SDK refuses ambiguity without interpreting members, using the exact JSON's
+existing duplicate index. Every request decoder
 that admits a context member applies the same check and reports it through its
 own error type.
 

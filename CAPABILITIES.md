@@ -49,7 +49,7 @@ and at TypeScript's `validateDocument`, `Document.parse` and `parseJson`
 value. `Publication::from_bytes` uses whole-document validation admission,
 including the default 10,000-container nesting cap.
 A document keeps the limits it was admitted under, and its edits apply them to
-the edited document. Discovery raises only the byte limit, to its configured
+the edited document. HTTP discovery raises only the byte limit, to its configured
 body bound; a body past the default node or nesting limit comes back undetermined
 and can be admitted by validating it again with larger limits through
 `validate_document_with_limits`. Schema preparation
@@ -196,7 +196,7 @@ targets and retained reports stay charged. The depth
 ceiling cannot be raised. Plain-name anchors and nested resource bases are supported.
 Comparison remains independent of OpenBindings conformance.
 
-## Discovery and kind implementations
+## HTTP discovery and kind implementations
 
 HTTP discovery acquires an interface document from an origin's well-known route,
 or from an explicit document URL, with bounded decoded bytes and an

@@ -245,7 +245,7 @@ bytes 1.12.1. The relocated arithmetic uses num-bigint 0.4.8 and num-traits
 0.2.19; both floors are included in consumer resolution checks. SDK packages, jsonschema, jsonschema-value and wasm-bindgen
 remain exact at their declared versions. The workspace lock fixes qualification.
 `tools/verify-consumer-compat.py` checks twelve configurations: baseline/AP,
-core/AP, evaluator/AP, portable discovery, all three interfaces, and native discovery/AP.
+core/AP, evaluator/AP, portable HTTP discovery, all three interfaces, and native HTTP discovery/AP.
 It asserts one serde identity using actual normal/build feature trees and records
 package counts. Run its `--resolution minimum` and `--resolution latest` modes for
 dependency updates, retaining `--output` receipts. Offline latest means newest

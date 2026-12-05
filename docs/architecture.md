@@ -2,8 +2,8 @@
 
 The SDK follows the pinned OpenBindings document model and the independently
 published interfaces. OpenBindings defines document semantics. Optional
-companions define schema evaluation, discovery, comparison and interfaces. The
-document crate depends on none of those companions. Source kind behavior is
+companions define schema evaluation, HTTP discovery, comparison and interfaces.
+The document crate depends on none of those companions. Source kind behavior is
 outside the OpenBindings specification.
 
 ## Documents and original schemas
@@ -107,7 +107,7 @@ their distinct lifecycles. There is no required runtime, blanket Send/Sync provi
 bound, universal supported-kind verdict or detached binding carrier. Obsolete
 inspection/synthesis interfaces are not preserved as compatibility layers.
 
-## Hosts and discovery
+## Hosts and HTTP discovery
 
 `openbindings-http-discovery` separates portable origin/response policy,
 caller-provided transport and immutable publication from its optional native HTTP

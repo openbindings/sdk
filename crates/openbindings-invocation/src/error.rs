@@ -155,12 +155,22 @@ impl InvocationError {
         Self::without_data("ERR_EXECUTION_FAILED")
     }
 
-    /// Report outer transport closure before an inner terminal was observed.
+    /// Construct `ERR_TRANSPORT_CLOSED` for a frame bridge or host carrying a call over a frame stream.
+    ///
+    /// The [Binding Invoker](https://github.com/openbindings/interfaces/blob/c86799a3994aea2dd6bb722816f9573a41d37d20/binding-invoker/README.md#unsuccessful-completion)
+    /// defines this code as "The outer transport closed before a terminal frame arrived."
+    /// A kind that loses its own connection uses [`Self::execution_failed`]
+    /// (`ERR_EXECUTION_FAILED`) when no more specific governed meaning applies.
     pub fn transport_closed() -> Self {
         Self::without_data("ERR_TRANSPORT_CLOSED")
     }
 
-    /// Report a malformed or temporally invalid invocation frame sequence.
+    /// Construct `ERR_FRAME_PROTOCOL` for a frame bridge or host carrying a call over a frame stream.
+    ///
+    /// The [Binding Invoker](https://github.com/openbindings/interfaces/blob/c86799a3994aea2dd6bb722816f9573a41d37d20/binding-invoker/README.md#unsuccessful-completion)
+    /// defines this code as "The caller or peer violated this interface's frame protocol."
+    /// A kind whose own service answers with malformed data uses [`Self::execution_failed`]
+    /// (`ERR_EXECUTION_FAILED`) when no more specific governed meaning applies.
     pub fn frame_protocol() -> Self {
         Self::without_data("ERR_FRAME_PROTOCOL")
     }
