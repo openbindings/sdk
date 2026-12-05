@@ -244,7 +244,7 @@
       "completePull": true
     },
     {
-      "description": "Current and unmatched existing bindings add nothing",
+      "description": "Current and unmatched existing bindings add nothing even when the source marks the current binding's target deprecated",
       "interface": {
         "openbindings": "0.2.0",
         "operations": {
@@ -284,7 +284,16 @@
         "existing": [
           {
             "binding": "getUser.api",
-            "status": "current"
+            "status": "current",
+            "notices": [
+              {
+                "code": "example.target-deprecated",
+                "message": "The source marks getUser deprecated.",
+                "details": {
+                  "target": "getUser"
+                }
+              }
+            ]
           },
           {
             "binding": "getLegacy.api",
@@ -2231,6 +2240,61 @@
       },
       "schemaValid": true,
       "completePull": true
+    },
+    {
+      "description": "Only the source data in an external file remains unassessed. The pull is incomplete.",
+      "interface": {
+        "openbindings": "0.2.0",
+        "operations": {},
+        "sources": {
+          "api": {
+            "kind": "example.report@1"
+          }
+        }
+      },
+      "source": "api",
+      "additions": {},
+      "report": {
+        "exhaustive": true,
+        "added": [],
+        "existing": [
+          {
+            "source": "api",
+            "status": "unassessed",
+            "reasonCode": "example.external-data",
+            "message": "The puller cannot judge the data in the external file.",
+            "judgedPartsCurrent": true
+          }
+        ]
+      },
+      "schemaValid": true,
+      "completePull": false
+    },
+    {
+      "description": "Only an unassessed entry can say every part the puller judged is current",
+      "interface": {
+        "openbindings": "0.2.0",
+        "operations": {},
+        "sources": {
+          "api": {
+            "kind": "example.report@1"
+          }
+        }
+      },
+      "source": "api",
+      "additions": {},
+      "report": {
+        "exhaustive": true,
+        "added": [],
+        "existing": [
+          {
+            "source": "api",
+            "status": "current",
+            "judgedPartsCurrent": true
+          }
+        ]
+      },
+      "schemaValid": false
     }
   ]
 }

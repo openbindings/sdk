@@ -514,8 +514,10 @@ The Node worker checks a value and posts plain data back. SDK owners stay in
 the worker and are disposed there.
 
 The [service lifecycle example](../packages/typescript/examples/service-lifecycle.mjs) selects the active
-schema after request body I/O, including replacements installed while reading. Public TypeScript invocation, kind-description and
-source-pull providers are Rust companion APIs.
+schema after request body I/O, including replacements installed while reading.
+Invocation, kind-description and source-pull providers are Rust companion APIs.
+The [Source Puller companion](../crates/openbindings-source-pull/README.md)
+reads `judgedPartsCurrent` on unassessed entries and `notices` on any existing entry.
 
 ## Retained size and error coordinates
 

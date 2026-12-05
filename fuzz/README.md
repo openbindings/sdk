@@ -27,7 +27,7 @@ fuzz/Cargo.toml` if libfuzzer-sys is not cached. The stable replay remains usabl
 | `comparison` | Exact JSON `[left schema, right schema]` | Identity symmetry, directional reflexivity (indeterminate only for an unguarded cycle or a merge through a cycle), identity implies compatibility, unaccounted references agree with plain identity |
 | `lanes` | JSON `[schema, value]` | Default-limit evaluate and explain agree whenever both establish a verdict |
 | `edit` | JSON `[document, [["set", pointer, value] \| ["remove", pointer], ...], optional [bytes, nodes, depth]]` | `Document::edit` leaves the original unchanged; a success reparses at the document's limits, equals an independent tree model of the batch and keeps the exact bytes of untouched members and elements |
-| `carriers` | First byte selects one of 26 companion decoders; the rest is exact JSON | After admission every public accessor runs and the carrier re-decodes to the same exact value (invocation carriers through their own encoders); error `Display` and `Debug` hold only SDK vocabulary and never the `FUZZ_PRIVATE` marker |
+| `carriers` | First byte selects one of 27 companion decoders; the rest is exact JSON | After admission every public accessor runs and the carrier re-decodes to the same exact value (invocation carriers through their own encoders); error `Display` and `Debug` hold only SDK vocabulary and never the `FUZZ_PRIVATE` marker |
 
 Inputs retain raw number tokens. Decimal receives only lexically valid numbers;
 zero divisors are excluded from the arithmetic API's precondition. Unsupported

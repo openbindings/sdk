@@ -98,6 +98,23 @@ pub(crate) fn details(object: &JsonObject, label: &'static str) -> Result<(), Ca
     }
     Ok(())
 }
+/// Admit each carrier in an optional nonempty array.
+pub(crate) fn entries<T>(
+    object: &JsonObject,
+    name: &'static str,
+    admit: impl Fn(JsonValue) -> Result<T, CarrierError>,
+) -> Result<(), CarrierError> {
+    if let Some(value) = object.value().get(name) {
+        let entries = value
+            .elements()
+            .filter(|entries| entries.len() != 0)
+            .ok_or(CarrierErrorKind::FieldType(name))?;
+        for entry in entries {
+            admit(entry.to_owned())?;
+        }
+    }
+    Ok(())
+}
 pub(crate) fn uses(object: &JsonObject) -> Result<(), CarrierError> {
     if let Some(values) = object.value().get("uses") {
         let mut labels = BTreeSet::new();

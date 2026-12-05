@@ -4,6 +4,12 @@
 
 ### Added
 
+- Rust source-pull reports expose `ExistingEntry::judged_parts_current` on
+  unassessed entries and `ExistingEntry::notices` on all existing entries.
+  Each `PullNotice` records a source fact with the kind's code and message and
+  optional details. Both members preserve the report's completeness and the
+  entry's status.
+
 - Rust binding providers can call `report_diagnostic` on `ProviderIo` or either
   split half. Binding and operation hosts can read the latest report through
   `InvocationControl::diagnostic`, including after the terminal.
@@ -11,7 +17,7 @@
 ### Changed
 
 - Apply OpenBindings `d5649f2481228d53e819a565bca3863d5c16a4bd` and interfaces
-  `c86799a3994aea2dd6bb722816f9573a41d37d20`. Operation lookup by key or alias
+  `5d0d30d907a0941c4055776f0a3fc586c43f5c79`. Operation lookup by key or alias
   uses `operation_identified_by`. Version refusals name the supported line.
 - Comparison accepts only schemas an OBI contains when selecting inside it.
   `finding()` returns the deciding keyword. In-scope required operations with

@@ -157,7 +157,7 @@ qualification scopes are recorded in [performance boundaries](docs/performance-b
 The optional [comparison companion](crates/openbindings-schema-comparison/README.md)
 implements normalized identity, directional compatibility and interface checking
 from `OB-2020-12` profile 0.1 at interfaces revision
-`c86799a3994aea2dd6bb722816f9573a41d37d20`. It preserves optional
+`5d0d30d907a0941c4055776f0a3fc586c43f5c79`. It preserves optional
 slots, exact numbers/strings, opaque keyword values and union multiplicity. Comparison resolves references under OpenBindings §7 with caller-supplied roots,
 bases and resources. The comparison code handles `$id` independently of the
 document validator and performs neither fetching nor value evaluation. Its identity answer
@@ -234,8 +234,12 @@ from installing the SDK. TypeScript does not expose interface APIs.
 [Source pulling](crates/openbindings-source-pull/README.md) provides exact carriers,
 original-document requests, borrowed providers and checked lazy callers.
 Requests can carry a `keyPrefix` for the puller to apply. A pull can answer with a
-source context challenge in place of additions and a report. The SDK
-checks mechanically knowable report relationships and OpenBindings conformance of a
+source context challenge in place of additions and a report.
+On an unassessed entry, `judgedPartsCurrent`
+records that every part the puller judged is current. The pull remains incomplete.
+Any existing entry can carry `notices` about the source, including when the source
+marks a bound target deprecated. These facts change no status or proposal.
+The SDK checks mechanically knowable report relationships and OpenBindings conformance of a
 prospective all-additions snapshot. It does not establish kind-owned fidelity,
 offered-schema identity or opaque dependency closure, and it never applies
 proposals. Default handoffs are 32 MiB; relationship indexing admits 100,000
