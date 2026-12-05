@@ -274,7 +274,7 @@ export async function runCases(sdk, ids, http) {
           const retained = v.document.retain();
           v.document.dispose();
           const expected = Array.from(retained.toBytes());
-          const publication = new http.DiscoveryPublication(retained);
+          const publication = new http.Publication(retained);
           const changed = retained.toBytes();
           changed.fill(0);
           input.operations = {};
@@ -297,7 +297,7 @@ export async function runCases(sdk, ids, http) {
           equal("unsafe route parses", d.status, "parsed");
           let code;
           try {
-            new http.DiscoveryPublication(d.value).dispose();
+            new http.Publication(d.value).dispose();
           } catch (error) {
             equal(
               "structured runtime rejection",

@@ -232,7 +232,7 @@ try {
 }
 ```
 
-Import `discover` and `DiscoveryPublication` from
+Import `discover` and `Publication` from
 `@openbindings/sdk/http-discovery`. When the document's URL is already known,
 `fetchDocument(url, options)` fetches and validates it with the same options and
 policy; its path and query address the resource, and its fragment is not sent.
@@ -250,7 +250,7 @@ authentication and credentialed CORS.
 
 HTTP is admitted only for literal IPv4 127/8 or IPv6 ::1 by default, excluding
 names such as `localhost`. Pass `{ allowHttp: true }` to `discover` or
-`discoveryEndpoint` to admit plain HTTP origins and HTTP-to-HTTP hops. Plain HTTP
+`endpoint` to admit plain HTTP origins and HTTP-to-HTTP hops. Plain HTTP
 exposes requests, credentials and documents to network observation and
 modification. HTTPS-to-HTTP redirects remain refused. With this option enabled,
 a browser or Worker that hides a redirect gets a `redirect-policy`

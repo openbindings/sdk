@@ -115,7 +115,9 @@ function replaceDocument(previous, next) {
 }
 
 test("forgotten schema and exact owners release their pinned document when finalized", () => {
-  sdk.validateDocument('{"openbindings":"0.2.0","operations":{}}');
+  sdk
+    .validateDocument('{"openbindings":"0.2.0","operations":{}}')
+    .document.dispose();
   const baseline = testing.liveStorageOwners();
   for (const kind of ["schema", "exact"]) {
     const document = sdk.Document.parse(

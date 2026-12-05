@@ -365,7 +365,7 @@ test("undetermined admission evidence cannot produce a proof through Rust/Wasm o
     "0,".repeat(1_000_000) +
     "0]}";
   const bytes = new TextEncoder().encode(source);
-  const raw = JSON.parse(bridge.validateBytes(bytes));
+  const raw = JSON.parse(bridge.validateBytes(bytes)[0]);
   assert.equal(raw.report.conclusion, "undetermined");
   assert.throws(() => bridge.WasmDocument.parseBytes(bytes));
   const result = sdk.validateDocument(bytes);

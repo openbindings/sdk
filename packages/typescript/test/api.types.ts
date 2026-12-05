@@ -12,11 +12,11 @@ import {
   type ValueOutcome,
   type ValueAdmissionFailure,
   type ValueProblemDetails,
-  type DocumentReport,
+  type DocumentValidationResult,
   type DocumentValidation,
   validateDocument,
 } from "../dist/index.js";
-import { DiscoveryPublication, discover } from "../dist/http-discovery.js";
+import { Publication, discover } from "../dist/http-discovery.js";
 
 async function caller(
   bytes: Uint8Array,
@@ -32,14 +32,13 @@ async function caller(
   });
   created.set("/sources/" + "local", { kind: "test", data: null });
   // DocumentValidation names what Rust's does: the result that can carry proof.
-  const checked: DocumentValidation = created.validate();
-  // @ts-expect-error a DocumentReport has no conformant branch to carry a proof
-  const proofless: DocumentReport = checked;
-  void proofless;
-  validateDocument(bytes) satisfies DocumentReport;
+  const checked: DocumentValidationResult = created.validate();
+  validateDocument(bytes) satisfies DocumentValidationResult;
+  if (checked.status !== "version-refused")
+    checked satisfies DocumentValidation;
   if (checked.status === "conformant") {
     using proof = checked.document;
-    using publication = new DiscoveryPublication(proof, { allowOrigin: "any" });
+    using publication = new Publication(proof, { allowOrigin: "any" });
     return publication.respond(request);
   }
   if (checked.status === "version-refused")
@@ -135,7 +134,7 @@ void output;
 
 declare const parsedOnly: Document;
 // @ts-expect-error publication requires established conformance
-new DiscoveryPublication(parsedOnly);
+new Publication(parsedOnly);
 // @ts-expect-error parsed is not nominally validated
 const invalidAssignment: ConformantDocument = parsedOnly;
 void invalidAssignment;

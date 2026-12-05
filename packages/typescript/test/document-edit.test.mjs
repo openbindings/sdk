@@ -36,7 +36,10 @@ test("proof constructors and plain-object forgeries cannot grant authority", () 
   );
   assert.throws(
     () =>
-      sdk.ConformantDocument.prototype.operationIdentifiedBy.call(document, "run"),
+      sdk.ConformantDocument.prototype.operationIdentifiedBy.call(
+        document,
+        "run",
+      ),
     (e) => e.code === "document-conformance",
   );
   const proof = document.validate().document;

@@ -566,6 +566,20 @@ test("invalid domain rows stay exact and diagnostic while only conformance expos
 // Text crosses into the module encoded there directly, not through a
 // JavaScript copy of its UTF-8; each entry point admits it exactly as it
 // admits those bytes.
+function comparableValidation(input, options) {
+  const result = sdk.validateDocument(input, options);
+  if (result.status !== "conformant") return result;
+  try {
+    return {
+      status: result.status,
+      report: result.report,
+      bytes: result.document.toBytes(),
+    };
+  } finally {
+    result.document.dispose();
+  }
+}
+
 test("text and its UTF-8 bytes are admitted alike by every exact entry point", () => {
   let document = parsed(
     '{"openbindings":"0.2.0","operations":{"run":{"input":{"type":"string"}}}}',
@@ -596,10 +610,10 @@ test("text and its UTF-8 bytes are admitted alike by every exact entry point", (
       "[1 2]",
     ]) {
       const bytes = new TextEncoder().encode(text);
-      assert.deepEqual(sdk.validateDocument(text), sdk.validateDocument(bytes));
+      assert.deepEqual(comparableValidation(text), comparableValidation(bytes));
       assert.deepEqual(
-        sdk.validateDocument(text, { limits: { maxBytes: 8 } }),
-        sdk.validateDocument(bytes, { limits: { maxBytes: 8 } }),
+        comparableValidation(text, { limits: { maxBytes: 8 } }),
+        comparableValidation(bytes, { limits: { maxBytes: 8 } }),
       );
       assert.deepEqual(plain(sdk.parseJson(text)), plain(sdk.parseJson(bytes)));
       assert.deepEqual(
@@ -678,7 +692,7 @@ console.log(JSON.stringify({
 
 test("exact text with an unpaired UTF-16 unit throws a coded TypeError", () => {
   for (const call of [
-    () => sdk.validateDocument('{"openbindings":"\ud800"}'),
+    () => comparableValidation('{"openbindings":"\ud800"}'),
     () => sdk.Document.parse('{"openbindings":"\ud800"}'),
     () => sdk.parseJson('"\udc00"'),
   ])
@@ -697,7 +711,7 @@ test("exact bytes are admitted from a Uint8Array made in another realm", async (
     bytes: Array.from(local),
   });
   assert.equal(foreign instanceof Uint8Array, false);
-  assert.deepEqual(sdk.validateDocument(foreign), sdk.validateDocument(local));
+  assert.deepEqual(comparableValidation(foreign), comparableValidation(local));
   const document = sdk.Document.parse(foreign);
   assert.equal(document.status, "parsed");
   document.value.dispose();

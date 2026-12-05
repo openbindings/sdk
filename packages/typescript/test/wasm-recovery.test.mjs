@@ -69,7 +69,7 @@ function acquire(word) {
   const item = elements.next().value;
   const resource = schema.json();
   const resources = new sdk.ExternalSchemas([["urn:recovery", resource]]);
-  const publication = new http.DiscoveryPublication(proof);
+  const publication = new http.Publication(proof);
   const owners = [
     document,
     proof,
@@ -171,7 +171,7 @@ test("retired owners, borrowed operands and both finalizer layers cannot enter r
     () => old.resources.with("urn:other", fresh.exact, options),
     () => old.resources.prepare("urn:recovery"),
     () => old.publication.respond(request),
-    () => new http.DiscoveryPublication(old.proof),
+    () => new http.Publication(old.proof),
     () => new sdk.ExternalSchemas([["urn:recovery", old.exact]]),
     () => sdk.ExactJson.from({ nested: old.item }),
     () => fresh.prepared.evaluate(old.exact),
@@ -202,7 +202,9 @@ test("retired owners, borrowed operands and both finalizer layers cannot enter r
   );
   assert.equal(old.operation.key, "old");
   assert.equal(old.report.conclusion, "conformant");
-  assert.equal(sdk.validateDocument(bytes).report.conclusion, "conformant");
+  const validation = sdk.validateDocument(bytes);
+  assert.equal(validation.status, "conformant");
+  validation.document.dispose();
   assert.equal(fresh.proof.operation("old"), undefined);
   assert.equal(fresh.prepared.evaluate("old").status, "fails");
   assert.equal(fresh.prepared.evaluate("new").status, "satisfies");

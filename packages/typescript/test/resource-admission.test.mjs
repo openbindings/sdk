@@ -14,7 +14,11 @@ function resourceFailure(action) {
   assert.throws(action, (error) => {
     if (!(error instanceof sdk.SdkError) || error.code !== "resource")
       return false;
-    failure = { code: error.code, message: error.message };
+    failure = {
+      code: error.code,
+      message: error.message,
+      details: error.details,
+    };
     return true;
   });
   return failure;
@@ -39,7 +43,8 @@ test("resource staging stops at the first count or URI byte overflow", () => {
       bytes.message,
       "external schema registration exceeded a preparation limit",
     );
-    // add() calls Rust registration on the same prefix followed by this entry.
+    assert.equal(bytes.details.kind, "limit");
+    // with() calls Rust registration on the same prefix followed by this entry.
     assert.deepEqual(
       bytes,
       resourceFailure(() => prefix.with(overIdentityBudget, schema)),
@@ -53,6 +58,7 @@ test("resource staging stops at the first count or URI byte overflow", () => {
       count.message,
       "external schema registration exceeded a preparation limit",
     );
+    assert.equal(count.details.kind, "limit");
     new sdk.ExternalSchemas([["urn:healthy", schema]]).dispose();
   } finally {
     prefix.dispose();
@@ -67,9 +73,13 @@ test("resource construction preserves invalid and duplicate identity errors", ()
   const first = "https://schema.test/id";
   const resources = new sdk.ExternalSchemas([[first, schema]]);
   try {
-    for (const [uri, message] of [
-      ["relative", /absolute URI/],
-      ["https://schema.test/a/../id#", /identity is repeated/],
+    for (const [uri, message, kind] of [
+      ["relative", /absolute URI/, "invalid-identity"],
+      [
+        "https://schema.test/a/../id#",
+        /identity is repeated/,
+        "repeated-identity",
+      ],
     ]) {
       let completed = false;
       function* entries() {
@@ -80,6 +90,7 @@ test("resource construction preserves invalid and duplicate identity errors", ()
       const failure = resourceFailure(() => new sdk.ExternalSchemas(entries()));
       assert.equal(completed, true);
       assert.match(failure.message, message);
+      assert.equal(failure.details.kind, kind);
       assert.deepEqual(
         failure,
         resourceFailure(() => resources.with(uri, schema)),
@@ -88,5 +99,24 @@ test("resource construction preserves invalid and duplicate identity errors", ()
   } finally {
     resources.dispose();
     schema.dispose();
+  }
+});
+
+test("duplicate members and cancellation carry registration kinds", () => {
+  const value = sdk.parseJson('{"x":1,"x":2}').value;
+  try {
+    const entries = [["urn:duplicate", value]];
+    assert.deepEqual(
+      resourceFailure(() => new sdk.ExternalSchemas(entries)).details,
+      { kind: "duplicate-members" },
+    );
+    assert.deepEqual(
+      resourceFailure(
+        () => new sdk.ExternalSchemas(entries, { signal: AbortSignal.abort() }),
+      ).details,
+      { kind: "cancelled" },
+    );
+  } finally {
+    value.dispose();
   }
 });

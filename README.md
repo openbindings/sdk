@@ -39,12 +39,12 @@ unsupported version is an `Err`.
 ## Start with a task
 
 - [Check a value against an operation's schema](docs/rust-first-use.md) in Rust.
-- [Call an operation](docs/first-call.md) through a binding adapter, then
+- [Call an operation](docs/first-call.md) through a kind implementation, then
   [handle every outcome](docs/document-to-typed-result.md) of the call.
 - [Validate documents and values in TypeScript](packages/typescript/README.md),
   in Node, a browser or a Worker.
 - [Discover an interface document over HTTP](docs/http-discovery.md).
-- [Write a binding kind adapter](docs/writing-a-kind.md) for a protocol, with its
+- [Write a kind implementation](docs/writing-a-kind.md) for a protocol, with its
   [tested external example](examples/kind-adapter/README.md).
 
 ## Crates
@@ -56,7 +56,7 @@ and operation lookup. The companions are optional:
   default JSON Schema evaluator, and
   [evaluator qualification](crates/openbindings-schema-evaluator-test-support/README.md)
   for a caller's own;
-- [invocation](crates/openbindings-invocation/README.md): binding adapters,
+- [invocation](crates/openbindings-invocation/README.md): kind implementations,
   operation selection and per-value schema checks;
 - [kind description and source checking](crates/openbindings-kind-description/README.md);
 - [source pulling](crates/openbindings-source-pull/README.md): additions and

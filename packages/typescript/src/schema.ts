@@ -187,7 +187,7 @@ export type ResolutionFailureKind =
     }
   | {
       /** Resolution exceeded an implementation work or storage budget. */
-      kind: "limit";
+      kind: "limit-exceeded";
       /** Budget that prevented resolution. */
       details: {
         /** Stable exhausted resource identifier. */ resource: string;
@@ -198,6 +198,8 @@ export type ResolutionFailureKind =
       kind:
         | "invalid-external-schema"
         | "cancelled"
+        | "identity-conflict"
+        | "resolver-failure"
         | "wrong-environment"
         | "not-schema-location"
         | "invalid-anchor-name";
@@ -221,7 +223,7 @@ export type PreparationFailure = {
       };
     }
   | {
-      /** Preparation exhausted a work or storage budget. */ kind: "limit";
+      /** Preparation exhausted a work or storage budget. */ kind: "limit-exceeded";
       /** Budget that prevented preparation. */ details: {
         /** Stable exhausted resource identifier. */ resource: string;
       };
@@ -293,30 +295,16 @@ export type JsonCheck =
       error: InputFailure["error"];
     };
 
-/** Known causes of a static reference-inspection refusal in this SDK version. */
-export type ReferenceRefusalReason =
-  | "resource-unavailable"
-  | "invalid-reference"
-  | "missing-target"
-  | "ambiguous-target"
-  | "identity-conflict"
-  | "unsupported-capability"
-  | "limit-exceeded"
-  | "cancelled"
-  | "resolver-failure";
-
 /** Static inspection failure, separate from a selected-schema value outcome. */
 export interface ReferenceRefusal {
   /** Broad refusal cause. */
-  reason: ReferenceRefusalReason;
+  reason: ResolutionFailureKind;
   /** Stable inspection-specific code; use with the broad reason when branching. */
   code: string;
   /** Explanation of the inspection refusal; generated messages omit source-controlled details. */
   message: string;
   /** Original location when established. */
   location: SchemaOrigin | null;
-  /** Resolved identity of the unavailable resource, when that is the cause. */
-  resourceUri: string | null;
 }
 
 /** One reference keyword in a supported schema position. Missing or malformed openbindings declarations use 0.2's schema positions and resolution rules. Opaque content is not interpreted as schema; located is static resolution, and dynamicLookup still requires evaluation-time scope handling. */
@@ -498,6 +486,8 @@ function registrationActive(signal: AbortSignal | undefined): void {
     throw new SdkError(
       "resource",
       "external schema registration was cancelled",
+      undefined,
+      { kind: "cancelled" },
     );
 }
 

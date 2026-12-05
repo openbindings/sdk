@@ -18,38 +18,30 @@ import {
 import type { ValidationReport } from "./document.js";
 import { Managed, freeRaw, handle } from "./ownership.js";
 
-/** Pinned HTTP discovery companion identity and wire defaults, independent of SDK and OpenBindings specification versions. */
-export interface DiscoveryPolicy {
-  /** Applied companion version. */
-  version: string;
-  /** Exact companion specification Git revision. */
-  revision: string;
-  /** Fixed route /.well-known/openbindings. */
-  wellKnownPath: string;
-  /** OpenBindings JSON response media type. */
-  mediaType: string;
-  /** Companion request Accept header value. */
-  accept: string;
-  /** Default decoded-body byte limit: 1,048,576 (1 MiB). */
-  defaultMaxDocumentBytes: number;
-}
-
-/** Return a fresh plain-data copy of the pinned companion version/revision, route, media types and default decoded-body limit; requires initialization. */
-export function discoveryPolicy(): DiscoveryPolicy {
-  requireReady();
-  return decode(wasmCall(() => wasm.discoveryPolicy()));
-}
+/** Fixed discovery route. */
+export const WELL_KNOWN_PATH = "/.well-known/openbindings";
+/** Discovery response media type. */
+export const MEDIA_TYPE = "application/vnd.openbindings+json";
+/** Discovery request Accept header. */
+export const ACCEPT = MEDIA_TYPE + ", application/json";
+/** Applied HTTP discovery companion version. */
+export const COMPANION_VERSION = "0.1.0";
+/** Applied companion specification revision. */
+export const APPLIED_COMPANION_REVISION =
+  "d5649f2481228d53e819a565bca3863d5c16a4bd";
+/** Default decoded discovery-body limit in bytes. */
+export const DEFAULT_MAX_DOCUMENT_BYTES = 1 << 20;
+/** Maximum number of checked redirects. */
+export const MAX_REDIRECTS = 10;
 
 /** Construct the fixed discovery URL from an absolute HTTP(S) origin. The origin must be ASCII: a non-ASCII domain name is refused, so pass its IDNA A-label form. Refuses credentials, resource paths, query and fragment; accepts an optional root slash. HTTP requires literal loopback unless allowHttp is true. Does not fetch. */
-export function discoveryEndpoint(
+export function endpoint(
   origin: string,
   options: Pick<DiscoveryOptions, "allowHttp"> = {},
 ): string {
   requireReady();
   scalar(origin);
-  return sdkCall(() =>
-    wasm.discoveryEndpoint(origin, options.allowHttp ?? false),
-  );
+  return sdkCall(() => wasm.endpoint(origin, options.allowHttp ?? false));
 }
 
 /** A local asynchronous Fetch callback; native function overloads are not required. Called once per hop with that hop's URL; it must scope any credentials it adds by that URL, because the SDK cannot strip headers the callback adds itself. */
@@ -73,7 +65,7 @@ export interface DiscoveryOptions {
 }
 
 /** Observed response facts retained even when body reading or document assessment fails. OpenBindings 0.2 uses no retrieval base. */
-export interface DiscoveryMetadata {
+export interface ResponseMetadata {
   /** Normalized initial URL requested from the transport. */
   requestedUrl: string;
   /** Final retrieval URI after redirects, used by OpenBindings 0.1 for relative references. The SDK records the last URL it dispatched or the final URL the following host reports. Null when unobservable. */
@@ -132,8 +124,6 @@ export type DiscoveryResult = (
   | {
       /** Result discriminant; narrow this before reading branch-specific fields. */
       status: "cancelled";
-      /** Observed cancellation classification. */
-      reason: "aborted";
     }
   | {
       /** Whole-attempt or positively identified host deadline expired. */
@@ -152,15 +142,12 @@ export type DiscoveryResult = (
     }
 ) & {
   /** Observed response metadata, present once a response was obtained. */
-  metadata?: DiscoveryMetadata;
+  metadata?: ResponseMetadata;
   /** Complete bounded decoded 200 body copy when available; never a partial prefix. */
   body?: Uint8Array;
 };
 
 const aborted = Symbol("discovery cancelled");
-
-/** Redirects the SDK follows itself, as the Rust checked paths' MAX_REDIRECTS. */
-const maxRedirects = 10;
 
 /**
  * Transports observed to hide redirects: one answered redirect: "manual" with an
@@ -270,7 +257,7 @@ export async function discover(
   origin: string,
   options: DiscoveryOptions = {},
 ): Promise<DiscoveryResult> {
-  const requestedUrl = discoveryEndpoint(origin, options);
+  const requestedUrl = endpoint(origin, options);
   return retrieve(requestedUrl, options, true);
 }
 
@@ -296,8 +283,7 @@ async function retrieve(
   wellKnown: boolean,
 ): Promise<DiscoveryResult> {
   const allowHttp = options.allowHttp ?? false;
-  const policy = discoveryPolicy();
-  const configured = options.maxDocumentBytes ?? policy.defaultMaxDocumentBytes;
+  const configured = options.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
   if (!Number.isSafeInteger(configured) || configured <= 0)
     throw new SdkError(
       "invalid-byte-limit",
@@ -330,9 +316,7 @@ async function retrieve(
   let cause: "cancelled" | "timeout" | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cancellation = (): DiscoveryResult =>
-    cause === "timeout"
-      ? { status: "timeout" }
-      : { status: "cancelled", reason: "aborted" };
+    cause === "timeout" ? { status: "timeout" } : { status: "cancelled" };
   const stop = (next: "cancelled" | "timeout") => {
     cause ??= next;
     controller.abort();
@@ -363,7 +347,7 @@ async function retrieve(
     );
   };
   if (timeout !== undefined) schedule();
-  let metadata: DiscoveryMetadata | undefined,
+  let metadata: ResponseMetadata | undefined,
     body: Uint8Array | undefined,
     reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let phase: "transport" | "body" | "assessment" = "transport";
@@ -378,7 +362,7 @@ async function retrieve(
       if (check()) return { ...cancellation(), metadata };
       const pending = fetcher(current, {
         method: "GET",
-        headers: { Accept: policy.accept },
+        headers: { Accept: ACCEPT },
         signal,
         redirect,
       });
@@ -446,7 +430,7 @@ async function retrieve(
         metadata.finalUrl = current;
         if (location === null) break;
         const next = redirectTarget(current, location, allowHttp);
-        if (!next || followed >= maxRedirects)
+        if (!next || followed >= MAX_REDIRECTS)
           return policyRefusal(
             "Redirect destination or redirect limit refused.",
           );
@@ -592,7 +576,7 @@ export type AllowOrigin =
     };
 
 /** Disposable immutable copy of a proved discovery document. Creates no listener or server; authorization and request routing remain caller-owned. Existing publication remains usable after the original proof is disposed. */
-export class DiscoveryPublication extends Managed {
+export class Publication extends Managed {
   /** Copy a ConformantDocument into an independently owned publication. allowOrigin defaults to "any"; supports "omit", "null", or an exact ASCII serialized tuple origin. Opaque schemes and noncanonical spellings are refused. Invalid configuration throws; the source proof remains caller-owned. */
   constructor(
     document: ConformantDocument,

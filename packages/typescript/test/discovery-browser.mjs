@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { readFile } from "node:fs/promises";
 import * as sdk from "../dist/index.js";
-import { DiscoveryPublication } from "../dist/http-discovery.js";
+import { Publication } from "../dist/http-discovery.js";
 
 // real cross-origin Chromium/WebKit CORS and automatically followed redirects.
 export async function discoveryPage(browser, pageOrigin) {
@@ -15,7 +15,7 @@ export async function discoveryPage(browser, pageOrigin) {
     '{"openbindings":"0.2.0","operations":{}}',
   ).value;
   const proof = parsed.validate().document;
-  const publication = new DiscoveryPublication(proof);
+  const publication = new Publication(proof);
   let targetOrigin;
   const target = http.createServer(async (request, response) => {
     const published = publication.respond(

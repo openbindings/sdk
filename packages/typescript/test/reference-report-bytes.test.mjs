@@ -40,7 +40,7 @@ for (const longTarget of [false, true]) {
       for (const owner of [document, proof]) {
         const report = owner.references();
         assert.equal(report.complete, false);
-        assert.equal(report.limitation.reason, "limit-exceeded");
+        assert.equal(report.limitation.reason.kind, "limit-exceeded");
         assert.equal(report.limitation.code, "reference-report-bytes");
         assert.equal(report.limitation.location, null);
         assert.equal(report.retained.length, 8);
@@ -82,15 +82,18 @@ const entryBytes = (r) =>
   (r.resolution.status === "located"
     ? originBytes(r.resolution.target)
     : originBytes(r.resolution.detail.location) +
-      utf8(r.resolution.detail.resourceUri) +
+      utf8(r.resolution.detail.reason.details.uri) +
       utf8(r.resolution.detail.code) +
       utf8(r.resolution.detail.message));
 function bounded(report, count) {
   assert.equal(report.complete, false);
-  assert.equal(report.limitation.reason, "limit-exceeded");
+  assert.equal(report.limitation.reason.kind, "limit-exceeded");
   assert.equal(report.limitation.code, "reference-report-bytes");
   assert.equal(report.limitation.location, null);
-  assert.equal(report.limitation.resourceUri, null);
+  assert.equal(
+    report.limitation.reason.details.resource,
+    "reference-report-bytes",
+  );
   assert.equal(report.retained.length, count);
   const bytes = report.retained.reduce((sum, r) => sum + entryBytes(r), 0);
   assert.ok(bytes <= 8 * 1024 * 1024);

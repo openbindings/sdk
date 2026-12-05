@@ -225,7 +225,7 @@ test("publication copies the snapshot and uses ordinary Fetch request/response v
   const document = parsed(text),
     valid = document.validate();
   assert.equal(valid.status, "conformant");
-  const publication = new discovery.DiscoveryPublication(valid.document, {
+  const publication = new discovery.Publication(valid.document, {
     allowOrigin: "any",
   });
   valid.document.dispose();
@@ -238,10 +238,7 @@ test("publication copies the snapshot and uses ordinary Fetch request/response v
     );
     assert.equal(response.status, 200);
     assert.equal(await response.text(), text);
-    assert.equal(
-      response.headers.get("content-type"),
-      discovery.discoveryPolicy().mediaType,
-    );
+    assert.equal(response.headers.get("content-type"), discovery.MEDIA_TYPE);
     assert.equal(response.headers.get("access-control-allow-origin"), "*");
   }
   const head = publication.respond(
@@ -278,7 +275,7 @@ test("Fetch discovery keeps assessment and transport distinctions with complete 
     const r = await discovery.discover("HTTPS://EXAMPLE.test/", {
       fetch: async (url, init) => {
         assert.equal(url, "https://example.test/.well-known/openbindings");
-        assert.equal(init.headers.Accept, discovery.discoveryPolicy().accept);
+        assert.equal(init.headers.Accept, discovery.ACCEPT);
         return new Response(text, {
           headers: media ? { "content-type": media } : {},
         });
@@ -456,7 +453,7 @@ test("explicit resources, evaluator limits and pre-cancellation keep their disti
   );
   const partial = document.references({ resources, signal: control.signal });
   assert.equal(partial.complete, false);
-  assert.equal(partial.limitation.reason, "cancelled");
+  assert.equal(partial.limitation.reason.kind, "cancelled");
   assert.throws(
     () => contract.prepare({ limits: { evaluationSdkWorkUnits: -1 } }),
     (e) => e.code === "invalid-evaluator-limits",
@@ -597,7 +594,7 @@ test("evaluateJson admits JSON text as parseJson does, then validates", () => {
     line: 1,
     byteColumn: 6,
     code: "colon",
-    kind: "Syntax",
+    kind: "syntax",
     message: "expected a colon after the member name at byte 5",
   });
   assert.equal(

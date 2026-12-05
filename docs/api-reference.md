@@ -5,8 +5,8 @@ are unpublished; the migration does not preserve superseded SDK interfaces.
 Start with the [Rust guide](rust-first-use.md) or [TypeScript guide](../packages/typescript/README.md).
 Definition-level Rustdoc and JSDoc specify each method's ownership, result and limits.
 
-For protocol implementations, read [writing a binding kind adapter](writing-a-kind.md).
-It builds a complete adapter and explains the checked calls and kind-owned rules.
+For protocol implementations, read [writing a kind implementation](writing-a-kind.md).
+It builds a complete kind implementation and explains the checked calls and kind-owned rules.
 
 | Responsibility | Definition source | Reference command |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ checked pull validates labels and all additions together. Binding `references`
 and omitted `existing`, `alsoIdentifies` and `through` labels must name input
 entries by key, with operation slots required to exist. A caller keeping part
 of a pull follows schema references and each reached added binding's operation
-and `uses`, as the [adapter guide](writing-a-kind.md#what-goes-in-uses) explains.
+and `uses`, as the [kind implementation guide](writing-a-kind.md#what-goes-in-uses) explains.
 
 Both `SourcePullerExt::pull_source` and `pull_source_with_limits` return
 `Result<PullOutcome<(PullResult, ConformantDocument)>, PullError<Self::Error>>`
@@ -144,7 +144,7 @@ object member names. Token spelling is preserved independently of value equality
 | `Document::value` / `Document.value()` | Inspect original JSON, including extension members, original number tokens and duplicate occurrences. TypeScript acquires a disposable owner. |
 | `set`, `remove`, `edit` | Return a new immutable snapshot. An atomic batch addresses the original revision and preserves untouched bytes. Failure leaves all earlier owners unchanged. |
 | `Document::validate` / `Document.validate()` | Assess all applicable OBI rules. Only established conformance creates a `ConformantDocument`. Unsupported declared versions have a separate refusal. |
-| `validate_document` / `validateDocument` | Assess exact source directly, including syntax failures. Rust can return a proved document; TypeScript returns only a detached report. |
+| `validate_document` / `validateDocument` | Assess exact source directly, including syntax failures. Both return a proof for a conformant document. Dispose the TypeScript proof owner. |
 | `ConformantDocument::document`, `into_inner` | Borrow the retained draft snapshot, or consume the proof and recover it. |
 | `ConformantDocument.asDocument()`, `intoDocument()` | Acquire a separate editable snapshot owner, or consume this proof. Consuming revokes aliases of this handle; independently retained owners survive. |
 
@@ -178,7 +178,7 @@ codes and evidence for logic, and treat explanatory messages as display text.
 remain 4,096 findings and 8 MiB of generated source-pointer text. TypeScript uses
 `document.validate({ limits: { maxFindings, maxPointerBytes } })` and exposes
 `validationLimits()` for the defaults. Its signature is
-`Document.validate(options?: ValidationOptions): DocumentValidation`, with
+`Document.validate(options?: ValidationOptions): DocumentValidationResult`, with
 `ValidationOptions { limits?: Partial<ValidationLimits> }`. Omitted options or
 limits use the cached default assessment; unknown option names are rejected.
 Zero allowances still assess every rule. Custom reports do not replace the
@@ -477,7 +477,7 @@ UTF-16 unit. This bounds text, not total heap usage. Each whole entry is charged
 before its text is materialized or cloned. The first entry that does not fit
 stops traversal with `ReferenceReport::Incomplete` and a `LimitExceeded` limitation (TypeScript
 `limit-exceeded`) with code `reference-report-bytes` and no omitted location. For
-unavailable resources, the refusal's `resource_uri` (TypeScript `resourceUri`)
+unavailable resources, the refusal's `resource_uri()` (TypeScript `reason.details.uri`)
 gives the resolved missing identity. Preparation can still succeed; evaluation
 reports `NoVerdict(ResourceUnavailable)` when it cannot decide without that
 content or when the evaluator did not establish that the value was independent of it
@@ -659,7 +659,8 @@ present candidate, and return `Comparison` with `verdict()`, `reason()` and
 separately parsed schema gives a detached input with its own root's assigned
 dialect and private call-local declarations. Non-OBI selections inherit their
 enclosing resource's dialect through JSON ancestry, including members that are
-not schema keywords; the default is 2020-12. Every OBI position uses 2020-12.
+not schema keywords; the default is 2020-12. Only schemas the OBI document contains can be selected. They use 2020-12. Other selections
+within the OBI fail with `NotContainedSchema`. Pass such a schema as its own document.
 Call-local declarations do not override configured
 declarations: a reached URI or anchor claimed by distinct occurrences fails with
 `InvalidReference`, even when their JSON content is identical.
@@ -667,7 +668,6 @@ Pointer references still start at
 the configured document unless a local `$id` changes scope.
 As SDK policy, roots with both `openbindings` and `operations` members are
 recognized as OBI documents without validating those values.
-`SchemaInput::new` remains a convenience for single comparisons;
 `with_base` sets the initial base of a standalone schema root and is ignored for
 an OBI root. Its document resource cannot be named by a caller URI. Followed
 references must reach schema positions; pointers into instance or carrier data
@@ -680,21 +680,21 @@ summing owners overcounts shared allocations. Later lookups can grow it. This
 excludes allocator overhead and Wasm memory growth and is neither resident memory
 nor the bytes dropping one handle frees.
 `check_interface` and `check_interface_with_control` take required/provided
-conformant documents, their respective `&ComparisonContext`s, and a callback
-`&dyn Fn(&Operation, Option<&Operation>) -> Option<OperationRole>` receiving the
-required operation and each distinct provided match, or `None` when missing.
+conformant documents, their respective `&ComparisonContext`s, and two callbacks. The first selects the required operations in scope. The second
+receives each distinct required/provided match and selects its role, or rejects
+it with `None`. Each in-scope operation with no accepted match yields one `Missing` issue.
 Each context must retain the exact root of its paired proof; an equal but
 separately parsed root fails with `ContextMismatch` before callbacks. Initial
 cancellation takes precedence. External resources come from the caller and use
 their supplied URIs as bases, including for relative references between resources.
-The callback selects realized, consumed, both, or excluded for that match. Every distinct
+The callback selects realized, consumed, both, or excluded for that match. Every accepted
 provided match is retained, independent of alias order, with output then input
 results including failures. `operations()`, `issues()` and each issue's
-`correspondence()` expose keys, role and slot results.
+`operation_comparison()` expose keys, role and slot results.
 `OperationComparison::required()` returns `&str`, and `provided()` returns
 `Option<&str>`. `role()` returns
 `Some(Realized)` or `Some(Consumed)` for present matches, never `Both`; an included
-missing operation has one correspondence with `None` role. Consumption reverses
+missing operation has one operation comparison with `None` role. Consumption reverses
 input and output flow. Allowance exhaustion remains in slots after setup;
 observed cancellation returns an error of kind `Cancelled`. Summary failure policy is
 the caller's; only `Verdict::collapse` supplies profile dominance over verdicts.
@@ -729,7 +729,7 @@ return `CarrierError` with `CarrierErrorKind::ExpectedObject` or
 `ContextChallenge::try_from` returns the same error, located at `/message`,
 `/schema` or the challenge root. Each request decoder that admits a context
 member applies the same check: `BindingRequest::from_json` and
-`OperationRequest::from_json` return `BoundaryFailureKind::DuplicateMember` at
+`OperationRequest::from_json` return a `BoundaryFailureKind::Carrier` with `CarrierErrorKind::DuplicateMember` at
 `/context`, `PullRequest::from_json` returns `RequestError::Shape` and
 `CheckSourceRequest::from_json` returns `CarrierError`, both with
 `CarrierErrorKind::DuplicateMember` at `/context`. The

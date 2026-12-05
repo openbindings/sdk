@@ -141,11 +141,10 @@ is profile identity, not general schema equivalence or a verified reuse claim.
 
 The comparison fixture harness passes 72 ordinary and 15 JSON-text identity groups,
 plus all 226 ordinary and 32 exact directional groups, with no skipped groups. Directional verdicts distinguish compatible,
-incompatible and indeterminate; interface checking retains every operation,
-every distinct alias match, realization/consumption selected by a callback on
-each required/provided pair (or a missing match), skipped slots
-and comparison failures. Missing operations have one correspondence with no role;
-present correspondences expose one role through `Option<OperationRole>`.
+incompatible and indeterminate; interface checking retains each in-scope required operation. The SDK
+records each accepted match and selected realization or consumption flow, skipped
+slots and comparison failures. No accepted match produces a single missing
+operation comparison with no role.
 Cancellation returns an error; exhausted allowances remain slot failures.
 Callers choose summary treatment of failures;
 `Verdict::collapse` takes verdicts only. Reusable `ComparisonContext`s index
@@ -220,7 +219,7 @@ the caller chooses a time bound through cancellation or `Some(work_units)`.
 Per-check uses scratch and completed relationship indexes are released. These do not cover provider work or core prospective
 rebuild/validation internals, which retain core limits. Cancellation is checked
 around those synchronous core calls. These checks do not qualify an application
-or adapter for deployment.
+or kind implementation for deployment.
 
 ## Runtime qualifications
 

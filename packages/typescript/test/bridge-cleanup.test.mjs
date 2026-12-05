@@ -96,7 +96,7 @@ test("ordinary admission maps only known engine limits and preserves unexpected 
   try {
     const before = testing.liveStorageOwners();
     bridge.WasmJson.parseText = () => {
-      throw '{"kind":"Limit","message":"fixture admission limit"}';
+      throw '{"kind":"limit","message":"fixture admission limit"}';
     };
     assert.deepEqual(prepared.evaluate(7), {
       status: "input-error",

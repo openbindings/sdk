@@ -54,7 +54,8 @@ const refusedEdit = (call, code, message) =>
 
 test("validateDocument admits 32 MiB and locates the byte limit one byte past it", () => {
   const within = sdk.validateDocument(padded(DEFAULT_BYTES));
-  assert.equal(within.status, "report");
+  assert.equal(within.status, "conformant");
+  within.document.dispose();
   assert.equal(within.report.conclusion, "conformant");
   undetermined(
     sdk.validateDocument(padded(DEFAULT_BYTES + 1)).report,
@@ -448,10 +449,10 @@ test("an over-limit ordinary array is refused where its node count passes the li
 
 test("exact input failures keep stable kind names across the Wasm bridge", () => {
   for (const [input, options, kind] of [
-    [new Uint8Array([0xff]), {}, "InvalidUtf8"],
-    [new Uint8Array([0xef, 0xbb, 0xbf, 0x30]), {}, "ByteOrderMark"],
-    ["[", {}, "Syntax"],
-    ["[0]", { limits: { maxNodes: 1 } }, "Limit"],
+    [new Uint8Array([0xff]), {}, "invalid-utf8"],
+    [new Uint8Array([0xef, 0xbb, 0xbf, 0x30]), {}, "byte-order-mark"],
+    ["[", {}, "syntax"],
+    ["[0]", { limits: { maxNodes: 1 } }, "limit"],
   ]) {
     const result = sdk.parseJson(input, options);
     assert.equal(result.status, "input-error");
@@ -501,7 +502,7 @@ test("oversized exact inputs retain byte-limit messages and original coordinates
     const byteColumn = maxBytes - newline;
     const expected = {
       code: "byte-limit",
-      kind: "Limit",
+      kind: "limit",
       byteOffset: maxBytes,
       line,
       byteColumn,
@@ -561,7 +562,7 @@ test("evaluateJson preserves oversized-input refusal before cancellation", () =>
       assert.equal(result.status, "input-error");
       assert.deepEqual(result.error, {
         code: "byte-limit",
-        kind: "Limit",
+        kind: "limit",
         byteOffset: DEFAULT_BYTES,
         line: 2,
         byteColumn: DEFAULT_BYTES - 1,

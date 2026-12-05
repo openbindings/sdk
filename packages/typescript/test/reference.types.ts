@@ -12,10 +12,10 @@ import {
   type PreparedSchema,
   type DocumentValidation,
   type ValidationOptions,
-  type DocumentReport,
+  type DocumentValidationResult,
   validateDocument,
 } from "../dist/index.js";
-import { DiscoveryPublication } from "../dist/http-discovery.js";
+import { Publication } from "../dist/http-discovery.js";
 
 export async function referenceExample(wasmBytes: Uint8Array, source: string) {
   await initialize(wasmBytes);
@@ -55,14 +55,15 @@ export async function referenceExample(wasmBytes: Uint8Array, source: string) {
   // Exact reads return owners; this one is scoped independently.
   using original = document.value();
   const copy: Uint8Array = original.bytes;
-  const proof: DocumentValidation = document.validate();
-  // validateDocument returns plain data: a report or a refusal, never a proof.
-  const plain: DocumentReport = validateDocument(source);
+  const proof: DocumentValidationResult = document.validate();
+  // Both entry points can transfer an independent proof.
+  const plain: DocumentValidationResult = validateDocument(source);
+  if (plain.status === "conformant") plain.document.dispose();
   if (plain.status === "report") void plain.report.conclusion;
   if (proof.status !== "conformant") return proof;
   using validated = proof.document;
-  using publication = new DiscoveryPublication(validated);
-  const operation = validated.operationIdentifiedBy("run"); // primary name or alias
+  using publication = new Publication(validated);
+  const operation = validated.operationIdentifiedBy("run"); // operation key or alias
   if (!operation) return { status: "operation-missing" as const };
   using input = validated.inputSchema(operation.key);
   if (!input) return { status: "no-schema" as const };
@@ -85,7 +86,7 @@ export async function referenceExample(wasmBytes: Uint8Array, source: string) {
   // @ts-expect-error Ordinary admission introduces the input-error branch.
   const missingAdmission: ValueOutcome = contract.evaluate(ordinary);
   // @ts-expect-error Exact inspection cannot manufacture normative proof.
-  new DiscoveryPublication(document);
+  new Publication(document);
   void missingAdmission;
   return { exactOutcome, ordinaryOutcome, sourceBytes: copy };
 }

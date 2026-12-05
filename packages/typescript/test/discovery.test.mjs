@@ -528,7 +528,7 @@ test("an attempt without timeoutMs waits until the caller aborts", async () => {
       control.abort();
       const result = await pending;
       assert.equal(result.status, "cancelled");
-      assert.equal(result.reason, "aborted");
+      assert.equal("reason" in result, false);
       assert.equal(!!result.metadata, phase === "body");
       assert.equal(result.body, undefined);
       assert.equal(cancelled, phase === "body");
@@ -563,7 +563,7 @@ test("caller cancellation and timeout remain distinct with deterministic ties", 
       },
     });
     assert.equal(result.status, "cancelled");
-    assert.equal(result.reason, "aborted");
+    assert.equal("reason" in result, false);
   } finally {
     Object.defineProperty(performance, "now", {
       configurable: true,
@@ -656,7 +656,7 @@ test("body chunks are Uint8Arrays from any realm and others have a typed non-net
 test("publication uses serialized origins and matches the route by URI equivalence", async () => {
   const parsed = sdk.Document.parse(text).value;
   const proof = parsed.validate().document;
-  const publication = new discovery.DiscoveryPublication(proof);
+  const publication = new discovery.Publication(proof);
   const response = publication.respond(
     new Request("https://example.test/.well-known/openbindings"),
   );
@@ -690,7 +690,7 @@ test("publication uses serialized origins and matches the route by URI equivalen
   ])
     assert.throws(
       () =>
-        new discovery.DiscoveryPublication(proof, {
+        new discovery.Publication(proof, {
           allowOrigin: { origin: allowOrigin },
         }),
       { code: "invalid-allow-origin" },
@@ -700,7 +700,7 @@ test("publication uses serialized origins and matches the route by URI equivalen
     ["null", "null"],
     [{ origin: "https://client.example" }, "https://client.example"],
   ]) {
-    const configured = new discovery.DiscoveryPublication(proof, {
+    const configured = new discovery.Publication(proof, {
       allowOrigin,
     });
     assert.equal(
@@ -713,11 +713,10 @@ test("publication uses serialized origins and matches the route by URI equivalen
   }
   for (const origin of ["", "*", "null"])
     assert.throws(
-      () =>
-        new discovery.DiscoveryPublication(proof, { allowOrigin: { origin } }),
+      () => new discovery.Publication(proof, { allowOrigin: { origin } }),
       { code: "invalid-allow-origin" },
     );
-  const omitted = new discovery.DiscoveryPublication(proof, {
+  const omitted = new discovery.Publication(proof, {
     allowOrigin: "omit",
   });
   assert.equal(
@@ -875,10 +874,7 @@ test("allowHttp admits named origins and HTTP hops but preserves other URL rules
       "http://example.test/done": () => new Response(text),
     });
     if (allowHttp) {
-      assert.equal(
-        discovery.discoveryEndpoint(origin, { allowHttp }),
-        endpoint,
-      );
+      assert.equal(discovery.endpoint(origin, { allowHttp }), endpoint);
       const result = await discovery.discover(origin, { allowHttp, fetch });
       assert.equal(result.status, "found");
       assert.equal(result.metadata.finalUrl, "http://example.test/done");
@@ -898,7 +894,7 @@ test("allowHttp admits named origins and HTTP hops but preserves other URL rules
       "http://localhost#",
       "ftp://localhost",
     ]) {
-      assert.throws(() => discovery.discoveryEndpoint(origin, { allowHttp }));
+      assert.throws(() => discovery.endpoint(origin, { allowHttp }));
     }
     for (const [origin, target] of [
       ["https://example.test", "http://localhost/done"],

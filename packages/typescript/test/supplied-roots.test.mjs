@@ -106,7 +106,7 @@ test("supplied preparation distinguishes missing roots, invalid schemas, limits 
       limits: { schemaResources: 0 },
     });
     assert.equal(limited.status, "refused");
-    assert.equal(limited.failure.kind, "limit");
+    assert.equal(limited.failure.kind, "limit-exceeded");
     const retried = resources.prepare(validUri);
     assert.equal(retried.status, "ready");
     retried.schema.dispose();

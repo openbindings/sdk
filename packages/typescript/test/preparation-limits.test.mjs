@@ -55,7 +55,7 @@ for (const { field, value, code } of fixture.cases) {
       ]) {
         const result = prepare();
         assert.equal(result.status, "refused");
-        assert.equal(result.failure.kind, "limit");
+        assert.equal(result.failure.kind, "limit-exceeded");
         assert.equal(result.failure.details.resource, code);
       }
       for (const register of [
@@ -69,7 +69,7 @@ for (const { field, value, code } of fixture.cases) {
         assert.throws(register, (error) => {
           assert.ok(error instanceof sdk.SdkError);
           assert.equal(error.code, "resource");
-          assert.deepEqual(error.details, { resource: code });
+          assert.deepEqual(error.details, { kind: "limit", resource: code });
           assert.equal(Object.isFrozen(error.details), true);
           assert.equal(
             error.message,
@@ -101,7 +101,7 @@ test("schema nesting past maxSchemaDepth refuses until it is raised", () => {
   try {
     const refused = schema.prepare();
     assert.equal(refused.status, "refused");
-    assert.equal(refused.failure.kind, "limit");
+    assert.equal(refused.failure.kind, "limit-exceeded");
     assert.equal(refused.failure.details.resource, "schema-depth-limit");
     const ready = schema.prepare({
       preparationLimits: { maxSchemaDepth: 257 },

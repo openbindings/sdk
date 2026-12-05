@@ -106,7 +106,7 @@ What it shows:
 
 Next:
 
-- [Call an operation](first-call.md) through an adapter, then
+- [Call an operation](first-call.md) through a kind implementation, then
   [handle every outcome](document-to-typed-result.md) of the call.
 - [Documents, values and schemas in Rust](rust-reference.md): the reference
   behind this page, covering admission limits, value outcomes, reading errors,

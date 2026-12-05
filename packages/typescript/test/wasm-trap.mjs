@@ -73,7 +73,7 @@ if (mode === "initialize") {
   const exact = sdk.parseJson('{"a":1}').value;
   const cursor = exact.members();
   const resources = new sdk.ExternalSchemas();
-  const publication = new http.DiscoveryPublication(proof);
+  const publication = new http.Publication(proof);
   // Detached metadata stays usable even when its originating instance traps.
   assert.equal(operation.key, "op");
   const owners = [
@@ -230,7 +230,7 @@ if (mode === "initialize") {
     () => sdk.ExactJson.from(0),
     () => sdk.Document.create(),
     () => new sdk.ExternalSchemas(),
-    () => new http.DiscoveryPublication(proof),
+    () => new http.Publication(proof),
     () => exact.text,
     () => exact.locate("/a"),
     () => cursor.next(),
@@ -243,7 +243,6 @@ if (mode === "initialize") {
       publication.respond(
         new Request("https://trap.test/.well-known/openbindings"),
       ),
-    () => http.discoveryPolicy(),
     () => testing.liveStorageOwners(),
   ])
     assert.throws(call, isTrap);
@@ -264,7 +263,9 @@ if (mode === "initialize") {
   for (const record of records)
     assert.doesNotThrow(() => record.callback(record.held));
   await sdk.initialize();
-  assert.equal(sdk.validateDocument(text).report.conclusion, "conformant");
+  const validation = sdk.validateDocument(text);
+  assert.equal(validation.status, "conformant");
+  validation.document.dispose();
 }
 console.log(
   JSON.stringify({ mode, code: "wasm-trap", finalizers: records.length }),

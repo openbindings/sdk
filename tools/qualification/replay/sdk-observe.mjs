@@ -29,6 +29,7 @@ export function observe(sdk, request) {
           outcome: "not-assessed",
           refusal: assessment.refusal,
         };
+      if (assessment.status === "conformant") own(assessment.document);
       return {
         ...output,
         outcome: assessment.report.conclusion,

@@ -54,7 +54,9 @@ import { liveStorageOwners } from "../dist/testing.js";
 
 test("a schema or exact leaf pins the whole document arena after both roots are disposed", () => {
   // Warm fixed-schema storage before comparing document arenas.
-  sdk.validateDocument('{"openbindings":"0.2.0","operations":{}}');
+  sdk
+    .validateDocument('{"openbindings":"0.2.0","operations":{}}')
+    .document.dispose();
   const baseline = liveStorageOwners();
   for (const kind of ["schema", "exact"]) {
     const document = sdk.Document.parse(

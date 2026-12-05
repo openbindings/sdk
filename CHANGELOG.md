@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-05 specification alignment (unreleased)
+
+### Changed
+
+- Apply OpenBindings `d5649f2481228d53e819a565bca3863d5c16a4bd` and interfaces
+  `c86799a3994aea2dd6bb722816f9573a41d37d20`. Operation lookup by key or alias
+  uses `operation_identified_by`. Version refusals name the supported line.
+- Comparison accepts only schemas an OBI contains when selecting inside it.
+  `finding()` returns the deciding keyword. In-scope required operations with
+  no accepted match are missing. Configure inputs through `ComparisonContext`.
+- Source checking and pulling return `Challenge` for source context requests.
+  Binding selection uses `CanActOnKind`. Invocation carries the shared carrier
+  error for shape failures. Static reference inspection and environment queries
+  share `ResolutionFailureKind`.
+- Both TypeScript document validation entry points return the same result,
+  including a disposable proof when conformant. Registration errors carry their
+  kind. Discovery exports the Rust names and constants.
+
 ## 2026-12-04 recursive schema identity (unreleased)
 
 ### Changed
