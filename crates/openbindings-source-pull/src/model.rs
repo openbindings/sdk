@@ -122,6 +122,33 @@ impl PullLoss {
     );
 }
 carrier!(
+    PullNotice,
+    "A fact about the source that bears on an existing entry."
+);
+impl PullNotice {
+    /// Admit the notice without verifying the source fact.
+    pub fn from_json(value: JsonValue) -> Result<Self, CarrierError> {
+        let object = carrier::object(value)?;
+        let code = carrier::labelled(&object, "code", "notices/code")?;
+        carrier::string(code, "notices/code", true)?;
+        let message = carrier::labelled(&object, "message", "notices/message")?;
+        carrier::string(message, "notices/message", true)?;
+        carrier::details(&object, "notices/details")?;
+        Ok(Self(object))
+    }
+    required_text!(code, "code", "Borrow the kind's code for this fact.");
+    required_text!(
+        message,
+        "message",
+        "Borrow the puller's description of the source fact."
+    );
+    optional_value!(
+        details,
+        "details",
+        "Retain optional kind-specific evidence for this fact."
+    );
+}
+carrier!(
     PullLimitation,
     "A producer's explanation of why its source inventory is not exhaustive."
 );
@@ -306,6 +333,14 @@ impl ExistingEntry {
         let target = target.ok_or(CarrierError::from(CarrierErrorKind::ExistingTarget))?;
         let status =
             ExistingStatus::read(carrier::labelled(&object, "status", "existing/status")?)?;
+        if let Some(value) = object.value().get("judgedPartsCurrent") {
+            if status != ExistingStatus::Unassessed {
+                return Err(CarrierErrorKind::StatusFields.into());
+            }
+            if value.as_bool() != Some(true) {
+                return Err(CarrierErrorKind::FieldType("judgedPartsCurrent").into());
+            }
+        }
         match status {
             ExistingStatus::Current => {
                 if carrier::forbidden(
@@ -349,6 +384,7 @@ impl ExistingEntry {
         carrier::optional_labelled(&object, "reasonCode", "existing/reasonCode", true)?;
         carrier::optional_labelled(&object, "message", "existing/message", false)?;
         carrier::details(&object, "existing/details")?;
+        carrier::entries(&object, "notices", PullNotice::from_json)?;
         Ok(Self(object))
     }
     labels_accessor!(
@@ -374,6 +410,21 @@ impl ExistingEntry {
     pub fn status(&self) -> ExistingStatus {
         ExistingStatus::read(self.0.value().get("status").expect("status"))
             .expect("admitted status")
+    }
+    /// Whether the puller found every part it judged current. Absence gives no
+    /// assurance. An entry carrying the finding still makes the pull incomplete.
+    pub fn judged_parts_current(&self) -> bool {
+        self.0.value().get("judgedPartsCurrent").is_some()
+    }
+    /// Iterate source facts in report order. Notices carry no proposal and leave
+    /// the entry's status and the report's completeness unchanged.
+    pub fn notices(&self) -> Option<impl ExactSizeIterator<Item = PullNotice>> {
+        self.0.value().get("notices").map(|values| {
+            values
+                .elements()
+                .expect("admitted notices")
+                .map(|v| PullNotice(v.to_owned().as_object().expect("notice")))
+        })
     }
     /// Read the kind's change judgment, present only for a stale entry.
     pub fn change(&self) -> Option<Change> {
@@ -430,17 +481,7 @@ impl AddedEntry {
             return Err(CarrierError::from(CarrierErrorKind::FieldType("reused")));
         }
         carrier::uses(&object)?;
-        if let Some(value) = object.value().get("lossy") {
-            let losses = value
-                .elements()
-                .ok_or(CarrierError::from(CarrierErrorKind::FieldType("lossy")))?;
-            if losses.len() == 0 {
-                return Err(CarrierError::from(CarrierErrorKind::FieldType("lossy")));
-            }
-            for loss in losses {
-                PullLoss::from_json(loss.to_owned())?;
-            }
-        }
+        carrier::entries(&object, "lossy", PullLoss::from_json)?;
         Ok(Self(object))
     }
     required_text!(binding, "binding", "Borrow the added binding key.");
@@ -505,7 +546,7 @@ impl OmittedEntry {
         item,
         "item",
         "Borrow the omitted source item's label: `operations/<key>` or `schemas/<key>`, using the offered key.
-See the pinned [Report contract](https://github.com/openbindings/interfaces/blob/c86799a3994aea2dd6bb722816f9573a41d37d20/source-puller/README.md#report)."
+See the pinned [Report contract](https://github.com/openbindings/interfaces/blob/fe8631b23a53ac5abfc39e85e77712e03241e749/source-puller/README.md#report)."
     );
     optional_text!(
         existing,
@@ -514,7 +555,7 @@ See the pinned [Report contract](https://github.com/openbindings/interfaces/blob
 Forms are `operations/<key>` or `schemas/<key>` using document keys;
 an identifier declaration may use `operations/<key>/input` or `operations/<key>/output`.
 [`PullResult::validate_for`] checks keys and slot presence. See the pinned
-[Report contract](https://github.com/openbindings/interfaces/blob/c86799a3994aea2dd6bb722816f9573a41d37d20/source-puller/README.md#report)."
+[Report contract](https://github.com/openbindings/interfaces/blob/fe8631b23a53ac5abfc39e85e77712e03241e749/source-puller/README.md#report)."
     );
     labels_accessor!(
         also_identifies,

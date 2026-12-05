@@ -8,7 +8,7 @@ fn result(additions: &str, report: &str) -> JsonValue {
 }
 
 #[test]
-fn all_42_pinned_pull_report_cases_keep_shape_and_complete_answers() {
+fn all_pinned_pull_report_cases_keep_shape_and_complete_answers() {
     let pack = json(include_str!("fixtures/pull-report.json"));
     let mut positive = 0;
     let mut negative = 0;
@@ -38,7 +38,7 @@ fn all_42_pinned_pull_report_cases_keep_shape_and_complete_answers() {
             negative += 1;
         }
     }
-    assert_eq!((positive, negative), (31, 11));
+    assert_eq!((positive, negative), (32, 12));
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 #[test]
@@ -225,6 +225,120 @@ fn complete_pull_checks_exhaustive_and_all_assessment_gaps() {
         ExistingEntry::from_json(json(r#"{"binding":"b","status":"unmatched","message":""}"#))
             .is_ok()
     );
+}
+#[test]
+fn source_facts_round_trip_on_each_existing_status() {
+    use serde_json::json;
+    let notices = json!([
+        {"code": "kind.deprecated", "message": "The source marks the target deprecated.",
+         "details": {"revision": 9007199254740993_i64}},
+        {"code": "kind.successor", "message": "The source names a successor."}
+    ]);
+    for (status, mut row) in [
+        (ExistingStatus::Current, json!({"status":"current"})),
+        (
+            ExistingStatus::Stale,
+            json!({"status":"stale", "change":"breaking", "proposal":{"output":false}}),
+        ),
+        (ExistingStatus::Unmatched, json!({"status":"unmatched"})),
+        (
+            ExistingStatus::Unassessed,
+            json!({"status":"unassessed", "reasonCode":"kind.external", "message":"The output schema is external."}),
+        ),
+    ] {
+        row["binding"] = json!("b");
+        let original = ExistingEntry::from_json(json(&row.to_string())).unwrap();
+        assert!(!original.judged_parts_current());
+        assert!(original.notices().is_none());
+        row["notices"] = notices.clone();
+        if status == ExistingStatus::Unassessed {
+            row["judgedPartsCurrent"] = json!(true);
+        }
+        let value = json(&json!({"exhaustive":true, "added":[], "existing":[row]}).to_string());
+        let report = PullReport::from_json(value.clone()).unwrap();
+        assert_eq!(report.value().value().text(), value.text());
+        assert_eq!(report.is_complete(), status != ExistingStatus::Unassessed);
+        let entry = report.existing().unwrap().next().unwrap();
+        assert_eq!(entry.status(), status);
+        assert_eq!(
+            entry.judged_parts_current(),
+            status == ExistingStatus::Unassessed
+        );
+        assert_eq!(entry.reason_code(), original.reason_code());
+        let mut read = entry.notices().unwrap();
+        assert_eq!(read.len(), 2);
+        let first = read.next().unwrap();
+        assert_eq!(first.code().as_str(), Some("kind.deprecated"));
+        assert_eq!(
+            first.message().as_str(),
+            Some("The source marks the target deprecated.")
+        );
+        assert_eq!(
+            first
+                .details()
+                .unwrap()
+                .get("revision")
+                .unwrap()
+                .number_text(),
+            Some("9007199254740993")
+        );
+        let second = read.next().unwrap();
+        assert_eq!(second.code().as_str(), Some("kind.successor"));
+        assert!(second.details().is_none());
+
+        if status != ExistingStatus::Unassessed {
+            row["judgedPartsCurrent"] = json!(true);
+            assert_eq!(
+                ExistingEntry::from_json(json(&row.to_string()))
+                    .unwrap_err()
+                    .kind(),
+                CarrierErrorKind::StatusFields
+            );
+        }
+    }
+}
+#[test]
+fn source_facts_require_their_published_shapes() {
+    use serde_json::json;
+    let notice =
+        json!({"code":"kind.deprecated", "message":"The source marks the target deprecated."});
+    for invalid in [
+        json!(null),
+        json!([]),
+        notice.clone(),
+        json!([null]),
+        json!([{}]),
+        json!([{"message":"m"}]),
+        json!([{"code":"c"}]),
+        json!([{"code":"", "message":"m"}]),
+        json!([{"code":"c", "message":""}]),
+        json!([notice, {"code":"c", "message":"m", "details":null}]),
+    ] {
+        let entry = json!({"binding":"b", "status":"current", "notices":invalid});
+        assert!(ExistingEntry::from_json(json(&entry.to_string())).is_err());
+    }
+    for (name, value) in [
+        ("reasonCode", json!("c")),
+        ("message", json!("m")),
+        ("details", json!({})),
+    ] {
+        let entry = json!({"binding":"b", "status":"current", "notices":[notice], name:value});
+        assert_eq!(
+            ExistingEntry::from_json(json(&entry.to_string()))
+                .unwrap_err()
+                .kind(),
+            CarrierErrorKind::StatusFields
+        );
+    }
+    for invalid in [json!(false), json!("true"), json!(null)] {
+        let entry = json!({"source":"s", "status":"unassessed", "reasonCode":"kind.external", "message":"m", "judgedPartsCurrent":invalid});
+        assert_eq!(
+            ExistingEntry::from_json(json(&entry.to_string()))
+                .unwrap_err()
+                .kind(),
+            CarrierErrorKind::FieldType("judgedPartsCurrent")
+        );
+    }
 }
 #[test]
 fn duplicate_members_and_uses_are_rejected_without_rewriting_nested_opaque_data() {

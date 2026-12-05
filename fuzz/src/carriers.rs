@@ -9,7 +9,7 @@ use openbindings_source_pull as pull;
 use std::fmt::{Debug, Display};
 
 /// Number of first-byte decoder selectors, also checked by stable replay.
-pub const CARRIER_COUNT: usize = 26;
+pub const CARRIER_COUNT: usize = 27;
 
 // A finite fixture of SDK diagnostic words and constants. Numeric coordinates
 // are permitted; caller text outside that vocabulary is not. The explicit
@@ -78,6 +78,14 @@ fn loss(value: &pull::PullLoss) {
         value.details(),
     );
 }
+fn notice(value: &pull::PullNotice) {
+    let _ = (
+        value.value(),
+        value.code(),
+        value.message(),
+        value.details(),
+    );
+}
 fn limitation(value: &pull::PullLimitation) {
     let _ = (
         value.value(),
@@ -109,11 +117,17 @@ fn existing(value: &pull::ExistingEntry) {
         value.value(),
         value.target(),
         value.status().as_str(),
+        value.judged_parts_current(),
         value.change().map(|v| v.as_str()),
         value.reason_code(),
         value.message(),
         value.details(),
     );
+    if let Some(notices) = value.notices() {
+        for item in notices {
+            notice(&item);
+        }
+    }
     if let Some(v) = value.references() {
         for _ in v {}
     }
@@ -421,6 +435,7 @@ pub fn carriers(data: &[u8]) -> bool {
         23 => opaque!(kind::CheckSourceRequest, check_request),
         24 => opaque!(kind::SourceEntry, checked_source),
         25 => opaque!(kind::CheckRejection, rejection),
+        26 => opaque!(pull::PullNotice, notice),
         _ => unreachable!(),
     }
 }
