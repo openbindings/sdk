@@ -188,6 +188,8 @@ Invocation and [kind description/source checking](crates/openbindings-kind-descr
 are optional Rust companions. Operation invocation names its selected binding
 on the first frame. Operation preflight returns the key and its advisory
 challenge. An ambiguous binding choice reports the invocable candidates.
+A binding provider can report a typed diagnostic to its local host. The host
+can read it from the binding or operation invocation's control after completion.
 Kind descriptions retain per-operation support claims and disclose check, pull and invoke execution;
 source checks require an explicit call and never acquire context or retry by
 themselves. Shared Context admission refuses repeated decoded member names at

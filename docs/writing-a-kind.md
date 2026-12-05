@@ -754,6 +754,20 @@ keep native evidence within host-controlled diagnostics, excluding secrets.
 only governed codes by name and hide unknown codes and all data. Read `code()`
 explicitly for a provider-defined code. Do not embed user values in codes.
 
+To explain a failure to the local host, call
+`io.report_diagnostic(Arc::new(reason))` before returning the portable error.
+The kind defines the type of `reason`. Implement `std::error::Error` and give
+its `Display` a sentence free of credentials and retrieved content (OpenAPI 3.1
+§13 and §14). Expose a native cause through `source()`. A host that knows the
+kind can use `downcast_ref` to read typed facts. If the kind supplies response
+content under OA31-134, bound it in a typed field and redact it before logging
+or sharing it.
+
+After `io.split()`, either half can call `report_diagnostic`. Each report
+replaces the previous one until the attempt settles. The host can read it
+immediately through `call.control().diagnostic()` and keep that control to
+read it after the terminal. Only the local host receives the diagnostic.
+
 Pull and check answer with `PullOutcome::Challenge` or
 `CheckResult::Challenge` when the source requires context. Both carry a
 `ContextChallengeResult` with the shared `{challenge}` shape. A rejected source

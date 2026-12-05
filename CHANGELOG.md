@@ -2,6 +2,12 @@
 
 ## 2026-12-05 specification alignment (unreleased)
 
+### Added
+
+- Rust binding providers can call `report_diagnostic` on `ProviderIo` or either
+  split half. Binding and operation hosts can read the latest report through
+  `InvocationControl::diagnostic`, including after the terminal.
+
 ### Changed
 
 - Apply OpenBindings `d5649f2481228d53e819a565bca3863d5c16a4bd` and interfaces
