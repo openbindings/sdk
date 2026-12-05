@@ -65,10 +65,17 @@ fn reference_bytes(entry: &openbindings::Reference) -> usize {
     let resolution = match &entry.resolution {
         ReferenceResolution::Located { target, .. } => origin_bytes(target),
         ReferenceResolution::Unresolved { detail } => {
+            use openbindings::ResolutionFailureKind as Cause;
+            let cause_bytes = match &detail.reason {
+                Cause::ResourceUnavailable { uri } | Cause::UnsupportedDialect { uri } => uri.len(),
+                Cause::UnsupportedCapability { capability } => capability.len(),
+                Cause::LimitExceeded { resource } => resource.len(),
+                _ => 0,
+            };
             detail.code.len()
                 + detail.message.len()
                 + detail.location.as_ref().map_or(0, origin_bytes)
-                + detail.resource_uri().map_or(0, str::len)
+                + cause_bytes
         }
     };
     origin_bytes(&entry.location)

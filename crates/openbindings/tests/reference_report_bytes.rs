@@ -21,8 +21,17 @@ fn entry_bytes(reference: &Reference) -> usize {
         + match &reference.resolution {
             ReferenceResolution::Located { target, .. } => origin_bytes(target),
             ReferenceResolution::Unresolved { detail } => {
+                use openbindings::ResolutionFailureKind as Cause;
+                let cause_bytes = match &detail.reason {
+                    Cause::ResourceUnavailable { uri } | Cause::UnsupportedDialect { uri } => {
+                        uri.len()
+                    }
+                    Cause::UnsupportedCapability { capability } => capability.len(),
+                    Cause::LimitExceeded { resource } => resource.len(),
+                    _ => 0,
+                };
                 detail.location.as_ref().map_or(0, origin_bytes)
-                    + detail.resource_uri().map_or(0, str::len)
+                    + cause_bytes
                     + detail.code.len()
                     + detail.message.len()
             }
