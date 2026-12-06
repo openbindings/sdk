@@ -335,8 +335,10 @@ and applicator reporting rules. `details` includes missing required member names
 expected types, exact numeric and size bounds, and complete enum choices from
 the original schema. A failed `anyOf`, or a `oneOf` that no alternative
 satisfied, carries each alternative's problems in schema order, nested the same
-way and counted toward the 100-problem cap; a `oneOf` that several alternatives
-satisfied carries their indexes. Bounds and choices retain original JSON token text. Tied
+way and counted toward the 100-problem cap. When the lists exceed the remaining
+slots, alternatives share those slots if each with evidence can retain a
+problem. Cut lists set `problems_complete` to false. A `oneOf` that several
+alternatives satisfied carries their indexes. Bounds and choices retain original JSON token text. Tied
 missing-member problems keep required-array order. Keywords without a matching
 variant, including `const`, `pattern`, `multipleOf` and `additionalProperties`,
 have no details. Facts count against the diagnostic storage allowance. A fact

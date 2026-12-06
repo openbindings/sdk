@@ -130,7 +130,8 @@ uses Original. Every evaluator and preparation limit is enforced on whichever
 lane decides a value, so setting one selects no lane. The [execution policy](crates/openbindings-json-schema-evaluator/README.md#execution-paths)
 explains value selection, cancellation and storage accounting. Explain reports a
 failed `anyOf` or `oneOf` with each alternative's problems, or with the
-alternatives a `oneOf` value satisfied, within the same problem cap and allowance.
+alternatives a `oneOf` value satisfied. At the shared 100-problem cap, failed
+alternatives can retain partial lists and mark the explanation incomplete.
 
 Results are `Satisfies`, `Fails`, `Undefined` and `NoVerdict`. Undefined requires
 semantic dependence on a known undefined result. Missing content, unsupported

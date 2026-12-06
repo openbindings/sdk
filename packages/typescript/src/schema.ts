@@ -106,7 +106,7 @@ export type ValueProblemDetails =
   | {
       /** A failed anyOf, or a oneOf that no alternative satisfied: what each alternative failed on. */
       kind: "alternatives";
-      /** One list per alternative, in the schema's order, holding the problems that alternative produced. Each list is ordered like the outcome's own problems, and its instance pointers start at the same evaluated value. Nested problems count toward the evaluator's problem cap and allowance; a nested problem whose own alternatives were cut has no details, and problemsComplete is then false. */
+      /** One list per alternative, in the schema's order. Each list is ordered like the outcome's own problems, and its instance pointers start at the same evaluated value. Nested problems count toward the evaluator's problem cap and allowance. The default evaluator can shorten lists at the cap or omit the details if there is no room for one problem per alternative with evidence. Either cut makes problemsComplete false. */
       problems: readonly (readonly ValueProblem[])[];
     }
   | {

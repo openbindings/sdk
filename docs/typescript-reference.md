@@ -406,9 +406,12 @@ that no alternative satisfied, has `details` of kind `"alternatives"`: `problems
 holds one list per alternative in the schema's order, each with that alternative's
 problems, nested the same way, so you can follow the closest alternative to its
 deepest failing location. A `oneOf` that several alternatives satisfied has kind
-`"matched"` with their zero-based `alternatives` indexes. Nested lists stop 30 deep;
-one problem's alternatives are attached whole or not at all, and cut detail leaves
-`problemsComplete` false. `details` contains schema
+`"matched"` with their zero-based `alternatives` indexes. Nested lists fill
+breadth first and stop 30 deep. At the problem cap, lists keep prefixes of
+their collected problems and share the remaining slots one per unfinished
+list per round, in schema order. If the first round cannot fit, the evaluator
+omits those details. Shortened and omitted lists leave `problemsComplete` false.
+`details` contains schema
 facts: missing required member names, expected types, numeric and size bounds,
 and complete enum choices. Bounds and choices are exact original JSON token
 strings; do not convert them to `Number`. Tied missing-member problems retain
