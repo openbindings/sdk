@@ -866,34 +866,48 @@ fn nested_problems_count_toward_the_problem_cap() {
             .collect::<Vec<_>>()
     };
     // One applicator problem leaves 99 for its alternatives.
-    for (first, second, fits) in [
-        (49, 50, true),
-        (49, 51, false),
-        (0, 98, true),
-        (0, 99, false),
+    for (first, second, retained, fits) in [
+        (49, 50, [49, 50], true),
+        (50, 50, [50, 49], false),
+        (2, 98, [2, 97], false),
+        (0, 98, [1, 98], true),
+        (0, 99, [1, 98], false),
     ] {
+        let required = names("b", second);
         let schema = serde_json::json!({"anyOf":[
             {"required": names("a", first), "type": if first == 0 { "string" } else { "object" }},
-            {"required": names("b", second)},
+            {"required": required},
         ]});
         let (problems, complete) = explain(&schema.to_string(), "{}");
         assert_eq!(complete, fits, "{first}+{second}");
-        assert_eq!(problems.len(), 1);
-        if fits {
+        assert_eq!(coordinates(&problems), [("", "/anyOf", "anyOf")]);
+        let lists = alternatives(&problems[0]);
+        assert_eq!(lists.iter().map(Vec::len).collect::<Vec<_>>(), retained);
+        for (problem, expected) in lists[1].iter().zip(&required) {
+            assert_eq!(
+                problem.details.as_ref(),
+                Some(&ValueProblemDetails::Required {
+                    member: expected.clone(),
+                })
+            );
+        }
+    }
+    for count in [MAX_EXPLANATION_PROBLEMS - 1, MAX_EXPLANATION_PROBLEMS] {
+        let branches = (0..count)
+            .map(|i| serde_json::json!({"const": i}))
+            .collect::<Vec<_>>();
+        let wide = serde_json::json!({"oneOf": branches});
+        let (problems, complete) = explain(&wide.to_string(), r#""x""#);
+        assert_eq!(complete, count < MAX_EXPLANATION_PROBLEMS);
+        assert_eq!(coordinates(&problems), [("", "/oneOf", "oneOf")]);
+        if complete {
             let lists = alternatives(&problems[0]);
-            assert_eq!(lists[0].len(), first.max(1));
-            assert_eq!(lists[1].len(), second);
+            assert_eq!(lists.len(), count);
+            assert!(lists.iter().all(|list| list.len() == 1));
         } else {
-            // Never a partial set of lists.
             assert_eq!(problems[0].details, None);
         }
     }
-    // A wide anyOf whose alternatives cannot all fit keeps its own problem.
-    let wide = serde_json::json!({"anyOf": (0..1000).map(|i| serde_json::json!({"const": i})).collect::<Vec<_>>()});
-    let (problems, complete) = explain(&wide.to_string(), r#""x""#);
-    assert!(!complete);
-    assert_eq!(coordinates(&problems), [("", "/anyOf", "anyOf")]);
-    assert_eq!(problems[0].details, None);
     // A full top-level list leaves nothing for alternatives.
     let items = serde_json::json!({"items":{"anyOf":[{"type":"string"},{"type":"null"}]}});
     let (problems, complete) = explain(
@@ -910,6 +924,42 @@ fn nested_problems_count_toward_the_problem_cap() {
     assert!(complete);
     assert_eq!(problems.len(), 33);
     assert!(problems.iter().all(|p| alternatives(p).len() == 2));
+}
+
+#[test]
+fn large_array_keeps_failing_members_of_root_alternatives() {
+    let schema = r#"{
+        "anyOf": [
+            {"properties": {"data": {"items": {"required": ["name"]}}}},
+            {"properties": {"data": {"items": {"properties": {
+                "compression": {"type": "string"},
+                "data_type": {"type": "string"}
+            }}}}}
+        ]
+    }"#;
+    let item = serde_json::json!({"compression": null, "data_type": null});
+    let value = serde_json::json!({"data": vec![item; 223]});
+    let (problems, complete) = explain(schema, &value.to_string());
+    assert!(!complete);
+    assert_eq!(coordinates(&problems), [("", "/anyOf", "anyOf")]);
+    let lists = alternatives(&problems[0]);
+    assert_eq!(lists[0][0].instance.as_str(), Some("/data/0"));
+    assert_eq!(lists[0][0].code, "required");
+    assert_eq!(
+        coordinates(&lists[1][..2]),
+        [
+            (
+                "/data/0/compression",
+                "/anyOf/1/properties/data/items/properties/compression/type",
+                "type"
+            ),
+            (
+                "/data/0/data_type",
+                "/anyOf/1/properties/data/items/properties/data_type/type",
+                "type"
+            ),
+        ]
+    );
 }
 
 #[test]

@@ -40,6 +40,9 @@
 - Document when a frame bridge or host uses `InvocationError::transport_closed`
   and `InvocationError::frame_protocol`, and how a kind reports its own lost
   connection.
+- Failed `anyOf` and `oneOf` explanations share the remaining slots at the
+  100-problem cap when each alternative with evidence can retain a problem.
+  Partial lists mark the explanation incomplete.
 
 ## 2026-12-04 recursive schema identity (unreleased)
 

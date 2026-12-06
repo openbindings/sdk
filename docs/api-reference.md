@@ -599,11 +599,15 @@ location. A `oneOf` that more than one alternative satisfied carries
 `Matched { alternatives }`, the ascending zero-based indexes of every alternative
 established to match; one whose result could not be established is not listed.
 Nested problems share the 100-problem cap and the diagnostic allowance. Lists
-fill breadth first, one problem's alternatives whole or not at all, and stop 30
-lists below the outcome's own, so serialized outcomes stay within the 128
-containers Rust's ordinary Serde conversion admits. A problem whose alternatives
-were cut has no details and leaves `problems_complete` false. `Debug` redacts
-nested problems with the other facts. Likewise `contains` reports its failed match-count assertion
+fill breadth first and stop 30 lists below the outcome's own, so serialized
+outcomes stay within the 128 containers Rust's ordinary Serde conversion
+admits. At the problem cap, an applicator keeps all of its alternative lists
+if each alternative with evidence can keep one problem. The remaining slots
+are shared one per unfinished list per round, in schema order. Each list keeps
+a prefix of the evidence collected for that alternative and sorts the retained
+problems as usual. If the first round cannot fit, the applicator carries no
+alternative details. Cutting or omitting lists sets `problems_complete` to
+false. `Debug` redacts nested problems with the other facts. Likewise `contains` reports its failed match-count assertion
 at the array, and `propertyNames` reports at the object because a member name
 is not an addressable instance value. An applied Boolean false schema, including
 `additionalProperties: false` and `unevaluatedProperties: false`, uses

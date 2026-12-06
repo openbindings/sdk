@@ -100,7 +100,9 @@ impl Default for Limits {
 /// `ValueProblem::details`: missing members, expected types, exact numeric/size
 /// bounds and complete enum choices. A failed `anyOf` or `oneOf` carries each
 /// alternative's problems, or the alternatives a `oneOf` value satisfied, within
-/// the same problem cap and allowance. Messages stay fixed and Debug is redacted.
+/// the same problem cap and allowance. Failed alternatives can share the
+/// remaining slots with partial lists when each with evidence can keep a problem.
+/// Messages stay fixed and Debug is redacted.
 /// Whole-problem serialization sends schema facts; an app with a private contract
 /// should forward only `instance` and `code` publicly. Facts that cannot fit or
 /// be represented exactly leave diagnostics incomplete without changing the
