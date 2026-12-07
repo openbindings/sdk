@@ -314,7 +314,7 @@ def main():
     (consumer / "Cargo.toml").write_text(
         '[package]\nname="sdk-release-consumer"\nversion="0.0.0"\nedition="2024"\n[workspace]\n[dependencies]\n'
         + "".join(f'{name}="={version}"\n' for name in sorted(PUBLIC_CRATES)) +
-        'serde={version="1.0.229",features=["derive"]}\nserde_json="=1.0.151"\n' + patches)
+        'serde={version="1.0.229",features=["derive"]}\nserde_json="=1.0.157"\n' + patches)
     shutil.copyfile(ROOT / "Cargo.lock", consumer / "Cargo.lock")
     evaluator = Path(next(item["source"] for item in packages if item["name"] == "openbindings-json-schema-evaluator"))
     examples = ["first_use", "replacement"]
