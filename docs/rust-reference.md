@@ -238,10 +238,10 @@ report the applicator itself, without treating their branch failures as independ
 problems. A failed `anyOf`, or a `oneOf` that no alternative satisfied, carries
 `ValueProblemDetails::Alternatives`: each retained alternative's problems in schema order,
 nested the same way, so you can follow the closest alternative to its deepest
-failing location. When the remaining slots cannot cover every alternative, the
-default evaluator keeps the first alternatives in schema order, up to one per
-slot. Each branch with evidence keeps one problem at its deepest collected
-instance location. A `oneOf` that several alternatives satisfied carries `Matched`
+failing location. At each depth, unions that fit get slots before wider
+unions. Branches with evidence share slots in schema order. Empty lists
+preserve indexes and use only storage. Cut lists retain the deepest collected
+problems, breaking ties in collection order. A `oneOf` that several alternatives satisfied carries `Matched`
 with their indexes. `details` includes missing required member names, expected types,
 exact numeric and size bounds, and complete enum choices from the original
 schema. Bounds and choices are original JSON token strings. Missing members

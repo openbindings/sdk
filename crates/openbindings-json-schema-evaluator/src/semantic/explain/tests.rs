@@ -930,6 +930,98 @@ fn nested_problems_count_toward_the_problem_cap() {
 }
 
 #[test]
+fn fitting_unions_keep_their_branch_evidence_at_each_level() {
+    use serde_json::json;
+    let wide = json!({"anyOf": vec![false; 150]});
+    let narrow = json!({"oneOf": [{"type": "string"}, {"type": "boolean"}]});
+    for (schema, value, nested) in [
+        (
+            json!({"properties": {"a": wide, "b": narrow}}),
+            r#"{"a":5,"b":5}"#,
+            false,
+        ),
+        (json!({"allOf": [wide, narrow]}), "5", false),
+        (json!({"anyOf": [wide, narrow]}), "5", true),
+    ] {
+        let (problems, complete) = explain(&schema.to_string(), value);
+        assert!(!complete);
+        let (wide, narrow) = if nested {
+            let outer = alternatives(&problems[0]);
+            (&outer[0][0], &outer[1][0])
+        } else {
+            (&problems[0], &problems[1])
+        };
+        assert_eq!(alternatives(wide).len(), if nested { 95 } else { 96 });
+        let narrow = alternatives(narrow);
+        assert_eq!(narrow.len(), 2);
+        for (list, expected) in narrow.iter().zip(["string", "boolean"]) {
+            assert_eq!(list.len(), 1);
+            assert_eq!(
+                list[0].details,
+                Some(ValueProblemDetails::Type {
+                    expected: vec![expected.into()]
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn shortened_branches_keep_the_deepest_problems_and_break_ties_in_collection_order() {
+    use serde_json::json;
+    for count in [98, 99, 100] {
+        let mut branches = vec![json!(false); count];
+        branches[1] = json!({
+            "required": ["root"],
+            "properties": {"a": {
+                "required": ["first", "second"],
+                "properties": {"b": {"type": "integer"}}
+            }}
+        });
+        let (problems, complete) = explain(
+            &json!({"oneOf": branches}).to_string(),
+            r#"{"a":{"b":"s"}}"#,
+        );
+        assert!(!complete);
+        let kept = &alternatives(&problems[0])[1];
+        if count == 98 {
+            assert_eq!(kept.len(), 2);
+            assert_eq!(kept[0].instance, "/a");
+            assert_eq!(
+                kept[0].details,
+                Some(ValueProblemDetails::Required {
+                    member: "first".into()
+                })
+            );
+        } else {
+            assert_eq!(kept.len(), 1);
+        }
+        assert_eq!(kept.last().unwrap().instance, "/a/b");
+    }
+}
+
+#[test]
+fn empty_alternatives_preserve_indexes_without_displacing_problems() {
+    use serde_json::json;
+    let unknown = json!({"$ref": "https://example.test/unavailable"});
+    // The conjunction fails for either truth value of the missing schema.
+    let empty = json!({"allOf": [unknown, {"not": unknown}]});
+    for nonempty in [1, 100] {
+        let mut branches = vec![empty.clone(); 100];
+        branches.extend(vec![json!(false); nonempty]);
+        let (problems, complete) = explain(&json!({"anyOf": branches}).to_string(), "5");
+        assert!(!complete);
+        let lists = alternatives(&problems[0]);
+        assert_eq!(lists.len(), 100 + nonempty.min(99));
+        assert!(lists[..100].iter().all(Vec::is_empty));
+        for (offset, list) in lists[100..].iter().enumerate() {
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].schema.pointer, format!("/anyOf/{}", 100 + offset));
+        }
+    }
+}
+
+#[test]
 fn large_array_keeps_failing_members_of_root_alternatives() {
     let schema = r#"{
         "anyOf": [
@@ -1090,7 +1182,10 @@ fn a_long_chain_of_failed_alternatives_drops_without_recursion() {
     std::thread::Builder::new()
         .stack_size(64 * 1024)
         .spawn(|| {
-            let mut chain = Alternatives::Failed(vec![None]);
+            let mut chain = Alternatives::Failed {
+                branches: vec![None],
+                with_evidence: 0,
+            };
             for level in 0..200_000 {
                 let seed = WitnessSeed {
                     schema: level,
@@ -1102,7 +1197,10 @@ fn a_long_chain_of_failed_alternatives_drops_without_recursion() {
                     seeds: vec![seed],
                     complete: true,
                 };
-                chain = Alternatives::Failed(vec![Some(Arc::new(witnesses)), None]);
+                chain = Alternatives::Failed {
+                    branches: vec![Some(Arc::new(witnesses)), None],
+                    with_evidence: 1,
+                };
             }
             drop(chain);
         })

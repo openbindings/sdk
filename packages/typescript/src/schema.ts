@@ -106,7 +106,7 @@ export type ValueProblemDetails =
   | {
       /** A failed anyOf, or a oneOf that no alternative satisfied: what each alternative failed on. */
       kind: "alternatives";
-      /** One list per retained alternative, in the schema's order. Each list is ordered like the outcome's own problems, and its instance pointers start at the same evaluated value. Nested problems count toward the evaluator's problem cap and allowance. If the remaining slots cannot cover every alternative, the default evaluator keeps the first alternatives in schema order, up to one per slot. Each branch with evidence keeps one problem at its deepest collected instance location. Shortening or omitting lists makes problemsComplete false. */
+      /** One list per retained alternative, in the schema's order. Each list is ordered like the outcome's own problems, and its instance pointers start at the same evaluated value. Nested problems count toward the evaluator's problem cap and allowance. At each depth, the default evaluator gives slots to unions that fit before wider ones. Branches with evidence share slots in schema order. Empty lists preserve branch indexes and use only storage. A cut list keeps the deepest collected problems, breaking ties in collection order. Shortening or omitting lists makes problemsComplete false. */
       problems: readonly (readonly ValueProblem[])[];
     }
   | {

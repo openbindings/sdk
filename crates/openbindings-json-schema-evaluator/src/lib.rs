@@ -100,9 +100,11 @@ impl Default for Limits {
 /// `ValueProblem::details`: missing members, expected types, exact numeric/size
 /// bounds and complete enum choices. A failed `anyOf` or `oneOf` carries the
 /// retained alternatives' problems, or the alternatives a `oneOf` value satisfied,
-/// within the same problem cap and allowance. When the remaining slots cannot
-/// cover every failed alternative, the first alternatives get one list per slot.
-/// Each branch with evidence keeps one problem at its deepest collected instance location.
+/// within the same problem cap and allowance. At each depth, unions that fit get
+/// slots before wider unions. Branches with evidence share slots in schema order.
+/// Empty lists preserve indexes and use only storage. Cut branches retain the deepest
+/// collected problems, breaking ties in collection order. Each problem's facts
+/// count toward the shared evaluation storage reservation (default 48 MiB).
 /// Messages stay fixed and Debug is redacted.
 /// Whole-problem serialization sends schema facts; an app with a private contract
 /// should forward only `instance` and `code` publicly. Facts that cannot fit or

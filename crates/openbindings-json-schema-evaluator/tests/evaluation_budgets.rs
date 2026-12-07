@@ -72,6 +72,56 @@ fn repeated_root_proofs_fit_a_small_reservation_without_copying_empty_storage() 
 }
 
 #[test]
+fn repeated_enum_facts_share_the_evaluation_storage_allowance() {
+    use serde_json::json;
+    let choice = "x".repeat(64 * 1024);
+    let schema = json!({
+        "$defs": {"e": {"enum": [choice, 42]}},
+        "anyOf": vec![json!({"$ref": "#/operations/op/input/$defs/e"}); 3]
+    })
+    .to_string();
+    let value = JsonValue::parse("5").unwrap();
+    for (reservation, all_fit) in [(96 * 1024, false), (256 * 1024, true)] {
+        let mut limits = Limits::default();
+        limits.evaluation_sdk_reservation_bytes = reservation;
+        let contract = prepared(&schema, limits);
+        assert!(matches!(
+            contract.evaluate(&value),
+            ValueOutcome::Fails { .. }
+        ));
+        let ValueOutcome::Fails {
+            problems,
+            problems_complete,
+            ..
+        } = contract.explain(&value)
+        else {
+            panic!("expected a failed union");
+        };
+        assert_eq!(problems_complete, all_fit);
+        let Some(ValueProblemDetails::Alternatives { problems: lists }) = &problems[0].details
+        else {
+            panic!("expected branch lists");
+        };
+        assert_eq!(lists.len(), 3);
+        let expected = vec![json!(choice).to_string(), "42".into()];
+        let mut copies = 0;
+        for list in lists {
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].schema.pointer, "/operations/op/input/$defs/e/enum");
+            if let Some(details) = &list[0].details {
+                let ValueProblemDetails::Enum { choices } = details else {
+                    panic!("expected enum choices");
+                };
+                assert_eq!(*choices, expected);
+                copies += 1;
+            }
+        }
+        assert!(copies > 0);
+        assert_eq!(copies == lists.len(), all_fit);
+    }
+}
+
+#[test]
 fn uncapped_evaluation_decides_large_values() {
     let defaults = prepared(SCHEMA, Limits::default());
     assert!(matches!(

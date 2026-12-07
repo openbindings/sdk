@@ -45,10 +45,12 @@
   and `InvocationError::frame_protocol`, and how a kind reports its own lost
   connection.
 - Failed `anyOf` and `oneOf` explanations share a cap of 100 problems,
-  including the union itself. When the remaining slots cannot cover every
-  alternative, the evaluator keeps the first alternatives in schema order,
-  with one problem at the deepest collected instance location for each branch
-  with evidence. Omitting any alternative marks the explanation incomplete.
+  including the union itself. At each depth, unions that fit get slots before
+  wider unions. Branches share the remaining slots in schema order. A cut
+  branch keeps its deepest collected problems. Empty lists preserve branch
+  indexes without spending problem slots. Any missing evidence marks the
+  explanation incomplete. Repeated schema facts share the evaluation storage
+  allowance, which defaults to 48 MiB.
 
 ## 2026-12-04 recursive schema identity (unreleased)
 
