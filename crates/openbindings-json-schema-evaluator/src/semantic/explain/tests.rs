@@ -892,22 +892,6 @@ fn nested_problems_count_toward_the_problem_cap() {
             );
         }
     }
-    for count in [MAX_EXPLANATION_PROBLEMS - 1, MAX_EXPLANATION_PROBLEMS] {
-        let branches = (0..count)
-            .map(|i| serde_json::json!({"const": i}))
-            .collect::<Vec<_>>();
-        let wide = serde_json::json!({"oneOf": branches});
-        let (problems, complete) = explain(&wide.to_string(), r#""x""#);
-        assert_eq!(complete, count < MAX_EXPLANATION_PROBLEMS);
-        assert_eq!(coordinates(&problems), [("", "/oneOf", "oneOf")]);
-        if complete {
-            let lists = alternatives(&problems[0]);
-            assert_eq!(lists.len(), count);
-            assert!(lists.iter().all(|list| list.len() == 1));
-        } else {
-            assert_eq!(problems[0].details, None);
-        }
-    }
     // A full top-level list leaves nothing for alternatives.
     let items = serde_json::json!({"items":{"anyOf":[{"type":"string"},{"type":"null"}]}});
     let (problems, complete) = explain(
@@ -924,6 +908,25 @@ fn nested_problems_count_toward_the_problem_cap() {
     assert!(complete);
     assert_eq!(problems.len(), 33);
     assert!(problems.iter().all(|p| alternatives(p).len() == 2));
+
+    // The 98 missing members and the union leave just one slot. The first
+    // branch fails at the root as well as at /a/b.
+    let schema = serde_json::json!({
+        "required": names("missing", 98),
+        "anyOf": [
+            {"required": ["x"], "properties": {"a": {"properties": {"b": {"type": "number"}}}}},
+            false
+        ]
+    });
+    let (problems, complete) = explain(&schema.to_string(), r#"{"a":{"b":null}}"#);
+    assert!(!complete);
+    assert_eq!(problems.len(), 99);
+    let lists = alternatives(problems.iter().find(|p| p.code == "anyOf").unwrap());
+    assert_eq!(lists.len(), 1);
+    assert_eq!(
+        coordinates(&lists[0]),
+        [("/a/b", "/anyOf/0/properties/a/properties/b/type", "type")]
+    );
 }
 
 #[test]

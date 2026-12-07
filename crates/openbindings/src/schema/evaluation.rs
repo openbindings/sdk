@@ -438,13 +438,15 @@ pub enum ValueProblemDetails {
     /// A failed `anyOf`, or a `oneOf` that no alternative satisfied: what each
     /// alternative failed on.
     Alternatives {
-        /// One list per alternative, in the schema's order, holding the
+        /// One list per retained alternative, in the schema's order, holding the
         /// problems that alternative produced. Each list is ordered like the
         /// outcome's own problems, and its instance pointers start at the same
         /// evaluated value. Nested problems count toward the evaluator's
-        /// problem cap and allowance. The default evaluator can shorten lists
-        /// at the cap, or omit the details if there is no room for one problem
-        /// per alternative with evidence. Either cut makes `problems_complete` false.
+        /// problem cap and allowance. If the remaining slots cannot cover every
+        /// alternative, the default evaluator keeps the first alternatives in
+        /// schema order, up to one per slot. Each branch with evidence keeps
+        /// one problem at its deepest collected instance location. Shortening
+        /// or omitting lists makes `problems_complete` false.
         problems: Vec<Vec<ValueProblem>>,
     },
     /// A `oneOf` that more than one alternative satisfied.
@@ -860,7 +862,7 @@ impl<V: SchemaValidator> PreparedSchema<V> {
     /// Tied locations retain required-array order. Messages use fixed SDK text;
     /// `details` contains missing members, expected types, exact numeric/size
     /// bounds and complete enum choices from the original schema. A failed
-    /// `anyOf` or `oneOf` carries each alternative's problems, or the
+    /// `anyOf` or `oneOf` carries the retained alternatives' problems, or the
     /// alternatives a `oneOf` value satisfied when more than one did. Other
     /// keywords have no details; pattern text stays out. Debug output redacts all facts.
     /// Serializing whole problems sends schema facts. An app with a private

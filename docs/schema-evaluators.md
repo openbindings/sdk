@@ -49,16 +49,17 @@ For `allOf`, problems come from the branches established to fail. For failed
 `anyOf`, `oneOf` or `not`, the problem names that applicator; it does not list
 branch assertions as independent failures. A failed `anyOf`, or a `oneOf` that
 no alternative satisfied, carries `ValueProblemDetails::Alternatives`: one list
-per alternative, in the schema's order, of the problems that alternative
+per retained alternative, in the schema's order, of the problems that alternative
 produced, ordered like the outcome's own and nested the same way. A caller can
 pick the alternative that came closest and follow it to its deepest instance
 pointer. A `oneOf` that more than one alternative satisfied carries `Matched`,
 the indexes of every alternative established to match. Nested lists fill
 breadth first and stop 30 lists deep, so a serialized outcome stays within the
 128 containers that `JsonValue::from_serializable` admits. At the problem cap,
-the alternatives share the remaining slots if each with evidence can keep a
-problem. Otherwise the evaluator omits those details. Shortened and omitted
-lists leave `problems_complete` false. The default evaluator includes
+alternatives share the remaining slots in schema order. When the slots cannot
+cover every alternative, the evaluator keeps the first alternatives, up to one
+per slot. Each branch with evidence keeps one problem at its deepest collected
+instance location. Shortened and omitted lists leave `problems_complete` false. The default evaluator includes
 schema facts in `details`: missing required names, expected types, exact numeric
 and size bounds, and complete enum choices. Bounds and choices preserve original
 JSON token text. Missing members at tied locations keep required-array order.

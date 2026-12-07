@@ -403,14 +403,16 @@ without changing the failure verdict. `allOf` collects problems from its failing
 branches. Failed `anyOf`, `oneOf` and `not` report the applicator itself, without
 listing branch assertions as independent problems. A failed `anyOf`, or a `oneOf`
 that no alternative satisfied, has `details` of kind `"alternatives"`: `problems`
-holds one list per alternative in the schema's order, each with that alternative's
+holds one list per retained alternative in the schema's order, each with that alternative's
 problems, nested the same way, so you can follow the closest alternative to its
 deepest failing location. A `oneOf` that several alternatives satisfied has kind
 `"matched"` with their zero-based `alternatives` indexes. Nested lists fill
 breadth first and stop 30 deep. At the problem cap, lists keep prefixes of
 their collected problems and share the remaining slots one per unfinished
 list per round, in schema order. If the first round cannot fit, the evaluator
-omits those details. Shortened and omitted lists leave `problemsComplete` false.
+keeps the first alternatives in schema order, up to one per remaining slot.
+Each branch with evidence keeps one problem at its deepest collected instance
+location. Shortened and omitted lists leave `problemsComplete` false.
 `details` contains schema
 facts: missing required member names, expected types, numeric and size bounds,
 and complete enum choices. Bounds and choices are exact original JSON token

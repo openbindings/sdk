@@ -236,10 +236,12 @@ diagnostics reach their search-work ceiling. `allOf`
 collects failures from its failing branches. Failed `anyOf`, `oneOf` and `not`
 report the applicator itself, without treating their branch failures as independent
 problems. A failed `anyOf`, or a `oneOf` that no alternative satisfied, carries
-`ValueProblemDetails::Alternatives`: each alternative's problems in schema order,
+`ValueProblemDetails::Alternatives`: each retained alternative's problems in schema order,
 nested the same way, so you can follow the closest alternative to its deepest
-failing location. At the problem cap, the default evaluator keeps partial
-lists if each alternative with evidence can retain a problem. A `oneOf` that several alternatives satisfied carries `Matched`
+failing location. When the remaining slots cannot cover every alternative, the
+default evaluator keeps the first alternatives in schema order, up to one per
+slot. Each branch with evidence keeps one problem at its deepest collected
+instance location. A `oneOf` that several alternatives satisfied carries `Matched`
 with their indexes. `details` includes missing required member names, expected types,
 exact numeric and size bounds, and complete enum choices from the original
 schema. Bounds and choices are original JSON token strings. Missing members
