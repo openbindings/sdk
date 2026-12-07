@@ -110,6 +110,9 @@ with tempfile.TemporaryDirectory(prefix='openbindings-consumer-') as temporary:
             expected.add('arbitrary_precision')
         if 'po' in features.split(','):
             expected.update(['preserve_order', 'indexmap'])
+            serde_json = next(package for package in metadata['packages'] if package['name'] == 'serde_json')
+            if 'alloc' in serde_json['features']['preserve_order']:
+                expected.add('alloc')
         if features not in ['', 'ap']:
             expected.update(['raw_value', 'unbounded_depth', 'float_roundtrip'])
         assert shared_features == sorted(expected), (label, shared_features)

@@ -8,7 +8,7 @@ inventory and compact identifier resolver; supplied-resource admission also uses
 the library's URI resolution. The evaluator matches schema
 patterns with immutable regex-automata 0.4.18 NFAs or its own simple matcher,
 using regex-syntax 0.8.11 after strict ECMA interpretation. jsonschema-value 0.58.6, referencing 0.58.6 and
-serde_json 1.0.151 are unmodified too. The SDK carries no fork, vendored crate
+serde_json 1.0.157 are unmodified too. The SDK carries no fork, vendored crate
 or patch of any dependency: every adaptation is SDK code, a fixed-schema transformation, or a documented
 extension point. Original schema meaning and provenance remain SDK-owned on both
 evaluator paths.

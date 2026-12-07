@@ -2,6 +2,10 @@
 
 ## 2026-12-05 specification alignment (unreleased)
 
+### Security
+
+- Lock `serde_json` to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+
 ### Added
 
 - Rust source-pull reports expose `ExistingEntry::judged_parts_current` on
