@@ -98,10 +98,13 @@ impl Default for Limits {
 /// [`Detail::Outcome`] avoids collecting failure explanations. [`Detail::Explain`]
 /// supplies bounded problems at original source locations, with schema facts in
 /// `ValueProblem::details`: missing members, expected types, exact numeric/size
-/// bounds and complete enum choices. A failed `anyOf` or `oneOf` carries each
-/// alternative's problems, or the alternatives a `oneOf` value satisfied, within
-/// the same problem cap and allowance. Failed alternatives can share the
-/// remaining slots with partial lists when each with evidence can keep a problem.
+/// bounds and complete enum choices. A failed `anyOf` or `oneOf` carries the
+/// retained alternatives' problems, or the alternatives a `oneOf` value satisfied,
+/// within the same problem cap and allowance. At each depth, unions that fit get
+/// slots before wider unions. Branches with evidence share slots in schema order.
+/// Empty lists preserve indexes and use only storage. Cut branches retain the deepest
+/// collected problems, breaking ties in collection order. Each problem's facts
+/// count toward the shared evaluation storage reservation (default 48 MiB).
 /// Messages stay fixed and Debug is redacted.
 /// Whole-problem serialization sends schema facts; an app with a private contract
 /// should forward only `instance` and `code` publicly. Facts that cannot fit or

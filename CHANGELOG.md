@@ -44,9 +44,13 @@
 - Document when a frame bridge or host uses `InvocationError::transport_closed`
   and `InvocationError::frame_protocol`, and how a kind reports its own lost
   connection.
-- Failed `anyOf` and `oneOf` explanations share the remaining slots at the
-  100-problem cap when each alternative with evidence can retain a problem.
-  Partial lists mark the explanation incomplete.
+- Failed `anyOf` and `oneOf` explanations share a cap of 100 problems,
+  including the union itself. At each depth, unions that fit get slots before
+  wider unions. Branches share the remaining slots in schema order. A cut
+  branch keeps its deepest collected problems. Empty lists preserve branch
+  indexes without spending problem slots. Any missing evidence marks the
+  explanation incomplete. Repeated schema facts share the evaluation storage
+  allowance, which defaults to 48 MiB.
 
 ## 2026-12-04 recursive schema identity (unreleased)
 

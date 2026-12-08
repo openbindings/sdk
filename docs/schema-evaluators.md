@@ -49,16 +49,18 @@ For `allOf`, problems come from the branches established to fail. For failed
 `anyOf`, `oneOf` or `not`, the problem names that applicator; it does not list
 branch assertions as independent failures. A failed `anyOf`, or a `oneOf` that
 no alternative satisfied, carries `ValueProblemDetails::Alternatives`: one list
-per alternative, in the schema's order, of the problems that alternative
+per retained alternative, in the schema's order, of the problems that alternative
 produced, ordered like the outcome's own and nested the same way. A caller can
 pick the alternative that came closest and follow it to its deepest instance
 pointer. A `oneOf` that more than one alternative satisfied carries `Matched`,
 the indexes of every alternative established to match. Nested lists fill
 breadth first and stop 30 lists deep, so a serialized outcome stays within the
 128 containers that `JsonValue::from_serializable` admits. At the problem cap,
-the alternatives share the remaining slots if each with evidence can keep a
-problem. Otherwise the evaluator omits those details. Shortened and omitted
-lists leave `problems_complete` false. The default evaluator includes
+unions that can give every branch with evidence a slot go first at each
+depth. Wider unions use the remaining slots in branch order. Empty lists
+preserve branch indexes and use only storage. A cut branch keeps its deepest
+collected problems, with ties settled in collection order. Shortened and
+omitted lists leave `problems_complete` false. The default evaluator includes
 schema facts in `details`: missing required names, expected types, exact numeric
 and size bounds, and complete enum choices. Bounds and choices preserve original
 JSON token text. Missing members at tied locations keep required-array order.
@@ -66,7 +68,11 @@ Keywords without a matching variant, such as `const`, `pattern`, `multipleOf`
 and `additionalProperties`, have no details. Pattern text stays out. Facts count
 against the diagnostic storage allowance; facts that do not fit or cannot be
 represented exactly are omitted and leave `problems_complete` false. An enum
-list is always complete when present.
+list is always complete when present. Each retained problem carries its own
+facts within the remaining evaluation storage reservation (default 48 MiB).
+For example, 150 references to a shared enum of 60,000 choices produced a
+25,216,438-byte serialized problem array. The 100-problem cap alone gives no
+serialized byte ceiling.
 
 Messages stay fixed SDK text, and `Debug` redacts facts. Rejected instance values
 are never copied into facts or messages. Serializing whole problems into a public

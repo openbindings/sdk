@@ -45,7 +45,10 @@ enum Evidence {
 
 pub(super) enum Alternatives {
     // Every alternative failed: each one's evidence, in the schema's order.
-    Failed(Vec<Option<Arc<Witnesses>>>),
+    Failed {
+        branches: Vec<Option<Arc<Witnesses>>>,
+        with_evidence: usize,
+    },
     // More than one oneOf alternative was satisfied: their indexes.
     Matched(Vec<usize>),
 }
@@ -53,7 +56,7 @@ pub(super) enum Alternatives {
 // from a heap list, so dropping never recurses once per level.
 impl Drop for Alternatives {
     fn drop(&mut self) {
-        let Self::Failed(branches) = self else {
+        let Self::Failed { branches, .. } = self else {
             return;
         };
         let mut pending = std::mem::take(branches);
@@ -64,7 +67,7 @@ impl Drop for Alternatives {
             for seed in witnesses.seeds {
                 if let Evidence::Alternatives(nested) = seed.evidence
                     && let Some(mut nested) = Arc::into_inner(nested)
-                    && let Self::Failed(branches) = &mut nested
+                    && let Self::Failed { branches, .. } = &mut nested
                 {
                     pending.append(branches);
                 }
@@ -306,11 +309,23 @@ impl Run<'_> {
         } else if satisfied == 0 && settled {
             let mut branches = Vec::new();
             storage::reserve(&mut branches, entries.len(), &mut self.graph)?;
+            let mut with_evidence = 0;
             branches.extend(entries.into_iter().map(|o| match o {
-                Observed::Failed(witnesses) => witnesses,
+                Observed::Failed(witnesses) => {
+                    if witnesses
+                        .as_ref()
+                        .is_some_and(|branch| !branch.seeds.is_empty())
+                    {
+                        with_evidence += 1;
+                    }
+                    witnesses
+                }
                 _ => unreachable!("every alternative failed"),
             }));
-            Some(Alternatives::Failed(branches))
+            Some(Alternatives::Failed {
+                branches,
+                with_evidence,
+            })
         } else {
             // Correlated unknown alternatives can fail a oneOf without either
             // reason being established for any one alternative. Like an
@@ -424,135 +439,104 @@ impl Run<'_> {
 
     /// The outcome's problems, each failed anyOf or oneOf with its
     /// alternatives' problems. Lists fill breadth first, so shallower detail
-    /// is retained before deeper detail. At the problem cap, failed alternatives
-    /// share the remaining slots if each with evidence can keep a problem.
+    /// is retained before deeper detail. At each level, unions that fit
+    /// take their turns before wider unions.
     pub(super) fn materialize_explanation(
         &mut self,
         witnesses: &Witnesses,
         root: &JsonValue,
     ) -> (Vec<ValueProblem>, bool) {
-        let (top, mut complete, exhausted) =
-            self.materialize_list(witnesses, root, 0, MAX_EXPLANATION_PROBLEMS);
+        let (top, complete, exhausted) =
+            self.materialize_list(witnesses, root, witnesses.seeds.iter());
         if exhausted || top.alternatives.is_empty() {
             return (top.problems, complete);
         }
-        let mut budget = MAX_EXPLANATION_PROBLEMS.saturating_sub(top.problems.len());
         let mut lists = Vec::new();
         if storage::reserve(&mut lists, 1, &mut self.graph).is_err() {
             return (top.problems, false);
         }
+        let remaining = MAX_EXPLANATION_PROBLEMS - top.problems.len();
         lists.push(top);
-        let mut attachments = Vec::new();
-        let mut next = 0;
-        'lists: while next < lists.len() {
-            for problem in 0..lists[next].alternatives.len() {
-                let Some(alternatives) = lists[next].alternatives[problem].take() else {
-                    continue;
-                };
-                let Alternatives::Failed(branches) = &*alternatives else {
-                    continue;
-                };
-                let depth = lists[next].depth + 1;
-                if depth > MAX_ALTERNATIVE_DEPTH {
-                    complete = false;
-                    continue;
-                }
-                let Some((prefix, mut extra)) = alternative_prefixes(branches, budget) else {
-                    complete = false;
-                    continue;
-                };
-                let first = lists.len();
-                let mut gathered = Vec::new();
-                let funded = storage::reserve(&mut lists, first + branches.len(), &mut self.graph)
-                    .and_then(|()| {
-                        let needed = attachments.len() + 1;
-                        storage::reserve(&mut attachments, needed, &mut self.graph)
-                    })
-                    .and_then(|()| {
-                        storage::reserve(&mut gathered, branches.len(), &mut self.graph)
-                    });
-                if funded.is_err() {
-                    complete = false;
-                    break 'lists;
-                }
-                for branch in branches {
-                    let (list, list_complete, exhausted) = match branch {
-                        Some(branch) => {
-                            let mut limit = prefix;
-                            if extra > 0 && branch.seeds.len() > prefix {
-                                limit += 1;
-                                extra -= 1;
-                            }
-                            self.materialize_list(branch, root, depth, limit)
-                        }
-                        // An alternative established to fail without evidence.
-                        None => (List::new(depth), false, false),
-                    };
-                    if exhausted {
-                        lists.truncate(first);
-                        complete = false;
-                        break 'lists;
-                    }
-                    complete &= list_complete;
-                    budget -= list.problems.len();
-                    lists.push(list);
-                }
-                attachments.push(Attachment {
-                    list: next,
-                    problem,
-                    first,
-                    count: branches.len(),
-                    gathered,
-                });
+        let mut output = Explanation {
+            lists,
+            attachments: Vec::new(),
+            remaining,
+            complete,
+        };
+        let mut level = 0..1;
+        for depth in 1.. {
+            if output
+                .expand_level(self, root, level.clone(), depth)
+                .is_none()
+            {
+                output.complete = false;
+                break;
             }
-            next += 1;
+            level = level.end..output.lists.len();
+            if level.is_empty() {
+                break;
+            }
         }
-        // An attachment's lists were made with it and their own attachments
-        // later, so attaching in reverse completes inner lists first. Each
-        // gathering vector already holds room for its lists.
-        for attachment in attachments.into_iter().rev() {
-            let Attachment {
-                list,
-                problem,
-                first,
-                count,
-                mut gathered,
-            } = attachment;
-            gathered.extend(
-                lists[first..first + count]
-                    .iter_mut()
-                    .map(|list| std::mem::take(&mut list.problems)),
-            );
-            lists[list].problems[problem].details =
-                Some(ValueProblemDetails::Alternatives { problems: gathered });
-        }
-        (std::mem::take(&mut lists[0].problems), complete)
+        output.finish()
     }
 
-    // One sorted list from a prefix of the collected evidence, with each
+    // Choose the deepest collected assertions whenever a branch must be cut.
+    // The final list still uses the usual instance and schema ordering.
+    fn materialize_branch(
+        &mut self,
+        branch: &Witnesses,
+        root: &JsonValue,
+        limit: usize,
+    ) -> Result<(List, bool, bool), NoVerdict> {
+        if branch.seeds.len() <= limit {
+            return Ok(self.materialize_list(branch, root, branch.seeds.iter()));
+        }
+        let mut ranks = [(std::cmp::Reverse(0usize), 0usize); MAX_EXPLANATION_PROBLEMS];
+        let ranks = &mut ranks[..branch.seeds.len()];
+        let root_id = backend::ref_id(root.view());
+        self.graph.work(ranks.len() * ranks.len())?;
+        for (index, seed) in branch.seeds.iter().enumerate() {
+            let mut depth = 0;
+            let mut node = backend::node(root, seed.instance);
+            while let Some(current) = node {
+                if backend::ref_id(current) == root_id {
+                    break;
+                }
+                self.graph.tick()?;
+                node = backend::parent(current);
+                depth += 1;
+            }
+            ranks[index] = (std::cmp::Reverse(depth), index);
+        }
+        ranks.sort_unstable();
+        let seeds = ranks[..limit]
+            .iter()
+            .map(|&(_, index)| &branch.seeds[index]);
+        Ok(self.materialize_list(branch, root, seeds))
+    }
+
+    // One sorted list from the selected evidence, with each
     // problem's failed alternatives beside it.
     // `exhausted` when the allowance ran out before the list was finished.
-    fn materialize_list(
+    fn materialize_list<'a>(
         &mut self,
         witnesses: &Witnesses,
         root: &JsonValue,
-        depth: usize,
-        limit: usize,
+        seeds: impl ExactSizeIterator<Item = &'a WitnessSeed> + Clone,
     ) -> (List, bool, bool) {
-        let mut list = List::new(depth);
-        let seeds = &witnesses.seeds[..limit.min(witnesses.seeds.len())];
+        let mut list = List::default();
+        let count = seeds.len();
         let nested = seeds
-            .iter()
+            .clone()
             .any(|seed| seed.failed_alternatives().is_some());
         let mut sort_width = 0usize;
-        let mut complete =
-            witnesses.complete && !seeds.is_empty() && seeds.len() == witnesses.seeds.len();
+        let mut complete = witnesses.complete && count != 0 && count == witnesses.seeds.len();
         let mut exhausted = false;
         for seed in seeds {
             let next = self.materialize(seed, root).and_then(|problem| {
-                storage::reserve(&mut list.problems, seeds.len(), &mut self.graph)?;
+                storage::reserve(&mut list.problems, count, &mut self.graph)?;
                 if nested {
-                    storage::reserve(&mut list.alternatives, seeds.len(), &mut self.graph)?;
+                    storage::reserve(&mut list.alternatives, count, &mut self.graph)?;
                 }
                 Ok(problem)
             });
@@ -589,7 +573,7 @@ impl Run<'_> {
             )
             .is_err()
         {
-            return (List::new(depth), false, true);
+            return (List::default(), false, true);
         }
         let compare = |a: &ValueProblem, b: &ValueProblem| {
             a.instance
@@ -686,7 +670,7 @@ impl Run<'_> {
             Evidence::Alternatives(alternatives) => match &**alternatives {
                 Alternatives::Matched(indexes) => matched_facts(&mut self.graph, indexes)?,
                 // Attached once its alternatives' own lists are made.
-                Alternatives::Failed(_) => (None, true),
+                Alternatives::Failed { .. } => (None, true),
             },
             _ => {
                 let member = seed
@@ -701,29 +685,22 @@ impl Run<'_> {
     }
 }
 
-// Share slots one per nonempty branch per round. Count branches by size so a
+// Share slots one per unfinished branch per round. Count branches by size so a
 // round only visits the count for branches that finish there. The final partial
 // round gives one extra slot to each of the first unfinished branches in schema
-// order. If the first round cannot fit, keep none of the alternative lists.
-fn alternative_prefixes(
-    branches: &[Option<Arc<Witnesses>>],
-    mut budget: usize,
-) -> Option<(usize, usize)> {
+// order. The caller handles unions wider than the remaining budget.
+fn alternative_limits(branches: &[Option<Arc<Witnesses>>], mut budget: usize) -> (usize, usize) {
     let mut by_size = [0; MAX_EXPLANATION_PROBLEMS + 1];
     let mut active = 0;
     for branch in branches.iter().flatten() {
-        let size = branch.seeds.len();
-        if size > 0 {
+        if !branch.seeds.is_empty() {
             active += 1;
-            if active > budget {
-                return None;
-            }
-            by_size[size] += 1;
+            by_size[branch.seeds.len()] += 1;
         }
     }
     for (round, finished) in by_size.into_iter().enumerate().skip(1) {
         if active > budget {
-            return Some((round - 1, budget));
+            return (round - 1, budget);
         }
         budget -= active;
         active -= finished;
@@ -731,14 +708,14 @@ fn alternative_prefixes(
             break;
         }
     }
-    Some((MAX_EXPLANATION_PROBLEMS, 0))
+    (MAX_EXPLANATION_PROBLEMS, 0)
 }
 
 impl WitnessSeed {
     fn failed_alternatives(&self) -> Option<Arc<Alternatives>> {
         match &self.evidence {
             Evidence::Alternatives(alternatives)
-                if matches!(**alternatives, Alternatives::Failed(_)) =>
+                if matches!(**alternatives, Alternatives::Failed { .. }) =>
             {
                 Some(alternatives.clone())
             }
@@ -748,20 +725,153 @@ impl WitnessSeed {
 }
 
 // A list awaiting its place in the explanation.
+#[derive(Default)]
 struct List {
     problems: Vec<ValueProblem>,
     // Beside each problem, the failed alternatives it still needs; empty when
     // no problem in the list needs any.
     alternatives: Vec<Option<Arc<Alternatives>>>,
-    depth: usize,
 }
-impl List {
-    fn new(depth: usize) -> Self {
-        Self {
-            problems: Vec::new(),
-            alternatives: Vec::new(),
-            depth,
+
+struct Explanation {
+    lists: Vec<List>,
+    attachments: Vec<Attachment>,
+    remaining: usize,
+    complete: bool,
+}
+
+impl Explanation {
+    fn expand_level(
+        &mut self,
+        run: &mut Run<'_>,
+        root: &JsonValue,
+        level: std::ops::Range<usize>,
+        depth: usize,
+    ) -> Option<()> {
+        // A fitting union gets the same turn it would have if wide unions
+        // were skipped. Take any remaining slots for the deferred unions.
+        let mut deferred = false;
+        for allow_partial in [false, true] {
+            for list in level.clone() {
+                for problem in 0..self.lists[list].alternatives.len() {
+                    let Some(alternatives) = self.lists[list].alternatives[problem].take() else {
+                        continue;
+                    };
+                    let Alternatives::Failed {
+                        branches,
+                        with_evidence,
+                    } = &*alternatives
+                    else {
+                        continue;
+                    };
+                    if depth > MAX_ALTERNATIVE_DEPTH || self.remaining == 0 {
+                        self.complete = false;
+                    } else if !allow_partial && *with_evidence > self.remaining {
+                        self.lists[list].alternatives[problem] = Some(alternatives);
+                        deferred = true;
+                    } else {
+                        self.attach(run, root, list, problem, branches, *with_evidence)?;
+                    }
+                }
+            }
+            if !deferred {
+                break;
+            }
         }
+        Some(())
+    }
+
+    fn attach(
+        &mut self,
+        run: &mut Run<'_>,
+        root: &JsonValue,
+        list: usize,
+        problem: usize,
+        branches: &[Option<Arc<Witnesses>>],
+        with_evidence: usize,
+    ) -> Option<()> {
+        let (branches, per_branch, mut extra) = if with_evidence > self.remaining {
+            self.complete = false;
+            // Include empty indexes before the last funded branch.
+            let mut count = self.remaining;
+            if with_evidence != branches.len() {
+                let mut needed = self.remaining;
+                for (index, branch) in branches.iter().enumerate() {
+                    run.graph.tick().ok()?;
+                    if branch.as_ref().is_some_and(|b| !b.seeds.is_empty()) {
+                        needed -= 1;
+                        if needed == 0 {
+                            count = index + 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            (&branches[..count], 1, 0)
+        } else if with_evidence == self.remaining {
+            (branches, 1, 0)
+        } else {
+            run.graph.work(branches.len()).ok()?;
+            let (per_branch, extra) = alternative_limits(branches, self.remaining);
+            (branches, per_branch, extra)
+        };
+        let first = self.lists.len();
+        let count = branches.len();
+        let mut gathered = Vec::new();
+        storage::reserve(&mut self.lists, first + count, &mut run.graph).ok()?;
+        let needed = self.attachments.len() + 1;
+        storage::reserve(&mut self.attachments, needed, &mut run.graph).ok()?;
+        storage::reserve(&mut gathered, count, &mut run.graph).ok()?;
+        for branch in branches {
+            let (child, complete, exhausted) = match branch {
+                Some(branch) => {
+                    let mut limit = per_branch;
+                    if extra > 0 && branch.seeds.len() > per_branch {
+                        limit += 1;
+                        extra -= 1;
+                    }
+                    run.materialize_branch(branch, root, limit).ok()?
+                }
+                None => (List::default(), false, false),
+            };
+            if exhausted {
+                return None;
+            }
+            self.complete &= complete;
+            self.remaining -= child.problems.len();
+            self.lists.push(child);
+        }
+        self.attachments.push(Attachment {
+            list,
+            problem,
+            first,
+            count,
+            gathered,
+        });
+        Some(())
+    }
+
+    fn finish(mut self) -> (Vec<ValueProblem>, bool) {
+        // An attachment's lists were made with it and their own attachments
+        // later, so attaching in reverse completes inner lists first. Each
+        // gathering vector already holds room for its lists.
+        for attachment in self.attachments.into_iter().rev() {
+            let Attachment {
+                list,
+                problem,
+                first,
+                count,
+                mut gathered,
+            } = attachment;
+            gathered.extend(
+                self.lists[first..first + count]
+                    .iter_mut()
+                    .map(|list| std::mem::take(&mut list.problems)),
+            );
+            self.lists[list].problems[problem].details =
+                Some(ValueProblemDetails::Alternatives { problems: gathered });
+        }
+        (std::mem::take(&mut self.lists[0].problems), self.complete)
     }
 }
 

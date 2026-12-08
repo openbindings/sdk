@@ -46,6 +46,49 @@ fn failure(result: &ValueOutcome) -> (&[ValueProblem], bool) {
     };
     (problems, *problems_complete)
 }
+
+#[test]
+fn failed_unions_keep_branch_indexes_up_to_the_problem_cap() {
+    use serde_json::json;
+    for keyword in ["anyOf", "oneOf"] {
+        for count in [7, 99, 100, 125, 1_000] {
+            let mut branches = vec![json!({"type": "string"}); count];
+            branches[1] = json!({"properties": {"envelope": {"properties": {
+                "label": {"type": "integer"}
+            }}}});
+            let schema = json!({keyword: branches}).to_string();
+            let result = run(&schema, r#"{"envelope":{"label":"wrong"}}"#, true);
+            let (problems, complete) = failure(&result);
+            assert_eq!(complete, count <= 99);
+            let [union] = problems else {
+                panic!("expected one union problem")
+            };
+            assert_eq!(union.code, keyword);
+            let Some(ValueProblemDetails::Alternatives { problems: lists }) = &union.details else {
+                panic!("missing branch evidence for {count} alternatives")
+            };
+            assert_eq!(lists.len(), count.min(99));
+            for (i, list) in lists.iter().enumerate() {
+                let [problem] = list.as_slice() else {
+                    panic!("expected one problem")
+                };
+                let (pointer, assertion) = if i == 1 {
+                    (
+                        "/envelope/label",
+                        "properties/envelope/properties/label/type",
+                    )
+                } else {
+                    ("", "type")
+                };
+                assert_eq!(problem.instance, pointer);
+                assert_eq!(
+                    problem.schema.pointer.to_string(),
+                    format!("/operations/op/input/{keyword}/{i}/{assertion}")
+                );
+            }
+        }
+    }
+}
 #[test]
 fn explained_locations_exist_in_original_document_and_supplied_resources() {
     let uri = "https://example.test/schema";

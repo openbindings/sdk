@@ -591,7 +591,7 @@ applicator itself: respectively no alternative satisfies, the match count is
 not exactly one, or the negated schema satisfies. Their branch failures are not
 separate problems. A failed `anyOf`, or a `oneOf` that no alternative satisfied,
 carries `Alternatives { problems }` (TypeScript `{ kind: "alternatives", problems }`):
-one list per alternative in the schema's order, each holding that alternative's
+one list per retained alternative in the schema's order, each holding that alternative's
 problems under these same rules, with instance pointers from the same evaluated
 value. A nested `anyOf` or `oneOf` carries its own alternatives, so a caller can
 choose the alternative that came closest and descend to its deepest failing
@@ -601,13 +601,25 @@ established to match; one whose result could not be established is not listed.
 Nested problems share the 100-problem cap and the diagnostic allowance. Lists
 fill breadth first and stop 30 lists below the outcome's own, so serialized
 outcomes stay within the 128 containers Rust's ordinary Serde conversion
-admits. At the problem cap, an applicator keeps all of its alternative lists
-if each alternative with evidence can keep one problem. The remaining slots
-are shared one per unfinished list per round, in schema order. Each list keeps
-a prefix of the evidence collected for that alternative and sorts the retained
-problems as usual. If the first round cannot fit, the applicator carries no
-alternative details. Cutting or omitting lists sets `problems_complete` to
-false. `Debug` redacts nested problems with the other facts. Likewise `contains` reports its failed match-count assertion
+admits. At each depth, the evaluator first visits unions for which every
+branch with evidence can receive one of the remaining slots. Branches of each
+union share slots one per unfinished list per round, in schema order. Wider
+unions use any remaining slots for the first branches with evidence. Empty
+lists preserve branch indexes and use only storage. A lone root union can
+therefore report problems for up to 99 branches. Whenever a list is cut, it
+keeps the problems at the deepest collected instance locations, breaking ties
+in collection order. The retained problems sort as usual. Missing evidence
+sets `problems_complete` to false.
+
+The 100-problem cap counts assertions. Each retained problem carries its own
+schema facts when they fit the remaining `evaluation_sdk_reservation_bytes`
+(default 48 MiB for the entire evaluation). Serialization has its own overhead,
+including JSON escaping. For example, 150 references to the same failing enum
+of 60,000 string choices produced a 25,216,438-byte compact JSON problem array
+on 64-bit Rust. Only 21 of the 99 retained branches could include the complete
+choices. The size of the serialized result depends on the facts and encoding.
+
+`Debug` redacts nested problems with the other facts. Likewise `contains` reports its failed match-count assertion
 at the array, and `propertyNames` reports at the object because a member name
 is not an addressable instance value. An applied Boolean false schema, including
 `additionalProperties: false` and `unevaluatedProperties: false`, uses

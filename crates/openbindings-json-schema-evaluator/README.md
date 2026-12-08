@@ -334,16 +334,19 @@ specific diagnostic evidence and retain `problems_complete = false`. The
 and applicator reporting rules. `details` includes missing required member names,
 expected types, exact numeric and size bounds, and complete enum choices from
 the original schema. A failed `anyOf`, or a `oneOf` that no alternative
-satisfied, carries each alternative's problems in schema order, nested the same
-way and counted toward the 100-problem cap. When the lists exceed the remaining
-slots, alternatives share those slots if each with evidence can retain a
-problem. Cut lists set `problems_complete` to false. A `oneOf` that several
+satisfied, carries the retained alternatives' problems in schema order, nested
+the same way and counted toward the 100-problem cap. At each depth, unions
+that fit get slots before wider unions. Branches with evidence share slots
+in schema order. Empty lists preserve branch indexes and use only storage.
+Cut lists keep the deepest collected problems and set `problems_complete` to false. A `oneOf` that several
 alternatives satisfied carries their indexes. Bounds and choices retain original JSON token text. Tied
 missing-member problems keep required-array order. Keywords without a matching
 variant, including `const`, `pattern`, `multipleOf` and `additionalProperties`,
 have no details. Facts count against the diagnostic storage allowance. A fact
 that cannot fit or be represented exactly is omitted and leaves
-`problems_complete` false; enum lists are never partial.
+`problems_complete` false. Enum lists are complete on each problem where they fit.
+The shared evaluation reservation defaults to 48 MiB. With 150 references to one
+enum of 60,000 choices, the serialized problem array reached 25,216,438 bytes.
 
 Messages stay fixed SDK text and `Debug` redacts facts. Rejected instance values
 are never copied into facts or messages. Serializing whole problems into a public
