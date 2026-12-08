@@ -8,7 +8,7 @@ For a complete protocol implementation walkthrough, read
 [writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
 
 This unpublished companion implements source-puller version
-0.1 at interfaces revision `fe8631b23a53ac5abfc39e85e77712e03241e749`.
+0.1 at interfaces revision `100cbfbea69de107daf10d3bbf388c3f7b57e59a`.
 It carries additions to one original document and the report for the
 pulled source. Kind implementations own source interpretation and projection.
 A report is a producer claim, not proof of live availability or fidelity.
@@ -16,7 +16,7 @@ A report is a producer claim, not proof of live availability or fidelity.
 The carriers preserve exact JSON, allowed output metadata and absence versus null.
 `OmittedEntry` borrows `item`, `existing`, `also_identifies`, `offered`, `through`
 and `identifier` through accessors using the pinned
-[Report contract's label forms](https://github.com/openbindings/interfaces/blob/fe8631b23a53ac5abfc39e85e77712e03241e749/source-puller/README.md#report); absent
+[Report contract's label forms](https://github.com/openbindings/interfaces/blob/100cbfbea69de107daf10d3bbf388c3f7b57e59a/source-puller/README.md#report); absent
 members stay `None`. A proposal carries only fields the kind owns. Unknown metadata does not propose an edit. No TypeScript interface API is implied.
 
 On an `unassessed` entry, `ExistingEntry::judged_parts_current()` reads the
@@ -24,8 +24,8 @@ puller's finding that every part it judged is current. A missing finding gives
 no assurance. The kind still explains the uncertainty with its reason code and
 message, and the pull remains incomplete. Callers choose how to use the finding.
 
-On any existing entry, `ExistingEntry::notices()` reads source facts in report
-order. Each `PullNotice` carries the kind's code, a message and optional
+`AddedEntry::notices()` and `ExistingEntry::notices()` read source facts in
+report order. Each `PullNotice` carries the kind's code, a message and optional
 structured details. For example, a binding's notice can say that the source
 marks its target deprecated. It changes no authored field, proposal, status or
 completeness. The operation's and binding's deprecation fields express the
@@ -172,7 +172,7 @@ no `uses` accessor; an additional member with that name is retained as unknown
 metadata. Existing binding `references` name what the data refers to in the
 input document; follow schema references for what those entries reach in turn.
 
-Qualification includes the 44 pinned pull-report cases (32 valid, 12 invalid, three of them reusing operations
+Qualification includes the 45 pinned pull-report cases (33 valid, 12 invalid, three of them reusing operations
 through a recursive schema under the accounted-reference rule), six published report examples and one challenge example,
 74 independently designed controls and two illustrative kind consumers. The old
 inspection/synthesis companions and consumers are removed; full SDK integration

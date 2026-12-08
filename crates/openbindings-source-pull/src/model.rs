@@ -123,7 +123,7 @@ impl PullLoss {
 }
 carrier!(
     PullNotice,
-    "A fact about the source that bears on an existing entry."
+    "A fact about the source that bears on an added or existing entry."
 );
 impl PullNotice {
     /// Admit the notice without verifying the source fact.
@@ -147,6 +147,14 @@ impl PullNotice {
         "details",
         "Retain optional kind-specific evidence for this fact."
     );
+}
+fn notices(object: &JsonObject) -> Option<impl ExactSizeIterator<Item = PullNotice>> {
+    object.value().get("notices").map(|values| {
+        values
+            .elements()
+            .expect("admitted notices")
+            .map(|v| PullNotice(v.to_owned().as_object().expect("notice")))
+    })
 }
 carrier!(
     PullLimitation,
@@ -419,12 +427,7 @@ impl ExistingEntry {
     /// Iterate source facts in report order. Notices carry no proposal and leave
     /// the entry's status and the report's completeness unchanged.
     pub fn notices(&self) -> Option<impl ExactSizeIterator<Item = PullNotice>> {
-        self.0.value().get("notices").map(|values| {
-            values
-                .elements()
-                .expect("admitted notices")
-                .map(|v| PullNotice(v.to_owned().as_object().expect("notice")))
-        })
+        notices(&self.0)
     }
     /// Read the kind's change judgment, present only for a stale entry.
     pub fn change(&self) -> Option<Change> {
@@ -482,6 +485,7 @@ impl AddedEntry {
         }
         carrier::uses(&object)?;
         carrier::entries(&object, "lossy", PullLoss::from_json)?;
+        carrier::entries(&object, "notices", PullNotice::from_json)?;
         Ok(Self(object))
     }
     required_text!(binding, "binding", "Borrow the added binding key.");
@@ -493,6 +497,10 @@ impl AddedEntry {
     /// Whether the producer claims reuse of an existing operation.
     pub fn reused(&self) -> bool {
         self.0.value().get("reused").is_some()
+    }
+    /// Iterate source facts about the added binding in report order.
+    pub fn notices(&self) -> Option<impl ExactSizeIterator<Item = PullNotice>> {
+        notices(&self.0)
     }
     /// Retain optional disclosed losses without treating them as proof of fidelity.
     pub fn lossy(&self) -> Option<impl ExactSizeIterator<Item = PullLoss>> {
@@ -546,7 +554,7 @@ impl OmittedEntry {
         item,
         "item",
         "Borrow the omitted source item's label: `operations/<key>` or `schemas/<key>`, using the offered key.
-See the pinned [Report contract](https://github.com/openbindings/interfaces/blob/fe8631b23a53ac5abfc39e85e77712e03241e749/source-puller/README.md#report)."
+See the pinned [Report contract](https://github.com/openbindings/interfaces/blob/100cbfbea69de107daf10d3bbf388c3f7b57e59a/source-puller/README.md#report)."
     );
     optional_text!(
         existing,
@@ -555,7 +563,7 @@ See the pinned [Report contract](https://github.com/openbindings/interfaces/blob
 Forms are `operations/<key>` or `schemas/<key>` using document keys;
 an identifier declaration may use `operations/<key>/input` or `operations/<key>/output`.
 [`PullResult::validate_for`] checks keys and slot presence. See the pinned
-[Report contract](https://github.com/openbindings/interfaces/blob/fe8631b23a53ac5abfc39e85e77712e03241e749/source-puller/README.md#report)."
+[Report contract](https://github.com/openbindings/interfaces/blob/100cbfbea69de107daf10d3bbf388c3f7b57e59a/source-puller/README.md#report)."
     );
     labels_accessor!(
         also_identifies,

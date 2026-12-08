@@ -17,7 +17,7 @@ fn at(kind: CarrierErrorKind, location: &'static str) -> CarrierError {
 const CONTEXT_VERSION: &str = "0.1";
 /// Exact interfaces repository revision whose context document is applied.
 #[allow(dead_code)] // Read by tools/verify-authority-pins.py.
-const APPLIED_INTERFACE_REVISION: &str = "fe8631b23a53ac5abfc39e85e77712e03241e749";
+const APPLIED_INTERFACE_REVISION: &str = "100cbfbea69de107daf10d3bbf388c3f7b57e59a";
 
 /// One opaque context object, supplied by value for an attempt.
 ///

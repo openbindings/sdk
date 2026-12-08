@@ -38,7 +38,7 @@ fn all_pinned_pull_report_cases_keep_shape_and_complete_answers() {
             negative += 1;
         }
     }
-    assert_eq!((positive, negative), (32, 12));
+    assert_eq!((positive, negative), (33, 12));
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 #[test]
@@ -298,6 +298,34 @@ fn source_facts_round_trip_on_each_existing_status() {
     }
 }
 #[test]
+fn added_bindings_expose_source_facts_in_report_order() {
+    let report = PullReport::from_json(json(r#"{"exhaustive":true,"added":[
+        {"binding":"b","operation":"op"},
+        {"binding":"c","operation":"op","notices":[
+            {"code":"kind.deprecated","message":"The source marks the target deprecated."},
+            {"code":"kind.successor","message":"The source names a successor.","details":{"target":"new"}}
+        ]}
+    ]}"#)).unwrap();
+    let mut added = report.added();
+    assert!(added.next().unwrap().notices().is_none());
+    let entry = added.next().unwrap();
+    let mut notices = entry.notices().unwrap();
+    assert_eq!(notices.len(), 2);
+    let first = notices.next().unwrap();
+    assert_eq!(first.code().as_str(), Some("kind.deprecated"));
+    assert_eq!(
+        first.message().as_str(),
+        Some("The source marks the target deprecated.")
+    );
+    assert!(first.details().is_none());
+    let second = notices.next().unwrap();
+    assert_eq!(second.code().as_str(), Some("kind.successor"));
+    assert_eq!(
+        second.details().unwrap().get("target").unwrap().as_str(),
+        Some("new")
+    );
+}
+#[test]
 fn source_facts_require_their_published_shapes() {
     use serde_json::json;
     let notice =
@@ -315,7 +343,15 @@ fn source_facts_require_their_published_shapes() {
         json!([notice, {"code":"c", "message":"m", "details":null}]),
     ] {
         let entry = json!({"binding":"b", "status":"current", "notices":invalid});
-        assert!(ExistingEntry::from_json(json(&entry.to_string())).is_err());
+        let added = json!({"binding":"b", "operation":"op", "notices":invalid});
+        assert_eq!(
+            AddedEntry::from_json(json(&added.to_string()))
+                .unwrap_err()
+                .kind(),
+            ExistingEntry::from_json(json(&entry.to_string()))
+                .unwrap_err()
+                .kind()
+        );
     }
     for (name, value) in [
         ("reasonCode", json!("c")),

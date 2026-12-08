@@ -34,7 +34,7 @@ Both implement `BindingInvoker` and `CanActOnKind`, so checked calls and
 `DefaultOperationInvoker` work over them; each call allocates its future once.
 
 This implementation targets the binding-invoker and operation-invoker **0.1**
-interfaces at revision `fe8631b23a53ac5abfc39e85e77712e03241e749`, independently of
+interfaces at revision `100cbfbea69de107daf10d3bbf388c3f7b57e59a`, independently of
 OpenBindings **0.2** and the package version.
 
 ```rust

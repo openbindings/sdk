@@ -136,6 +136,13 @@
         },
         "lossy": {
           "$ref": "#/schemas/PullLoss"
+        },
+        "notices": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/schemas/PullNotice"
+          }
         }
       },
       "required": [
@@ -226,6 +233,13 @@
         "details": {
           "type": "object",
           "additionalProperties": true
+        },
+        "notices": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/schemas/PullNotice"
+          }
         }
       },
       "required": [
@@ -453,6 +467,27 @@
       "required": [
         "additions",
         "report"
+      ]
+    },
+    "PullNotice": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "code",
+        "message"
       ]
     }
   },

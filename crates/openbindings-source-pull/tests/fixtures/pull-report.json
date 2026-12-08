@@ -25,6 +25,52 @@
       "completePull": true
     },
     {
+      "description": "An added binding reports a deprecated source target on its first pull",
+      "interface": {
+        "openbindings": "0.2.0",
+        "operations": {},
+        "sources": {
+          "api": {
+            "kind": "example.report@1",
+            "data": {
+              "location": "https://example.com/openapi.json"
+            }
+          }
+        }
+      },
+      "source": "api",
+      "additions": {
+        "operations": {
+          "getUser": {
+            "deprecated": true
+          }
+        },
+        "bindings": {
+          "getUser.api": {
+            "operation": "getUser",
+            "source": "api"
+          }
+        }
+      },
+      "report": {
+        "exhaustive": true,
+        "added": [
+          {
+            "binding": "getUser.api",
+            "operation": "getUser",
+            "notices": [
+              {
+                "code": "example.target-deprecated",
+                "message": "The source marks the target deprecated."
+              }
+            ]
+          }
+        ]
+      },
+      "schemaValid": true,
+      "completePull": true
+    },
+    {
       "description": "An added binding names its operation and the addition its data needs; what its schemas refer to shows in the additions; the source entry is reported current",
       "interface": {
         "openbindings": "0.2.0",

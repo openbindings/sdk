@@ -149,6 +149,11 @@ fn added(value: &pull::AddedEntry) {
     if let Some(v) = value.uses() {
         for _ in v {}
     }
+    if let Some(notices) = value.notices() {
+        for item in notices {
+            notice(&item);
+        }
+    }
     if let Some(v) = value.lossy() {
         for v in v {
             loss(&v);
