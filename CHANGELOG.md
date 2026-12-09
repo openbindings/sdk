@@ -24,7 +24,7 @@
 ### Changed
 
 - Apply OpenBindings `d5649f2481228d53e819a565bca3863d5c16a4bd` and interfaces
-  `100cbfbea69de107daf10d3bbf388c3f7b57e59a`. Operation lookup by key or alias
+  `daa1cae83f33fc51e4d20e8e9a585d7fc4531e30`. Operation lookup by key or alias
   uses `operation_identified_by`. Version refusals name the supported line.
 - Comparison accepts only schemas an OBI contains when selecting inside it.
   `finding()` returns the deciding keyword. In-scope required operations with

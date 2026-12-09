@@ -2,7 +2,7 @@
 
 Exact context objects and `{message, schema}` challenges shared by the optional
 interface companions. This applies the [context document at the pinned interface
-revision](https://github.com/openbindings/interfaces/blob/100cbfbea69de107daf10d3bbf388c3f7b57e59a/context/README.md).
+revision](https://github.com/openbindings/interfaces/blob/daa1cae83f33fc51e4d20e8e9a585d7fc4531e30/context/README.md).
 
 ```rust
 use openbindings::JsonValue;
