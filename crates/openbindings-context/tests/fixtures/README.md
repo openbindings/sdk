@@ -10,4 +10,4 @@ they are test evidence, not replacements for the pinned publication.
 | `cases.json` | Pinned interfaces | `fd2171088d8e34d969ed80ad582c11455a6b595da7f1f8cf5f1fe5fd0021c833` |
 | `challenge.schema.json` | Pinned interfaces | `04ee9fe7eedd75cbf60231439c89ae55d92b790fa1fb359cdb58cc6b0d59d110` |
 | `context.schema.json` | Pinned interfaces | `b6c9a104082979b54fa0a69567b1b2eea5b91de899661b9794965bd163eba3ca` |
-| `provenance.json` | SDK source receipt | `ad199e51554d1f8332ef849ed3da9a522ddecb1b648869c4c2f10e3886efdc41` |
+| `provenance.json` | SDK source receipt | `cd9de520d38548028dcd5988594b0c60477c14bb426cda999cae0d5386e33012` |
