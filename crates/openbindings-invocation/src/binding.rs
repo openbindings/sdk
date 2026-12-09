@@ -38,7 +38,7 @@ pub trait BindingInvoker {
     /// `Ok(None)` means no prediction, not a promise invocation will proceed.
     /// With `type Preflight<'a> = std::future::Ready<Result<Option<ContextChallenge>, InvocationError>>`,
     /// a provider with no prediction implements the body as `std::future::ready(Ok(None))`.
-    /// The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/fe8631b23a53ac5abfc39e85e77712e03241e749/binding-invoker/README.md)
+    /// The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/daa1cae83f33fc51e4d20e8e9a585d7fc4531e30/binding-invoker/README.md)
     /// states that `null` is always conformant, even if invocation needs context.
     fn handle_preflight<'a>(
         &'a self,

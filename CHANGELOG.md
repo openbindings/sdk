@@ -8,6 +8,9 @@
 
 ### Added
 
+- Rust source-pull reports validate notices on added bindings and expose them
+  in report order through `AddedEntry::notices`.
+
 - Rust source-pull reports expose `ExistingEntry::judged_parts_current` on
   unassessed entries and `ExistingEntry::notices` on all existing entries.
   Each `PullNotice` records a source fact with the kind's code and message and
@@ -21,7 +24,7 @@
 ### Changed
 
 - Apply OpenBindings `d5649f2481228d53e819a565bca3863d5c16a4bd` and interfaces
-  `fe8631b23a53ac5abfc39e85e77712e03241e749`. Operation lookup by key or alias
+  `daa1cae83f33fc51e4d20e8e9a585d7fc4531e30`. Operation lookup by key or alias
   uses `operation_identified_by`. Version refusals name the supported line.
 - Comparison accepts only schemas an OBI contains when selecting inside it.
   `finding()` returns the deciding keyword. In-scope required operations with

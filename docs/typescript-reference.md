@@ -522,7 +522,7 @@ The [service lifecycle example](../packages/typescript/examples/service-lifecycl
 schema after request body I/O, including replacements installed while reading.
 Invocation, kind-description and source-pull providers are Rust companion APIs.
 The [Source Puller companion](../crates/openbindings-source-pull/README.md)
-reads `judgedPartsCurrent` on unassessed entries and `notices` on any existing entry.
+reads `judgedPartsCurrent` on unassessed entries and `notices` on added or existing entries.
 
 ## Retained size and error coordinates
 

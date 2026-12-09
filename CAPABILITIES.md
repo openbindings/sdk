@@ -158,7 +158,7 @@ qualification scopes are recorded in [performance boundaries](docs/performance-b
 The optional [comparison companion](crates/openbindings-schema-comparison/README.md)
 implements normalized identity, directional compatibility and interface checking
 from `OB-2020-12` profile 0.1 at interfaces revision
-`fe8631b23a53ac5abfc39e85e77712e03241e749`. It preserves optional
+`daa1cae83f33fc51e4d20e8e9a585d7fc4531e30`. It preserves optional
 slots, exact numbers/strings, opaque keyword values and union multiplicity. Comparison resolves references under OpenBindings §7 with caller-supplied roots,
 bases and resources. The comparison code handles `$id` independently of the
 document validator and performs neither fetching nor value evaluation. Its identity answer
@@ -238,7 +238,7 @@ Requests can carry a `keyPrefix` for the puller to apply. A pull can answer with
 source context challenge in place of additions and a report.
 On an unassessed entry, `judgedPartsCurrent`
 records that every part the puller judged is current. The pull remains incomplete.
-Any existing entry can carry `notices` about the source, including when the source
+Any added or existing entry can carry `notices` about the source, including when the source
 marks a bound target deprecated. These facts change no status or proposal.
 The SDK checks mechanically knowable report relationships and OpenBindings conformance of a
 prospective all-additions snapshot. It does not establish kind-owned fidelity,
