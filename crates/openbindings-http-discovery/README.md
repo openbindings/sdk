@@ -73,13 +73,14 @@ check the CORS choice in their options.
 
 ## Limits and host responsibilities
 
-The decoded body is bounded at 1 MiB by default, which protects the process. A
+The decoded body is bounded at 1 MiB by default, which protects the process. By default, a
 body within the bound is validated with the byte limit raised to the bound when
 it exceeds the default 32 MiB, with the default 1,000,000 nodes and 10,000
 container levels. Past either cap, the result is undetermined with `node-limit`
 or `depth-limit`; validate the retained body with
 `openbindings::validate_document_with_limits` and a larger `max_nodes` or
-`max_depth`, respectively. An
+`max_depth`, respectively. Set `ClientOptions::json_limits` to validate the complete body
+under the host's limits during discovery. An
 attempt has no deadline unless `ClientOptions::timeout` sets one; without one it
 runs until it completes or the caller cancels it. A deadline only bounds time, so
 it is the application's choice: a host that needs a bound sets it. Only 404 means

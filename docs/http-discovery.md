@@ -99,7 +99,8 @@ their own decoding failures as `Decode`.
 A transport may buffer larger chunks internally. Only complete bounded 200 bodies
 enter validation; oversized or incomplete prefixes never become OBIs.
 
-The byte limit protects the process, so it is on by default. A body within it
+Rust callers can set `ClientOptions::json_limits` for validation of complete
+bodies. The decoded byte limit bounds retrieval. By default a body within it
 is validated under admission limits whose byte limit is the bound when that
 exceeds the default 32 MiB, with the default 1,000,000 nodes and 10,000 container levels, so
 raising the bound admits larger documents, which keep those limits. A body past

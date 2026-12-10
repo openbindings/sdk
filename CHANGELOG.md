@@ -8,6 +8,10 @@
 
 ### Added
 
+- Rust hosts can set JSON admission limits when building a source check request
+  or checked source entry, and when validating a complete HTTP discovery body.
+  Reference inspection accepts the host's schema node limit.
+
 - Rust source-pull reports validate notices on added bindings and expose them
   in report order through `AddedEntry::notices`.
 

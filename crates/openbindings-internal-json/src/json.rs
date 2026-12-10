@@ -503,7 +503,11 @@ impl JsonValue {
     pub fn string(value: &str) -> Result<Self, InputError> {
         Self::string_with_limits(value, JsonLimits::default())
     }
-    fn string_with_limits(value: &str, limits: JsonLimits) -> Result<Self, InputError> {
+    /// Encode a JSON string under the caller's admission limits.
+    ///
+    /// # Errors
+    /// Returns an input error when the encoded value exceeds a limit.
+    pub fn string_with_limits(value: &str, limits: JsonLimits) -> Result<Self, InputError> {
         // Count with the same serializer before allocating any encoded output.
         // A string is immutable and its serialization cannot fail except when
         // this writer stops at the byte limit. This also preserves serde_json's

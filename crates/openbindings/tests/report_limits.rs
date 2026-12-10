@@ -25,6 +25,16 @@ fn reference_allowance_charges_whole_entries_at_the_exact_boundary() {
         Document::parse(r##"{"operations":{},"schemas":{"x":{"$ref":"#/schemas/y"},"y":true}}"##)
             .unwrap();
     let expected = complete(document.references());
+    let mut limited = ReferenceLimits::default();
+    assert_eq!(
+        limited.max_schema_nodes,
+        PreparationLimits::default().max_schema_nodes
+    );
+    limited.max_schema_nodes = 1;
+    assert_eq!(
+        incomplete(document.references_with_limits(limited)).1.code,
+        "schema-nodes"
+    );
     let bytes = "/schemas/x/$ref".len() + "$ref".len() + "#/schemas/y".len() + "/schemas/y".len();
     for allowance in [0, bytes - 1, bytes] {
         let report = document.references_with_limits({

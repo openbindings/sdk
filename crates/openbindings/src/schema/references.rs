@@ -315,17 +315,20 @@ impl Serialize for ReferenceReport {
     }
 }
 
-/// Memory allowance for retained reference-report text, not total heap usage.
+/// Bounds for indexing schemas and retaining reference-report text.
 /// Start from `Default` and set the fields to change; later versions may add limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ReferenceLimits {
+    /// Maximum schemas and subschemas indexed, using the preparation default of 100,000.
+    pub max_schema_nodes: usize,
     /// Maximum generated and source text bytes in complete entries; default 8 MiB.
     pub max_report_bytes: usize,
 }
 impl Default for ReferenceLimits {
     fn default() -> Self {
         Self {
+            max_schema_nodes: PreparationLimits::default().max_schema_nodes,
             max_report_bytes: 8 * 1024 * 1024,
         }
     }
@@ -718,7 +721,7 @@ fn inspect(
     match SchemaSpace::new_bounded(
         document,
         resources,
-        limits.max_schema_nodes,
+        report_limits.max_schema_nodes,
         limits.max_identity_bytes,
         &|| control.is_cancelled(),
     ) {

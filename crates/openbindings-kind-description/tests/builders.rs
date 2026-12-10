@@ -119,6 +119,28 @@ fn builders_refuse_what_decoding_refuses_at_the_same_location() {
 }
 
 #[test]
+fn source_entries_and_check_requests_count_their_envelope_in_host_limits() {
+    let data = exact("[null]");
+    let mut limits = JsonLimits::default();
+    limits.max_nodes = 6;
+    assert!(SourceEntry::new_with_limits("k", Some(data.clone()), limits).is_ok());
+    assert!(CheckSourceRequest::new_with_limits("k", Some(data.clone()), None, limits).is_ok());
+    limits.max_nodes -= 1;
+    assert_eq!(
+        SourceEntry::new_with_limits("k", Some(data.clone()), limits)
+            .unwrap_err()
+            .kind(),
+        CarrierErrorKind::InputLimit
+    );
+    assert_eq!(
+        CheckSourceRequest::new_with_limits("k", Some(data), None, limits)
+            .unwrap_err()
+            .kind(),
+        CarrierErrorKind::InputLimit
+    );
+}
+
+#[test]
 fn a_carrier_beyond_the_default_admission_limits_is_an_input_limit() {
     let description = "d".repeat(JsonLimits::default().max_bytes);
     let refused = PullDescription::new(description, false).unwrap_err();
