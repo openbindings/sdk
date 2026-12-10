@@ -125,10 +125,7 @@ impl Publication {
     ) -> Result<Self, PublicationError> {
         validate_allow_origin(&options.allow_origin).map_err(PublicationError::Configuration)?;
         // The bytes are admitted as `validate_document` admits them.
-        match validate_body(
-            bytes.as_ref(),
-            openbindings::JsonLimits::default().max_bytes,
-        ) {
+        match validate_body(bytes.as_ref(), openbindings::JsonLimits::default()) {
             DiscoveryOutcome::Found { document } => {
                 Self::new(&document, options).map_err(PublicationError::Configuration)
             }

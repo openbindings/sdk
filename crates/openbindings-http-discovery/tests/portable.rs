@@ -220,6 +220,28 @@ async fn explicit_url_counts_the_limit_sentinel_before_validation() {
         }
     }
 }
+#[tokio::test(flavor = "current_thread")]
+async fn discovery_validates_the_retained_body_under_host_limits() {
+    let mut limits = openbindings::JsonLimits::default();
+    limits.max_nodes = 4;
+    let result = discover(
+        "https://example.test",
+        &ClientOptions {
+            json_limits: Some(limits),
+            ..Default::default()
+        },
+        &CancellationToken::new(),
+        &Timer::new(),
+        |_| std::future::ready(Ok(response(200, DOCUMENT, Rc::default()))),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        result.outcome,
+        DiscoveryOutcome::Undetermined { .. }
+    ));
+    assert_eq!(result.body.as_deref(), Some(DOCUMENT));
+}
 #[test]
 fn origins_normalize_hosts_and_reject_non_loopback_http() {
     for (origin, expected) in [

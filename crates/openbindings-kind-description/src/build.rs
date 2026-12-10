@@ -9,7 +9,7 @@ use openbindings::{JsonLimits, JsonValue};
 use std::fmt;
 
 /// One carrier object assembled from typed fields, refused with
-/// [`CarrierErrorKind::InputLimit`] once it passes the default exact-JSON limits.
+/// [`CarrierErrorKind::InputLimit`] once it passes its exact-JSON limits.
 pub(crate) struct Assembly {
     text: String,
     limits: JsonLimits,
@@ -17,9 +17,12 @@ pub(crate) struct Assembly {
 }
 impl Assembly {
     pub(crate) fn new() -> Self {
+        Self::with_limits(JsonLimits::default())
+    }
+    pub(crate) fn with_limits(limits: JsonLimits) -> Self {
         Self {
             text: String::from("{"),
-            limits: JsonLimits::default(),
+            limits,
             over: false,
         }
     }
@@ -45,7 +48,7 @@ impl Assembly {
         self.push(value.text());
     }
     pub(crate) fn string(&mut self, name: &str, value: &str) {
-        match JsonValue::string(value) {
+        match JsonValue::string_with_limits(value, self.limits) {
             Ok(value) => self.json(name, &value),
             Err(_) => self.over = true,
         }
@@ -280,7 +283,18 @@ impl SourceEntry {
     /// Refuses an empty kind, or an entry beyond the default exact-JSON admission
     /// limits.
     pub fn new(kind: impl Into<String>, data: Option<JsonValue>) -> Result<Self, CarrierError> {
-        let mut carrier = Assembly::new();
+        Self::new_with_limits(kind, data, JsonLimits::default())
+    }
+    /// Build a source entry under explicit exact-JSON admission limits.
+    ///
+    /// # Errors
+    /// Refuses an empty kind or an entry beyond the supplied limits.
+    pub fn new_with_limits(
+        kind: impl Into<String>,
+        data: Option<JsonValue>,
+        limits: JsonLimits,
+    ) -> Result<Self, CarrierError> {
+        let mut carrier = Assembly::with_limits(limits);
         carrier.string("kind", &kind.into());
         if let Some(data) = &data {
             carrier.json("data", data);

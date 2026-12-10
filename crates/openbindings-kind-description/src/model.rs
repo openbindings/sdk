@@ -405,7 +405,12 @@ impl DescribeKindRequest {
     /// # Errors
     /// Rejects an empty kind or exceeded default exact-JSON admission limits.
     pub fn new(kind: impl Into<String>) -> Result<Self, CarrierError> {
-        Self::from_json(request_value(kind.into(), None, None)?)
+        Self::from_json(request_value(
+            kind.into(),
+            None,
+            None,
+            openbindings::JsonLimits::default(),
+        )?)
     }
     /// Admit exactly the required kind field.
     pub fn from_json(value: JsonValue) -> Result<Self, CarrierError> {
@@ -432,7 +437,19 @@ impl CheckSourceRequest {
         data: Option<JsonValue>,
         context: Option<Context>,
     ) -> Result<Self, CarrierError> {
-        Self::from_json(request_value(kind.into(), data, context)?)
+        Self::new_with_limits(kind, data, context, openbindings::JsonLimits::default())
+    }
+    /// Build a check request under explicit exact-JSON admission limits.
+    ///
+    /// # Errors
+    /// Rejects an empty kind or a request beyond the supplied limits.
+    pub fn new_with_limits(
+        kind: impl Into<String>,
+        data: Option<JsonValue>,
+        context: Option<Context>,
+        limits: openbindings::JsonLimits,
+    ) -> Result<Self, CarrierError> {
+        Self::from_json(request_value(kind.into(), data, context, limits)?)
     }
     /// Admit kind, optional data and optional object context without interpreting them.
     ///
@@ -470,11 +487,12 @@ fn request_value(
     kind: String,
     data: Option<JsonValue>,
     context: Option<Context>,
+    limits: openbindings::JsonLimits,
 ) -> Result<JsonValue, CarrierError> {
     if kind.is_empty() {
         return Err(at_field(CarrierErrorKind::EmptyString("kind"), "kind"));
     }
-    let mut carrier = Assembly::new();
+    let mut carrier = Assembly::with_limits(limits);
     carrier.string("kind", &kind);
     if let Some(data) = &data {
         carrier.json("data", data);

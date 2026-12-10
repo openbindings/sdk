@@ -246,12 +246,11 @@ pub struct ClientOptions {
     /// impose stricter restrictions, including browser mixed-content blocking.
     pub allow_http: bool,
     /// Positive bound on decoded bytes, with room for one over-limit sentinel.
-    /// A body within it is validated under admission limits that admit its
-    /// bytes: this bound when it exceeds [`JsonLimits::default`]'s byte limit,
-    /// with the default 1,000,000 nodes and 10,000 container levels. A body past either is
-    /// undetermined; validate [`DiscoveryResult::body`] with
-    /// [`openbindings::validate_document_with_limits`] to admit it.
     pub max_document_bytes: usize,
+    /// Limits for validating a complete body. With `None`, the SDK uses its
+    /// default JSON limits, raising the byte limit to admit `max_document_bytes`.
+    /// Retrieval always enforces `max_document_bytes` independently.
+    pub json_limits: Option<JsonLimits>,
     /// Whole-attempt deadline. `None`, the default, sets none: an attempt runs
     /// until it completes, a transport-owned timeout fires or the caller
     /// cancels it. A deadline only bounds time, so it is the application's
@@ -266,6 +265,7 @@ impl Default for ClientOptions {
         Self {
             allow_http: false,
             max_document_bytes: DEFAULT_MAX_DOCUMENT_BYTES,
+            json_limits: None,
             timeout: None,
         }
     }
@@ -599,7 +599,12 @@ impl ClientOptions {
             result.outcome = outcome;
             return Ok(result);
         }
-        result.outcome = validate_body(result.body.as_deref().unwrap(), limit);
+        let limits = self.json_limits.unwrap_or_else(|| {
+            let mut limits = JsonLimits::default();
+            limits.max_bytes = limits.max_bytes.max(limit);
+            limits
+        });
+        result.outcome = validate_body(result.body.as_deref().unwrap(), limits);
         if let Some(outcome) = stopped(control, timer, deadline) {
             result.outcome = outcome;
         }
@@ -798,16 +803,8 @@ impl std::fmt::Debug for DiscoveryResult {
             .finish()
     }
 }
-// Classify a complete bounded body. Acquisition metadata is deliberately absent.
-// A caller holding bytes obtained elsewhere judges them with
-// `openbindings::validate_document`, which this wraps when `max_bytes` is within
-// the default byte limit. A larger body bound raises only the admitted bytes to
-// it: node and nesting limits keep their defaults, so a body past either is undetermined,
-// and its findings name validating the retained body with
-// `validate_document_with_limits`. A found document keeps these limits.
-pub(crate) fn validate_body(body: &[u8], max_bytes: usize) -> DiscoveryOutcome {
-    let mut limits = JsonLimits::default();
-    limits.max_bytes = max_bytes.max(JsonLimits::default().max_bytes);
+// A found document retains the admission limits used to validate it.
+pub(crate) fn validate_body(body: &[u8], limits: JsonLimits) -> DiscoveryOutcome {
     match validate_document_with_limits(body, limits) {
         Err(refusal) => DiscoveryOutcome::VersionRefused { refusal },
         Ok(validation) => match validation.report().conclusion {
