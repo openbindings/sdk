@@ -105,7 +105,11 @@ fn invalid_patterns_locate_authored_keywords_in_document_and_supplied_resources(
             let ValueOutcome::Undefined { detail } = contract.evaluate(&value) else {
                 panic!("{keyword}/{supplied}")
             };
-            assert_eq!(detail.code, "semantic-dependence");
+            assert_eq!(detail.code, "invalid-pattern");
+            assert_eq!(
+                detail.message,
+                "the regular expression is invalid: the character class is not closed"
+            );
             assert_eq!(
                 detail.location,
                 Some(SchemaOrigin::new(
@@ -222,7 +226,7 @@ fn generated_patterns_match_as_ecmascript_does_through_both_keywords() {
             let ValueOutcome::Undefined { detail } = contract.evaluate(&value) else {
                 panic!("V8 refuses {:?}", row.pattern)
             };
-            assert_eq!(detail.code, "semantic-dependence", "{:?}", row.pattern);
+            assert_eq!(detail.code, "invalid-pattern", "{:?}", row.pattern);
             *counts.entry("invalid stands in").or_default() += 1;
         }
     }

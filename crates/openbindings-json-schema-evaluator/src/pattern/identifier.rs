@@ -54,13 +54,13 @@ mod tests {
         for name in ["1a", "\u{301}x", "😀", r"\ud800", r"\udc00", "a-"] {
             let source = format!("(?<{name}>x)");
             assert!(
-                matches!(read(&source, 32, 1 << 20), Err(Refusal::Invalid)),
+                matches!(read(&source, 32, 1 << 20), Err(Refusal::Invalid(_))),
                 "{source}"
             );
         }
         for source in [r"(?<é>x)(?<\u00e9>y)", r"(?<𐐀>x)(?<\u{10400}>y)"] {
             assert!(
-                matches!(read(source, 32, 1 << 20), Err(Refusal::Invalid)),
+                matches!(read(source, 32, 1 << 20), Err(Refusal::Invalid(_))),
                 "{source}"
             );
         }

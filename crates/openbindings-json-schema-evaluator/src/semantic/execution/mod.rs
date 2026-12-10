@@ -454,18 +454,22 @@ impl Run<'_> {
             return Ok(Beginning::Ready(state));
         }
         if !self.space().eligible(self.space().node(node).resource) {
-            return self
-                .unknown_schema(Class::Inability, node, "$identity", value, context, None)
-                .map(Beginning::Ready);
+            let state =
+                self.unknown_schema(Class::Inability, node, "$identity", value, context, None)?;
+            self.cause(
+                state.valid,
+                query_no_verdict(&QueryFailure::IdentityConflict),
+            )?;
+            return Ok(Beginning::Ready(state));
         }
-        if self
+        if let Err(cause) = self
             .space()
             .query_inventory(self.space().node(node).resource)
-            .is_err()
         {
-            return self
-                .unknown_schema(Class::Inability, node, "$dialect", value, context, None)
-                .map(Beginning::Ready);
+            let state =
+                self.unknown_schema(Class::Inability, node, "$dialect", value, context, None)?;
+            self.cause(state.valid, query_no_verdict(&cause))?;
+            return Ok(Beginning::Ready(state));
         }
         let Some(profile) = self.space().node(node).profile else {
             return self

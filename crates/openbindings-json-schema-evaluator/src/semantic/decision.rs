@@ -56,6 +56,12 @@ pub(super) fn limit(resource: &'static str) -> NoVerdict {
     )
 }
 impl<'a> Graph<'a> {
+    pub(super) fn variable_index(&self, formula: Formula) -> usize {
+        let node = self.node(formula);
+        debug_assert!(node.low == FALSE && node.high == TRUE);
+        node.variable as usize
+    }
+
     pub(super) fn remaining(&self) -> Allowance {
         Allowance {
             bytes: self.maximum_bytes.saturating_sub(self.bytes),

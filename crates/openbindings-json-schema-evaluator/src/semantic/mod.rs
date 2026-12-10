@@ -56,6 +56,11 @@ pub(super) fn evaluation_work_limit() -> NoVerdict {
     decision::limit("evaluation-work-limit")
 }
 
+fn query_no_verdict(cause: &QueryFailure) -> NoVerdict {
+    let (_, code, message) = SchemaSpace::query_diagnostic(cause);
+    no_verdict(NoVerdictReason::UnsupportedCapability, code, message)
+}
+
 // A logical bound on ordered Boolean reasoning, not a schema/instance depth
 // or portable physical-stack byte guarantee. Meta and Explain use the same path.
 const MAXIMUM_EFFECTS: usize = 64;
@@ -619,7 +624,14 @@ struct Atom {
     node: usize,
     keyword: String,
     uri: Option<String>,
-    cause: Option<NoVerdict>,
+    cause: Option<Cause>,
+}
+enum Cause {
+    Undefined {
+        code: &'static str,
+        message: &'static str,
+    },
+    NoVerdict(NoVerdict),
 }
 #[derive(Clone)]
 struct State {
@@ -913,15 +925,17 @@ impl Run<'_> {
         Ok(formula)
     }
     fn cause(&mut self, formula: Formula, detail: NoVerdict) -> Result<(), NoVerdict> {
-        let support = self.graph.support(formula)?;
-        let index = *support.first().expect("an effect is a variable");
-        let atom = &mut self.atoms[index as usize];
+        let atom = &mut self.atoms[self.graph.variable_index(formula)];
         if atom.cause.is_none() {
             self.graph
                 .charge(detail.code.len() + detail.message.len() + 128)?;
-            atom.cause = Some(detail);
+            atom.cause = Some(Cause::NoVerdict(detail));
         }
         Ok(())
+    }
+    fn undefined_cause(&mut self, formula: Formula, code: &'static str, message: &'static str) {
+        let atom = &mut self.atoms[self.graph.variable_index(formula)];
+        atom.cause.get_or_insert(Cause::Undefined { code, message });
     }
     fn effect(
         &mut self,
@@ -1211,14 +1225,36 @@ impl Run<'_> {
             } else {
                 Class::Inability
             };
-            return self
-                .effect(class, node, keyword, value, context, None)
-                .map(execution::Reference::Ready);
+            let state = self.effect(class, node, keyword, value, context, None)?;
+            if class == Class::Undefined {
+                self.undefined_cause(
+                    state.valid,
+                    "invalid-reference",
+                    "the reference contains an unpaired UTF-16 code unit",
+                );
+            } else {
+                self.cause(
+                    state.valid,
+                    no_verdict(
+                        NoVerdictReason::UnsupportedCapability,
+                        "invalid-reference",
+                        "the reference operand must be a string",
+                    ),
+                )?;
+            }
+            return Ok(execution::Reference::Ready(state));
         };
         if keyword == "$recursiveRef" && reference != "#" {
-            return self
-                .effect(Class::Inability, node, keyword, value, context, None)
-                .map(execution::Reference::Ready);
+            let state = self.effect(Class::Inability, node, keyword, value, context, None)?;
+            self.cause(
+                state.valid,
+                no_verdict(
+                    NoVerdictReason::UnsupportedCapability,
+                    "recursive-reference",
+                    "the evaluator supports only # as a $recursiveRef operand",
+                ),
+            )?;
+            return Ok(execution::Reference::Ready(state));
         }
         let query = self.query(node, keyword)?;
         match query.as_ref() {
@@ -1233,9 +1269,20 @@ impl Run<'_> {
                         match context.iter().find(|(binding, _)| binding == name) {
                             Some((_, Some(target))) => *target,
                             Some((_, None)) => {
-                                return self
-                                    .effect(Class::Undefined, node, keyword, value, context, None)
-                                    .map(execution::Reference::Ready);
+                                let state = self.effect(
+                                    Class::Undefined,
+                                    node,
+                                    keyword,
+                                    value,
+                                    context,
+                                    None,
+                                )?;
+                                self.undefined_cause(
+                                    state.valid,
+                                    "ambiguous-anchor",
+                                    "the dynamic scope declares this anchor more than once",
+                                );
+                                return Ok(execution::Reference::Ready(state));
                             }
                             None => target.node,
                         }
@@ -1280,17 +1327,22 @@ impl Run<'_> {
                 Ok(execution::Reference::Ready(state))
             }
             Err(
-                QueryFailure::IdentityConflict
+                cause @ (QueryFailure::IdentityConflict
                 | QueryFailure::UnsupportedDialect(_)
                 | QueryFailure::UnsupportedCapability(_)
-                | QueryFailure::InvalidExternalSchema,
-            ) => self
-                .unknown_schema(Class::Inability, node, keyword, value, context, None)
-                .map(execution::Reference::Ready),
-            Err(_) => {
+                | QueryFailure::InvalidExternalSchema),
+            ) => {
+                let state =
+                    self.unknown_schema(Class::Inability, node, keyword, value, context, None)?;
+                self.cause(state.valid, query_no_verdict(cause))?;
+                Ok(execution::Reference::Ready(state))
+            }
+            Err(cause) => {
                 let empty = self.empty_context.clone();
-                self.effect(Class::Undefined, node, keyword, value, &empty, None)
-                    .map(execution::Reference::Ready)
+                let state = self.effect(Class::Undefined, node, keyword, value, &empty, None)?;
+                let (_, code, message) = SchemaSpace::query_diagnostic(cause);
+                self.undefined_cause(state.valid, code, message);
+                Ok(execution::Reference::Ready(state))
             }
         }
     }
@@ -1323,7 +1375,23 @@ impl Run<'_> {
         _context: &Context,
     ) -> Result<Formula, NoVerdict> {
         if pattern.as_str().is_none() {
-            return self.pattern_atom(Class::Inability, node, keyword, value);
+            let (code, message) = if pattern.kind() == JsonKind::String {
+                (
+                    "lone-surrogate-pattern",
+                    "the pattern matcher cannot interpret an unpaired UTF-16 code unit in the regular expression",
+                )
+            } else {
+                (
+                    "invalid-pattern-operand",
+                    "the pattern operand must be a string",
+                )
+            };
+            let formula = self.pattern_atom(Class::Inability, node, keyword, value)?;
+            self.cause(
+                formula,
+                no_verdict(NoVerdictReason::UnsupportedCapability, code, message),
+            )?;
+            return Ok(formula);
         }
         let key = backend::occurrence(pattern);
         let index = if let Some(index) = self.patterns.find(&key, 2, &mut self.graph)? {
@@ -1347,8 +1415,10 @@ impl Run<'_> {
             &mut self.graph,
         )? {
             patterns::ResultKind::Matched(matched) => Ok(if matched { TRUE } else { FALSE }),
-            patterns::ResultKind::Undefined => {
-                self.pattern_atom(Class::Undefined, node, keyword, value)
+            patterns::ResultKind::Invalid(message) => {
+                let formula = self.pattern_atom(Class::Undefined, node, keyword, value)?;
+                self.undefined_cause(formula, "invalid-pattern", message);
+                Ok(formula)
             }
             patterns::ResultKind::Unsupported(why) => {
                 let formula = self.pattern_atom(Class::Inability, node, keyword, value)?;
@@ -1464,15 +1534,24 @@ impl Run<'_> {
         let no = self.graph.witness(negated)?;
         let support = self.graph.support(formula)?;
         if yes == TRUE && no == TRUE {
-            let atom = support
+            let mut undefined = support
                 .iter()
                 .map(|&i| &self.atoms[i as usize])
-                .find(|a| matches!(a.class, Class::Undefined | Class::PrivateUndefined))
+                .filter(|a| matches!(a.class, Class::Undefined | Class::PrivateUndefined));
+            let first = undefined
+                .next()
                 .expect("dependence needs an undefined choice");
-            let mut detail = UndefinedResult::new(
-                "semantic-dependence",
-                "the value's validity depends on a known undefined schema result",
-            );
+            let atom = std::iter::once(first)
+                .chain(undefined)
+                .find(|atom| matches!(atom.cause, Some(Cause::Undefined { .. })))
+                .unwrap_or(first);
+            let mut detail = match &atom.cause {
+                Some(Cause::Undefined { code, message }) => UndefinedResult::new(*code, *message),
+                _ => UndefinedResult::new(
+                    "semantic-dependence",
+                    "the value's validity depends on a known undefined schema result",
+                ),
+            };
             detail.location = Self::origin(self.plan, atom, &mut self.graph)?;
             return Ok(ValueOutcome::Undefined { detail });
         }
@@ -1504,9 +1583,10 @@ impl Run<'_> {
             self.graph.charge(uri.len().saturating_add(32))?;
             *unavailable = Some(uri.clone());
         }
-        let mut detail = atom
-            .and_then(|atom| atom.cause.clone())
-            .unwrap_or_else(|| no_verdict(reason, code, message));
+        let mut detail = match atom.and_then(|atom| atom.cause.as_ref()) {
+            Some(Cause::NoVerdict(detail)) => detail.clone(),
+            _ => no_verdict(reason, code, message),
+        };
         detail.location = match atom {
             Some(atom) => Self::origin(self.plan, atom, &mut self.graph)?,
             None => None,

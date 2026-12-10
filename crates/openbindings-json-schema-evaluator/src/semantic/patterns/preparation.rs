@@ -367,9 +367,9 @@ impl Programs {
                     .retain(Program::Limited("pattern-depth-limit"), limits, control)
                     .map(|p| (p, None));
             }
-            Err(pattern::Refusal::Invalid) => {
+            Err(pattern::Refusal::Invalid(message)) => {
                 return self
-                    .retain(Program::Undefined, limits, control)
+                    .retain(Program::Invalid(message), limits, control)
                     .map(|p| (p, None));
             }
             Ok(Reading::Unsupported(Unsupported::Size)) => {

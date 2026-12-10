@@ -203,7 +203,7 @@ fn preparation_refusal_is_counted_without_an_instance_verdict() {
 fn missing_local_target_is_a_value_outcome_not_preparation_refusal() {
     let output = run(json!({"schema":r##"{"$ref":"#/$defs/absent"}"##,
         "value":"1", "iterations":2,
-        "expected":{"status":"undefined", "code":"semantic-dependence"}}));
+        "expected":{"status":"undefined", "code":"missing-target"}}));
     assert!(
         output.status.success(),
         "{}",
