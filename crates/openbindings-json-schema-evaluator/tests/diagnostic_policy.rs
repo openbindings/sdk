@@ -170,9 +170,13 @@ fn a_cycle_costs_only_values_whose_verdict_depends_on_it() {
 #[test]
 fn invalid_patterns_use_original_locations_and_safe_messages() {
     const URI: &str = "https://SECRET-user:SECRET-password@example.invalid/SECRET-resource";
-    for pattern in [
-        "[".to_owned(),
-        format!("[{}", "SECRET-pattern".repeat(2000)),
+    for (pattern, reason) in [
+        ("[".to_owned(), "the character class is not closed"),
+        (
+            format!("[{}", "SECRET-pattern".repeat(2000)),
+            "the character class is not closed",
+        ),
+        (r"(?<=x)done\1(".to_owned(), "a group is not closed"),
     ] {
         // Each value's verdict depends on the pattern's undefined match.
         for (keyword, schema, reaching) in [
@@ -225,7 +229,11 @@ fn invalid_patterns_use_original_locations_and_safe_messages() {
                 else {
                     panic!("a value whose verdict depends on the pattern was decided")
                 };
-                assert_eq!(detail.code, "semantic-dependence");
+                assert_eq!(detail.code, "invalid-pattern");
+                assert_eq!(
+                    detail.message,
+                    format!("the regular expression is invalid: {reason}")
+                );
                 assert_eq!(
                     detail.location,
                     Some(SchemaOrigin::new(

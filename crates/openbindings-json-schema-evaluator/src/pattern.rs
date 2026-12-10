@@ -110,9 +110,15 @@ pub(crate) enum Unsupported {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Refusal {
     /// It is not a valid pattern with Unicode semantics.
-    Invalid,
+    Invalid(&'static str),
     /// Its groups nest more deeply than the admitted limit.
     Depth,
+}
+
+macro_rules! invalid_pattern {
+    ($reason:literal) => {
+        Refusal::Invalid(concat!("the regular expression is invalid: ", $reason))
+    };
 }
 
 /// Supported authored-group recursion ceiling, independent of caller budgets.
@@ -183,7 +189,9 @@ fn read_general(pattern: &str, max_depth: usize, max_form: usize) -> Result<Read
     parser.disjunction(0)?;
     if parser.at != chars.len() {
         // An unmatched `)`.
-        return Err(Refusal::Invalid);
+        return Err(invalid_pattern!(
+            "a closing parenthesis has no opening group"
+        ));
     }
     if parser.out.len() > max_form {
         parser.unsupported(Unsupported::Size);
@@ -356,7 +364,7 @@ impl Groups {
                         if let Ok(name) = group_name(chars, &mut end)
                             && groups.names.insert(name, groups.count).is_some()
                         {
-                            return Err(Refusal::Invalid);
+                            return Err(invalid_pattern!("a capture group name is repeated"));
                         }
                     }
                 }
@@ -372,17 +380,23 @@ impl Groups {
 fn group_name(chars: &[char], at: &mut usize) -> Result<String, Refusal> {
     let mut name = String::new();
     loop {
-        let c = *chars.get(*at).ok_or(Refusal::Invalid)?;
+        let c = *chars.get(*at).ok_or(invalid_pattern!(
+            "a capture group name is missing its closing angle bracket"
+        ))?;
         *at += 1;
         let c = match c {
             '>' if !name.is_empty() => return Ok(name),
             '\\' => {
                 if chars.get(*at) != Some(&'u') {
-                    return Err(Refusal::Invalid);
+                    return Err(invalid_pattern!(
+                        "a capture group name has an invalid escape"
+                    ));
                 }
                 *at += 1;
                 let code = unicode_escape(chars, at)?;
-                char::from_u32(code).ok_or(Refusal::Invalid)?
+                char::from_u32(code).ok_or(invalid_pattern!(
+                    "a capture group name contains an invalid code point"
+                ))?
             }
             c => c,
         };
@@ -392,7 +406,9 @@ fn group_name(chars: &[char], at: &mut usize) -> Result<String, Refusal> {
             c == '$' || c == '\u{200C}' || c == '\u{200D}' || identifier::part(c)
         };
         if !admitted {
-            return Err(Refusal::Invalid);
+            return Err(invalid_pattern!(
+                "a capture group name has an invalid character"
+            ));
         }
         name.push(c);
     }
@@ -407,17 +423,23 @@ fn unicode_escape(chars: &[char], at: &mut usize) -> Result<u32, Refusal> {
         let mut value: u32 = 0;
         let mut digits = 0;
         loop {
-            let c = *chars.get(*at).ok_or(Refusal::Invalid)?;
+            let c = *chars
+                .get(*at)
+                .ok_or(invalid_pattern!("a Unicode escape is not closed"))?;
             *at += 1;
             if c == '}' && digits > 0 {
                 return Ok(value);
             }
-            let digit = c.to_digit(16).ok_or(Refusal::Invalid)?;
+            let digit = c.to_digit(16).ok_or(invalid_pattern!(
+                "a Unicode escape needs hexadecimal digits"
+            ))?;
             value = value
                 .checked_mul(16)
                 .and_then(|v| v.checked_add(digit))
                 .filter(|v| *v <= 0x10FFFF)
-                .ok_or(Refusal::Invalid)?;
+                .ok_or(invalid_pattern!(
+                    "a Unicode escape exceeds the Unicode code point range"
+                ))?;
             digits += 1;
         }
     }
@@ -442,7 +464,9 @@ fn hex(chars: &[char], at: &mut usize, digits: usize) -> Result<u32, Refusal> {
         let digit = chars
             .get(*at)
             .and_then(|c| c.to_digit(16))
-            .ok_or(Refusal::Invalid)?;
+            .ok_or(invalid_pattern!(
+                "a hexadecimal escape has an invalid or missing digit"
+            ))?;
         value = value * 16 + digit;
         *at += 1;
     }
@@ -488,7 +512,9 @@ impl Parser<'_> {
         self.chars.get(self.at + offset).copied()
     }
     fn next(&mut self) -> Result<char, Refusal> {
-        let c = self.peek().ok_or(Refusal::Invalid)?;
+        let c = self
+            .peek()
+            .ok_or(invalid_pattern!("the expression ended unexpectedly"))?;
         self.at += 1;
         Ok(c)
     }
@@ -620,7 +646,7 @@ impl Parser<'_> {
         }
         self.disjunction(depth + 1)?;
         if !self.eat(')') {
-            return Err(Refusal::Invalid);
+            return Err(invalid_pattern!("a group is not closed"));
         }
         Ok(())
     }
@@ -637,7 +663,7 @@ impl Parser<'_> {
                             group_name(self.chars, &mut self.at)?;
                             self.out.push('(');
                         }
-                        _ => return Err(Refusal::Invalid),
+                        _ => return Err(invalid_pattern!("the group specifier is invalid")),
                     }
                 } else {
                     self.out.push('(');
@@ -648,12 +674,19 @@ impl Parser<'_> {
             }
             '[' => Some(self.class()?),
             '\\' => self.atom_escape()?,
-            '*' | '+' | '?' | '{' | '}' | ']' | ')' | '|' => return Err(Refusal::Invalid),
+            '*' | '+' | '?' | '{' | '}' | ']' | ')' | '|' => {
+                return Err(invalid_pattern!(
+                    "a syntax character occurs where an atom is required"
+                ));
+            }
             c => Some(self.literal(c as u32)),
         })
     }
     fn atom_escape(&mut self) -> Result<Option<Vec<(u32, u32)>>, Refusal> {
-        match self.peek().ok_or(Refusal::Invalid)? {
+        match self
+            .peek()
+            .ok_or(invalid_pattern!("the expression ends with a backslash"))?
+        {
             '1'..='9' => {
                 let mut value: usize = 0;
                 while let Some(digit) = self.peek().and_then(|c| c.to_digit(10)) {
@@ -661,7 +694,9 @@ impl Parser<'_> {
                     self.at += 1;
                 }
                 if value > self.groups.count {
-                    return Err(Refusal::Invalid);
+                    return Err(invalid_pattern!(
+                        "a backreference names a capture group that does not exist"
+                    ));
                 }
                 let _ = write!(self.out, "\\k<{value}>");
                 self.backtracking();
@@ -670,11 +705,15 @@ impl Parser<'_> {
             'k' => {
                 self.at += 1;
                 if !self.eat('<') {
-                    return Err(Refusal::Invalid);
+                    return Err(invalid_pattern!(
+                        "a named backreference is missing its opening angle bracket"
+                    ));
                 }
                 let name = group_name(self.chars, &mut self.at)?;
                 let Some(&group) = self.groups.names.get(&name) else {
-                    return Err(Refusal::Invalid);
+                    return Err(invalid_pattern!(
+                        "a backreference names a capture group that does not exist"
+                    ));
                 };
                 let _ = write!(self.out, "\\k<{group}>");
                 self.backtracking();
@@ -716,13 +755,15 @@ impl Parser<'_> {
             'c' => {
                 let letter = self.next()?;
                 if !letter.is_ascii_alphabetic() {
-                    return Err(Refusal::Invalid);
+                    return Err(invalid_pattern!("a control escape needs an ASCII letter"));
                 }
                 Member::Char(letter as u32 % 32)
             }
             '0' => {
                 if self.peek().is_some_and(|c| c.is_ascii_digit()) {
-                    return Err(Refusal::Invalid);
+                    return Err(invalid_pattern!(
+                        "an octal escape is invalid in Unicode mode"
+                    ));
                 }
                 Member::Char(0)
             }
@@ -732,13 +773,19 @@ impl Parser<'_> {
             | '/' => Member::Char(c as u32),
             'b' if in_class => Member::Char(0x08),
             '-' if in_class => Member::Char('-' as u32),
-            _ => return Err(Refusal::Invalid),
+            _ => {
+                return Err(invalid_pattern!(
+                    "the character escape is invalid in Unicode mode"
+                ));
+            }
         })
     }
     // `{Name=Value}` or `{NameOrValue}` after `\p` or `\P`.
     fn property(&mut self) -> Result<Option<Vec<(u32, u32)>>, Refusal> {
         if !self.eat('{') {
-            return Err(Refusal::Invalid);
+            return Err(invalid_pattern!(
+                "a Unicode property escape is missing its opening brace"
+            ));
         }
         let start = self.at;
         while self.peek().is_some_and(|c| c != '}') {
@@ -746,14 +793,18 @@ impl Parser<'_> {
         }
         let body: String = self.chars[start..self.at].iter().collect();
         if !self.eat('}') {
-            return Err(Refusal::Invalid);
+            return Err(invalid_pattern!(
+                "a Unicode property escape is missing its closing brace"
+            ));
         }
         let (name, value) = match body.split_once('=') {
             Some((name, value)) => (Some(name), value),
             None => (None, body.as_str()),
         };
         if !crate::es2020_properties::valid(value, name) {
-            return Err(Refusal::Invalid);
+            return Err(invalid_pattern!(
+                "the Unicode property name or value is invalid"
+            ));
         }
         // ECMA names are case-sensitive and admit no loose matching. Validate
         // them above before asking the engine for its Unicode scalar ranges.
@@ -795,10 +846,14 @@ impl Parser<'_> {
                 let last = self.class_atom()?;
                 let (Member::Char(first), Member::Char(last)) = (first, last) else {
                     // A class escape cannot bound a range.
-                    return Err(Refusal::Invalid);
+                    return Err(invalid_pattern!(
+                        "a character class range endpoint must be a single character"
+                    ));
                 };
                 if first > last {
-                    return Err(Refusal::Invalid);
+                    return Err(invalid_pattern!(
+                        "a character class range is in descending order"
+                    ));
                 }
                 ranges.push((first, last));
             } else {
@@ -819,7 +874,10 @@ impl Parser<'_> {
         Ok(self.set(&ranges, negated))
     }
     fn class_atom(&mut self) -> Result<Member, Refusal> {
-        match self.next()? {
+        let c = self
+            .next()
+            .map_err(|_| invalid_pattern!("the character class is not closed"))?;
+        match c {
             '\\' => self.class_escape(true),
             c => Ok(Member::Char(c as u32)),
         }
@@ -850,11 +908,15 @@ impl Parser<'_> {
                     Some(low.clone())
                 };
                 if !self.eat('}') {
-                    return Err(Refusal::Invalid);
+                    return Err(invalid_pattern!(
+                        "a quantifier is missing its closing brace"
+                    ));
                 }
                 match &high {
                     Some(high) if (low.len(), low.as_str()) > (high.len(), high.as_str()) => {
-                        return Err(Refusal::Invalid);
+                        return Err(invalid_pattern!(
+                            "a quantifier maximum is smaller than its minimum"
+                        ));
                     }
                     Some(high) if *high == low => {
                         let _ = write!(self.out, "{{{low}}}");
@@ -888,7 +950,9 @@ impl Parser<'_> {
             self.at += 1;
         }
         if self.at == start {
-            return Err(Refusal::Invalid);
+            return Err(invalid_pattern!(
+                "a quantifier is missing its decimal count"
+            ));
         }
         let digits: String = self.chars[start..self.at].iter().collect();
         let trimmed = digits.trim_start_matches('0');
@@ -1665,9 +1729,8 @@ mod tests {
             r"\p",
             "(?",
         ] {
-            assert_eq!(
-                read(pattern, 32, 1 << 20),
-                Err(Refusal::Invalid),
+            assert!(
+                matches!(read(pattern, 32, 1 << 20), Err(Refusal::Invalid(_))),
                 "{pattern}"
             );
         }
@@ -1735,7 +1798,10 @@ mod tests {
             }))
         );
         write!(&mut source, "(?<{prefix}03ff>b)").unwrap();
-        assert_eq!(read(&source, 32, 1 << 20), Err(Refusal::Invalid));
+        assert!(matches!(
+            read(&source, 32, 1 << 20),
+            Err(Refusal::Invalid(_))
+        ));
     }
     #[test]
     fn group_nesting_is_bounded() {
@@ -1766,9 +1832,9 @@ mod tests {
             Ok(Reading::Linear(_))
         ));
         // An invalid pattern is still refused after the form stops.
-        assert_eq!(
+        assert!(matches!(
             read(&format!("{pattern}("), 32, 100_000),
-            Err(Refusal::Invalid)
-        );
+            Err(Refusal::Invalid(_))
+        ));
     }
 }

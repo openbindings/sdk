@@ -384,10 +384,16 @@ impl UndefinedResult {
 }
 impl fmt::Debug for UndefinedResult {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Only the code the SDK's default evaluator writes shows; any other
-        // evaluator's code remains data.
+        // Only fixed codes the SDK's default evaluator writes are shown.
         let code = match self.code.as_str() {
-            "semantic-dependence" => self.code.as_str(),
+            "semantic-dependence"
+            | "invalid-pattern"
+            | "invalid-reference"
+            | "missing-target"
+            | "non-schema-target"
+            | "anchor-missing"
+            | "ambiguous-anchor"
+            | "invalid-identifier" => self.code.as_str(),
             _ => "<redacted>",
         };
         f.debug_struct("UndefinedResult")

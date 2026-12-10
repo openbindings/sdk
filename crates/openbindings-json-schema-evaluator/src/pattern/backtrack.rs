@@ -35,6 +35,8 @@ struct Look {
 // A count with no upper bound.
 const UNBOUNDED: u64 = u64::MAX;
 
+const UNREADABLE: Refusal = invalid_pattern!("the backtracking expression could not be read");
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Inst {
     /// One character of a set, read forward, or backward inside a lookbehind.
@@ -300,7 +302,7 @@ impl Tree<'_> {
         }
         let body = self.disjunction(depth + 1)?;
         if !self.parser.eat(')') {
-            return Err(Refusal::Invalid);
+            return Err(UNREADABLE);
         }
         Ok(Box::new(body))
     }
@@ -364,7 +366,7 @@ impl Tree<'_> {
                         '<' => {
                             super::group_name(self.parser.chars, &mut self.parser.at)?;
                         }
-                        _ => return Err(Refusal::Invalid),
+                        _ => return Err(UNREADABLE),
                     }
                 }
                 self.captured += 1;
@@ -372,7 +374,7 @@ impl Tree<'_> {
                 Node::Capture(group, self.group(depth)?)
             }
             '[' => Node::Set(self.leaf(|parser| parser.class())?),
-            '\\' => match self.parser.peek().ok_or(Refusal::Invalid)? {
+            '\\' => match self.parser.peek().ok_or(UNREADABLE)? {
                 '1'..='9' => {
                     let mut value: usize = 0;
                     while let Some(digit) = self.parser.peek().and_then(|c| c.to_digit(10)) {
@@ -380,22 +382,17 @@ impl Tree<'_> {
                         self.parser.at += 1;
                     }
                     if value > self.parser.groups.count {
-                        return Err(Refusal::Invalid);
+                        return Err(UNREADABLE);
                     }
                     Node::Backreference(value as u32)
                 }
                 'k' => {
                     self.parser.at += 1;
                     if !self.parser.eat('<') {
-                        return Err(Refusal::Invalid);
+                        return Err(UNREADABLE);
                     }
                     let name = super::group_name(self.parser.chars, &mut self.parser.at)?;
-                    let group = *self
-                        .parser
-                        .groups
-                        .names
-                        .get(&name)
-                        .ok_or(Refusal::Invalid)?;
+                    let group = *self.parser.groups.names.get(&name).ok_or(UNREADABLE)?;
                     Node::Backreference(group as u32)
                 }
                 _ => Node::Set(self.leaf(|parser| {
@@ -405,7 +402,7 @@ impl Tree<'_> {
                     })
                 })?),
             },
-            '*' | '+' | '?' | '{' | '}' | ']' | ')' | '|' => return Err(Refusal::Invalid),
+            '*' | '+' | '?' | '{' | '}' | ']' | ')' | '|' => return Err(UNREADABLE),
             c => Node::Set(self.leaf(|parser| parser.literal(c as u32))),
         })
     }
@@ -431,7 +428,7 @@ impl Tree<'_> {
                     count(parser)?
                 };
                 if !parser.eat('}') || min > max {
-                    return Err(Refusal::Invalid);
+                    return Err(UNREADABLE);
                 }
                 (min, max)
             }
@@ -448,7 +445,7 @@ fn count(parser: &mut Parser<'_>) -> Result<u64, Refusal> {
         parser.at += 1;
     }
     if parser.at == start {
-        return Err(Refusal::Invalid);
+        return Err(UNREADABLE);
     }
     Ok(value)
 }

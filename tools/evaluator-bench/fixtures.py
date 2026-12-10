@@ -77,10 +77,10 @@ def fixtures():
     for name, code in [('missing-resource', 'resource-unavailable'),
                        ('work-stop', 'evaluation-work-limit'), ('cancelled', 'caller-cancelled')]:
         rows[name]['expected']['code'] = code
-    rows['undefined-pointer']['expected'].update(code='semantic-dependence', detail=dict(
-        code='semantic-dependence',
+    rows['undefined-pointer']['expected'].update(code='missing-target', detail=dict(
+        code='missing-target',
         location=dict(pointer='/$ref', resource='https://benchmark.invalid/root'),
-        message="the value's validity depends on a known undefined schema result"))
+        message='the pointer identifies no value in the original source'))
     rows['missing-resource']['expected']['detail'] = dict(code='resource-unavailable',
         location=dict(pointer='/$ref', resource='https://benchmark.invalid/root'),
         message='the value is not settled without external schema content', reason='resource-unavailable')

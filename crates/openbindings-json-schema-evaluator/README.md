@@ -304,7 +304,9 @@ the caller's cumulative cap (`evaluation-work-limit`), and its stack takes from
 gives no verdict; see the [engine bound](https://github.com/openbindings/sdk/blob/main/crates/openbindings-json-schema-evaluator/PATTERN-WORK.md#backtracking-matcher).
 Missing property tables, and non-word-boundary assertions outside such a
 pattern, retain explicit capability refusals when validity depends on them. An
-invalid expression instead supplies a known undefined match.
+invalid expression supplies a known undefined match. When the value's verdict
+depends on that match, the result carries `invalid-pattern`, the reader's
+reason and the original keyword's JSON Pointer when available.
 `patternProperties`, `additionalProperties` and unevaluated keywords use that
 same match choice coherently.
 

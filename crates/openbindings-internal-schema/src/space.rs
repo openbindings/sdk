@@ -1009,8 +1009,14 @@ impl SchemaSpace {
     }
 
     fn query_failure(cause: &QueryFailure) -> Failure {
+        let (reason, code, message) = Self::query_diagnostic(cause);
+        Failure::new(reason, code, message)
+    }
+
+    /// Reuse the inventory's explanation when evaluation reaches a failed query.
+    pub fn query_diagnostic(cause: &QueryFailure) -> (FailureReason, &'static str, &'static str) {
         use QueryFailure as Q;
-        let (reason, code, message) = match cause {
+        match cause {
             Q::InvalidExternalSchema => (
                 FailureReason::ConservativePreparation,
                 "invalid-schema",
@@ -1066,8 +1072,7 @@ impl SchemaSpace {
                 "resource-identity-conflict",
                 "the resource identity has competing carriers",
             ),
-        };
-        Failure::new(reason, code, message)
+        }
     }
 
     pub fn references(&self, control: &dyn Control) -> ReferenceReport {

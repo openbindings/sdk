@@ -23,6 +23,10 @@
 
 ### Changed
 
+- When a value depends on an invalid `pattern` or `patternProperties` regular
+  expression, Rust and TypeScript return `invalid-pattern`, the reason from
+  the pattern reader and the original keyword location. Value evaluation also
+  retains specific reference-resolution failures and unsupported pattern operands.
 - Apply OpenBindings `d5649f2481228d53e819a565bca3863d5c16a4bd` and interfaces
   `daa1cae83f33fc51e4d20e8e9a585d7fc4531e30`. Operation lookup by key or alias
   uses `operation_identified_by`. Version refusals name the supported line.

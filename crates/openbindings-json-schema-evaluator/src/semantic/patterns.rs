@@ -13,7 +13,7 @@ use regex_automata::nfa::thompson::{
 
 #[derive(Debug)]
 pub(super) enum Program<M = Arc<Simple>> {
-    Undefined,
+    Invalid(&'static str),
     Unsupported(Unsupported),
     Simple {
         matcher: M,
@@ -80,7 +80,7 @@ pub(super) struct Search {
 }
 pub(super) enum ResultKind {
     Matched(bool),
-    Undefined,
+    Invalid(&'static str),
     Unsupported(Unsupported),
     Unpaired,
 }
@@ -106,7 +106,7 @@ impl Search {
         graph: &mut Graph<'_>,
     ) -> Result<ResultKind, NoVerdict> {
         let matched = match self.program.as_ref() {
-            Program::Undefined => return Ok(ResultKind::Undefined),
+            Program::Invalid(message) => return Ok(ResultKind::Invalid(message)),
             Program::Unsupported(why) => return Ok(ResultKind::Unsupported(*why)),
             Program::Limited(code) => return Err(decision::limit(code)),
             Program::Simple {

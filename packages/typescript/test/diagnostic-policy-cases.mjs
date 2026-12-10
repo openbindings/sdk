@@ -230,22 +230,28 @@ export function diagnosticPolicyCases(sdk) {
             ["satisfies", "fails"].includes(contract.evaluate(null).status),
             "a value that never reaches the pattern keeps its verdict",
           );
-          const state = contract.explain(reaching);
-          check(
-            state.status === "undefined" &&
-              state.detail.code === "semantic-dependence",
-            "an invalid pattern's no-verdict provides safe actionable classification",
-          );
-          check(
-            state.detail.location?.retrievalUri === resource &&
-              state.detail.location?.pointer === `${pointer}/${keyword}`,
-            "an invalid pattern's no-verdict maps the authored keyword location",
-          );
-          safe(state.detail.message);
-          check(
-            !JSON.stringify(state.detail).includes("SECRET-pattern"),
-            "an invalid pattern's no-verdict never exposes the source pattern",
-          );
+          for (const state of [
+            contract.evaluate(reaching),
+            contract.explain(reaching),
+          ]) {
+            check(
+              state.status === "undefined" &&
+                state.detail.code === "invalid-pattern" &&
+                state.detail.message ===
+                  "the regular expression is invalid: the character class is not closed",
+              "an invalid pattern retains the reader's reason",
+            );
+            check(
+              state.detail.location?.retrievalUri === resource &&
+                state.detail.location?.pointer === `${pointer}/${keyword}`,
+              "an invalid pattern maps the authored keyword location",
+            );
+            safe(state.detail.message);
+            check(
+              !JSON.stringify(state.detail).includes("SECRET-pattern"),
+              "an invalid pattern diagnostic keeps the source pattern private",
+            );
+          }
         }
       }
     }
