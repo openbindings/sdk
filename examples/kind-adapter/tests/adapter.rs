@@ -78,7 +78,8 @@ async fn pull_then_invoke() -> Result<(), Box<dyn std::error::Error>> {
                     return Ok(());
                 }
                 OutputEvent::Error(error) => return Err(error),
-                _ => (),
+                OutputEvent::InputClosed => (),
+                other => panic!("unexpected {other:?}"),
             }
         }
         Err(InvocationError::transport_closed())

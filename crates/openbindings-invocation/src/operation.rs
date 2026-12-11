@@ -43,7 +43,8 @@ impl fmt::Debug for OperationPreflightResult {
 pub enum Direction {
     /// Input checked before provider delivery.
     Input,
-    /// Output checked before caller-visible commitment.
+    /// Output checked before delivery; one that does not pass is delivered as
+    /// [`OutputEvent::Unvalidated`](crate::OutputEvent::Unvalidated).
     Output,
 }
 impl Direction {
@@ -63,15 +64,35 @@ pub enum ValidationEvidence {
     /// Evaluating this value did not establish satisfaction.
     Evaluation(ValueOutcome),
 }
-/// Local evidence for the winning validation terminal. Never portable error data.
+/// Local evidence that a value did not pass its operation's schema: the input
+/// that ended the invocation, or an output delivered unvalidated. Never portable
+/// error data.
 pub struct ValidationFailure {
     direction: Direction,
     evidence: ValidationEvidence,
 }
 impl ValidationFailure {
-    /// Which value boundary withheld the value.
+    /// Evidence from an operation invoker's own check of one value.
+    pub fn new(direction: Direction, evidence: ValidationEvidence) -> Self {
+        Self {
+            direction,
+            evidence,
+        }
+    }
+    /// Which of the operation's schemas governs the value.
     pub fn direction(&self) -> Direction {
         self.direction
+    }
+    /// The code an operation invoker reports: `ERR_OPERATION_VALIDATION_FAILED`
+    /// for a value that fails the schema, `ERR_SCHEMA_UNRESOLVED` for a check
+    /// that gives no verdict.
+    pub fn code(&self) -> &'static str {
+        match &self.evidence {
+            ValidationEvidence::Evaluation(ValueOutcome::Fails { .. }) => {
+                "ERR_OPERATION_VALIDATION_FAILED"
+            }
+            _ => "ERR_SCHEMA_UNRESOLVED",
+        }
     }
     /// Inspect original preparation or per-value evidence deliberately.
     pub fn evidence(&self) -> &ValidationEvidence {
@@ -366,29 +387,22 @@ fn evaluate<V: SchemaValidator>(
     }
 }
 fn reject(direction: Direction, evidence: ValidationEvidence) -> CheckResult {
-    let code = match &evidence {
-        ValidationEvidence::Preparation(failure)
-            if matches!(failure.kind, PreparationFailureKind::Cancelled) =>
-        {
-            "ERR_CANCELLED"
+    let cancelled = match &evidence {
+        ValidationEvidence::Preparation(failure) => {
+            matches!(failure.kind, PreparationFailureKind::Cancelled)
         }
-        ValidationEvidence::Evaluation(ValueOutcome::NoVerdict { detail })
-            if detail.reason == NoVerdictReason::Cancelled =>
-        {
-            "ERR_CANCELLED"
-        }
-        ValidationEvidence::Evaluation(ValueOutcome::Fails { .. }) => {
-            "ERR_OPERATION_VALIDATION_FAILED"
-        }
-        _ => "ERR_SCHEMA_UNRESOLVED",
+        ValidationEvidence::Evaluation(outcome) => matches!(
+            outcome,
+            ValueOutcome::NoVerdict { detail } if detail.reason == NoVerdictReason::Cancelled
+        ),
     };
-    Err((
-        error(code),
-        Some(Arc::new(ValidationFailure {
-            direction,
-            evidence,
-        })),
-    ))
+    let failure = ValidationFailure::new(direction, evidence);
+    let code = if cancelled {
+        "ERR_CANCELLED"
+    } else {
+        failure.code()
+    };
+    Err((error(code), Some(Arc::new(failure))))
 }
 async fn drive<F: Future<Output = Result<(), InvocationError>>>(
     start: impl FnOnce() -> Result<F, InvocationError>,

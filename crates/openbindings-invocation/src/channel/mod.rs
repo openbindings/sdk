@@ -97,7 +97,20 @@ impl std::error::Error for WriteError {}
 #[non_exhaustive]
 pub enum OutputEvent {
     /// One successful caller-facing value; it does not establish terminal success.
+    ///
+    /// From an operation invocation, the value satisfies the output schema the
+    /// operation states, if any. A binding invocation checks no schema.
     Output(JsonValue),
+    /// One caller-facing value that does not satisfy the operation's output
+    /// schema, or whose check gave no verdict. The value is the provider's,
+    /// unchanged, and the invocation goes on; whether to use the value is the
+    /// caller's decision.
+    Unvalidated {
+        /// The value as the provider returned it.
+        value: JsonValue,
+        /// Why the value is not validated.
+        failure: Arc<ValidationFailure>,
+    },
     /// The provider declined further input while output may continue.
     InputClosed,
     /// Normal terminal completion. No event follows it.
@@ -135,10 +148,32 @@ impl Direction {
         }
     }
 }
+/// One value and, for an output, why it is not validated. A dropped offer drops
+/// both.
+struct Offered {
+    value: JsonValue,
+    unvalidated: Option<Arc<ValidationFailure>>,
+}
+impl From<JsonValue> for Offered {
+    fn from(value: JsonValue) -> Self {
+        Self {
+            value,
+            unvalidated: None,
+        }
+    }
+}
+impl From<Offered> for OutputEvent {
+    fn from(Offered { value, unvalidated }: Offered) -> Self {
+        match unvalidated {
+            Some(failure) => Self::Unvalidated { value, failure },
+            None => Self::Output(value),
+        }
+    }
+}
 struct State {
     input: VecDeque<JsonValue>,
     undelivered_inputs: usize,
-    output: VecDeque<JsonValue>,
+    output: VecDeque<OutputEvent>,
     caller_closed: bool,
     provider_closed: bool,
     input_closed_event: bool,
@@ -147,7 +182,7 @@ struct State {
     finding: Option<BoundaryFailure>,
     validation_failure: Option<Arc<ValidationFailure>>,
     emitted: bool,
-    slots: [Option<Slot<JsonValue>>; 2],
+    slots: [Option<Slot<Offered>>; 2],
     credits: usize,
     active_poll: bool,
     yield_notified: bool,
@@ -247,7 +282,7 @@ impl Shared {
         mut outcome: Outcome,
         finding: Option<BoundaryFailure>,
         evidence: Option<Arc<ValidationFailure>>,
-    ) -> Vec<JsonValue> {
+    ) -> Vec<Offered> {
         if state.emitted
             && outcome
                 .as_ref()
@@ -266,7 +301,7 @@ impl Shared {
         state.validation_failure = evidence;
         state.provider_closed = true;
         state.input_closed_event = false;
-        let mut released: Vec<_> = state.input.drain(..).collect();
+        let mut released: Vec<Offered> = state.input.drain(..).map(Into::into).collect();
         released.extend(state.slots.iter_mut().flatten().filter_map(Slot::close));
         released
     }
@@ -298,9 +333,12 @@ impl Shared {
         Some(Check {
             direction,
             id,
-            value,
+            value: value.value,
         })
     }
+    /// An input that does not pass ends the invocation; an output that does not
+    /// pass is delivered with its evidence.
+    ///
     /// Stale success AND failure are discarded. The direction and Arc-owned
     /// attempt route a slot-local token; cancellation is settled independently.
     pub(crate) fn checked(
@@ -315,13 +353,17 @@ impl Shared {
         } = check;
         let mut value = Some(value);
         let (result, finding) = match result {
-            Ok(()) => (Ok(()), None),
+            Ok(()) => (Ok(None), None),
+            Err((_, evidence @ Some(_))) if matches!(direction, Direction::Output) => {
+                (Ok(evidence), None)
+            }
             Err((error, evidence)) => {
                 let (outcome, finding) = self.normalize(Err(error));
                 (Err((outcome.unwrap_err(), evidence)), finding)
             }
         };
         let mut released = Vec::new();
+        let mut stale = None;
         let settled = {
             let mut state = self.state.lock().unwrap();
             let current = state.terminal.is_none()
@@ -332,11 +374,15 @@ impl Shared {
                 false
             } else {
                 match result {
-                    Ok(()) => {
+                    Ok(unvalidated) => {
                         let slot = state.slots[direction.index()]
                             .as_mut()
                             .expect("current slot");
-                        value = slot.accept(id, value.take().expect("checked value")).err();
+                        let checked = Offered {
+                            value: value.take().expect("checked value"),
+                            unvalidated,
+                        };
+                        stale = slot.accept(id, checked).err();
                         false
                     }
                     Err((error, evidence)) => {
@@ -347,6 +393,7 @@ impl Shared {
             }
         };
         drop(value);
+        drop(stale);
         drop(released);
         if settled {
             self.local.cancel();
@@ -360,7 +407,7 @@ impl Shared {
                 let newly_closed = !state.provider_closed;
                 state.provider_closed = true;
                 state.input_closed_event |= newly_closed && state.terminal.is_none();
-                let mut released: Vec<_> = state.input.drain(..).collect();
+                let mut released: Vec<Offered> = state.input.drain(..).map(Into::into).collect();
                 released.extend(state.slots[0].as_mut().and_then(Slot::close));
                 released
             } else {
@@ -467,7 +514,8 @@ impl<F: Future<Output = Outcome>> Invocation<F> {
     ///
     /// This constructor does not resolve bindings or validate operation values.
     /// An operation-invoker implementation owns those responsibilities and must
-    /// check input before effects and output before sending. Operation-owned
+    /// check input before effects and output before sending, and send an output
+    /// that does not pass with [`ProviderIo::send_unvalidated`]. Operation-owned
     /// error codes are permitted here; binding hooks have stricter checks.
     /// # Errors
     /// Rejects invalid handoff limits before constructing provider work.
@@ -694,8 +742,8 @@ impl<F: Future<Output = Outcome>> InvocationOutput<F> {
         }
         let result = {
             let mut state = self.shared.state.lock().unwrap();
-            if let Some(value) = state.output.pop_front() {
-                Poll::Ready(Some(OutputEvent::Output(value)))
+            if let Some(event) = state.output.pop_front() {
+                Poll::Ready(Some(event))
             } else if let Some(outcome) = &state.terminal {
                 self.exhausted = true;
                 Poll::Ready(Some(match outcome {
@@ -789,6 +837,18 @@ impl ProviderIo {
     pub async fn send(&mut self, value: JsonValue) -> Result<(), InvocationError> {
         self.output.send(value).await
     }
+    /// Commit one output as an operation invoker that did not validate it. See
+    /// [`ProviderOutput::send_unvalidated`].
+    ///
+    /// # Errors
+    /// The same as [`send`](Self::send).
+    pub async fn send_unvalidated(
+        &mut self,
+        value: JsonValue,
+        failure: Arc<ValidationFailure>,
+    ) -> Result<(), InvocationError> {
+        self.output.send_unvalidated(value, failure).await
+    }
     /// Decline further input while allowing output to continue.
     pub fn close_input(&mut self) {
         self.input.close();
@@ -849,7 +909,8 @@ impl ProviderInput {
                     if credit {
                         let value = state.slots[0]
                             .as_mut()
-                            .and_then(|slot| slot.take_accepted(id));
+                            .and_then(|slot| slot.take_accepted(id))
+                            .map(|accepted| accepted.value);
                         if value.is_some() {
                             state.undelivered_inputs -= 1;
                         }
@@ -869,7 +930,7 @@ impl ProviderInput {
                 } else {
                     let value = state.input.pop_front().expect("nonempty input");
                     if let Some(slot) = &mut state.slots[0] {
-                        match slot.offer(value) {
+                        match slot.offer(value.into()) {
                             Ok(id) => {
                                 self.request = Some(id);
                                 notify = true;
@@ -975,12 +1036,32 @@ impl ProviderOutput {
     /// Returns the invocation's terminal failure on rejection, cancellation,
     /// oversized output or prior failure; after success it returns ERR_CANCELLED.
     pub async fn send(&mut self, value: JsonValue) -> Result<(), InvocationError> {
+        self.commit(value.into()).await
+    }
+    /// Commit one output that an operation invoker checked, or received, without
+    /// its passing. The caller gets [`OutputEvent::Unvalidated`]. Where the SDK
+    /// checks outputs itself, its own result decides instead.
+    ///
+    /// # Errors
+    /// The same as [`send`](Self::send).
+    pub async fn send_unvalidated(
+        &mut self,
+        value: JsonValue,
+        failure: Arc<ValidationFailure>,
+    ) -> Result<(), InvocationError> {
+        self.commit(Offered {
+            value,
+            unvalidated: Some(failure),
+        })
+        .await
+    }
+    async fn commit(&mut self, offered: Offered) -> Result<(), InvocationError> {
         let oversized = self
             .shared
             .limits
             .max_value_bytes
-            .is_some_and(|maximum| value.bytes().len() > maximum);
-        let mut value = Some(value);
+            .is_some_and(|maximum| offered.value.bytes().len() > maximum);
+        let mut value = Some(offered);
         let mut offer = OutputOffer {
             shared: self.shared.clone(),
             id: None,
@@ -1025,7 +1106,7 @@ impl ProviderOutput {
                                 .as_mut()
                                 .and_then(|slot| slot.take_accepted(id))
                                 .expect("accepted offer");
-                            state.output.push_back(accepted);
+                            state.output.push_back(accepted.into());
                             state.emitted = true;
                             offer.id = None;
                             Poll::Ready(Ok(()))
@@ -1060,7 +1141,7 @@ impl ProviderOutput {
                     } else {
                         state
                             .output
-                            .push_back(value.take().expect("uncommitted value"));
+                            .push_back(value.take().expect("uncommitted value").into());
                         state.emitted = true;
                         Poll::Ready(Ok(()))
                     }

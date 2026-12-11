@@ -330,6 +330,44 @@ fn split_provider_handles_replace_the_diagnostic_until_cancellation() {
     assert_eq!(control.diagnostic().unwrap().to_string(), "second");
 }
 #[tokio::test]
+async fn an_operation_invoker_relays_an_output_it_did_not_validate() {
+    use openbindings::ValueOutcome;
+    use openbindings_invocation::{Direction, ValidationEvidence, ValidationFailure};
+
+    let failure = Arc::new(ValidationFailure::new(
+        Direction::Output,
+        ValidationEvidence::Evaluation(ValueOutcome::Fails {
+            message: "the value fails".into(),
+            problems: vec![],
+            problems_complete: false,
+        }),
+    ));
+    let relayed = failure.clone();
+    let call = Invocation::new(Default::default(), cancel(), |mut io, _| async move {
+        io.send(json("1")).await?;
+        io.send_unvalidated(json("2"), relayed).await?;
+        io.send(json("3")).await
+    })
+    .unwrap();
+    let (_, mut output) = call.split();
+    let mut seen = Vec::new();
+    while let Some(event) = output.next().await {
+        seen.push(match event {
+            OutputEvent::Output(value) => value.text().to_owned(),
+            OutputEvent::Unvalidated { value, failure: f } => {
+                assert!(Arc::ptr_eq(&f, &failure));
+                format!("{} {}", value.text(), f.code())
+            }
+            OutputEvent::Complete => "complete".into(),
+            other => panic!("unexpected {other:?}"),
+        });
+    }
+    assert_eq!(
+        seen,
+        ["1", "2 ERR_OPERATION_VALIDATION_FAILED", "3", "complete"]
+    );
+}
+#[tokio::test]
 async fn refused_reason_data_is_preserved_through_checked_invoke_and_preflight() {
     for data in [
         Some(json(
@@ -559,11 +597,15 @@ async fn explain_detail_covers_both_directions_and_names_value_members() {
             let (mut input, mut output) = call.split();
             input.send(json(r#"{"caller-member":7}"#)).await.unwrap();
             input.close();
-            assert_eq!(
-                terminal(output.next().await).code(),
-                "ERR_OPERATION_VALIDATION_FAILED"
-            );
-            let failure = control.validation_failure().unwrap();
+            let failure = match output.next().await.unwrap() {
+                OutputEvent::Unvalidated { value, failure } => {
+                    assert_eq!(value.text(), r#"{"provider-member":7}"#);
+                    failure
+                }
+                OutputEvent::Error(_) => control.validation_failure().unwrap(),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(failure.code(), "ERR_OPERATION_VALIDATION_FAILED");
             assert_eq!(failure.direction(), direction);
             let ValidationEvidence::Evaluation(ValueOutcome::Fails { problems, .. }) =
                 failure.evidence()
@@ -648,30 +690,7 @@ fn post_terminal_precedence<F: Future<Output = Result<(), InvocationError>>>(
     assert_eq!(control.outcome().unwrap().unwrap_err().code(), want);
 }
 #[test]
-fn established_validation_or_size_failure_wins_over_later_oversized_output() {
-    let published = Arc::new(Mutex::new(None));
-    let client = DefaultOperationInvoker::new(
-        HoldOutput(published.clone()),
-        DefaultEvaluator::default(),
-        ExternalSchemas::default(),
-    )
-    .with_limits({
-        let mut limits = openbindings_invocation::InvocationLimits::default();
-        limits.max_value_bytes = Some(1);
-        limits
-    })
-    .unwrap();
-    post_terminal_precedence(
-        client
-            .invoke(
-                OperationRequest::binding(doc(r#"{"output":false}"#), "b"),
-                cancel(),
-            )
-            .unwrap(),
-        &published,
-        json("1"),
-        "ERR_OPERATION_VALIDATION_FAILED",
-    );
+fn established_size_failure_wins_over_later_oversized_output() {
     let published = Arc::new(Mutex::new(None));
     let client = HoldOutput(published.clone());
     let mut client_limits = openbindings_invocation::InvocationLimits::default();

@@ -69,7 +69,8 @@ async fn invoke(
                 OutputEvent::Output(value) => values.push(value),
                 OutputEvent::Complete => return (values, Ok(())),
                 OutputEvent::Error(error) => return (values, Err(error)),
-                _ => {}
+                OutputEvent::InputClosed => {}
+                other => panic!("unexpected event {other:?}"),
             }
         }
         (values, Err(InvocationError::transport_closed()))

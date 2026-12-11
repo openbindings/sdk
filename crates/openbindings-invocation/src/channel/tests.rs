@@ -193,17 +193,47 @@ fn dropped_checked_output_and_stale_failure_cannot_affect_a_new_send() {
     shared.checked(check, Ok(()));
     assert!(shared.state.lock().unwrap().output.is_empty());
     assert!(matches!(poll(next.as_mut()), Poll::Ready(Ok(()))));
-    assert_eq!(
-        shared
-            .state
-            .lock()
-            .unwrap()
-            .output
-            .pop_front()
-            .unwrap()
-            .text(),
-        "2"
-    );
+    let committed = shared.state.lock().unwrap().output.pop_front();
+    assert!(matches!(committed, Some(OutputEvent::Output(value)) if value.text() == "2"));
+}
+
+#[test]
+fn evidence_of_a_withdrawn_output_never_marks_the_next_one() {
+    let shared = Shared::new(InvocationLimits::default(), [false, true]);
+    let (_reader, mut writer) = ProviderIo::new(shared.clone()).split();
+    let evidence = || {
+        Arc::new(ValidationFailure::new(
+            crate::operation::Direction::Output,
+            crate::ValidationEvidence::Evaluation(openbindings::ValueOutcome::Satisfies),
+        ))
+    };
+    let unvalidated = || Err((InvocationError::execution_failed(), Some(evidence())));
+    let withdrawn = evidence();
+    let retained = Arc::downgrade(&withdrawn);
+    {
+        let mut send = pin!(writer.send(json("1")));
+        assert!(poll(send.as_mut()).is_pending());
+        let check = shared.pending_check(Direction::Output).unwrap();
+        shared.checked(
+            check,
+            Err((InvocationError::execution_failed(), Some(withdrawn))),
+        );
+    } // withdrawn after its check, before commitment
+    assert!(retained.upgrade().is_none());
+    for (text, result, marked) in [("2", Ok(()), false), ("3", unvalidated(), true)] {
+        let mut send = pin!(writer.send(json(text)));
+        assert!(poll(send.as_mut()).is_pending());
+        let check = shared.pending_check(Direction::Output).unwrap();
+        shared.checked(check, result);
+        assert!(matches!(poll(send.as_mut()), Poll::Ready(Ok(()))));
+        let committed = shared.state.lock().unwrap().output.pop_front();
+        assert!(match committed.unwrap() {
+            OutputEvent::Output(value) => !marked && value.text() == text,
+            OutputEvent::Unvalidated { value, .. } => marked && value.text() == text,
+            _ => false,
+        });
+    }
+    assert!(shared.outcome().is_none());
 }
 
 #[test]

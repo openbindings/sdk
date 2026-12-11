@@ -86,6 +86,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     loop {
         match output.next().await {
             Some(OutputEvent::Output(value)) => outputs.push(value),
+            // The service answered with a value that fails the output schema.
+            // Use it, or stop here if only validated values will do.
+            Some(OutputEvent::Unvalidated { value, .. }) => outputs.push(value),
             Some(OutputEvent::Complete) => break,
             Some(OutputEvent::Error(error)) => return Err(error.into()),
             Some(_) => (),

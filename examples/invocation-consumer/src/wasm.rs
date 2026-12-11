@@ -53,6 +53,9 @@ async fn exchange<F: Future<Output = Result<(), InvocationError>>>(
         while let Some(event) = output.next().await {
             match event {
                 OutputEvent::Output(output) => value = Some(output),
+                OutputEvent::Unvalidated { failure, .. } => {
+                    return Err(JsValue::from_str(failure.code()));
+                }
                 OutputEvent::Complete => {
                     return value
                         .map(|v: JsonValue| v.text().to_owned())
