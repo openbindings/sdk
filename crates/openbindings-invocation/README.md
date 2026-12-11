@@ -34,7 +34,7 @@ Both implement `BindingInvoker` and `CanActOnKind`, so checked calls and
 `DefaultOperationInvoker` work over them; each call allocates its future once.
 
 This implementation targets the binding-invoker and operation-invoker **0.1**
-interfaces at revision `daa1cae83f33fc51e4d20e8e9a585d7fc4531e30`, independently of
+interfaces at revision `a1c22a5776c8fdd20721b1ab1e293c8a9c5cb238`, independently of
 OpenBindings **0.2** and the package version.
 
 ```rust
@@ -177,7 +177,12 @@ Lazy invocation prepares each declared direction when its first value reaches th
 boundary. `prepare` returns a `PreparedOperation` owning concrete validators and
 retaining no provider or evaluator. Supply a provider when consuming it into an
 attempt, or clone it when its
-validators support cloning. Local Rc-based evaluators and validators are supported.
+validators support cloning. An input that does not pass its check ends the
+invocation and never reaches the provider. An output that does not pass is
+delivered unchanged as `OutputEvent::Unvalidated`, with its `ValidationFailure`,
+and the invocation goes on: the service has answered, and the application decides
+whether to use the value. An application that wants only validated values cancels
+the invocation there. Local Rc-based evaluators and validators are supported.
 A thread-safe composition retains conditional Send; no global Send/Sync trait
 bounds or evaluator erasure are imposed. `ValidationEvidence` distinguishes a
 preparation refusal from the original per-value outcome. This evidence stays local;

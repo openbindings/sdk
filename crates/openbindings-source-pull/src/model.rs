@@ -554,7 +554,7 @@ impl OmittedEntry {
         item,
         "item",
         "Borrow the omitted source item's label: `operations/<key>` or `schemas/<key>`, using the offered key.
-See the pinned [Report contract](https://github.com/openbindings/interfaces/blob/daa1cae83f33fc51e4d20e8e9a585d7fc4531e30/source-puller/README.md#report)."
+See the pinned [Report contract](https://github.com/openbindings/interfaces/blob/a1c22a5776c8fdd20721b1ab1e293c8a9c5cb238/source-puller/README.md#report)."
     );
     optional_text!(
         existing,
@@ -563,7 +563,7 @@ See the pinned [Report contract](https://github.com/openbindings/interfaces/blob
 Forms are `operations/<key>` or `schemas/<key>` using document keys;
 an identifier declaration may use `operations/<key>/input` or `operations/<key>/output`.
 [`PullResult::validate_for`] checks keys and slot presence. See the pinned
-[Report contract](https://github.com/openbindings/interfaces/blob/daa1cae83f33fc51e4d20e8e9a585d7fc4531e30/source-puller/README.md#report)."
+[Report contract](https://github.com/openbindings/interfaces/blob/a1c22a5776c8fdd20721b1ab1e293c8a9c5cb238/source-puller/README.md#report)."
     );
     labels_accessor!(
         also_identifies,

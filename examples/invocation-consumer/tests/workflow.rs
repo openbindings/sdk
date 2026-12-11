@@ -46,7 +46,8 @@ async fn exchange<F: Future<Output = Result<(), InvocationError>>>(
                 OutputEvent::Output(value) => values.push(value),
                 OutputEvent::Complete => return (values, Ok(())),
                 OutputEvent::Error(error) => return (values, Err(error)),
-                _ => {}
+                OutputEvent::InputClosed => {}
+                other => panic!("unexpected {other:?}"),
             }
         }
         (values, Err(InvocationError::transport_closed()))

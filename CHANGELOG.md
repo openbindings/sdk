@@ -27,12 +27,20 @@
 
 ### Changed
 
+- Breaking: an operation output that fails its schema, or whose check gives no
+  verdict, no longer ends the invocation. `DefaultOperationInvoker` and
+  `PreparedOperation` deliver it unchanged as the new `OutputEvent::Unvalidated`
+  with its `ValidationFailure`, and the invocation goes on.
+  `InvocationControl::validation_failure` now reports inputs only.
+  `ValidationFailure::code` gives the operation invoker's code.
+  An application's own operation invoker sends such an output with
+  `ProviderIo::send_unvalidated` and `ValidationFailure::new`.
 - When a value depends on an invalid `pattern` or `patternProperties` regular
   expression, Rust and TypeScript return `invalid-pattern`, the reason from
   the pattern reader and the original keyword location. Value evaluation also
   retains specific reference-resolution failures and unsupported pattern operands.
 - Apply OpenBindings `d5649f2481228d53e819a565bca3863d5c16a4bd` and interfaces
-  `daa1cae83f33fc51e4d20e8e9a585d7fc4531e30`. Operation lookup by key or alias
+  `a1c22a5776c8fdd20721b1ab1e293c8a9c5cb238`. Operation lookup by key or alias
   uses `operation_identified_by`. Version refusals name the supported line.
 - Comparison accepts only schemas an OBI contains when selecting inside it.
   `finding()` returns the deciding keyword. In-scope required operations with

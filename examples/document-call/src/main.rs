@@ -2,7 +2,7 @@ use openbindings::{Detail, Document, ExternalSchemas, JsonValue, ValueOutcome};
 use openbindings_invocation::{
     BindingChoice, BindingInvoker, BindingRequest, CanActOnKind, CancellationToken,
     ContextChallenge, DefaultOperationInvoker, InvocationError, OperationPreparationFailure,
-    OutputEvent, ProviderIo, ValidationEvidence,
+    OutputEvent, ProviderIo, ValidationEvidence, ValidationFailure,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use serde::Deserialize;
@@ -139,6 +139,12 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
     while let Some(event) = output.next().await {
         match event {
             OutputEvent::Output(value) => values.push(value),
+            // The service answered with a value its description did not foresee.
+            // This program wants only validated values; another could use it.
+            OutputEvent::Unvalidated { failure, .. } => {
+                report(&failure)?;
+                return Err(failure.code().into());
+            }
             OutputEvent::InputClosed => (),
             OutputEvent::Complete => {
                 if receipt.undelivered_inputs() != Some(0) || values.len() != 1 {
@@ -155,34 +161,7 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
                     eprintln!("Context is required for a new attempt.");
                 }
                 if let Some(failure) = receipt.validation_failure() {
-                    eprintln!("{} validation", failure.direction().as_str());
-                    match failure.evidence() {
-                        ValidationEvidence::Preparation(cause) => eprintln!("{cause}"),
-                        ValidationEvidence::Evaluation(outcome) => match outcome {
-                            ValueOutcome::Fails {
-                                problems,
-                                problems_complete,
-                                ..
-                            } => {
-                                eprintln!("fails; diagnostics complete: {problems_complete}");
-                                for problem in problems {
-                                    eprintln!(
-                                        "instance={:?} code={} details={}",
-                                        problem.instance.to_string(),
-                                        problem.code,
-                                        serde_json::to_string(&problem.details)?
-                                    );
-                                }
-                            }
-                            ValueOutcome::Undefined { detail } => {
-                                eprintln!("undefined: {}", detail.code);
-                            }
-                            ValueOutcome::NoVerdict { detail } => {
-                                eprintln!("no verdict: {}", detail.code);
-                            }
-                            ValueOutcome::Satisfies => eprintln!("satisfies"),
-                        },
-                    }
+                    report(&failure)?;
                 }
                 if let Some(failure) = receipt.boundary_failure() {
                     eprintln!("{failure}");
@@ -194,6 +173,39 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
         }
     }
     Err(InvocationError::transport_closed().into())
+}
+
+/// Print the local evidence that a value did not pass its operation's schema.
+fn report(failure: &ValidationFailure) -> Result<(), Box<dyn Error>> {
+    eprintln!("{} validation", failure.direction().as_str());
+    match failure.evidence() {
+        ValidationEvidence::Preparation(cause) => eprintln!("{cause}"),
+        ValidationEvidence::Evaluation(outcome) => match outcome {
+            ValueOutcome::Fails {
+                problems,
+                problems_complete,
+                ..
+            } => {
+                eprintln!("fails; diagnostics complete: {problems_complete}");
+                for problem in problems {
+                    eprintln!(
+                        "instance={:?} code={} details={}",
+                        problem.instance.to_string(),
+                        problem.code,
+                        serde_json::to_string(&problem.details)?
+                    );
+                }
+            }
+            ValueOutcome::Undefined { detail } => {
+                eprintln!("undefined: {}", detail.code);
+            }
+            ValueOutcome::NoVerdict { detail } => {
+                eprintln!("no verdict: {}", detail.code);
+            }
+            ValueOutcome::Satisfies => eprintln!("satisfies"),
+        },
+    }
+    Ok(())
 }
 
 #[tokio::main(flavor = "current_thread")]

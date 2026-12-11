@@ -331,7 +331,7 @@ async fn input_is_checked_before_delivery_and_rejection_is_not_eof() {
     ));
 }
 #[tokio::test]
-async fn valid_output_precedes_rejected_output_terminal() {
+async fn an_output_that_fails_its_schema_is_delivered_marked_and_the_call_completes() {
     let provider = Provider::new(Mode::Outputs);
     let client = DefaultOperationInvoker::new(
         &provider,
@@ -346,8 +346,17 @@ async fn valid_output_precedes_rejected_output_terminal() {
         .unwrap()
         .split();
     assert!(matches!(output.next().await, Some(OutputEvent::Output(value)) if value.text() == "1"));
-    assert_eq!(code(output.next().await), "ERR_OPERATION_VALIDATION_FAILED");
-    assert!(output.next().await.is_none());
+    let Some(OutputEvent::Unvalidated { value, failure }) = output.next().await else {
+        panic!("unvalidated output")
+    };
+    assert_eq!(value.text(), r#""bad""#);
+    assert_eq!(failure.code(), "ERR_OPERATION_VALIDATION_FAILED");
+    assert_eq!(failure.direction(), Direction::Output);
+    assert!(matches!(
+        output.next().await,
+        Some(OutputEvent::Complete | OutputEvent::InputClosed)
+    ));
+    assert!(output.control().validation_failure().is_none());
 }
 struct LocalEvaluator {
     preparations: Rc<Cell<usize>>,
@@ -984,7 +993,7 @@ impl SchemaValidator for SemanticValidator {
     }
 }
 #[tokio::test]
-async fn undefined_and_no_verdict_withhold_both_directions_and_keep_exact_evidence() {
+async fn undefined_and_no_verdict_withhold_input_mark_output_and_keep_exact_evidence() {
     for undefined in [false, true] {
         for direction in [Direction::Input, Direction::Output] {
             let mode = if direction == Direction::Input {
@@ -1014,13 +1023,22 @@ async fn undefined_and_no_verdict_withhold_both_directions_and_keep_exact_eviden
                 input.send(json("1")).await.unwrap();
             }
             input.close();
-            let Some(OutputEvent::Error(error)) = output.next().await else {
-                panic!("withheld value")
+            let failure = match output.next().await {
+                Some(OutputEvent::Error(error)) => {
+                    assert_eq!(direction, Direction::Input);
+                    assert_eq!(error.code(), "ERR_SCHEMA_UNRESOLVED");
+                    assert!(error.data().is_none());
+                    assert!(output.next().await.is_none());
+                    evidence.validation_failure().unwrap()
+                }
+                Some(OutputEvent::Unvalidated { failure, .. }) => {
+                    assert_eq!(direction, Direction::Output);
+                    assert!(evidence.validation_failure().is_none());
+                    failure
+                }
+                other => panic!("unvalidated value: {other:?}"),
             };
-            assert_eq!(error.code(), "ERR_SCHEMA_UNRESOLVED");
-            assert!(error.data().is_none());
-            assert!(output.next().await.is_none());
-            let failure = evidence.validation_failure().unwrap();
+            assert_eq!(failure.code(), "ERR_SCHEMA_UNRESOLVED");
             assert_eq!(failure.direction(), direction);
             let location = match failure.evidence() {
                 ValidationEvidence::Evaluation(ValueOutcome::Undefined { detail }) => {

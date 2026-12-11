@@ -121,7 +121,7 @@ impl BindingInvoker for Audited {
     }
 }
 #[tokio::test]
-async fn output_mismatch_withholds_provider_value_and_retains_output_evidence() {
+async fn output_mismatch_delivers_the_provider_value_marked_with_its_evidence() {
     let d = doc(
         r#"{"openbindings":"0.2.0","operations":{"echo":{"input":{"type":"string"},"output":{"type":"integer"}}},"sources":{"fixed":{"kind":"example.fixed@1"}},"bindings":{"b":{"source":"fixed","operation":"echo","data":{"item":"echo"}}}}"#,
     );
@@ -138,16 +138,22 @@ async fn output_mismatch_withholds_provider_value_and_retains_output_evidence() 
         )
         .unwrap();
     let state = call.control();
-    let (values, result) = exchange(call, vec![j(r#""hello""#)]).await;
-    assert!(values.is_empty());
-    let e = result.unwrap_err();
-    assert_eq!(e.code(), "ERR_OPERATION_VALIDATION_FAILED");
-    assert!(e.data().is_none());
-    assert_eq!(p.values(), 1);
+    let (mut input, mut output) = call.split();
+    input.send(j(r#""hello""#)).await.unwrap();
+    input.close();
+    let Some(OutputEvent::Unvalidated { value, failure }) = output.next().await else {
+        panic!("unvalidated output")
+    };
+    assert_eq!(value.text(), r#""hello""#);
+    assert_eq!(failure.code(), "ERR_OPERATION_VALIDATION_FAILED");
     assert_eq!(
-        state.validation_failure().unwrap().direction(),
+        failure.direction(),
         openbindings_invocation::Direction::Output
     );
+    while output.next().await.is_some() {}
+    assert!(state.outcome().unwrap().is_ok());
+    assert!(state.validation_failure().is_none());
+    assert_eq!(p.values(), 1);
 }
 #[tokio::test]
 async fn operation_forwards_exact_challenge_and_context_without_implicit_preflight() {

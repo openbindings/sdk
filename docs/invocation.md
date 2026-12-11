@@ -22,7 +22,8 @@ Third-party `OperationInvoker` implementations can construct an `Invocation` wit
 `Invocation::new(limits, control, start)`. The closure receives connected `ProviderIo`
 and local cancellation only when output is first polled. The constructor handles
 streaming lifecycle, not operation identification or schema validation; those remain
-the implementation's responsibility. `OperationRequest::admit` checks address shape
+the implementation's responsibility. It sends an output that does not pass with
+`ProviderIo::send_unvalidated`, with its own evidence or the evidence it received. `OperationRequest::admit` checks address shape
 without serialization. The full handle and its input/output/control split are retained.
 
 ## Call an operation
@@ -112,19 +113,25 @@ and makes no validation claim. No whole-graph readiness check is required.
 
 An established mismatch yields `ERR_OPERATION_VALIDATION_FAILED`; preparation
 refusal, undefinedness or inability to establish a value verdict yields
-`ERR_SCHEMA_UNRESOLVED`. Neither forwards that value. `ValidationEvidence` keeps a
-`PreparationFailure` separate from `ValueOutcome`; it never manufactures a value
-verdict from preparation. Evidence stays local and is available only for the
-winning validation terminal. Error data and context challenges are never checked
-against the operation's output schema.
+`ERR_SCHEMA_UNRESOLVED`. An input that does not pass is never forwarded, and the
+invocation ends with that error. An output that does not pass is delivered
+unchanged as `OutputEvent::Unvalidated { value, failure }`, and the invocation goes
+on: the service has already answered, often with a value its own description left
+out, and the application decides whether to use it. `failure.code()` is the code
+above. An application that wants only validated values cancels the invocation
+there. `ValidationEvidence` keeps a `PreparationFailure` separate from
+`ValueOutcome`; it never manufactures a value verdict from preparation. Evidence
+stays local. Error data and context challenges are never checked against the
+operation's output schema.
 
 Call `invoker.with_validation_detail(Detail::Explain)` before invoking or preparing
 to request problems. The default is `Detail::Outcome`, which reports the verdict
-without problems. Retain `call.control()` or `output.control()` and read
-`validation_failure()` after a validation terminal. It returns the withheld
+without problems. An unvalidated output carries its `ValidationFailure`. For an
+input, retain `call.control()` or `output.control()` and read
+`validation_failure()` after a validation terminal. A `ValidationFailure` gives the
 `direction()` and `evidence()`: either a preparation failure or the value outcome.
-It is `None` when another terminal won, and never adds evidence to portable error
-data. Explanation limits and `problems_complete` still apply; see
+`validation_failure()` is `None` when another terminal won, and never adds evidence
+to portable error data. Explanation limits and `problems_complete` still apply; see
 [reading explanations](schema-evaluators.md#read-an-explanation).
 
 For reuse, call `invoker.prepare(interface, name, &control)`. The resulting

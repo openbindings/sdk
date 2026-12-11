@@ -1,13 +1,13 @@
 # Pinned current invocation fixtures
 
 These byte-exact sources target interfaces revision
-`daa1cae83f33fc51e4d20e8e9a585d7fc4531e30` and OpenBindings specification revision
+`a1c22a5776c8fdd20721b1ab1e293c8a9c5cb238` and OpenBindings specification revision
 `d5649f2481228d53e819a565bca3863d5c16a4bd`.
 
 | Fixture | SHA-256 |
 | --- | --- |
 | `binding-invoker-0.1.json` | `198d585760cdfa63844f934db45e2d07e3707d61998c58304919727a2b0fb35f` |
-| `operation-invoker-0.1.json` | `60358b0b32ea11cd9128e8dbfa1c5f27904fc01e1e07e9702581b971ff518415` |
+| `operation-invoker-0.1.json` | `a94e50b29a807c6258b484e4725d882d366ad9542825d81851d1550a9ed22cba` |
 | `conformance/selection/automatic-resolution.json` | `6c8009a5e83c910e74756a6dd497183adaf0239718a65520a0f2cb1bf0e1ba61` |
 | `conformance/selection/default-supported.json` | `f13429bb6ade26e14fab664bae0020e399f31eac0cd6b8edc16f9be273f5d791` |
 | `conformance/selection/explicit-binding.json` | `ba2e39597dfa15448052a195835f79cb5028b4c4c4070b2739e25e17b5b577bb` |
