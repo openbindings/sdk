@@ -263,7 +263,7 @@ pub enum NoVerdictReason {
 /// Later versions may add fields: read them by name and match with `..`.
 #[non_exhaustive]
 pub struct SchemaOrigin {
-    /// Original source's supplied retrieval URI, or the URI of the derived schema
+    /// Retrieval URI of a supplied external schema, or the derived schema URI
     /// for an OBI-02 [`Finding`]. `None` denotes the OpenBindings
     /// document. This is not the resource base established by a nested `$id`.
     pub retrieval_uri: Option<String>,
@@ -413,7 +413,7 @@ impl fmt::Debug for UndefinedResult {
 /// `problems_complete` covers them. The default evaluator includes
 /// these in explanations when representable within its diagnostic allowance.
 /// `Debug` redacts facts. Serializing whole problems sends schema facts; apps
-/// with a private contract should forward only `instance` and `code` publicly.
+/// with a private schema should forward only `instance` and `code` publicly.
 /// Findings never carry [`Self::Alternatives`] or [`Self::Matched`].
 pub enum ValueProblemDetails {
     /// Complete expected types from the fixed JSON type vocabulary.
@@ -873,7 +873,7 @@ impl<V: SchemaValidator> PreparedSchema<V> {
     /// alternatives a `oneOf` value satisfied when more than one did. Other
     /// keywords have no details; pattern text stays out. Debug output redacts all facts.
     /// Serializing whole problems sends schema facts. An app with a private
-    /// contract should forward only `instance` and `code` in public responses.
+    /// schema should forward only `instance` and `code` in public responses.
     /// Exhausting the remaining work or storage allowance keeps the failure but
     /// may omit problems or facts. Facts that cannot be represented exactly are
     /// also omitted. Use [`Self::evaluate`] when no explanation is needed.

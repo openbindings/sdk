@@ -77,7 +77,7 @@ export function retainedBatch(
   check(Number.isFinite(elapsed) && elapsed >= 0, "invalid timer duration");
   return { elapsedMs: elapsed, perCallMs: elapsed / repetitions };
 }
-// The budgeted diagnostic job includes validate, an outcome guard, and exactly
+// The invalid-value batch includes evaluate, an outcome guard, and exactly
 // one JSON.stringify per call. No per-call JSON inspection or parsing is added.
 export function invalidSerializedBatch(contract, value, repetitions, clock) {
   check(
@@ -425,7 +425,12 @@ export async function discovery(
       );
       check(result.status === "found", JSON.stringify(result));
       try {
-        check(result.document.operations.length > 0, "discovered inspection");
+        check(
+          result.document
+            .operations()
+            .some((operation) => operation.key === "run"),
+          "discovered inspection",
+        );
       } finally {
         result.document.dispose();
       }
@@ -451,7 +456,7 @@ export function amplification(sdk, fixture, timed = true) {
   try {
     for (let n = 0; n < (timed ? 9 : 1); n++) {
       const before = timed ? performance.now() : 0;
-      const result = contract.evaluate(value);
+      const result = contract.explain(value);
       const after = timed ? performance.now() : 0;
       const wire = JSON.stringify(result);
       const ended = timed ? performance.now() : 0;
@@ -474,6 +479,10 @@ export function amplification(sdk, fixture, timed = true) {
         ),
         codes: [...new Set(result.problems.map((p) => p.code))],
       };
+      check(
+        observation.problems > 0 && observation.instancePointerBytes >= 32768,
+        "amplification requires diagnostics with the long instance pointer",
+      );
       if (n >= 2) {
         samples.invalid.push(after - before);
         samples.serialize.push(ended - after);

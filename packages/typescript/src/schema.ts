@@ -71,7 +71,7 @@ export interface UndefinedResult {
   location: SchemaOrigin | null;
 }
 
-/** Facts about a failed keyword included by explain() and OBI-02 findings from the derived schema, never copied from rejected instance data. Bounds and enum choices are exact JSON token strings: do not coerce them to Number. Serializing whole problems into a public response sends schema facts; an app with a private contract should forward only instance and code. Render facts as text. Each variant contains complete facts; the problem lists of "alternatives" follow the explanation's own bounds instead, and problemsComplete covers them. Findings never carry "alternatives" or "matched". */
+/** Facts about a failed keyword included by explain() and OBI-02 findings from the derived schema, never copied from rejected instance data. Bounds and enum choices are exact JSON token strings: do not coerce them to Number. Serializing whole problems into a public response sends schema facts; an app with a private schema should forward only instance and code. Render facts as text. Each variant contains complete facts; the problem lists of "alternatives" follow the explanation's own bounds instead, and problemsComplete covers them. Findings never carry "alternatives" or "matched". */
 export type ValueProblemDetails =
   | {
       /** Complete expected JSON type names, drawn from the fixed JSON type vocabulary. */
@@ -316,7 +316,7 @@ export interface ReferenceRefusal {
 export interface Reference {
   /** Original reference-keyword location. */
   location: SchemaOrigin;
-  /** Original location of the schema beginning the site's resource, not the resolved base. Null exactly for the document resource. A supplied source's top resource uses its retrievalUri and an empty pointer even without $id. Conformant Rust callers can use SchemaNode::resource_base for the base. */
+  /** Original location of the schema beginning the site's resource, not the resolved base. Null exactly for the document resource. The top resource of a supplied external schema uses its retrievalUri and an empty pointer even without $id. Conformant Rust callers can use SchemaNode::resource_base for the base. */
   resourceRoot: SchemaOrigin | null;
   /** Reference keyword spelling, such as $ref or $dynamicRef. */
   keyword: string;

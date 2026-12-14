@@ -184,7 +184,7 @@ export interface Binding {
   readonly operationKey: string;
   /** Declared source key in the same document. */
   readonly sourceKey: string;
-  /** Optional interoperable integer preference; reading performs no ranking or binding selection. */
+  /** Among bindings of the same operation that declare preference, higher integers express stronger author preference. Equal values give no order. Omission states no preference. Deprecation is independent. */
   readonly preference?: number;
   /** Optional author claim about idempotence. Absence is undefined and differs from false. */
   readonly idempotent?: boolean;

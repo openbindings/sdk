@@ -296,8 +296,8 @@ retries. Use a fresh cancellation token per attempt; pass context when needed.
 A successful output is not terminal success. This bounded echo example waits for
 `Complete`, checks delivery and cardinality, then calls `serde_json::from_str` on
 the exact output text. A `count` of 70000 satisfies the integer schema but cannot
-fit `Reply::count`, so decoding still fails. Choose types that represent your
-contract; use exact `JsonValue` fields when ordinary Rust types cannot preserve it.
+fit `Reply::count`, so decoding still fails. Choose types that represent every allowed
+output value. Use exact `JsonValue` fields when ordinary Rust types lose information.
 For ongoing streams, decode each value while continuing to observe the terminal.
 
 TypeScript has no invocation surface; use its [document validation](../packages/typescript/README.md#first-useful-result) and [value evaluation](typescript-reference.md#evaluate-values) guides.
