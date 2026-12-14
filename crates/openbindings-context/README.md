@@ -27,7 +27,7 @@ field names and indices.
 Context admission is SDK policy: every object in context, including objects
 inside arrays, must have unique decoded member names. The pinned context
 document is silent on duplicates. This follows the parser-differential reason
-in [OBI-01](https://github.com/openbindings/spec/blob/d5649f2481228d53e819a565bca3863d5c16a4bd/openbindings.md#10-conformance):
+in [OBI-01](https://github.com/openbindings/spec/blob/0a4a37e387b86b12966c1470b4345da2065ca414/openbindings.md#10-conformance):
 the same bytes can yield different values across parsers. Context is an opaque
 JSON object the caller provides by value on each attempt. It can carry a
 credential, an approval or a configuration value the artifact does not supply.

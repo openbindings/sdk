@@ -7,7 +7,7 @@ Start with a working example in the [Rust guide](docs/rust-first-use.md) or
 
 ## Documents and exact values
 
-The SDK applies OpenBindings `release/0.2` at `d5649f2481228d53e819a565bca3863d5c16a4bd`.
+The SDK applies OpenBindings `release/0.2` at `0a4a37e387b86b12966c1470b4345da2065ca414`.
 It checks the document rules and reports met, violated or
 inconclusive evidence where applicable. A parsed document keeps its exact bytes
 and supports immutable edits that return a new revision; validation that establishes every rule yields a

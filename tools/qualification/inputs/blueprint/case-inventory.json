@@ -1,7 +1,7 @@
 {
   "format": "openbindings.rust-migration-cases@1",
-  "spec_commit": "d5649f2481228d53e819a565bca3863d5c16a4bd",
-  "count": 508,
+  "spec_commit": "0a4a37e387b86b12966c1470b4345da2065ca414",
+  "count": 513,
   "ids": [
     "CONFORMANCE-01",
     "CONFORMANCE-02",
@@ -11,6 +11,10 @@
     "CONFORMANCE-06",
     "CONFORMANCE-07",
     "CONFORMANCE-08",
+    "DYNAMIC-01",
+    "DYNAMIC-02",
+    "DYNAMIC-03",
+    "DYNAMIC-04",
     "EXAMPLES-01",
     "EXAMPLES-02",
     "EXAMPLES-03",
@@ -37,6 +41,7 @@
     "KINDS-17",
     "KINDS-18",
     "KINDS-19",
+    "KINDS-20",
     "NAMES-01",
     "NAMES-02",
     "NAMES-03",

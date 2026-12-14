@@ -9,7 +9,7 @@ pub const AUTHORING_VERSION: &str = "0.2.0";
 /// at [`APPLIED_SPEC_REVISION`] stands in for release 0.2.0.
 pub const APPLIED_SPEC_RELEASE: &str = "0.2.0";
 /// Exact applied specification Git revision; identifies the rules behind validation.
-pub const APPLIED_SPEC_REVISION: &str = "d5649f2481228d53e819a565bca3863d5c16a4bd";
+pub const APPLIED_SPEC_REVISION: &str = "0a4a37e387b86b12966c1470b4345da2065ca414";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]

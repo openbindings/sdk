@@ -39,7 +39,7 @@
   expression, Rust and TypeScript return `invalid-pattern`, the reason from
   the pattern reader and the original keyword location. Value evaluation also
   retains specific reference-resolution failures and unsupported pattern operands.
-- Apply OpenBindings `d5649f2481228d53e819a565bca3863d5c16a4bd` and interfaces
+- Apply OpenBindings `0a4a37e387b86b12966c1470b4345da2065ca414` and interfaces
   `a1c22a5776c8fdd20721b1ab1e293c8a9c5cb238`. Operation lookup by key or alias
   uses `operation_identified_by`. Version refusals name the supported line.
 - Comparison accepts only schemas an OBI contains when selecting inside it.
