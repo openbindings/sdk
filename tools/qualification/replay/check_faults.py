@@ -70,7 +70,7 @@ def inject(root):
     replace("OBI-01", "duplicates.len() != 0", "false")
     skip("OBI-02", "c.fixed(value.view(), Rule::Obi02, false);")
     replace("OBI-03", "check_version(s) != VersionDecision::Malformed", "true")
-    skip("OBI-04", "c.entry_names(value);")
+    skip("OBI-04", "c.entry_names(value, is_valid_name, NAME_GRAMMAR_MESSAGE);")
     replace("OBI-05", "earlier || operations.get(name).is_some()", "earlier")
     marker = '("dependencies", "operation", operations, Rule::Obi08),\n        ] {'
     edit(CHECKS, marker, marker + f'\n            if std::env::var("{SWITCH}").as_deref() == Ok(rule.id()) {{ continue; }}')
