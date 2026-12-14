@@ -118,7 +118,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         problem.message
                     );
                     // This local display deliberately includes schema facts.
-                    // For a public response with a private contract, forward
+                    // For a public response with a private schema, forward
                     // only instance and code instead of serializing the problem.
                     if let Some(details) = &problem.details {
                         println!("schema facts: {}", serde_json::to_string(details)?);

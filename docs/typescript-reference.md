@@ -427,7 +427,7 @@ A native cause or host exception can contain private data, so apply your
 disclosure policy before printing one.
 
 Serializing whole problems into a public response sends schema facts. An app
-with a private contract should forward only `instance` and `code`.
+with a private schema should forward only `instance` and `code`.
 
 A problem's `instance` is relative to the exact value passed;
 `schema.retrievalUri` and `schema.pointer` identify the original schema source.

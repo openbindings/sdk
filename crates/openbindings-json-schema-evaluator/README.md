@@ -352,7 +352,7 @@ enum of 60,000 choices, the serialized problem array reached 25,216,438 bytes.
 
 Messages stay fixed SDK text and `Debug` redacts facts. Rejected instance values
 are never copied into facts or messages. Serializing whole problems into a public
-response sends schema facts. An app with a private contract should forward only
+response sends schema facts. An app with a private schema should forward only
 `instance` and `code`. Detail work never retracts an established result. Oversized origins are omitted
 before copying them, pattern diagnostics do not echo authored regex text, and an
 unavailable resource has no invented source coordinate.

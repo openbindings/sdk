@@ -70,7 +70,7 @@ let interface = Document::parse(r#"{
 let invoker = Echo;
 let call = invoker.invoke(BindingRequest::new(interface, "b"), CancellationToken::new())?;
 let (mut input, mut output) = call.split();
-let sending = async {
+let sending = async move {
     input.send(JsonValue::parse("9007199254740993").unwrap()).await?;
     input.close();
     Ok::<_, openbindings_invocation::WriteError>(())

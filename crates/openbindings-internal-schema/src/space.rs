@@ -1232,7 +1232,7 @@ impl SchemaSpace {
                     });
                     let resolution = match target {
                         Ok(target) => {
-                            // Visit a supplied source and its nested resources
+                            // Visit a supplied external schema and its nested resources
                             // once, even when references cycle or share targets.
                             if let Some(nodes) = supplied.remove(&self.node(target.node).source) {
                                 pending.extend(nodes);

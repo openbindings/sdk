@@ -56,7 +56,7 @@ async fn pull_then_invoke() -> Result<(), Box<dyn std::error::Error>> {
         CancellationToken::new(),
     )?;
     let (mut input, mut output) = call.split();
-    let sending = async {
+    let sending = async move {
         input
             .send(openbindings::JsonValue::parse(
                 "123456789012345678901234567890",

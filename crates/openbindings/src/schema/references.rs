@@ -232,8 +232,8 @@ pub struct Reference {
     /// Original location of the reference keyword.
     pub location: SchemaOrigin,
     /// Original location of the schema beginning the resource containing this site.
-    /// `None` exactly for the document resource (OpenBindings §7.2). A supplied source's top resource
-    /// uses that source's URI and an empty pointer, even without an `$id`.
+    /// `None` exactly for the document resource (OpenBindings §7.2). The top resource of a supplied
+    /// external schema uses its retrieval URI and an empty pointer, even without an `$id`.
     /// This is a location, not the resolved base. A conformant caller can use
     /// [`SchemaNode::resource_base`] for the base.
     pub resource_root: Option<SchemaOrigin>,

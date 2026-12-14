@@ -274,9 +274,9 @@ schema-comparison dependency or directional-comparison workloads.
 
 ## Prepared value contracts
 
-Retain a `PreparedSchema` for repeated validation. Reusing a conformant
-document and `ExternalSchemas` also saves work, but still prepares a fresh contract on
-each `prepare` call. The SDK does not transparently cache arbitrary custom
+Here “value contract” refers to a prepared schema. Retain a `PreparedSchema`
+for repeated validation. Reusing a conformant document and `ExternalSchemas`
+also saves work, but each `prepare` call prepares a fresh schema. The SDK does not transparently cache arbitrary custom
 evaluator results.
 
 The Original evaluator builds an enum index only after repeated queries within

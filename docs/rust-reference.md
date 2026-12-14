@@ -254,7 +254,7 @@ leave `problems_complete` false. Enum lists are never partial.
 Messages remain fixed SDK text, and `Debug` redacts schema facts. Rejected
 instance values are never copied into facts or messages. Serializing whole
 problems into a public response sends schema facts. An app with a private
-contract should forward only `instance` and `code`.
+schema should forward only `instance` and `code`.
 
 Serialized problem and schema-origin pointers replace unpaired UTF-16 units with
 U+FFFD so they can be ordinary JSON strings. Keep the original `Pointer` for exact

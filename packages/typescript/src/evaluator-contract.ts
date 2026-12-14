@@ -20,7 +20,7 @@ export type SchemaQuery<T> =
 
 /** A schema in one immutable original environment. Its queries use the Rust resolver and perform no acquisition. */
 export interface EvaluatorSchemaNode {
-  /** Original source and pointer identifying this schema. */ readonly origin: SchemaOrigin;
+  /** The OBI document or supplied external schema and the pointer from its root to this schema. */ readonly origin: SchemaOrigin;
   /** Effective resource dialect, or null for an invalid declaration. */ readonly dialect:
     | string
     | null;
@@ -36,7 +36,7 @@ export interface EvaluatorSchemaNode {
       };
   /** Original resource root, or null for the anonymous document resource. Identifies the resource within this environment. */ readonly resourceRoot: SchemaOrigin | null;
   /** Exact JSON token text of this schema, preserving number spellings. */ value(): Promise<string>;
-  /** Exact JSON text of the original source containing this schema. */ source(): Promise<string>;
+  /** Exact JSON text of the OBI document or supplied external schema containing this schema, even for a nested resource. This method does not look up an entry in the OBI sources map. */ source(): Promise<string>;
   /** Look up an indexed subschema at an exact relative JSON Pointer. */ subschema(
     pointer: string,
   ): Promise<SchemaQuery<EvaluatorSchemaNode>>;

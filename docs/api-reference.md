@@ -100,8 +100,9 @@ The role crates export the pinned operation keys for authoring aliases and
 | `openbindings-source-pull` | `PULL_SOURCE` |
 | `openbindings-invocation` | `INVOKE_BINDING`, `PREFLIGHT_BINDING` |
 
-Each string is the full `openbindings.<interface>.<operation>` key. These names
-make an author's correspondence claim; they do not verify implementation behavior.
+Each string is the full `openbindings.<interface>.<operation>` key. An operation
+that carries a published name as its key or alias claims correspondence with
+the operation that name identifies (§5.1). The claim does not verify behavior.
 
 ## Exact documents and conformance
 
@@ -463,8 +464,9 @@ complete. Well-formed unsupported versions and duplicate member names still
 produce empty, incomplete reports. Each `Reference` retains the original keyword
 location, spelling and static resolution result. Its `resource_root` (TypeScript
 `resourceRoot`) is the original location of the schema beginning the site's
-resource, with `None`/`null` exactly for the document resource. A supplied source's
-top resource uses that source's URI and an empty pointer, even without `$id`.
+resource, with `None`/`null` exactly for the document resource. The top resource
+of a supplied external schema uses its retrieval URI and an empty pointer,
+even without `$id`.
 This is a location, not the resolved base; conformant Rust callers can use
 `SchemaNode::resource_base` for the base.
 
@@ -552,7 +554,7 @@ Cheap failures contain no problems. An explanation may be incomplete because of
 diagnostic policy, work limits or cancellation; inspect `problems_complete`
 (TypeScript `problemsComplete`). Schema facts in `details` may contain application secrets. `Debug` is redacted,
 and messages stay fixed SDK text. Serializing whole problems into a public
-response sends schema facts. An app with a private contract should forward only
+response sends schema facts. An app with a private schema should forward only
 `instance` and `code`. Rejected instance values are never copied into facts or
 messages.
 

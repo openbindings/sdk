@@ -106,7 +106,7 @@ impl Default for Limits {
 /// collected problems, breaking ties in collection order. Each problem's facts
 /// count toward the shared evaluation storage reservation (default 48 MiB).
 /// Messages stay fixed and Debug is redacted.
-/// Whole-problem serialization sends schema facts; an app with a private contract
+/// Whole-problem serialization sends schema facts; an app with a private schema
 /// should forward only `instance` and `code` publicly. Facts that cannot fit or
 /// be represented exactly leave diagnostics incomplete without changing the
 /// outcome. A custom [`SchemaEvaluator`] can

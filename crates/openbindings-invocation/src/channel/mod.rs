@@ -614,7 +614,9 @@ impl InvocationInput {
     ///
     /// # Errors
     /// Returns Closed after either input half closes, or ValueTooLarge for an
-    /// oversized submission that was not accepted.
+    /// oversized submission that was not accepted. A size rejection does not
+    /// close input. If you stop sending, close or drop the sender so a
+    /// provider waiting for end of input can finish.
     pub async fn send(&mut self, value: JsonValue) -> Result<(), WriteError> {
         if self
             .shared

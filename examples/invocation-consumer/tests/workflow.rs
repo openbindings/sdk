@@ -32,7 +32,8 @@ async fn exchange<F: Future<Output = Result<(), InvocationError>>>(
     Result<(), WriteError>,
 ) {
     let (mut input, mut output) = call.split();
-    let sending = async {
+    // Own the sender so an early write error also closes input.
+    let sending = async move {
         for value in values {
             input.send(value).await?;
         }
@@ -198,4 +199,42 @@ async fn invalid_selection_and_missing_binding_produce_no_operation_effects() {
         assert!(terminal.is_err());
     }
     assert_eq!(provider.values(), 0);
+}
+
+#[tokio::test]
+async fn rejected_send_still_allows_the_provider_to_finish() {
+    // Reject the first write, then repeat after values below and at the byte limit.
+    for accepted in [vec![], vec!["123", "null"]] {
+        let call = Catalog::default();
+        let mut limits = InvocationLimits::default();
+        limits.max_value_bytes = Some(4);
+        let invocation = call
+            .invoke_with_limits(
+                BindingRequest::new(authored().await, "echo.fixed"),
+                CancellationToken::new(),
+                limits,
+            )
+            .unwrap();
+        let control = invocation.control();
+        let inputs = accepted
+            .iter()
+            .copied()
+            .chain(["12345"])
+            .map(json)
+            .collect();
+        let (outputs, terminal, sent) = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            exchange(invocation, inputs),
+        )
+        .await
+        .expect("a rejected write must not strand the provider waiting for EOF");
+        assert!(matches!(sent, Err(WriteError::ValueTooLarge)));
+        terminal.unwrap();
+        assert_eq!(
+            outputs.iter().map(JsonValue::text).collect::<Vec<_>>(),
+            accepted
+        );
+        assert_eq!(call.values(), accepted.len());
+        assert_eq!(control.undelivered_inputs(), Some(0));
+    }
 }

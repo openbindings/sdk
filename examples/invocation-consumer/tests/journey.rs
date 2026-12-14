@@ -57,7 +57,7 @@ async fn invoke(
         .invoke(request, CancellationToken::new())
         .unwrap()
         .split();
-    let sending = async {
+    let sending = async move {
         input.send(value).await?;
         input.close();
         Ok::<_, openbindings_invocation::WriteError>(())

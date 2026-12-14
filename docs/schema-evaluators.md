@@ -76,7 +76,7 @@ serialized byte ceiling.
 
 Messages stay fixed SDK text, and `Debug` redacts facts. Rejected instance values
 are never copied into facts or messages. Serializing whole problems into a public
-response sends schema facts. An app with a private contract should forward only
+response sends schema facts. An app with a private schema should forward only
 `instance` and `code`.
 
 ## Bring your own
