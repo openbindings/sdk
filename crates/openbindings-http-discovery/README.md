@@ -10,6 +10,11 @@ The applied HTTP discovery companion is version 0.1.0 at specification revision
 Its version and conformance classes remain separate from OpenBindings document
 conformance and the SDK package version.
 
+`Publication::new` returns `unsupported-native-references` for a proof using
+draft native references. The pinned discovery reader cannot interpret these
+hops, including fragment-only references. A by-value proof remains usable
+even with unused registrations.
+
 For native discovery, add these dependencies to your `Cargo.toml`:
 
 ```toml

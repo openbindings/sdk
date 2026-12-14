@@ -1,0 +1,237 @@
+{
+  "format": "local.preference-cases@1",
+  "section": "5.3",
+  "description": "Declarations and pairwise preference among bindings. No binding selection.",
+  "scenarios": [
+    {
+      "id": "PREF-01",
+      "description": "Ten is stronger than zero (\u00a75.3).",
+      "action": "compare-binding-preference",
+      "given": {
+        "documentText": "{\"openbindings\":\"0.2.0\",\"operations\":{\"createTask\":{}},\"sources\":{\"s\":{\"kind\":\"example.test@1\"}},\"bindings\":{\"deprecated\":{\"operation\":\"createTask\",\"source\":\"s\",\"deprecated\":true},\"nullData\":{\"operation\":\"createTask\",\"source\":\"s\",\"data\":null},\"noData\":{\"operation\":\"createTask\",\"source\":\"s\"},\"zeroPreference\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":0},\"negativePreference\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":-5},\"preferred\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":10}}}",
+        "left": "preferred",
+        "right": "zeroPreference"
+      },
+      "expected": {
+        "left": {
+          "preference": 10
+        },
+        "right": {
+          "preference": 0
+        },
+        "order": "left"
+      }
+    },
+    {
+      "id": "PREF-02",
+      "description": "Zero is stronger than minus five (\u00a75.3).",
+      "action": "compare-binding-preference",
+      "given": {
+        "documentText": "{\"openbindings\":\"0.2.0\",\"operations\":{\"createTask\":{}},\"sources\":{\"s\":{\"kind\":\"example.test@1\"}},\"bindings\":{\"deprecated\":{\"operation\":\"createTask\",\"source\":\"s\",\"deprecated\":true},\"nullData\":{\"operation\":\"createTask\",\"source\":\"s\",\"data\":null},\"noData\":{\"operation\":\"createTask\",\"source\":\"s\"},\"zeroPreference\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":0},\"negativePreference\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":-5},\"preferred\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":10}}}",
+        "left": "negativePreference",
+        "right": "zeroPreference"
+      },
+      "expected": {
+        "left": {
+          "preference": -5
+        },
+        "right": {
+          "preference": 0
+        },
+        "order": "right"
+      }
+    },
+    {
+      "id": "PREF-03",
+      "description": "No declaration on the left (\u00a75.3).",
+      "action": "compare-binding-preference",
+      "given": {
+        "documentText": "{\"openbindings\":\"0.2.0\",\"operations\":{\"createTask\":{}},\"sources\":{\"s\":{\"kind\":\"example.test@1\"}},\"bindings\":{\"deprecated\":{\"operation\":\"createTask\",\"source\":\"s\",\"deprecated\":true},\"nullData\":{\"operation\":\"createTask\",\"source\":\"s\",\"data\":null},\"noData\":{\"operation\":\"createTask\",\"source\":\"s\"},\"zeroPreference\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":0},\"negativePreference\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":-5},\"preferred\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":10}}}",
+        "left": "noData",
+        "right": "negativePreference"
+      },
+      "expected": {
+        "left": {},
+        "right": {
+          "preference": -5
+        },
+        "order": "unstated"
+      }
+    },
+    {
+      "id": "PREF-04",
+      "description": "Deprecation alone declares no preference (\u00a75.3).",
+      "action": "compare-binding-preference",
+      "given": {
+        "documentText": "{\"openbindings\":\"0.2.0\",\"operations\":{\"createTask\":{}},\"sources\":{\"s\":{\"kind\":\"example.test@1\"}},\"bindings\":{\"deprecated\":{\"operation\":\"createTask\",\"source\":\"s\",\"deprecated\":true},\"nullData\":{\"operation\":\"createTask\",\"source\":\"s\",\"data\":null},\"noData\":{\"operation\":\"createTask\",\"source\":\"s\"},\"zeroPreference\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":0},\"negativePreference\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":-5},\"preferred\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":10}}}",
+        "left": "zeroPreference",
+        "right": "deprecated"
+      },
+      "expected": {
+        "left": {
+          "preference": 0
+        },
+        "right": {
+          "deprecated": true
+        },
+        "order": "unstated"
+      }
+    },
+    {
+      "id": "PREF-05",
+      "description": "Both omit preference (\u00a75.3).",
+      "action": "compare-binding-preference",
+      "given": {
+        "documentText": "{\"openbindings\":\"0.2.0\",\"operations\":{\"createTask\":{}},\"sources\":{\"s\":{\"kind\":\"example.test@1\"}},\"bindings\":{\"deprecated\":{\"operation\":\"createTask\",\"source\":\"s\",\"deprecated\":true},\"nullData\":{\"operation\":\"createTask\",\"source\":\"s\",\"data\":null},\"noData\":{\"operation\":\"createTask\",\"source\":\"s\"},\"zeroPreference\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":0},\"negativePreference\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":-5},\"preferred\":{\"operation\":\"createTask\",\"source\":\"s\",\"preference\":10}}}",
+        "left": "deprecated",
+        "right": "nullData"
+      },
+      "expected": {
+        "left": {
+          "deprecated": true
+        },
+        "right": {},
+        "order": "unstated"
+      }
+    },
+    {
+      "id": "PREF-06",
+      "description": "A deprecated binding can carry the stronger preference at the safe bounds (\u00a75.3).",
+      "action": "compare-binding-preference",
+      "given": {
+        "documentText": "{\"openbindings\":\"0.2.0\",\"operations\":{\"a\":{},\"b\":{}},\"sources\":{\"s\":{\"kind\":\"example.test@1\"}},\"bindings\":{\"upper\":{\"operation\":\"a\",\"source\":\"s\",\"preference\":9007199254740991,\"deprecated\":true},\"lower\":{\"operation\":\"a\",\"source\":\"s\",\"preference\":-9007199254740991,\"deprecated\":false},\"decimal\":{\"operation\":\"a\",\"source\":\"s\",\"preference\":1.0},\"exp\":{\"operation\":\"a\",\"source\":\"s\",\"preference\":1e0,\"deprecated\":true},\"other\":{\"operation\":\"b\",\"source\":\"s\",\"preference\":2}}}",
+        "left": "upper",
+        "right": "lower"
+      },
+      "expected": {
+        "left": {
+          "preference": 9007199254740991,
+          "deprecated": true
+        },
+        "right": {
+          "preference": -9007199254740991,
+          "deprecated": false
+        },
+        "order": "left"
+      }
+    },
+    {
+      "id": "PREF-07",
+      "description": "1.0 and 1e0 give no ordering (\u00a75.3).",
+      "action": "compare-binding-preference",
+      "given": {
+        "documentText": "{\"openbindings\":\"0.2.0\",\"operations\":{\"a\":{},\"b\":{}},\"sources\":{\"s\":{\"kind\":\"example.test@1\"}},\"bindings\":{\"upper\":{\"operation\":\"a\",\"source\":\"s\",\"preference\":9007199254740991,\"deprecated\":true},\"lower\":{\"operation\":\"a\",\"source\":\"s\",\"preference\":-9007199254740991,\"deprecated\":false},\"decimal\":{\"operation\":\"a\",\"source\":\"s\",\"preference\":1.0},\"exp\":{\"operation\":\"a\",\"source\":\"s\",\"preference\":1e0,\"deprecated\":true},\"other\":{\"operation\":\"b\",\"source\":\"s\",\"preference\":2}}}",
+        "left": "decimal",
+        "right": "exp"
+      },
+      "expected": {
+        "left": {
+          "preference": 1
+        },
+        "right": {
+          "preference": 1,
+          "deprecated": true
+        },
+        "order": "equal"
+      }
+    },
+    {
+      "id": "PREF-08",
+      "description": "Different operations have no common preference scale (\u00a75.3).",
+      "action": "compare-binding-preference",
+      "given": {
+        "documentText": "{\"openbindings\":\"0.2.0\",\"operations\":{\"a\":{},\"b\":{}},\"sources\":{\"s\":{\"kind\":\"example.test@1\"}},\"bindings\":{\"upper\":{\"operation\":\"a\",\"source\":\"s\",\"preference\":9007199254740991,\"deprecated\":true},\"lower\":{\"operation\":\"a\",\"source\":\"s\",\"preference\":-9007199254740991,\"deprecated\":false},\"decimal\":{\"operation\":\"a\",\"source\":\"s\",\"preference\":1.0},\"exp\":{\"operation\":\"a\",\"source\":\"s\",\"preference\":1e0,\"deprecated\":true},\"other\":{\"operation\":\"b\",\"source\":\"s\",\"preference\":2}}}",
+        "left": "exp",
+        "right": "other"
+      },
+      "expected": {
+        "left": {
+          "preference": 1,
+          "deprecated": true
+        },
+        "right": {
+          "preference": 2
+        },
+        "order": "different-operations"
+      }
+    },
+    {
+      "id": "PREF-09",
+      "description": "Negative zero and zero agree across sources and prototype-like keys (\u00a75.3).",
+      "action": "compare-binding-preference",
+      "given": {
+        "documentText": "{\"openbindings\":\"0.2.0\",\"operations\":{\"op\":{}},\"sources\":{\"s\":{\"kind\":\"a\"},\"t\":{\"kind\":\"b\"}},\"bindings\":{\"__proto__\":{\"operation\":\"op\",\"source\":\"s\",\"preference\":-0,\"deprecated\":false},\"constructor\":{\"operation\":\"op\",\"source\":\"t\",\"preference\":0},\"Z\":{\"operation\":\"op\",\"source\":\"s\",\"preference\":9007199254740990},\"z\":{\"operation\":\"op\",\"source\":\"t\",\"preference\":9007199254740991,\"x-deprecated\":true},\"unset\":{\"operation\":\"op\",\"source\":\"s\",\"x-preference\":1},\"neg\":{\"operation\":\"op\",\"source\":\"t\",\"preference\":-1,\"deprecated\":true}}}",
+        "left": "__proto__",
+        "right": "constructor"
+      },
+      "expected": {
+        "left": {
+          "preference": 0,
+          "deprecated": false
+        },
+        "right": {
+          "preference": 0
+        },
+        "order": "equal"
+      }
+    },
+    {
+      "id": "PREF-10",
+      "description": "Adjacent high integers with case-distinct keys compare exactly (\u00a75.3).",
+      "action": "compare-binding-preference",
+      "given": {
+        "documentText": "{\"openbindings\":\"0.2.0\",\"operations\":{\"op\":{}},\"sources\":{\"s\":{\"kind\":\"a\"},\"t\":{\"kind\":\"b\"}},\"bindings\":{\"__proto__\":{\"operation\":\"op\",\"source\":\"s\",\"preference\":-0,\"deprecated\":false},\"constructor\":{\"operation\":\"op\",\"source\":\"t\",\"preference\":0},\"Z\":{\"operation\":\"op\",\"source\":\"s\",\"preference\":9007199254740990},\"z\":{\"operation\":\"op\",\"source\":\"t\",\"preference\":9007199254740991,\"x-deprecated\":true},\"unset\":{\"operation\":\"op\",\"source\":\"s\",\"x-preference\":1},\"neg\":{\"operation\":\"op\",\"source\":\"t\",\"preference\":-1,\"deprecated\":true}}}",
+        "left": "Z",
+        "right": "z"
+      },
+      "expected": {
+        "left": {
+          "preference": 9007199254740990
+        },
+        "right": {
+          "preference": 9007199254740991
+        },
+        "order": "right"
+      }
+    },
+    {
+      "id": "PREF-11",
+      "description": "An extension has no effect on preference (\u00a75.3).",
+      "action": "compare-binding-preference",
+      "given": {
+        "documentText": "{\"openbindings\":\"0.2.0\",\"operations\":{\"op\":{}},\"sources\":{\"s\":{\"kind\":\"a\"},\"t\":{\"kind\":\"b\"}},\"bindings\":{\"__proto__\":{\"operation\":\"op\",\"source\":\"s\",\"preference\":-0,\"deprecated\":false},\"constructor\":{\"operation\":\"op\",\"source\":\"t\",\"preference\":0},\"Z\":{\"operation\":\"op\",\"source\":\"s\",\"preference\":9007199254740990},\"z\":{\"operation\":\"op\",\"source\":\"t\",\"preference\":9007199254740991,\"x-deprecated\":true},\"unset\":{\"operation\":\"op\",\"source\":\"s\",\"x-preference\":1},\"neg\":{\"operation\":\"op\",\"source\":\"t\",\"preference\":-1,\"deprecated\":true}}}",
+        "left": "unset",
+        "right": "neg"
+      },
+      "expected": {
+        "left": {},
+        "right": {
+          "preference": -1,
+          "deprecated": true
+        },
+        "order": "unstated"
+      }
+    },
+    {
+      "id": "PREF-12",
+      "description": "A negative value ranks below negative zero across kinds (\u00a75.3).",
+      "action": "compare-binding-preference",
+      "given": {
+        "documentText": "{\"openbindings\":\"0.2.0\",\"operations\":{\"op\":{}},\"sources\":{\"s\":{\"kind\":\"a\"},\"t\":{\"kind\":\"b\"}},\"bindings\":{\"__proto__\":{\"operation\":\"op\",\"source\":\"s\",\"preference\":-0,\"deprecated\":false},\"constructor\":{\"operation\":\"op\",\"source\":\"t\",\"preference\":0},\"Z\":{\"operation\":\"op\",\"source\":\"s\",\"preference\":9007199254740990},\"z\":{\"operation\":\"op\",\"source\":\"t\",\"preference\":9007199254740991,\"x-deprecated\":true},\"unset\":{\"operation\":\"op\",\"source\":\"s\",\"x-preference\":1},\"neg\":{\"operation\":\"op\",\"source\":\"t\",\"preference\":-1,\"deprecated\":true}}}",
+        "left": "neg",
+        "right": "__proto__"
+      },
+      "expected": {
+        "left": {
+          "preference": -1,
+          "deprecated": true
+        },
+        "right": {
+          "preference": 0,
+          "deprecated": false
+        },
+        "order": "right"
+      }
+    }
+  ]
+}

@@ -1,0 +1,504 @@
+//! Assessment path for the combined local draft. A separate proof owns all
+//! adopted entries. The consumer's pinned validation cache is never consulted.
+use super::*;
+use crate::document::index::{Bindings, Namespace, NamespaceCache, Operations};
+use crate::native::{self, Budget, Origin, Role, SchemaScope, Snapshot, Stop, Violation};
+use fixed_schema::native::Shape;
+use std::sync::OnceLock;
+
+const NAME_MESSAGE: &str = "A name must be a nonempty string.";
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+}
+
+pub mod api;
+mod findings;
+mod retained;
+use findings::Findings;
+#[cfg(test)]
+mod tests;
+
+struct Site {
+    uri: Option<Arc<str>>,
+    value: JsonValue,
+}
+impl From<Origin<'_>> for Site {
+    fn from(origin: Origin<'_>) -> Self {
+        Self {
+            uri: origin.uri.cloned(),
+            value: origin.value.to_owned(),
+        }
+    }
+}
+
+type Entries = BTreeMap<Arc<str>, Selection>;
+struct Selection {
+    path: Vec<Site>,
+    stop: Option<Stop>,
+    operation: Option<Arc<AdoptedOperation>>,
+}
+// The consumer key and the chain leading to a terminal are per use. The
+// example map and scope belong to the terminal. Retain them once, otherwise
+// many uses of a large catalog entry can multiply storage quadratically.
+struct AdoptedOperation {
+    embedding: Document,
+    examples: Entries,
+    example_index: NamespaceCache,
+}
+impl Selection {
+    fn terminal(&self) -> &JsonValue {
+        assert!(
+            self.stop.is_none(),
+            "only a complete selection supplies a typed entry"
+        );
+        &self.path.last().expect("entry occurrence").value
+    }
+}
+fn namespace(entries: &Entries) -> Namespace {
+    entries
+        .iter()
+        .map(|(k, entry)| (k.clone(), entry.terminal().clone()))
+        .collect()
+}
+
+#[derive(Default)]
+struct Indexes {
+    operations: OnceLock<Operations>,
+    bindings: OnceLock<Bindings>,
+    sources: NamespaceCache,
+    dependencies: NamespaceCache,
+}
+
+pub(crate) struct Effective {
+    snapshot: Snapshot,
+    used: bool,
+    pub(crate) consumer_environment: Option<Document>,
+    operations: Entries,
+    sources: Entries,
+    bindings: Entries,
+    dependencies: Entries,
+    indexes: Indexes,
+}
+
+impl fmt::Debug for Effective {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Effective").finish_non_exhaustive()
+    }
+}
+impl Effective {
+    fn optional(&self, name: &str, entries: &Entries) -> Option<Namespace> {
+        self.snapshot
+            .consumer
+            .value()
+            .get(name)
+            .map(|_| namespace(entries))
+    }
+    pub(crate) fn operations(&self) -> &Operations {
+        self.indexes
+            .operations
+            .get_or_init(|| Operations::from_entries(namespace(&self.operations)))
+    }
+    pub(crate) fn bindings(&self) -> &Bindings {
+        self.indexes
+            .bindings
+            .get_or_init(|| Bindings::from_entries(self.optional("bindings", &self.bindings)))
+    }
+    pub(crate) fn sources(&self) -> Option<&Namespace> {
+        self.indexes
+            .sources
+            .get_or_init(|| self.optional("sources", &self.sources))
+            .as_ref()
+    }
+    pub(crate) fn dependencies(&self) -> Option<&Namespace> {
+        self.indexes
+            .dependencies
+            .get_or_init(|| self.optional("dependencies", &self.dependencies))
+            .as_ref()
+    }
+    pub(crate) fn examples(&self, operation: &str) -> Option<&Namespace> {
+        let entry = &self.operations[operation];
+        let operation = entry.operation.as_ref().expect("assessed operation");
+        operation
+            .example_index
+            .get_or_init(|| {
+                entry
+                    .terminal()
+                    .get("examples")
+                    .map(|_| namespace(&operation.examples))
+            })
+            .as_ref()
+    }
+    pub(crate) fn operation_uri(&self, operation: &str) -> Option<Arc<str>> {
+        self.operations[operation]
+            .path
+            .last()
+            .expect("assessed operation")
+            .uri
+            .clone()
+    }
+    pub(crate) fn embedding(&self, operation: &str) -> &Document {
+        &self.operations[operation]
+            .operation
+            .as_ref()
+            .expect("assessed operation")
+            .embedding
+    }
+}
+
+pub(crate) struct Assessment {
+    model: Arc<Effective>,
+    findings: Findings,
+}
+impl Assessment {
+    pub(crate) fn conclusion(&self) -> Conformance {
+        let evidence = &self.findings.evidence;
+        if self.findings.contradiction || evidence.values().any(|e| *e == Evidence::Violated) {
+            Conformance::NonConformant
+        } else if self.findings.incomplete {
+            Conformance::Undetermined
+        } else {
+            Conformance::Conformant
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn conformant(&self) -> Option<ConformantDocument> {
+        (self.conclusion() == Conformance::Conformant).then(|| ConformantDocument {
+            document: self.model.snapshot.consumer.clone(),
+            effective: Some(self.model.clone()),
+        })
+    }
+}
+
+struct Walk<'a> {
+    consumer: &'a JsonValue,
+    budget: Budget,
+    work: usize,
+    used: bool,
+    snapshot: &'a Snapshot,
+    aliases: HashMap<&'a str, &'a str>,
+    unknown: HashMap<(Option<&'a str>, Pointer), Role>,
+    environments: HashMap<(Option<&'a str>, Option<usize>), Document>,
+    adopted: HashMap<(Option<&'a str>, usize, SchemaScope), Arc<AdoptedOperation>>,
+    findings: Findings,
+}
+impl Snapshot {
+    #[cfg(test)]
+    pub(crate) fn assess(self, budget: Budget) -> Result<Assessment, VersionRefusal> {
+        self.assess_with(api::Limits {
+            max_hops: budget.hops,
+            max_reference_bytes: budget.reference_bytes,
+            ..Default::default()
+        })
+    }
+    fn assess_with(self, limits: api::Limits) -> Result<Assessment, VersionRefusal> {
+        let consumer = self.consumer.value();
+        if let Some(refusal) = version_refusal(consumer) {
+            return Err(refusal);
+        }
+        let mut walk = Walk {
+            consumer,
+            budget: Budget {
+                hops: limits.max_hops,
+                reference_bytes: limits.max_reference_bytes,
+            },
+            work: limits.max_work_bytes,
+            used: false,
+            snapshot: &self,
+            aliases: HashMap::new(),
+            unknown: HashMap::new(),
+            environments: HashMap::new(),
+            adopted: HashMap::new(),
+            findings: Findings::new(limits),
+        };
+        let (mut operations, mut sources, mut bindings, mut dependencies) = (
+            Entries::new(),
+            Entries::new(),
+            Entries::new(),
+            Entries::new(),
+        );
+        let mut consumer_environment = None;
+        let mut checks = walk.findings.checks();
+        checks.json_evidence(consumer);
+        if let Ok(entries) = self.entries() {
+            checks.version(consumer);
+            checks.entry_names(consumer, valid_name, NAME_MESSAGE);
+            walk.findings.merge(None, checks);
+            let root = Origin {
+                uri: None,
+                document: consumer,
+                value: consumer.view(),
+            };
+            walk.findings.shape(Shape::Consumer, root);
+            consumer_environment = Some(walk.environment(root, SchemaScope::Carrier));
+            for entry in entries {
+                let map = match entry.role {
+                    Role::Operation => &mut operations,
+                    Role::Source => &mut sources,
+                    Role::Binding => &mut bindings,
+                    Role::Dependency => &mut dependencies,
+                    Role::Example => unreachable!("nested only"),
+                };
+                map.insert(Arc::from(entry.key), walk.select(entry));
+            }
+        } else {
+            checks.not_applicable_after_json();
+            walk.findings.merge(None, checks);
+            for rule in ["OBI-15", "OBI-16"] {
+                walk.findings.update(rule, Evidence::NotApplicable);
+            }
+        }
+        Ok(Assessment {
+            findings: walk.findings,
+            model: Arc::new(Effective {
+                used: walk.used,
+                snapshot: self,
+                consumer_environment,
+                operations,
+                sources,
+                bindings,
+                dependencies,
+                indexes: Indexes::default(),
+            }),
+        })
+    }
+}
+
+impl<'a> Walk<'a> {
+    fn environment(&mut self, origin: Origin<'a>, scope: SchemaScope) -> Document {
+        let isolated = (scope == SchemaScope::Operation).then_some(origin.value);
+        let key = (origin.address(), isolated.map(backend::ref_id));
+        self.environments
+            .entry(key)
+            .or_insert_with(|| {
+                let doc = Document::from_json(origin.document.clone());
+                let index = inventory::SchemaIndex::native(doc.value(), isolated);
+                doc.inner
+                    .schemas
+                    .set(Arc::new(index))
+                    .expect("fresh schema environment");
+                let mut checks = self.findings.checks();
+                checks.contained_schemas(&doc);
+                self.findings.merge(origin.uri, checks);
+                doc
+            })
+            .clone()
+    }
+    fn select(&mut self, entry: native::Entry<'a>) -> Selection {
+        let trace = entry.resolve_bounded(&mut self.budget, &mut self.work);
+        self.used |= trace.path.len() > 1;
+        for &site in &trace.path {
+            if site.value.get("$ref").is_some() {
+                self.findings.shape(Shape::Reference, site);
+            }
+        }
+        let mut selected = Selection {
+            path: trace.path.iter().copied().map(Site::from).collect(),
+            stop: None,
+            operation: None,
+        };
+        match trace.result {
+            Ok(target) => {
+                let origin = target.origin();
+                if let Some(scope) = target.schema_scope() {
+                    let key = (origin.address(), backend::ref_id(origin.value), scope);
+                    if let Some(operation) = self.adopted.get(&key) {
+                        // Every adopted alias counts again, even when we
+                        // already checked this physical operation.
+                        if let Some(alias) = origin
+                            .value
+                            .get("aliases")
+                            .and_then(JsonRef::elements)
+                            .and_then(|mut list| list.find(|value| value.as_str().is_some()))
+                        {
+                            self.findings.violation(
+                                "OBI-05",
+                                Origin {
+                                    value: alias,
+                                    ..origin
+                                },
+                            );
+                        }
+                        selected.operation = Some(operation.clone());
+                    } else {
+                        self.terminal(entry.role, entry.key, origin);
+                        let operation = Arc::new(AdoptedOperation {
+                            embedding: self.environment(origin, scope),
+                            examples: target
+                                .examples()
+                                .map(|example| (Arc::from(example.key), self.select(example)))
+                                .collect(),
+                            example_index: OnceLock::new(),
+                        });
+                        self.adopted.insert(key, operation.clone());
+                        selected.operation = Some(operation);
+                    }
+                } else {
+                    self.terminal(entry.role, entry.key, origin);
+                }
+            }
+            Err(stop) => {
+                let last = *trace.path.last().expect("entry");
+                if matches!(stop, Stop::Incomplete(_)) {
+                    self.unresolved(entry.role, last);
+                }
+                self.findings.stop(self.snapshot, last, &stop);
+                selected.stop = Some(stop);
+            }
+        }
+        selected
+    }
+    fn terminal(&mut self, role: Role, owner: &'a str, origin: Origin<'a>) {
+        self.findings.shape(
+            match role {
+                Role::Operation => Shape::Operation,
+                Role::Source => Shape::Source,
+                Role::Binding => Shape::Binding,
+                Role::Dependency => Shape::Dependency,
+                Role::Example => Shape::Example,
+            },
+            origin,
+        );
+        let value = origin.value;
+        if role == Role::Operation {
+            for alias in value
+                .get("aliases")
+                .and_then(JsonRef::elements)
+                .into_iter()
+                .flatten()
+            {
+                if !alias.as_str().is_some_and(valid_name) {
+                    self.findings.violation(
+                        "OBI-04",
+                        Origin {
+                            value: alias,
+                            ..origin
+                        },
+                    );
+                }
+                if let Some(name) = alias.as_str()
+                    && (self
+                        .aliases
+                        .insert(name, owner)
+                        .is_some_and(|first| first != owner)
+                        || name != owner
+                            && self
+                                .consumer
+                                .get("operations")
+                                .and_then(|ops| ops.get(name))
+                                .is_some())
+                {
+                    self.findings.violation(
+                        "OBI-05",
+                        Origin {
+                            value: alias,
+                            ..origin
+                        },
+                    );
+                }
+            }
+            for example in value
+                .get("examples")
+                .and_then(JsonRef::members)
+                .into_iter()
+                .flatten()
+            {
+                if !example.name.as_str().is_some_and(valid_name) {
+                    self.findings.violation(
+                        "OBI-04",
+                        Origin {
+                            value: example.name,
+                            ..origin
+                        },
+                    );
+                }
+            }
+        }
+        for &(field, map, rule) in relationships(role) {
+            if let Some(reference) = value.get(field)
+                && reference
+                    .as_str()
+                    .and_then(|name| self.consumer.get(map)?.get(name))
+                    .is_none()
+            {
+                self.findings.violation(
+                    rule,
+                    Origin {
+                        value: reference,
+                        ..origin
+                    },
+                );
+            }
+        }
+    }
+    fn unresolved(&mut self, role: Role, last: Origin<'a>) {
+        for rule in ["OBI-01", "OBI-02", "OBI-15", "OBI-16"] {
+            self.findings.update(rule, Evidence::Inconclusive);
+        }
+        if role == Role::Operation {
+            for rule in [
+                "OBI-04", "OBI-05", "OBI-09", "OBI-10", "OBI-11", "OBI-12", "OBI-13", "OBI-14",
+            ] {
+                self.findings.update(rule, Evidence::Inconclusive);
+            }
+        }
+        for &(_, map, rule) in relationships(role) {
+            self.findings.update(rule, Evidence::Inconclusive);
+            if self
+                .consumer
+                .get(map)
+                .and_then(JsonRef::members)
+                .is_none_or(|mut m| m.next().is_none())
+            {
+                let (code, message) = if map == "sources" {
+                    (
+                        "empty-sources",
+                        "No possible binding can name a source in this consumer.",
+                    )
+                } else {
+                    (
+                        "empty-operations",
+                        "No possible supplied declaration can name an operation in this consumer.",
+                    )
+                };
+                self.findings.impossible(code, message, last);
+            }
+        }
+        let reference = last.value.get("$ref").unwrap().as_str().unwrap();
+        let (key, pointer) = native::address(reference).expect("syntax precedes lookup");
+        let uri = if key.is_empty() {
+            last.address()
+        } else {
+            Some(key)
+        };
+        if let Some(&other) = self.unknown.get(&(uri, pointer.clone())) {
+            if other != role
+                && !matches!(
+                    (other, role),
+                    (Role::Operation, Role::Example) | (Role::Example, Role::Operation)
+                )
+            {
+                self.findings.impossible(
+                    "incompatible-roles",
+                    "The same physical target cannot satisfy all required object types.",
+                    last,
+                );
+            }
+        } else {
+            self.unknown.insert((uri, pointer), role);
+        }
+    }
+}
+fn relationships(role: Role) -> &'static [(&'static str, &'static str, &'static str)] {
+    match role {
+        Role::Binding => &[
+            ("operation", "operations", "OBI-06"),
+            ("source", "sources", "OBI-07"),
+        ],
+        Role::Dependency => &[("operation", "operations", "OBI-08")],
+        _ => &[],
+    }
+}
+
+#[cfg(feature = "native-qualification")]
+#[doc(hidden)]
+pub mod qualification;

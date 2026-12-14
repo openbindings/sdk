@@ -2,10 +2,10 @@
 //! exact entry values, never another independently mutable document model.
 use super::*;
 
-pub(super) type Namespace = BTreeMap<Arc<str>, JsonValue>;
-pub(super) type NamespaceCache = OnceLock<Option<Namespace>>;
+pub(crate) type Namespace = BTreeMap<Arc<str>, JsonValue>;
+pub(crate) type NamespaceCache = OnceLock<Option<Namespace>>;
 
-pub(super) fn namespace(parent: JsonRef<'_>, field: &str) -> Option<Namespace> {
+pub(crate) fn namespace(parent: JsonRef<'_>, field: &str) -> Option<Namespace> {
     parent.get(field).map(|value| {
         value
             .members()
@@ -20,19 +20,21 @@ pub(super) fn namespace(parent: JsonRef<'_>, field: &str) -> Option<Namespace> {
     })
 }
 
-pub(super) struct OperationEntry {
+pub(crate) struct OperationEntry {
     pub value: JsonValue,
     pub examples: NamespaceCache,
 }
-pub(super) struct Operations {
+pub(crate) struct Operations {
     pub entries: BTreeMap<Arc<str>, OperationEntry>,
     pub names: BTreeMap<Arc<str>, Arc<str>>,
 }
 impl Operations {
     pub fn new(value: JsonRef<'_>) -> Self {
+        Self::from_entries(namespace(value, "operations").expect("conformant operations"))
+    }
+    pub fn from_entries(entries: Namespace) -> Self {
         let mut names = BTreeMap::new();
-        let entries = namespace(value, "operations")
-            .expect("conformant operations")
+        let entries = entries
             .into_iter()
             .map(|(key, value)| {
                 let previous = names.insert(key.clone(), key.clone());
@@ -46,7 +48,12 @@ impl Operations {
                             Arc::from(alias.as_str().expect("conformant alias")),
                             key.clone(),
                         );
-                        debug_assert!(previous.is_none(), "conformance establishes unique aliases");
+                        debug_assert!(
+                            previous
+                                .as_deref()
+                                .is_none_or(|other| other == key.as_ref()),
+                            "each identifier has one owner"
+                        );
                     }
                 }
                 (
@@ -62,13 +69,15 @@ impl Operations {
     }
 }
 
-pub(super) struct Bindings {
+pub(crate) struct Bindings {
     pub entries: Option<Namespace>,
     pub operations: BTreeMap<Arc<str>, Vec<Arc<str>>>,
 }
 impl Bindings {
     pub fn new(value: JsonRef<'_>) -> Self {
-        let entries = namespace(value, "bindings");
+        Self::from_entries(namespace(value, "bindings"))
+    }
+    pub fn from_entries(entries: Option<Namespace>) -> Self {
         let mut operations: BTreeMap<Arc<str>, Vec<Arc<str>>> = BTreeMap::new();
         if let Some(entries) = &entries {
             for (key, value) in entries {

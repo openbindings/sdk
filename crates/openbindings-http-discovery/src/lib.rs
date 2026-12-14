@@ -36,6 +36,7 @@ pub struct ConfigurationError {
 impl std::fmt::Debug for ConfigurationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let code = match self.code {
+            "unsupported-native-references" => "unsupported-native-references",
             "invalid-allow-origin" => "invalid-allow-origin",
             "invalid-origin" => "invalid-origin",
             "origin-policy" => "origin-policy",

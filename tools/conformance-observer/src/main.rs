@@ -8,7 +8,60 @@ fn observe(request: &Value) -> String {
         .decode(given["documentBase64"].as_str().unwrap())
         .unwrap();
     let mut out = json!({"id":request["id"],"executed":true});
+    #[cfg(feature = "native-qualification")]
+    let draft = qualification::assess(
+        &data,
+        given["nativeResources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                if item["unavailable"] == true {
+                    return None;
+                }
+                let bytes = (item["absent"] != true).then(|| {
+                    base64::engine::general_purpose::STANDARD
+                        .decode(item["documentBase64"].as_str().unwrap())
+                        .unwrap()
+                });
+                Some((item["uri"].as_str().unwrap(), bytes))
+            }),
+    );
+    #[cfg(feature = "native-qualification")]
+    if request["action"] == "validate-document" {
+        match draft {
+            Ok(observed) => {
+                out["outcome"] = json!(observed.conclusion);
+                out["rules"] = json!(observed.evidence);
+                out["complete"] = json!(observed.complete());
+                out["contradiction"] = json!(observed.contradiction);
+                assert_eq!(
+                    observed.proof.is_some(),
+                    observed.conclusion == Conformance::Conformant
+                );
+            }
+            Err(qualification::Refusal::Version(_)) => out["outcome"] = json!("not-assessed"),
+            Err(qualification::Refusal::Registration(_)) => panic!("bad fixture registration"),
+        }
+        return out.to_string();
+    }
+    let proof = || {
+        #[cfg(feature = "native-qualification")]
+        {
+            draft.unwrap().proof.expect("conformant native fixture")
+        }
+        #[cfg(not(feature = "native-qualification"))]
+        {
+            Document::parse(&data)
+                .unwrap()
+                .validate()
+                .unwrap()
+                .conformant()
+                .expect("conformant fixture")
+        }
+    };
     match request["action"].as_str().unwrap() {
+        #[cfg(not(feature = "native-qualification"))]
         "validate-document" => match validate_document(&data) {
             Ok(result) => {
                 let report = result.report();
@@ -37,13 +90,30 @@ fn observe(request: &Value) -> String {
                 out["refusal"] = json!(error);
             }
         },
+        // Supplemental §5.3 observation. No binding selection or execution.
+        "compare-binding-preference" => {
+            let proof = proof();
+            let left = proof.binding(given["left"].as_str().unwrap()).unwrap();
+            let right = proof.binding(given["right"].as_str().unwrap()).unwrap();
+            let (a, b) = (left.preference(), right.preference());
+            let order = if left.operation_key() != right.operation_key() {
+                "different-operations"
+            } else {
+                match (a, b) {
+                    (Some(x), Some(y)) if x > y => "left",
+                    (Some(x), Some(y)) if x < y => "right",
+                    (Some(_), Some(_)) => "equal",
+                    _ => "unstated",
+                }
+            };
+            out["signals"] = json!({
+                "preference": [a, b],
+                "deprecated": [left.deprecated(), right.deprecated()],
+                "order": order
+            });
+        }
         "identify-operation" => {
-            let doc = Document::parse(&data).unwrap();
-            let proof = doc
-                .validate()
-                .unwrap()
-                .conformant()
-                .expect("conformant fixture");
+            let proof = proof();
             match proof.operation_identified_by(given["name"].as_str().unwrap()) {
                 Some(op) => {
                     out["outcome"] = json!("identified");
@@ -55,12 +125,7 @@ fn observe(request: &Value) -> String {
             }
         }
         "check-dependency-kind" => {
-            let doc = Document::parse(&data).unwrap();
-            let proof = doc
-                .validate()
-                .unwrap()
-                .conformant()
-                .expect("conformant fixture");
+            let proof = proof();
             let binding = proof.binding(given["binding"].as_str().unwrap()).unwrap();
             let dependency = proof
                 .dependency(given["dependency"].as_str().unwrap())
@@ -72,7 +137,6 @@ fn observe(request: &Value) -> String {
             });
         }
         "validate-operation-values" | "check-examples" => {
-            let doc = Document::parse(&data).unwrap();
             let resources =
                 ExternalSchemas::new(given["resources"].as_array().into_iter().flatten().map(
                     |r| ExternalSchema {
@@ -81,11 +145,7 @@ fn observe(request: &Value) -> String {
                     },
                 ))
                 .unwrap();
-            let proof = doc
-                .validate()
-                .unwrap()
-                .conformant()
-                .expect("conformant document");
+            let proof = proof();
             let evaluator = openbindings_json_schema_evaluator::DefaultEvaluator::new();
             let operation = given["operation"].as_str().unwrap();
             if request["action"] == "validate-operation-values" {
@@ -147,6 +207,7 @@ fn observe(request: &Value) -> String {
     out.to_string()
 }
 // Findings in the frozen protocol's vocabulary, with exact source pointers.
+#[cfg(not(feature = "native-qualification"))]
 fn with_findings(out: Value, findings: &[Finding]) -> String {
     let rows: Vec<String> = findings
         .iter()

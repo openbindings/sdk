@@ -32,7 +32,7 @@ pub use value::BindingRequest;
 pub const INTERFACE_VERSION: &str = "0.1";
 /// Immutable current interfaces revision targeted by this implementation.
 #[allow(dead_code)] // Read by tools/verify-authority-pins.py.
-const APPLIED_INTERFACE_REVISION: &str = "a1c22a5776c8fdd20721b1ab1e293c8a9c5cb238";
+const APPLIED_INTERFACE_REVISION: &str = "13168988d9f8289c8ce4af4d0856b0beefd705c5";
 
 pub use openbindings_internal_cancellation::{Cancellation, CancellationToken};
 

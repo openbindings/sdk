@@ -32,9 +32,9 @@ import {
 import type { ExactInput, JsonInput } from "./json.js";
 import { Managed, freeRaw, handle } from "./ownership.js";
 
-/** A keyword or schema in an original schema source, by retrieval URI and exact pointer. retrievalUri null denotes the OpenBindings document; supplied URIs identify explicit resources and never initiate acquisition. Private evaluator projection identities are not exposed. Line and UTF-8 byte column come from the source's holder: ConformantDocument.locate() for the document and ExternalSchemas.locate() for a supplied resource; prepared schemas may retain immutable original sources needed for evaluation. Keep the corresponding document or external-schema owner when explicit coordinate lookup is needed. */
+/** A keyword or schema in an original schema source, by retrieval URI and exact pointer. retrievalUri null denotes the physical embedding (the consumer or the native carrier identified by Schema.nativeUri). Only consumer pointers apply to ConformantDocument.locate(). Supplied URIs identify explicit resources and never initiate acquisition. Private evaluator projection identities are not exposed. Line and UTF-8 byte column come from the source's holder: ConformantDocument.locate() for the document and ExternalSchemas.locate() for a supplied resource; prepared schemas may retain immutable original sources needed for evaluation. Keep the corresponding document or external-schema owner when explicit coordinate lookup is needed. */
 export interface SchemaOrigin {
-  /** Original source retrieval URI, the published fixed-schema URI for an OBI-02 finding, or null for the OpenBindings document; distinct from a nested resource’s $id. */
+  /** Original source retrieval URI, the published fixed-schema URI for an OBI-02 finding, or null for the physical embedding; distinct from a nested resource’s $id. */
   retrievalUri: string | null;
   /** Exact RFC 6901 pointer from that source's root; empty string denotes root. */
   pointer: string;
@@ -691,6 +691,18 @@ export class Schema extends Managed {
   }
   /** @internal */ static fromRaw(raw: wasm.WasmSchema): Schema {
     return new Schema(raw);
+  }
+  /** Native carrier URI or null for the consumer. Pair with physicalLocation for original coordinates. This URI is independent of schema retrieval identity. */
+  get nativeUri(): string | null {
+    return wasmCall(() => schemaRaw(this).nativeUri()) ?? null;
+  }
+  /** Original physical coordinates in the document identified by nativeUri, independent of nested schema identifiers. */
+  get physicalLocation(): Readonly<SourceLocation> {
+    return Object.freeze(
+      decode<SourceLocation>(
+        wasmCall(() => schemaRaw(this).physicalLocation()),
+      ),
+    );
   }
   /** Acquire a NEW independently disposable owner for the exact schema, without preparing it. */
   json(): ExactJson {

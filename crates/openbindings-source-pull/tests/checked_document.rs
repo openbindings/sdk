@@ -120,3 +120,60 @@ fn empty_pulls_return_the_original_proof_and_keep_its_exact_document() {
     );
     assert_eq!(prospective.as_bytes(), original.as_bytes());
 }
+
+#[test]
+fn native_ownership_is_refused_before_provider_work_and_result_validation() {
+    use openbindings::native_draft as nd;
+    use openbindings_source_pull::{PullError, PullValidationError};
+
+    struct Never;
+    impl SourcePuller for Never {
+        type Error = ();
+        type Pull<'a> = Ready<Result<PullOutcome, PullFailure<()>>>;
+        fn handle_pull_source(&self, _: PullRequest, _: CancellationToken) -> Self::Pull<'_> {
+            panic!("provider work started")
+        }
+    }
+    let result = PullResult::from_json(
+        JsonValue::parse(r#"{"additions":{},"report":{"exhaustive":true,"added":[]}}"#).unwrap(),
+    )
+    .unwrap();
+    let assess = |bytes: &[u8]| {
+        nd::assess(
+            bytes,
+            vec![nd::Resource::Present {
+                uri: "urn:source".into(),
+                bytes: br#"{"kind":"fixture"}"#.to_vec(),
+            }],
+            nd::Limits::default(),
+        )
+        .unwrap()
+        .conformant()
+        .unwrap()
+    };
+    for bytes in [
+        r#"{"openbindings":"0.2.0","operations":{},"sources":{"s":{"$ref":"urn:source"}}}"#,
+        r##"{"openbindings":"0.2.0","operations":{"a":{}},"sources":{"s":{"kind":"fixture"}},"bindings":{"one":{"$ref":"#/x-b"},"two":{"$ref":"#/x-b"}},"x-b":{"operation":"a","source":"s"}}"##,
+    ] {
+        let original = assess(bytes.as_bytes());
+        let request = PullRequest::new(original.clone(), "s");
+        assert!(matches!(
+            complete(Never.pull_source(request.clone(), CancellationToken::new())),
+            Err(PullError::Validation(
+                PullValidationError::UnsupportedNativeReferences
+            ))
+        ));
+        assert!(matches!(
+            result.validate_for(&request, &PullLimits::default(), &CancellationToken::new()),
+            Err(PullValidationError::UnsupportedNativeReferences)
+        ));
+        assert_eq!(original.as_bytes(), bytes.as_bytes());
+    }
+    let original = assess(br#"{"openbindings":"0.2.0","operations":{},"sources":{"s":{"kind":"fixture","data":{"$ref":"urn:source"}}}}"#);
+    let request = PullRequest::new(original.clone(), "s");
+    let (_, unchanged) = complete(Provider(result).pull_source(request, CancellationToken::new()))
+        .unwrap()
+        .into_pulled()
+        .unwrap();
+    assert_eq!(unchanged.as_bytes().as_ptr(), original.as_bytes().as_ptr());
+}

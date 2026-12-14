@@ -92,7 +92,13 @@ The Rust interface APIs are provisional. TypeScript does not expose these APIs.
   [performance measurements](docs/performance-boundaries.md)
 - [Evaluator integration](docs/schema-evaluators.md)
 
-This SDK applies the OpenBindings `release/0.2` working draft.
+The explicit Rust `assess_native_draft` and TypeScript `assessNativeDraft` APIs
+apply [draft revision `2f53fad8b3cb9907483afe3b88fd910a32d845ba`](https://github.com/openbindings/spec/tree/2f53fad8b3cb9907483afe3b88fd910a32d845ba).
+Use them for native references and the updated name and alias rules, even
+for documents that contain no references. Register native resources separately
+from JSON Schema resources. Neither registration performs network access.
+
+Default validation retains the earlier by-value rules for compatibility.
 Applied specification revision: `0a4a37e387b86b12966c1470b4345da2065ca414`.
 Package and specification versions are independent.
 

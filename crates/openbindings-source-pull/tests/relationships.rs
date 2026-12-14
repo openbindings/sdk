@@ -601,3 +601,29 @@ fn omitted_labels_name_input_entries_by_primary_key() {
         }
     }
 }
+
+#[test]
+fn draft_locations_distinguish_entries_slots_and_literal_escapes() {
+    let document = Document::parse(r#"{"openbindings":"0.2.0","operations":{"a":{},"a/input":{"input":true},"a~1input":{},"a%2Finput":{}},"sources":{"s":{"kind":"k"}}}"#).unwrap();
+    let doc = document
+        .assess_native_draft(Vec::new(), Default::default())
+        .unwrap()
+        .conformant()
+        .unwrap();
+    let request = PullRequest::new(doc, "s");
+    for (target, ok) in [
+        ("a/input", false),
+        ("a~1input", true),
+        ("a~1input/input", true),
+        ("a~01input", true),
+        ("a%2Finput", true),
+        ("a~2input", false),
+        ("a~01input/input", false),
+    ] {
+        let data = serde_json::json!({"additions":{"schemas":{"z/z":true}},"report":{"exhaustive":true,"added":[],"existing":[],"omitted":[{"status":"implementation-unsupported","reasonCode":"example.cycle","message":"Unavailable","item":"operations/remote","existing":format!("operations/{target}")}]}});
+        let result = PullResult::from_json(json(&data.to_string())).unwrap();
+        let validated =
+            result.validate_for(&request, &PullLimits::default(), &AtomicBool::new(false));
+        assert_eq!(validated.is_ok(), ok, "{target}: {:?}", validated.err());
+    }
+}

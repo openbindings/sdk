@@ -101,12 +101,20 @@ impl Publication {
     /// ```
     ///
     /// # Errors
-    /// Returns a configuration error for an invalid exact CORS origin.
+    /// Returns a configuration error for an invalid exact CORS origin or
+    /// `unsupported-native-references` if the pinned discovery reader cannot
+    /// reconstruct the supplied proof from the consumer alone.
     pub fn new(
         document: &ConformantDocument,
         options: PublicationOptions,
     ) -> Result<Self, ConfigurationError> {
         validate_allow_origin(&options.allow_origin)?;
+        if document.uses_native_references() {
+            return Err(ConfigurationError {
+                code: "unsupported-native-references",
+                message: "HTTP discovery does not support native references",
+            });
+        }
         Ok(Self {
             body: Arc::from(document.document().as_bytes()),
             allow_origin: options.allow_origin,

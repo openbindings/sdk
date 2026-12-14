@@ -1564,3 +1564,36 @@ fn encoded_route_byte_must_decode_to_the_literal_route_character() {
         );
     }
 }
+
+#[test]
+fn publication_requires_a_proof_the_discovery_reader_can_reconstruct() {
+    use openbindings::native_draft as nd;
+    let assess = |bytes: &[u8]| {
+        nd::assess(
+            bytes,
+            vec![nd::Resource::Present {
+                uri: "urn:private".into(),
+                bytes: b"{}".to_vec(),
+            }],
+            nd::Limits::default(),
+        )
+        .unwrap()
+        .conformant()
+        .unwrap()
+    };
+    for bytes in [
+        r#"{"openbindings":"0.2.0","operations":{"run":{"$ref":"urn:private"}}}"#,
+        r##"{"openbindings":"0.2.0","operations":{"run":{"$ref":"#/x-operation"}},"x-operation":{}}"##,
+    ] {
+        let proof = assess(bytes.as_bytes());
+        let error = Publication::new(&proof, PublicationOptions::default()).unwrap_err();
+        assert_eq!(error.code, "unsupported-native-references");
+        assert!(!format!("{error:?} {error}").contains("private"));
+        assert_eq!(proof.as_bytes(), bytes.as_bytes());
+    }
+    let by_value = Publication::new(&assess(DOCUMENT), PublicationOptions::default()).unwrap();
+    assert_eq!(
+        by_value.respond("GET", WELL_KNOWN_PATH).body.as_ref(),
+        DOCUMENT
+    );
+}

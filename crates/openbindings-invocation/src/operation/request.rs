@@ -146,15 +146,18 @@ impl OperationRequest {
     }
     /// Encode the opening payload with default exact-JSON limits.
     /// # Errors
-    /// Rejects malformed addressing or a local encoding resource limit.
+    /// Rejects malformed addressing, unsupported native reference transfer,
+    /// or a local encoding resource limit.
     pub fn to_json(&self) -> Result<JsonValue, BoundaryFailure> {
         self.to_json_with_limits(JsonLimits::default())
     }
     /// Encode under explicit bounds without copying into lossy value carriers.
     /// # Errors
-    /// Rejects malformed addressing or a local encoding resource limit.
+    /// Rejects malformed addressing, unsupported native reference transfer,
+    /// or a local encoding resource limit.
     pub fn to_json_with_limits(&self, limits: JsonLimits) -> Result<JsonValue, BoundaryFailure> {
         self.admit()?;
+        value::transferable(&self.interface)?;
         encode(&Fields(self), limits)
     }
 }

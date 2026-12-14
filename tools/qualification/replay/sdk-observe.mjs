@@ -1,5 +1,11 @@
 /** Host-neutral observer using only the shipped TypeScript SDK surface. */
 export function observe(sdk, request, evaluator) {
+  return observeWithProof(sdk, request, evaluator, undefined);
+}
+
+// Share only the typed scenario operations. The independent draft observer
+// supplies its own proof and owns its lifetime.
+export function observeWithProof(sdk, request, evaluator, proof) {
   const owned = [];
   const own = (value) => {
     if (value) owned.push(value);
@@ -37,10 +43,13 @@ export function observe(sdk, request, evaluator) {
         findings: assessment.report.findings.map(finding => ({ ...finding, status: finding.status === "met" ? "satisfied" : finding.status, code: ((["OBI-06", "OBI-08"].includes(finding.rule) && finding.code === "unknown-operation") || (finding.rule === "OBI-07" && finding.code === "unknown-source")) ? "missing-target" : finding.code })),
       };
     }
-    const doc = parsed(sdk.Document.parse(bytes));
-    const validation = doc.validate();
-    if (validation.status !== "conformant") throw new Error("Fixture document lacks conformance proof");
-    const conformant = own(validation.document);
+    let conformant = proof;
+    if (!conformant) {
+      const doc = parsed(sdk.Document.parse(bytes));
+      const validation = doc.validate();
+      if (validation.status !== "conformant") throw new Error("Fixture document lacks conformance proof");
+      conformant = own(validation.document);
+    }
     if (request.action === "identify-operation") {
       const op = conformant.operationIdentifiedBy(given.name);
       if (!op) return { ...output, outcome: "not-found" };

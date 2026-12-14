@@ -2,7 +2,7 @@
 use crate::{conformance::assess_value, schema::inventory::SchemaIndex, *};
 use openbindings_internal_json::backend;
 mod edit;
-mod index;
+pub(crate) mod index;
 mod model;
 mod retained;
 use crate::{schema::references::SchemaSpace, schema::resources::ExternalSchemasInner};
@@ -105,6 +105,7 @@ impl fmt::Debug for Document {
 /// Obtain it through [`DocumentValidation::conformant`]; schema preparation is still a separate evaluator-dependent step.
 pub struct ConformantDocument {
     pub(crate) document: Document,
+    pub(crate) effective: Option<Arc<crate::conformance::effective::Effective>>,
 }
 
 impl Document {
@@ -240,7 +241,7 @@ impl Document {
         }
     }
 }
-impl ConformantDocument {
+impl Document {
     /// The resolution space layering `resources` over this revision. It is
     /// assembled once per live pair: the space without resources lives with the
     /// revision, and a space with a nonempty set lives with that set until
@@ -253,7 +254,7 @@ impl ConformantDocument {
         maximum_identity: usize,
         control: &dyn openbindings_internal_schema::Control,
     ) -> Result<Arc<SchemaSpace>, openbindings_internal_schema::Failure> {
-        let inner = &self.document.inner;
+        let inner = &self.inner;
         let cached = if resources.is_empty() {
             inner.resolution.get().cloned()
         } else {
@@ -266,7 +267,7 @@ impl ConformantDocument {
         // Failed or cancelled assembly never poisons either cache. Work and
         // allocation happen outside locks; a concurrent complete space may win.
         let built = Arc::new(SchemaSpace::new_bounded(
-            &self.document,
+            self,
             resources,
             maximum,
             maximum_identity,
@@ -288,6 +289,8 @@ impl ConformantDocument {
         }
         Ok(space)
     }
+}
+impl ConformantDocument {
     /// Borrow the exact snapshot certified by this proof, for raw inspection and editing.
     pub fn document(&self) -> &Document {
         &self.document

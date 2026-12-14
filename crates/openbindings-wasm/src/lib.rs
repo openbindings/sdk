@@ -38,6 +38,7 @@ macro_rules! object {
 mod evaluator_context;
 mod exact;
 mod limits;
+mod native_draft;
 
 // A schema location as exact JSON text, so its pointer keeps unpaired units.
 fn schema_location(text: &str) -> Result<SchemaOrigin, JsValue> {

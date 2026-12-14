@@ -1535,3 +1535,6 @@ async fn validated_output_respects_committed_queue_capacity() {
     }
     assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
 }
+
+#[path = "native.rs"]
+mod native;

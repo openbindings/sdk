@@ -220,6 +220,16 @@ impl Exact for ValueOutcome {
     }
 }
 
+record!(native_draft::Report, v, {
+    "conclusion": v.conclusion, "evidence": &v.evidence, "complete": v.complete,
+    "contradiction": v.contradiction, "findings": json(&v.findings),
+    "findings_truncated": v.findings_truncated,
+});
+record!(native_draft::Finding, v, {
+    "rule": v.rule, "status": v.status, "code": v.code,
+    "message": &v.message, "uri": &v.uri, "location": json(&v.location),
+});
+
 #[cfg(test)]
 mod tests {
     use super::super::encoded;

@@ -292,6 +292,26 @@ pub(crate) fn selected_children<'a>(
 }
 impl SchemaIndex {
     pub fn build(document: &JsonValue) -> Self {
+        Self::carrier(document, false)
+    }
+    /// §7 of the native draft. Retain the physical root even for an
+    /// isolated operation at a nested position in an ordinary JSON document.
+    pub fn native(document: &JsonValue, operation: Option<JsonRef<'_>>) -> Self {
+        if let Some(operation) = operation {
+            assert!(openbindings_internal_json::backend::same_source(
+                operation, document
+            ));
+            return Self::build_roots(
+                document,
+                ["input", "output"]
+                    .into_iter()
+                    .filter_map(|side| operation.get(side)),
+                Bases::Compared(Box::new(Identifiers::new(document.original_source().len()))),
+            );
+        }
+        Self::carrier(document, true)
+    }
+    fn carrier(document: &JsonValue, native: bool) -> Self {
         let schemas = document
             .get("schemas")
             .and_then(|v| v.members())
@@ -303,6 +323,7 @@ impl SchemaIndex {
             .and_then(|v| v.members())
             .into_iter()
             .flatten()
+            .filter(|op| !native || op.value.get("$ref").is_none())
             .flat_map(|op| {
                 ["input", "output"]
                     .into_iter()

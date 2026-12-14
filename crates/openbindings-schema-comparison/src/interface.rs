@@ -269,6 +269,33 @@ pub fn check_interface_with_control(
             return Err(ComparisonFailure::from(FailureKind::ContextMismatch).with_side(side));
         }
     }
+    // Interface comparison has a single schema context per side. Check before
+    // callbacks or key matching so a reference cannot look like an operation
+    // with absent aliases and unspecified input/output.
+    for (proof, context, side) in [
+        (required, required_context, crate::ComparisonSide::Required),
+        (provided, provided_context, crate::ComparisonSide::Provided),
+    ] {
+        if context.data.unsupported_embedding {
+            return Err(ComparisonFailure::from(FailureKind::UnsupportedCapability).with_side(side));
+        }
+        if proof.uses_native_references() {
+            for member in proof
+                .value()
+                .get("operations")
+                .expect("operations")
+                .members()
+                .expect("map")
+            {
+                attempt.work(1)?;
+                if member.value.get("$ref").is_some() {
+                    return Err(
+                        ComparisonFailure::from(FailureKind::UnsupportedCapability).with_side(side)
+                    );
+                }
+            }
+        }
+    }
     let members = root
         .get("operations")
         .expect("conformant operations")

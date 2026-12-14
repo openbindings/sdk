@@ -10,3 +10,6 @@ serde_json = { version = "=1.0.157", features = ["arbitrary_precision"] }
 base64 = "=0.22.1"
 # The SDK's verification observer checks every preparation's conversion.
 openbindings-json-schema-evaluator = { path = "../../crates/openbindings-json-schema-evaluator" }
+
+[features]
+native-qualification = ["openbindings/native-qualification"]

@@ -73,4 +73,4 @@ pub const PROFILE_IDENTIFIER: &str = "OB-2020-12";
 pub const PROFILE_VERSION: &str = "0.1";
 /// Exact publication used to define this companion's comparison rules.
 #[allow(dead_code)] // Read by tools/verify-authority-pins.py.
-const APPLIED_INTERFACE_REVISION: &str = "a1c22a5776c8fdd20721b1ab1e293c8a9c5cb238";
+const APPLIED_INTERFACE_REVISION: &str = "13168988d9f8289c8ce4af4d0856b0beefd705c5";

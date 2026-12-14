@@ -36,6 +36,13 @@ import type {
   JsonInput,
   JsonLimits,
 } from "./json.js";
+import { assessWith, nativeChain } from "./native-draft.js";
+import type {
+  NativeDraftOptions,
+  NativeDraftResult,
+  NativeDraftChain,
+  NativeDraftEntry,
+} from "./native-draft.js";
 import { requireReady } from "./runtime.js";
 import { reportLimits } from "./report-limits.js";
 import {
@@ -434,6 +441,11 @@ export class Document extends DocumentSnapshot {
       options === undefined ? undefined : validationOptions(options),
     );
   }
+  /** Assess this parsed consumer using the unreleased native-reference draft. The returned assessment owns its snapshot independently. */
+  assessNativeDraft(options: NativeDraftOptions = {}): NativeDraftResult {
+    editableRaw(this);
+    return assessWith(options, (raw) => raw.assessDocument(editableRaw(this)));
+  }
   #commit(call: (raw: wasm.WasmDocument) => void): Document {
     editableRaw(this);
     const next = this.retain();
@@ -551,6 +563,10 @@ let validationResult: (
   report: string,
   proof?: wasm.WasmConformantDocument,
 ) => DocumentValidationResult;
+/** @internal */
+export let adoptConformant: (
+  raw: wasm.WasmConformantDocument,
+) => ConformantDocument;
 const conformanceToken = Symbol("established conformance");
 
 let assessDocument: (
@@ -558,7 +574,7 @@ let assessDocument: (
   limits?: ValidationLimits,
 ) => DocumentValidationResult;
 
-/** Retained proof for one immutable snapshot whose normative OBI rules were established. Obtain via validateDocument() or Document.validate(); preparation remains evaluator-dependent. It shares read-only inspection and deterministic disposal, without inheriting Document or its setters. */
+/** Retained proof for one immutable snapshot whose normative OBI rules were established. Obtain via validateDocument(), Document.validate() or an explicit draft assessment. Check isNativeDraft to distinguish the authority. Preparation remains evaluator-dependent. It shares read-only inspection and deterministic disposal, without inheriting Document or its setters. */
 export class ConformantDocument extends DocumentSnapshot {
   declare private readonly conformantDocumentBrand: void;
   private constructor(raw: wasm.WasmConformantDocument, token: symbol) {
@@ -569,6 +585,7 @@ export class ConformantDocument extends DocumentSnapshot {
     super(raw);
   }
   static {
+    adoptConformant = (raw) => new ConformantDocument(raw, conformanceToken);
     validationResult = (report, proof) => {
       try {
         const result =
@@ -610,6 +627,22 @@ export class ConformantDocument extends DocumentSnapshot {
         freeRaw(transfer);
       }
     };
+  }
+  /** True for proofs from the explicit native draft calls, even for by-value documents. */
+  get isNativeDraft(): boolean {
+    return sdkCall(() => conformantRaw(this).isNativeDraft());
+  }
+  /** Whether any native hop was used, including local fragments and nested examples. */
+  get usesNativeReferences(): boolean {
+    return sdkCall(() => conformantRaw(this).usesNativeReferences());
+  }
+  /** Estimated Rust snapshot bytes including native resources. Shared storage counts once per snapshot. Excludes JS copies, Wasm capacity and allocator overhead. */
+  retainedBytes(): number {
+    return sdkCall(() => conformantRaw(this).retainedBytes());
+  }
+  /** Borrow a draft selection chain by consumer key. Undefined for an unknown entry or a pinned proof. */
+  chain(entry: NativeDraftEntry): NativeDraftChain | undefined {
+    return nativeChain(() => conformantRaw(this), entry);
   }
   /** Retain an independent Rust proof for this same immutable snapshot. */
   retain(): ConformantDocument {
@@ -827,7 +860,7 @@ export class ConformantDocument extends DocumentSnapshot {
       throw error;
     }
   }
-  /** Locate a schema location in this document: the node its pointer names, with line and UTF-8 byte column in the document's text. undefined for a location in a supplied resource, or a pointer that names no node in this revision. Coordinates are computed on this call from the original text. A malformed location throws SdkError with code invalid-schema-location. */
+  /** Locate a consumer schema location. For native carriers use Schema.nativeUri and Schema.physicalLocation. Returns the node its pointer names, with line and UTF-8 byte column in the document's text. undefined for a location in a supplied resource, or a pointer that names no node in this revision. Coordinates are computed on this call from the original text. A malformed location throws SdkError with code invalid-schema-location. */
   locate(at: SchemaOrigin): SourceLocation | undefined {
     conformantRaw(this);
     // Reading the location can run caller code, so the handle is taken after it.

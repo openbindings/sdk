@@ -50,6 +50,8 @@ pub enum BoundaryFailureKind {
     Carrier(CarrierError),
     /// The supplied interface does not have a current conformance proof.
     InvalidDocument,
+    /// This proof uses native references the current opening payload cannot convey.
+    UnsupportedNativeReferences,
     /// An encoded value exceeds the selected exact-JSON bounds.
     EncodingLimit,
     /// A binding provider used an operation-layer reserved failure code.

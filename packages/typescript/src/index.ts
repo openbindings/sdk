@@ -81,3 +81,18 @@ export type {
   SchemaValidator,
 } from "./evaluator-contract.js";
 export { workerEvaluator, WorkerPreparedSchema } from "./worker-evaluator.js";
+export {
+  NATIVE_DRAFT_REVISION,
+  assessNativeDraft,
+  nativeDraftLimits,
+  NativeDraftAssessment,
+  NativeDraftResource,
+  NativeDraftLimits,
+  NativeDraftOptions,
+  NativeDraftEntry,
+  NativeDraftSite,
+  NativeDraftChain,
+  NativeDraftResult,
+  NativeDraftFinding,
+  NativeDraftReport,
+} from "./native-draft.js";

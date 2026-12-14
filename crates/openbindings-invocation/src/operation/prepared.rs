@@ -183,7 +183,7 @@ impl<V: SchemaValidator> PreparedOperation<V> {
             .try_fold(0usize, |bytes, schema| {
                 schema.retained_bytes().map(|retained| bytes + retained)
             })?;
-        Some(self.interface.document().retained_bytes() + self.operation.capacity() + schemas)
+        Some(self.interface.retained_bytes() + self.operation.capacity() + schemas)
     }
 
     /// Original document supplying binding meaning and schema reference context.

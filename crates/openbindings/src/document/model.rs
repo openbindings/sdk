@@ -92,12 +92,18 @@ entry!(
 
 impl ConformantDocument {
     fn operations_index(&self) -> &Operations {
+        if let Some(model) = &self.effective {
+            return model.operations();
+        }
         self.document
             .inner
             .operations
             .get_or_init(|| Operations::new(self.value()))
     }
     fn bindings_index(&self) -> &Bindings {
+        if let Some(model) = &self.effective {
+            return model.bindings();
+        }
         self.document
             .inner
             .bindings
@@ -107,6 +113,9 @@ impl ConformantDocument {
         self.bindings_index().entries.as_ref()
     }
     fn sources_index(&self) -> Option<&Namespace> {
+        if let Some(model) = &self.effective {
+            return model.sources();
+        }
         self.document
             .inner
             .sources
@@ -114,6 +123,9 @@ impl ConformantDocument {
             .as_ref()
     }
     fn dependencies_index(&self) -> Option<&Namespace> {
+        if let Some(model) = &self.effective {
+            return model.dependencies();
+        }
         self.document
             .inner
             .dependencies
@@ -248,6 +260,9 @@ impl Operation {
             .collect()
     }
     fn examples_index(&self) -> Option<&Namespace> {
+        if let Some(model) = &self.document().effective {
+            return model.examples(self.key());
+        }
         self.document()
             .operations_index()
             .entries

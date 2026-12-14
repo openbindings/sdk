@@ -203,6 +203,60 @@ call `initialize()` again on the next request. The
 [TypeScript reference](https://github.com/openbindings/sdk/blob/main/docs/typescript-reference.md#initialization)
 covers asset loading, retries and recovery.
 
+## Native references in the local draft
+
+The unreleased draft has separate entry points. `validateDocument` and
+`Document.validate()` still use the pinned rules. To assess a fixed resource
+snapshot, use `assessNativeDraft` on exact input or call
+`document.assessNativeDraft(options)` on a parsed consumer.
+
+```ts
+import { assessNativeDraft, initialize } from "@openbindings/sdk";
+
+await initialize();
+const result = assessNativeDraft(
+  '{"openbindings":"0.2.0","operations":{"run":{"$ref":"urn:op"}}}',
+  { resources: [{ uri: "urn:op", document: '{"aliases":["go"],"input":true}' }] },
+);
+if (result.status === "assessed") {
+  using assessment = result.assessment;
+  console.log(assessment.report.conclusion, assessment.report.complete);
+  const chain = assessment.chain({ kind: "operation", key: "run" });
+  console.log(chain?.site(1)); // urn:op, pointer ""
+  using proof = assessment.conformant();
+  console.log(proof?.operationIdentifiedBy("go")?.key); // run
+  using schema = proof?.inputSchema("run");
+  console.log(schema?.nativeUri, schema?.physicalLocation.pointer); // urn:op /input
+} else {
+  console.log(result.refusal);
+}
+```
+
+Each registration pairs one exact fragmentless absolute URI with either
+`document` (scalar text or a `Uint8Array`) or `absent: true` (confirmed
+nonexistence). Omit unavailable addresses. Duplicate and malformed admitted
+keys throw `SdkError`. Empty bytes, malformed JSON and JSON null remain
+distinct inputs. Nothing is fetched. Supply JSON Schema resources separately
+when preparing a schema. A schema with null retrieval URI uses its physical
+embedding. Keep `schema.nativeUri` with that pointer to distinguish carriers.
+`proof.locate()` inspects the consumer only.
+
+A partial assessment can still prove invalidity. Inspect the frozen report's
+evidence, completeness and contradiction flag even when findings are omitted.
+Only established conformance yields a proof. Each assessment, acquired proof,
+schema and exact value owns an independent lifetime. Dispose each one. A
+chain borrows its owner, while returned sites and reports survive disposal.
+`toBytes()` copies the original consumer, and `proof.asDocument()` returns
+that consumer without its native proof. Reassess explicitly after edits.
+
+Bound raw consumer size before calling, since even failed admission retains
+the original bytes. See `nativeDraftLimits()` for defaults. Exceeding the
+resource count or total URI and representation byte allowance declines the
+whole set. Reached external lookups then lack evidence. Traversal limits
+are independent of diagnostic retention. `retainedBytes()` estimates Rust
+storage shared by a snapshot. It excludes JavaScript copies, allocator
+overhead and Wasm capacity. Avoid counting shared owners twice.
+
 ## Use an application evaluator
 
 Import the default evaluator before initialization to select the evaluator-enabled Wasm asset.
