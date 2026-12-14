@@ -15,6 +15,7 @@ pub struct ComparisonContext {
 #[derive(Clone)]
 pub(crate) struct ContextData {
     pub(crate) document: JsonValue,
+    pub(crate) unsupported_embedding: bool,
     pub(crate) base: Option<String>,
     pub(crate) resources: Vec<(String, JsonValue)>,
 }
@@ -30,6 +31,7 @@ impl ComparisonContext {
         Self {
             data: Arc::new(ContextData {
                 document,
+                unsupported_embedding: false,
                 base: None,
                 resources: Vec::new(),
             }),
@@ -133,7 +135,8 @@ impl SchemaInput {
     pub fn schema(&self) -> &JsonValue {
         &self.schema
     }
-    /// Borrow the root used by fragment-only references.
+    /// Borrow the configured root. Comparisons refuse a typed schema whose
+    /// physical embedding lies outside this root's schema environment.
     pub fn document(&self) -> &JsonValue {
         self.context.document()
     }
@@ -144,6 +147,17 @@ impl SchemaInput {
 }
 impl From<&Schema> for SchemaInput {
     fn from(schema: &Schema) -> Self {
-        ComparisonContext::new(schema.document().document().value().clone()).schema(schema.json())
+        let proof = schema.document();
+        let mut context = ComparisonContext::new(proof.document().value().clone());
+        let value = schema.json();
+        // A detached value normally inherits caller-supplied reference context.
+        // A typed schema already has one. Never rebase a carrier schema or an
+        // operation selected inside local opaque data onto the consumer.
+        if proof.uses_native_references()
+            && !crate::reference::configured_top(proof.value(), value.view(), true)
+        {
+            Arc::make_mut(&mut context.data).unsupported_embedding = true;
+        }
+        context.schema(value)
     }
 }

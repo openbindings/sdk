@@ -79,7 +79,8 @@ impl Document {
     /// not counted here.
     /// Uses existing capacities; it does not parse, validate or initialize caches.
     /// Clones and proofs share storage: charge a snapshot once, reaching it from
-    /// a proof through [`ConformantDocument::document`]. Separately owned external
+    /// a pinned proof through [`ConformantDocument::document`]. Use
+    /// [`ConformantDocument::retained_bytes`] to include native owners. Separately owned external
     /// resources, evaluator validators and process-wide packaged schemas are not
     /// part of the snapshot. Excludes allocator overhead and Wasm memory growth.
     ///
@@ -97,10 +98,15 @@ impl Document {
     /// Tree and hash allocation sizes are estimates because their capacities or
     /// node occupancy are not exposed; this is not a process-memory measurement.
     pub fn retained_bytes(&self) -> usize {
+        backend::retained_bytes(self.value()) + self.retained_without_source()
+    }
+
+    // A physical native carrier may host several distinct §7 inventories.
+    // Its source arena is charged separately, once per snapshot.
+    pub(crate) fn retained_without_source(&self) -> usize {
         let inner = &self.inner;
         let mut bytes = size_of::<DocumentInner>()
             + 2 * size_of::<usize>()
-            + backend::retained_bytes(&inner.value)
             + vec_bytes(
                 &inner
                     .spaces_in

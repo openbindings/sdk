@@ -1,7 +1,7 @@
 # Pinned source-pull test inputs
 
 Interface-derived inputs target revision
-`a1c22a5776c8fdd20721b1ab1e293c8a9c5cb238`. The crate's tests and guide state the
+`13168988d9f8289c8ce4af4d0856b0beefd705c5`. The crate's tests and guide state the
 supported interface/profile scope. Additional SDK controls are identified below;
 they are test evidence, not replacements for the pinned publication.
 

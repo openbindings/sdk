@@ -52,11 +52,18 @@ impl ExternalSchemas {
         storage.exclude_document(space);
         let mut bytes = 0;
         if let Some(document) = document {
-            let document = document.document();
             bytes += document.retained_bytes();
-            if let Some(cached) = document.retained_resolution() {
-                storage.spaces.insert(Arc::as_ptr(cached));
-            }
+            document.visit_physical_documents(|physical| {
+                storage
+                    .arenas
+                    .insert(backend::occurrence(physical.value().view()).0);
+                if let Some(index) = physical.inner.schemas.get() {
+                    storage.indexes.insert(Arc::as_ptr(index));
+                }
+                if let Some(cached) = physical.retained_resolution() {
+                    storage.spaces.insert(Arc::as_ptr(cached));
+                }
+            });
         }
         let inner = &self.inner;
         bytes += size_of::<ExternalSchemasInner>()

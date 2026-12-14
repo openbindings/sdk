@@ -7,6 +7,8 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / 'crates/openbindings-schema-evaluator-test-support/fixtures/alignment.json'
 DECLARATIONS = [
+    ('crates/openbindings/src/conformance/effective/api.rs', 'SPEC_REVISION', 'native_revision'),
+    ('packages/typescript/src/native-draft.ts', 'NATIVE_DRAFT_REVISION', 'native_revision'),
     ('crates/openbindings/src/version.rs', 'APPLIED_SPEC_REVISION', 'spec_revision'),
     ('crates/openbindings-http-discovery/src/lib.rs', 'APPLIED_COMPANION_REVISION', 'spec_revision'),
     ('packages/typescript/src/http-discovery.ts', 'APPLIED_COMPANION_REVISION', 'spec_revision'),
@@ -56,6 +58,7 @@ def main():
     parser.add_argument('--self-test', action='store_true')
     args = parser.parse_args()
     pins = json.loads(MANIFEST.read_text(encoding='utf-8'))
+    pins['native_revision'] = (ROOT / 'tools/qualification/native-revision.txt').read_text().strip()
     sources = {path: (ROOT / path).read_text(encoding='utf-8') for path, _, _ in DECLARATIONS}
     check(sources, pins)
     print(json.dumps({'status': 'pass', 'declarations': len(DECLARATIONS),

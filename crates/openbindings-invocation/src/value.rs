@@ -71,16 +71,19 @@ impl BindingRequest {
     /// Encode the current opening payload under default exact-JSON bounds.
     ///
     /// # Errors
-    /// Rejects an empty binding key or an encoding exceeding its resource bounds.
+    /// Rejects an empty binding key, unsupported native reference transfer,
+    /// or an encoding exceeding its resource bounds.
     pub fn to_json(&self) -> Result<JsonValue, BoundaryFailure> {
         self.to_json_with_limits(JsonLimits::default())
     }
     /// Encode under explicit bounds, preserving original interface/context values.
     ///
     /// # Errors
-    /// Rejects an empty binding key or an encoding exceeding its resource bounds.
+    /// Rejects an empty binding key, unsupported native reference transfer,
+    /// or an encoding exceeding its resource bounds.
     pub fn to_json_with_limits(&self, limits: JsonLimits) -> Result<JsonValue, BoundaryFailure> {
         self.admit()?;
+        transferable(&self.interface)?;
         encode(&Fields(self), limits)
     }
 }
@@ -94,6 +97,7 @@ impl fmt::Debug for BindingRequest {
 impl Serialize for BindingRequest {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.admit().map_err(serde::ser::Error::custom)?;
+        transferable(&self.interface).map_err(serde::ser::Error::custom)?;
         Fields(self).serialize(serializer)
     }
 }
@@ -108,6 +112,19 @@ impl Serialize for Fields<'_> {
         }
         map.end()
     }
+}
+
+// The receiver revalidates only the authored JSON with the pinned reader.
+// Even consumer-local native hops need a draft-aware reader. Keep this check
+// out of in-process admission, where the provider receives the proof itself.
+pub(crate) fn transferable(interface: &ConformantDocument) -> Result<(), BoundaryFailure> {
+    if interface.uses_native_references() {
+        return Err(failure(
+            BoundaryFailureKind::UnsupportedNativeReferences,
+            "/interface",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn interface(value: JsonRef<'_>) -> Result<ConformantDocument, BoundaryFailure> {

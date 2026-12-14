@@ -1,0 +1,437 @@
+//! Explicit assessment against the local native-reference working draft.
+//!
+//! This does not change the authority applied by [`Document::validate`]. No
+//! lookup performs I/O. Each run owns independent evidence and typed indexes.
+//! Supply external JSON Schemas separately when preparing an instance validator.
+//!
+//! ```
+//! use openbindings::native_draft::{assess, Entry, Limits, Resource};
+//! let input = br#"{"openbindings":"0.2.0","operations":{"go":{"$ref":"urn:op"}}}"#;
+//! let resources = vec![Resource::Present {
+//!     uri: "urn:op".into(), bytes: br#"{"aliases":["run"]}"#.to_vec(),
+//! }];
+//! let result = assess(input, resources, Limits::default()).unwrap();
+//! let proof = result.conformant().unwrap();
+//! assert_eq!(proof.operation_identified_by("run").unwrap().key(), "go");
+//! assert_eq!(proof.as_bytes(), input);
+//! assert_eq!(proof.native_chain(Entry::Operation("go")).unwrap().sites().len(), 2);
+//! ```
+use super::*;
+pub use crate::native::{Gap, RegistrationError, Stop, Violation};
+
+/// Exact specification revision applied by native draft assessment.
+pub const SPEC_REVISION: &str = "2f53fad8b3cb9907483afe3b88fd910a32d845ba";
+
+/// A registration under an exact absolute URI without a fragment.
+/// Omit a URI when its representation is unavailable.
+pub enum Resource {
+    /// An exact representation. Empty bytes and malformed JSON remain input evidence.
+    Present {
+        /// Exact address, including the query.
+        uri: String,
+        /// Original document bytes.
+        bytes: Vec<u8>,
+    },
+    /// Positive evidence that no representation exists.
+    Absent {
+        /// Exact address whose absence is established.
+        uri: String,
+    },
+}
+impl Resource {
+    fn uri(&self) -> &str {
+        match self {
+            Self::Present { uri, .. } | Self::Absent { uri } => uri,
+        }
+    }
+}
+
+/// Whole-set preflight. A vector of [`Resource`] converts directly.
+pub enum Resources {
+    /// Ordered registrations. Repeated keys are configuration errors.
+    Supplied(Vec<Resource>),
+    /// The caller already declined this whole set on size grounds.
+    /// All external lookups encounter [`Gap::ResourceLimit`].
+    Limited,
+}
+impl From<Vec<Resource>> for Resources {
+    fn from(value: Vec<Resource>) -> Self {
+        Self::Supplied(value)
+    }
+}
+
+/// Inclusive limits. Zero is valid. Input admission additionally applies
+/// [`JsonLimits::default`] to each new JSON text. No limit proves invalidity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Limits {
+    /// Registrations, including confirmed absences. Default 256.
+    pub max_resources: usize,
+    /// Total UTF-8 URI and representation bytes, excluding consumer. Default 32 MiB.
+    /// Exceeding either registration limit declines the entire set before registration.
+    pub max_resource_bytes: usize,
+    /// Total attempted native lookups. Default 65,536.
+    pub max_hops: usize,
+    /// Total decoded reference string bytes. Default 8 MiB.
+    pub max_reference_bytes: usize,
+    /// Total selected JSON token lengths plus defining URI bytes, including
+    /// repeated selections. Default 128 MiB. Physical inputs and their
+    /// inventories are independently bounded by input admission.
+    pub max_work_bytes: usize,
+    /// Maximum number of explanations. Default 4,096.
+    pub max_findings: usize,
+    /// Total URI and pointer text bytes in findings. Default 8 MiB.
+    pub max_pointer_bytes: usize,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_resources: 256,
+            max_resource_bytes: 32 << 20,
+            max_hops: 65536,
+            max_reference_bytes: 8 << 20,
+            max_work_bytes: 128 << 20,
+            max_findings: MAX_FINDINGS,
+            max_pointer_bytes: MAX_FINDING_POINTER_BYTES,
+        }
+    }
+}
+
+/// Refusals outside the assessment partition.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    /// The declared version is governed elsewhere.
+    Version(VersionRefusal),
+    /// Invalid registration syntax or repeated URI.
+    Registration(RegistrationError),
+}
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Version(v) => v.fmt(f),
+            Self::Registration(RegistrationError::InvalidKey) => {
+                f.write_str("expected an absolute native URI without a fragment")
+            }
+            Self::Registration(RegistrationError::RepeatedKey) => {
+                f.write_str("duplicate native resource URI")
+            }
+        }
+    }
+}
+impl std::error::Error for Error {}
+
+/// An explanation with physical coordinates. The native URI is independent
+/// of any JSON Schema retrieval address or identifier.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct Finding {
+    /// A single proven or unresolved rule, if identifiable.
+    pub rule: Option<&'static str>,
+    /// The status of this particular observation.
+    pub status: Evidence,
+    /// Machine-readable reason.
+    pub code: &'static str,
+    /// Human-readable guidance.
+    pub message: String,
+    /// Exact physical address, or None for the consumer.
+    pub uri: Option<String>,
+    /// Physical source coordinates. Pointers with unpaired units are
+    /// preserved here and replaced lossily in normal JSON serialization.
+    pub location: Option<SourceLocation>,
+}
+
+/// The local draft result. Completeness and diagnostic truncation are
+/// independent of the verdict. See [`SPEC_REVISION`] for the draft.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct Report {
+    /// Any proven failure wins over missing evidence.
+    pub conclusion: Conformance,
+    /// Evidence for OBI-01 through OBI-16.
+    pub evidence: BTreeMap<&'static str, Evidence>,
+    /// All required evidence was available within processing limits.
+    pub complete: bool,
+    /// A joint impossibility was proved without assigning a particular rule.
+    pub contradiction: bool,
+    /// Retained explanations.
+    pub findings: Vec<Finding>,
+    /// At least one explanation did not fit.
+    pub findings_truncated: bool,
+}
+
+/// An immutable assessment retaining its raw consumer even on parse failure.
+#[derive(Clone)]
+#[must_use]
+pub struct Assessment {
+    inner: Arc<Inner>,
+}
+struct Inner {
+    report: Report,
+    input: Input,
+}
+enum Input {
+    Admitted(Arc<Effective>),
+    Rejected(Box<[u8]>),
+}
+macro_rules! structural_debug {
+    ($($ty:ty),*) => {$(impl fmt::Debug for $ty {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.debug_struct(stringify!($ty)).finish_non_exhaustive()
+        }
+    })*};
+}
+structural_debug!(Resource, Resources, Finding, Report, Assessment);
+
+/// Select an entry by consumer keys. A nested chain begins at the terminal operation.
+#[derive(Clone, Copy)]
+pub enum Entry<'a> {
+    /// Operation key.
+    Operation(&'a str),
+    /// Source key.
+    Source(&'a str),
+    /// Binding key.
+    Binding(&'a str),
+    /// Dependency key.
+    Dependency(&'a str),
+    /// Operation key followed by example key.
+    Example(&'a str, &'a str),
+}
+
+/// A per-use path borrowing an immutable snapshot.
+pub struct Chain<'a>(&'a Selection);
+structural_debug!(Entry<'_>, Chain<'_>);
+impl<'a> Chain<'a> {
+    /// Original occurrence followed by each inspected hop in order.
+    /// None means the consumer. Each value retains its owner's exact source
+    /// bytes and [`JsonValue::location`] from that physical document's root.
+    pub fn sites(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (Option<&'a str>, &'a JsonValue)> + use<'a> {
+        self.0
+            .path
+            .iter()
+            .map(|site| (site.uri.as_deref(), &site.value))
+    }
+    /// Selection failure, if any. A selected terminal may still fail conformance.
+    pub fn stop(&self) -> Option<&'a Stop> {
+        self.0.stop.as_ref()
+    }
+}
+impl Effective {
+    fn chain(&self, entry: Entry<'_>) -> Option<Chain<'_>> {
+        let selection = match entry {
+            Entry::Operation(k) => self.operations.get(k),
+            Entry::Source(k) => self.sources.get(k),
+            Entry::Binding(k) => self.bindings.get(k),
+            Entry::Dependency(k) => self.dependencies.get(k),
+            Entry::Example(op, k) => self.operations.get(op)?.operation.as_ref()?.examples.get(k),
+        };
+        selection.map(Chain)
+    }
+}
+impl Assessment {
+    fn model(&self) -> Option<&Arc<Effective>> {
+        match &self.inner.input {
+            Input::Admitted(m) => Some(m),
+            Input::Rejected(_) => None,
+        }
+    }
+    /// Borrow the immutable draft evidence.
+    pub fn report(&self) -> &Report {
+        &self.inner.report
+    }
+    /// Borrow the exact consumer bytes, even when parsing failed.
+    pub fn as_bytes(&self) -> &[u8] {
+        match &self.inner.input {
+            Input::Admitted(m) => m.snapshot.consumer.as_bytes(),
+            Input::Rejected(raw) => raw,
+        }
+    }
+    /// Consumer if admitted. Ordinary validation on it remains pinned.
+    pub fn document(&self) -> Option<&Document> {
+        Some(&self.model()?.snapshot.consumer)
+    }
+    /// Retain the proof and all physical owners only after established conformance.
+    pub fn conformant(&self) -> Option<ConformantDocument> {
+        if self.report().conclusion != Conformance::Conformant {
+            return None;
+        }
+        let model = self.model()?;
+        Some(ConformantDocument {
+            document: model.snapshot.consumer.clone(),
+            effective: Some(model.clone()),
+        })
+    }
+    /// Inspect even an incomplete chain. None means no such known entry.
+    pub fn chain(&self, entry: Entry<'_>) -> Option<Chain<'_>> {
+        self.model()?.chain(entry)
+    }
+}
+impl ConformantDocument {
+    /// True for proofs obtained through explicit native draft assessment.
+    pub fn is_native_draft(&self) -> bool {
+        self.effective.is_some()
+    }
+    /// Whether an actual native hop was used, including local and nested ones.
+    /// Constant time. Opaque and JSON Schema references never count.
+    pub fn uses_native_references(&self) -> bool {
+        self.effective.as_ref().is_some_and(|model| model.used)
+    }
+    /// Inspect the retained draft path. Pinned proofs have no native paths.
+    pub fn native_chain(&self, entry: Entry<'_>) -> Option<Chain<'_>> {
+        self.effective.as_ref()?.chain(entry)
+    }
+}
+
+impl Resources {
+    fn preflight(self, limits: Limits) -> Self {
+        if let Self::Supplied(items) = &self {
+            if items.len() > limits.max_resources {
+                return Self::Limited;
+            }
+            let mut remaining = limits.max_resource_bytes;
+            for item in items {
+                let bytes = match item {
+                    Resource::Present { bytes, .. } => bytes.len(),
+                    Resource::Absent { .. } => 0,
+                };
+                let Some(left) = remaining
+                    .checked_sub(item.uri().len())
+                    .and_then(|n| n.checked_sub(bytes))
+                else {
+                    return Self::Limited;
+                };
+                remaining = left;
+            }
+        }
+        self
+    }
+    fn register(self, consumer: Document) -> Result<Snapshot, Error> {
+        let Self::Supplied(mut items) = self else {
+            return Ok(Snapshot {
+                consumer,
+                limited: true,
+                resources: BTreeMap::new(),
+            });
+        };
+        let pairs = items.iter_mut().map(|item| {
+            let value = match item {
+                Resource::Present { bytes, .. } => native::Resource::Bytes(
+                    std::mem::take(bytes).into_boxed_slice(),
+                    OnceLock::new(),
+                ),
+                Resource::Absent { .. } => native::Resource::Absent,
+            };
+            (item.uri(), value)
+        });
+        Snapshot::new(consumer, pairs).map_err(Error::Registration)
+    }
+}
+
+impl Assessment {
+    fn new(input: Input, findings: Findings, conclusion: Conformance) -> Self {
+        let report = Report {
+            conclusion,
+            evidence: findings.evidence,
+            complete: !findings.incomplete,
+            contradiction: findings.contradiction,
+            findings: findings.diagnostics,
+            findings_truncated: findings.truncated,
+        };
+        Self {
+            inner: Arc::new(Inner { input, report }),
+        }
+    }
+}
+
+/// Assess exact consumer bytes against an explicitly supplied resource set.
+/// Failed consumer admission yields evidence and retains the input bytes.
+/// The caller must bound the size of raw buffers it is willing to retain.
+///
+/// # Errors
+/// Returns a version refusal or an invalid registration. An over-budget
+/// resource set is declined as a whole before registration.
+pub fn assess(
+    bytes: &[u8],
+    resources: impl Into<Resources>,
+    limits: Limits,
+) -> Result<Assessment, Error> {
+    match Document::parse(bytes) {
+        Ok(doc) => doc.assess_native_draft(resources, limits),
+        Err(error) => {
+            let mut findings = Findings::new(limits);
+            let limit = error.kind() == InputErrorKind::Limit;
+            for status in findings.evidence.values_mut() {
+                *status = if limit {
+                    Evidence::Inconclusive
+                } else {
+                    Evidence::NotApplicable
+                };
+            }
+            findings.input(None, &error);
+            let conclusion = if limit {
+                Conformance::Undetermined
+            } else {
+                Conformance::NonConformant
+            };
+            Ok(Assessment::new(
+                Input::Rejected(bytes.into()),
+                findings,
+                conclusion,
+            ))
+        }
+    }
+}
+impl Document {
+    /// Assess this parsed consumer against a fresh native draft snapshot.
+    /// Never reads or replaces the ordinary pinned validation cache.
+    ///
+    /// # Errors
+    /// Returns a version refusal before selection or a registration error
+    /// for an admitted set with invalid or repeated URI keys.
+    pub fn assess_native_draft(
+        &self,
+        resources: impl Into<Resources>,
+        limits: Limits,
+    ) -> Result<Assessment, Error> {
+        if let Some(refusal) = version_refusal(self.value()) {
+            return Err(Error::Version(refusal));
+        }
+        let snapshot = resources.into().preflight(limits).register(self.clone())?;
+        let result = snapshot.assess_with(limits).map_err(Error::Version)?;
+        let conclusion = result.conclusion();
+        Ok(Assessment::new(
+            Input::Admitted(result.model),
+            result.findings,
+            conclusion,
+        ))
+    }
+}
+
+impl Assessment {
+    /// Estimate currently retained heap storage, including the report and
+    /// any evidence owners shared with [`Self::conformant`]. Count shared
+    /// snapshots once. This does not initialize caches or measure peak memory.
+    pub fn retained_bytes(&self) -> usize {
+        let report = self.report();
+        let input = match &self.inner.input {
+            Input::Admitted(model) => model.retained_bytes(),
+            Input::Rejected(raw) => raw.len(),
+        };
+        input
+            + size_of::<Inner>()
+            + 2 * size_of::<usize>()
+            + backend::btree_bytes(&report.evidence)
+            + backend::vec_bytes(&report.findings)
+            + report
+                .findings
+                .iter()
+                .map(|f| {
+                    f.message.capacity()
+                        + f.uri.as_ref().map_or(0, String::capacity)
+                        + f.location
+                            .as_ref()
+                            .and_then(SourceLocation::pointer)
+                            .map_or(0, backend::pointer_retained_bytes)
+                })
+                .sum::<usize>()
+    }
+}

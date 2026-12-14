@@ -126,6 +126,11 @@ impl<'a> Attempt<'a> {
     }
     pub(crate) fn request(&mut self, request: &PullRequest) -> Result<(), Failure> {
         self.check()?;
+        // The report and prospective edits address the authored consumer.
+        // A referenced entry may be owned elsewhere or shared by many keys.
+        if request.interface().uses_native_references() {
+            return Err(Failure::UnsupportedNativeReferences);
+        }
         // Count the request envelope with its original exact JSON tokens.
         // Check the source length before scanning it for JSON escapes.
         let source = request.source();

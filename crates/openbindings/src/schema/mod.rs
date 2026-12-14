@@ -27,6 +27,9 @@ use std::fmt;
 pub struct Schema {
     document: ConformantDocument,
     value: JsonValue,
+    // Separate cache authority for each physical §7 environment.
+    embedding: Option<Document>,
+    native_uri: Option<std::sync::Arc<str>>,
 }
 #[derive(Clone, Copy)]
 pub(crate) enum Side {
@@ -42,13 +45,21 @@ impl Schema {
     pub(crate) fn contained(document: &ConformantDocument, value: JsonValue) -> Self {
         Self {
             document: document.clone(),
+            native_uri: None,
+            embedding: document
+                .effective
+                .as_ref()
+                .and_then(|model| model.consumer_environment.clone()),
             value,
         }
     }
     pub(crate) fn declared(operation: &Operation, side: Side) -> Option<Self> {
-        operation
-            .field(side)
-            .map(|value| Self::contained(operation.document(), value.to_owned()))
+        let mut schema = Self::contained(operation.document(), operation.field(side)?.to_owned());
+        if let Some(model) = &operation.document().effective {
+            schema.embedding = Some(model.embedding(operation.key()).clone());
+            schema.native_uri = model.operation_uri(operation.key());
+        }
+        Some(schema)
     }
     /// Retain the original exact schema value. Absence is represented by the
     /// document slot's `None`, never by a fabricated true schema.
@@ -59,7 +70,14 @@ impl Schema {
     pub fn document(&self) -> &ConformantDocument {
         &self.document
     }
-    /// Locate this schema in its original document, without a generated URI.
+    /// Exact native address of the physical document containing this schema,
+    /// or None for the consumer. This is independent of JSON Schema retrieval
+    /// identity, nested identifiers and the evaluation base.
+    pub fn native_uri(&self) -> Option<&str> {
+        self.native_uri.as_deref()
+    }
+    /// Locate this schema in its physical embedding, without a generated URI.
+    /// Use [`Self::native_uri`] alongside this pointer to distinguish carriers.
     pub fn location(&self) -> SchemaOrigin {
         SchemaOrigin::new(
             None,

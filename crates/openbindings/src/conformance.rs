@@ -1,4 +1,5 @@
 //! Document conformance: rule evidence, findings, admission and proof creation.
+pub(crate) mod effective;
 use crate::{
     fixed_schema,
     schema::inventory::{self, DIALECT, SameDocument},
@@ -325,9 +326,10 @@ impl DocumentValidation {
     /// Return a retained proof only for a conformant report; non-conformant and undetermined reports return `None`.
     pub fn conformant(&self) -> Option<ConformantDocument> {
         if self.report.conclusion == Conformance::Conformant {
-            self.document
-                .clone()
-                .map(|document| ConformantDocument { document })
+            self.document.clone().map(|document| ConformantDocument {
+                document,
+                effective: None,
+            })
         } else {
             None
         }
@@ -721,15 +723,18 @@ impl<'a> Checks<'a> {
     fn not_applicable_after_json(&mut self) {
         self.evidence[Rule::Obi02 as usize..].fill(Evidence::NotApplicable);
     }
-    fn finish(mut self) -> ValidationReport {
+    fn locate_findings(&mut self) {
         let nodes: Vec<_> = self.pending_locations.iter().map(|(_, at)| *at).collect();
         for ((index, _), location) in self
             .pending_locations
-            .into_iter()
+            .drain(..)
             .zip(backend::locations(&nodes))
         {
             self.findings[index].location = Some(location);
         }
+    }
+    fn finish(mut self) -> ValidationReport {
+        self.locate_findings();
         let conclusion = if self.evidence.contains(&Evidence::Violated) {
             Conformance::NonConformant
         } else if self.evidence.contains(&Evidence::Inconclusive) {
@@ -803,7 +808,7 @@ impl<'a> Checks<'a> {
     }
 }
 const NAME_GRAMMAR_MESSAGE: &str = "a name must be a nonempty ASCII string: start with a letter, digit or underscore; then use letters, digits, underscores, dots or hyphens";
-/// Test the normative name grammar: ASCII letter, digit or underscore first, followed by ASCII letters, digits, underscores, dots or hyphens. No Unicode normalization or case folding is performed.
+/// Test the pinned by-value name grammar: ASCII letter, digit or underscore first, followed by ASCII letters, digits, underscores, dots or hyphens. No Unicode normalization or case folding is performed.
 pub fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.bytes().enumerate().all(|(i, c)| {
@@ -824,25 +829,9 @@ pub(crate) fn assess_value(
         c.not_applicable_after_json();
         return Ok(c.finish());
     }
-    match value.get("openbindings") {
-        Some(v)
-            if v.as_str()
-                .is_some_and(|s| check_version(s) != VersionDecision::Malformed) => {}
-        Some(v) => c.violation(
-            Rule::Obi03,
-            v,
-            "semver",
-            "openbindings must be a SemVer 2.0.0 string",
-        ),
-        None => c.violation(
-            Rule::Obi03,
-            value.view(),
-            "missing-version",
-            "required openbindings member is absent",
-        ),
-    }
+    c.version(value);
     c.fixed(value.view(), Rule::Obi02, false);
-    c.entry_names(value);
+    c.entry_names(value, is_valid_name, NAME_GRAMMAR_MESSAGE);
     c.operation_names(value);
     c.entry_references(value);
     c.contained_schemas(document);
@@ -850,6 +839,25 @@ pub(crate) fn assess_value(
 }
 
 impl<'a> Checks<'a> {
+    fn version(&mut self, value: &'a JsonValue) {
+        match value.get("openbindings") {
+            Some(v)
+                if v.as_str()
+                    .is_some_and(|s| check_version(s) != VersionDecision::Malformed) => {}
+            Some(v) => self.violation(
+                Rule::Obi03,
+                v,
+                "semver",
+                "openbindings must be a SemVer 2.0.0 string",
+            ),
+            None => self.violation(
+                Rule::Obi03,
+                value.view(),
+                "missing-version",
+                "required openbindings member is absent",
+            ),
+        }
+    }
     fn json_evidence(&mut self, value: &'a JsonValue) {
         // Version declaration follows §8.1's JSON grammar, independently of this
         // line's OBI-01 exclusions. OBI-02 through OBI-14 require OBI-01 (§10).
@@ -879,7 +887,12 @@ impl<'a> Checks<'a> {
         }
     }
 
-    fn entry_names(&mut self, value: &'a JsonValue) {
+    fn entry_names(
+        &mut self,
+        value: &'a JsonValue,
+        valid: fn(&str) -> bool,
+        message: &'static str,
+    ) {
         for map in [
             "schemas",
             "operations",
@@ -889,13 +902,8 @@ impl<'a> Checks<'a> {
         ] {
             if let Some(entries) = value.get(map).and_then(|v| v.members()) {
                 for entry in entries {
-                    if !entry.name.as_str().is_some_and(is_valid_name) {
-                        self.violation(
-                            Rule::Obi04,
-                            entry.name,
-                            "name-grammar",
-                            NAME_GRAMMAR_MESSAGE,
-                        );
+                    if !entry.name.as_str().is_some_and(valid) {
+                        self.violation(Rule::Obi04, entry.name, "name-grammar", message);
                     }
                 }
             }

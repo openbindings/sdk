@@ -4,6 +4,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 mod json;
+
+mod native;
 mod uri;
 mod version;
 pub use json::*;
@@ -11,6 +13,7 @@ pub use version::*;
 
 mod conformance;
 mod document;
+pub use conformance::effective::api as native_draft;
 pub use conformance::*;
 mod fixed_schema;
 pub use document::*;
@@ -20,3 +23,7 @@ pub use schema::*;
 
 mod control;
 pub use control::*;
+
+#[cfg(feature = "native-qualification")]
+#[doc(hidden)]
+pub use conformance::effective::qualification;

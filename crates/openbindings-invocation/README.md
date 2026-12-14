@@ -20,6 +20,14 @@ For a complete protocol implementation walkthrough, read
 an evaluator and external schemas. The SDK chooses
 no async runtime, registry, transport, credential store or retry policy.
 
+In-process requests retain the complete proof, including any draft native
+references. The current opening payload carries only the authored interface.
+Call `to_json` before starting a transport. Both request encoders and binding
+Serde serialization refuse native hops, including local fragments, before
+writing the opening. The local error is `UnsupportedNativeReferences` at
+`/interface`. The pinned reader cannot interpret these hops. Unused native
+registrations, JSON Schema references and opaque data still round-trip by value.
+
 Implement `handle_invoke` and `handle_preflight`, then import `BindingInvokerExt`
 to call the checked `invoke` and `preflight` methods directly on your kind implementation.
 These SDK-owned methods perform admission, cancellation and result checks;
@@ -34,7 +42,7 @@ Both implement `BindingInvoker` and `CanActOnKind`, so checked calls and
 `DefaultOperationInvoker` work over them; each call allocates its future once.
 
 This implementation targets the binding-invoker and operation-invoker **0.1**
-interfaces at revision `a1c22a5776c8fdd20721b1ab1e293c8a9c5cb238`, independently of
+interfaces at revision `13168988d9f8289c8ce4af4d0856b0beefd705c5`, independently of
 OpenBindings **0.2** and the package version.
 
 ```rust

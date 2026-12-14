@@ -8,15 +8,31 @@ For a complete protocol implementation walkthrough, read
 [writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
 
 This unpublished companion implements source-puller version
-0.1 at interfaces revision `a1c22a5776c8fdd20721b1ab1e293c8a9c5cb238`.
+0.1 at interfaces revision `13168988d9f8289c8ce4af4d0856b0beefd705c5`.
 It carries additions to one original document and the report for the
 pulled source. Kind implementations own source interpretation and projection.
 A report is a producer claim, not proof of live availability or fidelity.
 
+Checked pulls and `PullResult::validate_for` return
+`PullValidationError::UnsupportedNativeReferences` for a proof that uses
+draft native references. The checked caller stops before provider work.
+A report addresses entries in one authored document and cannot assign edits
+to shared targets or other owners. Keep the original proof and its resources.
+
+With an explicit by-value draft proof, additions are assessed under that same
+draft. Input locations in `existing`, `through`, `references` and `alsoIdentifies`
+use JSON Pointer tokens without the leading slash. For instance
+`operations/a/input` is the input slot of `a`, while `operations/a~1input` is the
+operation `a/input`. Escape tilde as `~0` before escaping slash as `~1`.
+Percent signs are literal. Ordinary key fields and entry-only labels such as
+`uses` retain the exact key after the first slash. The previous name alphabet
+uses neither slash nor tilde, so every formerly valid location is unchanged.
+This draft convention needs an explicit shared contract before distribution.
+
 The carriers preserve exact JSON, allowed output metadata and absence versus null.
 `OmittedEntry` borrows `item`, `existing`, `also_identifies`, `offered`, `through`
 and `identifier` through accessors using the pinned
-[Report contract's label forms](https://github.com/openbindings/interfaces/blob/a1c22a5776c8fdd20721b1ab1e293c8a9c5cb238/source-puller/README.md#report); absent
+[Report contract's label forms](https://github.com/openbindings/interfaces/blob/13168988d9f8289c8ce4af4d0856b0beefd705c5/source-puller/README.md#report); absent
 members stay `None`. A proposal carries only fields the kind owns. Unknown metadata does not propose an edit. No TypeScript interface API is implied.
 
 On an `unassessed` entry, `ExistingEntry::judged_parts_current()` reads the

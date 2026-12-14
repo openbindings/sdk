@@ -101,6 +101,10 @@ impl Resources {
     ) -> Result<Self, Failure> {
         // A call canonicalizes independently constructed inputs for the same root.
         let context = &input.context;
+        if context.data.unsupported_embedding {
+            attempt.check()?;
+            return Err(Failure::from(FailureKind::UnsupportedCapability).with_side(side));
+        }
         let mut index = context.index.clone();
         for position in 0..attempt.contexts.len() {
             let known = attempt.contexts[position].clone();
@@ -405,7 +409,7 @@ fn enclosing(schema: JsonRef<'_>) -> Option<JsonRef<'_>> {
         })
         .then_some(grandparent)
 }
-fn configured_top(root: JsonRef<'_>, top: JsonRef<'_>, obi: bool) -> bool {
+pub(crate) fn configured_top(root: JsonRef<'_>, top: JsonRef<'_>, obi: bool) -> bool {
     let same = |a, b| backend::occurrence(a) == backend::occurrence(b);
     if !obi || !is_obi(root) {
         return same(root, top);

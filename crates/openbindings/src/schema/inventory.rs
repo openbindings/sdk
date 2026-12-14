@@ -120,7 +120,9 @@ impl SchemaEnvironment {
             .charge_allocation(256)
             .map_err(|failure| construction_failure(failure, schema))?;
         let space = schema
-            .document()
+            .embedding
+            .as_ref()
+            .unwrap_or_else(|| schema.document().document())
             .resolution_bounded(external, maximum_nodes, maximum_identity, control)
             .map_err(|failure| construction_failure(failure, schema))?;
         control

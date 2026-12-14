@@ -11,6 +11,7 @@
 //! document's own arena plus a bounded matcher cache and the capped findings,
 //! and its stack depth follows the fixed schemas, not the instance.
 mod local;
+pub mod native;
 use crate::{JsonRef, JsonValue};
 use jsonschema::json::{JsonNumber, Node};
 use jsonschema::{Draft, Keyword, Retrieve, ValidationError, ValidationOptions, Validator};

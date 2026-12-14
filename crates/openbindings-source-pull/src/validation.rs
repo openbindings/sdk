@@ -87,6 +87,21 @@ fn prospective(
     let prospective = request.interface().document().edit(&edits);
     attempt.check()?;
     let prospective = prospective.map_err(Failure::Edit)?;
+    // Preserve the selected authority. Never hand a provider an implicit
+    // reference resolver or accept additions that introduce a native hop.
+    if request.interface().is_native_draft() {
+        let assessment = prospective
+            .assess_native_draft(Vec::new(), Default::default())
+            .map_err(|_| Failure::InvalidDraftAdditions)?;
+        attempt.check()?;
+        let proof = assessment
+            .conformant()
+            .ok_or(Failure::InvalidDraftAdditions)?;
+        if proof.uses_native_references() {
+            return Err(Failure::UnsupportedNativeReferences);
+        }
+        return Ok(proof);
+    }
     let validation = prospective.validate();
     attempt.check()?;
     let validation = validation.map_err(Failure::Version)?;

@@ -364,6 +364,8 @@ def main():
                "node": node_version, "npmVersion": npm_version,
                "specification": {"commit": spec["spec_commit"], "cases": spec["count"],
                                  "inventorySha256": digest(spec_inventory)},
+               "nativeDraft": {"commit": (ROOT / "tools/qualification/native-revision.txt").read_text().strip(),
+                               "schemaSha256": digest(ROOT / "crates/openbindings-internal-schema/src/fixed_schema/native-draft.json")},
                "dependencyIdentitiesSha256": digest(ROOT / "docs/dependency-isolation.json"),
                "workspaceLockSha256": digest(ROOT / "Cargo.lock"),
                "npm": {"archive": npm_archive.name, "sha256": digest(npm_archive), "buildIdentity": identity},

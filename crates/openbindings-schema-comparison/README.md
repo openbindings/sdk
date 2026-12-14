@@ -3,9 +3,16 @@
 `InterfaceIssueKind` is non-exhaustive. Downstream matches must preserve an
 unknown issue as a refusal or propagate it rather than infer compatibility.
 
+An interface check uses one schema environment per side. It returns
+`UnsupportedCapability` before callbacks if either proof uses a draft operation
+reference. For individual schemas, use `SchemaInput::from(&schema)`. It keeps
+consumer positions usable and refuses schemas outside the consumer environment
+during comparison. Manually detaching JSON and supplying a new context loses
+that protection.
+
 Compare schemas by normalized identity or directional compatibility under profile
 `OB-2020-12` version `0.1`, pinned at interfaces revision
-`a1c22a5776c8fdd20721b1ab1e293c8a9c5cb238`. This unpublished companion is independent
+`13168988d9f8289c8ce4af4d0856b0beefd705c5`. This unpublished companion is independent
 of OpenBindings document conformance and the value evaluator. It implements the profile's
 directional rules and the source puller's reference
 rule for reuse and existing-entry identity.

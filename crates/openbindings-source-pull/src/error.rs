@@ -144,6 +144,10 @@ impl std::error::Error for RelationshipError {}
 pub enum PullValidationError {
     /// The source to pull is absent from the original document.
     MissingSource,
+    /// The current report and edit model cannot preserve native reference ownership.
+    UnsupportedNativeReferences,
+    /// Draft additions failed assessment under the request's authority.
+    InvalidDraftAdditions,
     /// A report/document relationship was contradicted. The cause is available through `Error::source()`.
     Relationship(RelationshipError),
     /// A finite local handoff or relationship allowance was exhausted. Formatting omits the label; match to read it.
@@ -182,7 +186,9 @@ impl From<RelationshipError> for PullValidationError {
 impl fmt::Debug for PullValidationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidDraftAdditions => f.write_str("InvalidDraftAdditions"),
             Self::MissingSource => f.write_str("MissingSource"),
+            Self::UnsupportedNativeReferences => f.write_str("UnsupportedNativeReferences"),
             Self::Relationship(e) => f.debug_tuple("Relationship").field(e).finish(),
             Self::LimitExceeded(_) => f.write_str("LimitExceeded { .. }"),
             Self::Cancelled => f.write_str("Cancelled"),
@@ -195,6 +201,10 @@ impl fmt::Debug for PullValidationError {
 impl fmt::Display for PullValidationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::InvalidDraftAdditions => {
+                "source-pull additions require a conformant by-value draft"
+            }
+            Self::UnsupportedNativeReferences => "source pull does not support native references",
             Self::MissingSource => "source-pull validation requires the selected source",
             Self::Relationship(_) => "source-pull result contradicts a document relationship",
             Self::LimitExceeded(_) => "source-pull validation exceeded a local limit",
@@ -214,6 +224,8 @@ impl std::error::Error for PullValidationError {
             Self::Edit(error) => Some(error),
             Self::Version(error) => Some(error),
             Self::MissingSource
+            | Self::InvalidDraftAdditions
+            | Self::UnsupportedNativeReferences
             | Self::LimitExceeded(_)
             | Self::Cancelled
             | Self::Prospective(_) => None,

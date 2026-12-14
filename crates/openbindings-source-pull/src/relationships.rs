@@ -61,6 +61,31 @@ fn retain<'a>(
     Ok(labels.insert((section, name), ()).is_none())
 }
 
+// Labels that can name either a whole entry or a schema slot have
+// JSON Pointer tokens. Parse the slot before decoding the single key.
+// An encoded slash can never change which production the label uses.
+fn target<'a>(
+    map: &Map<'a>,
+    token: &str,
+    attempt: &mut Attempt<'_>,
+) -> Result<Option<JsonRef<'a>>, Failure> {
+    if token.contains('/') || token.is_empty() {
+        return Ok(None);
+    }
+    if !token.contains('~') {
+        return lookup(map, token, attempt);
+    }
+    if token
+        .split('~')
+        .skip(1)
+        .any(|part| !part.starts_with(['0', '1']))
+    {
+        return Ok(None);
+    }
+    attempt.allocate(token.len().saturating_mul(2))?;
+    lookup(map, &token.replace("~1", "/").replace("~0", "~"), attempt)
+}
+
 // These labels use map keys, including when an offered operation was
 // identified through an alias. Slot labels must name a slot actually present.
 fn input_target(
@@ -72,15 +97,15 @@ fn input_target(
 ) -> Result<bool, Failure> {
     attempt.work(label.len().saturating_add(1))?;
     if let Some(name) = label.strip_prefix("schemas/") {
-        return Ok(lookup(schemas, name, attempt)?.is_some());
+        return Ok(target(schemas, name, attempt)?.is_some());
     }
     let Some(name) = label.strip_prefix("operations/") else {
         return Ok(false);
     };
     if let Some((name, slot @ ("input" | "output"))) = name.rsplit_once('/') {
-        return Ok(lookup(operations, name, attempt)?.is_some_and(|op| op.get(slot).is_some()));
+        return Ok(target(operations, name, attempt)?.is_some_and(|op| op.get(slot).is_some()));
     }
-    Ok(operation_entry && lookup(operations, name, attempt)?.is_some())
+    Ok(operation_entry && target(operations, name, attempt)?.is_some())
 }
 
 struct Maps<'a> {
@@ -402,7 +427,7 @@ impl<'a> Maps<'a> {
                 let name = label
                     .strip_prefix("operations/")
                     .ok_or(Rule::OmittedTarget)?;
-                if lookup(&self.operations, name, attempt)?.is_none() {
+                if target(&self.operations, name, attempt)?.is_none() {
                     return Err(Rule::OmittedTarget.into());
                 }
             }
