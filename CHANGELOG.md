@@ -3,7 +3,7 @@
 ## Working draft
 
 - Add explicit native reference assessment in Rust and TypeScript against
-  `cdca0c620570c3f1672d1d75d6058fb90560dba1`. Verify all 649 cases alongside
+  `7f9d9b6980325d4ad90e7696ff857af7a2d15cf2`. Verify all 650 cases alongside
   the original 513-case compatibility suite. Preserve the default validator.
 - Align source pull locations and interface declarations with
   `13168988d9f8289c8ce4af4d0856b0beefd705c5`.

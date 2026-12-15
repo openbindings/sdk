@@ -18,7 +18,7 @@ WITNESSES = {
     'absent-as-unavailable': (16, 22, 1),
     'missing-as-unavailable': (16, 7, 4),
     'cycle-as-unavailable': (16, 15, 5),
-    'accept-siblings': (15, 14, 3),
+    'accept-siblings': (15, 18, 4),
     'reject-extensions': (15, 0, 1),
 }
 
@@ -81,7 +81,7 @@ def build(root):
 def check(spec, binary, receipt):
     cases, digest = GATE['load'](spec)
     docs = [case for case in cases if case['action'] == 'validate-document']
-    if digest != '05880181f6b1c02c2b513a21aae72d653954ca08a8e704ccb2a671e67d0d814e' or len(docs) != 499:
+    if digest != 'f8bdc9322f1abc17be77522dfc4cfdc11ecc1f7b34a33c13464ba8fbdd55e047' or len(docs) != 500:
         raise ValueError('Unexpected native corpus')
     results = {}
     with tempfile.TemporaryDirectory() as folder:

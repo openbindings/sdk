@@ -2,7 +2,7 @@
 
 Native assessment uses the independent pin in [native-revision.txt](native-revision.txt).
 The package job checks out that revision, checks its derived schema and corpus
-digest, and replays all 649 cases through Rust and Node. It also checks that
+digest, and replays all 650 cases through Rust and Node. It also checks that
 the original 513 inputs are preserved and only the expected verdicts change.
 
 The package job also runs `replay/native-faults.py` on a temporary copy.

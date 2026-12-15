@@ -155,7 +155,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: openbindings/spec
-          ref: cdca0c620570c3f1672d1d75d6058fb90560dba1
+          ref: 7f9d9b6980325d4ad90e7696ff857af7a2d15cf2
           path: target/native-spec
           persist-credentials: false
       - name: Check native draft parity and compatibility
