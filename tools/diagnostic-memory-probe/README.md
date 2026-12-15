@@ -129,12 +129,12 @@ preserve its deep workloads and their allocation allowance. Its output phase
 label stays `default-limits` for comparison with earlier samples. Most workloads
 fill the byte or node limit with structures document validation builds: a million nested
 arrays around a long
-string; half a million invalid operation names, alone and beside a string
+string; half a million invalid operation entries, alone and beside a string
 filling the byte limit; a million escaped strings; one escaped string and one
 string with an unpaired surrogate escape filling the limit; a million-element
 `allOf`, a million aliases, a half-million-member object, half a million
 schemas and a quarter million absolute `$id`s, each beside an escaped string
-filling the remaining bytes; half a million invalid operation names holding
+filling the remaining bytes; half a million invalid operation entries with names holding
 escapes, filling the limit; a third of a million `$id`s that each add
 directories, under a base or with authorities of their own, alone, in pairs and
 with a query and fragment, each beside an escaped string filling the remaining

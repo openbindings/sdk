@@ -213,13 +213,16 @@ refusals, not finding codes.
 | `duplicate-anchor` | OBI-13 | A plain name is declared repeatedly in the document resource. |
 | `duplicate-schema-id` | OBI-13 | Contained schemas declare the same compared identifier. |
 | `document-dynamic-anchor` | OBI-14 | A dynamic anchor appears outside an identified schema resource. |
-| `expected-object` | OBI-02 | In explicit assessment, an entry or selected terminal must be an object. Ordinary validation uses `schema-mismatch` for the same type fact. |
 | `reference-shape` | OBI-15 | A native reference needs a string `$ref` and allows only extension siblings. |
 | `reference-uri` | OBI-15 | The reference needs a fragment alone or an absolute URI. |
 | `reference-pointer` | OBI-15 | The decoded fragment must be a JSON Pointer. |
 | `absent-resource` | OBI-16 | The supplied evidence confirms absence. |
 | `missing-target` | OBI-16 | The pointer selects no physical value. |
 | `reference-cycle` | OBI-16 | The selection repeats a reference on this path. |
+
+For a non-object entry or selected terminal, explicit assessment uses
+`expected-object`. Ordinary validation uses `schema-mismatch` for the same
+OBI-02 type fact.
 
 A partial assessment can still establish non-conformance. Check `complete`
 and `contradiction` independently. Explanations with no specific rule appear

@@ -183,6 +183,12 @@ impl std::fmt::Debug for Finding {
             | "reference-type"
             | "reference-form"
             | "reference-target"
+            | "reference-shape"
+            | "reference-uri"
+            | "reference-pointer"
+            | "absent-resource"
+            | "missing-target"
+            | "reference-cycle"
             | "duplicate-anchor"
             | "duplicate-schema-id"
             | "document-dynamic-anchor" => self.code,
