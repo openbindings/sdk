@@ -20,7 +20,7 @@ use super::*;
 pub use crate::native::{Gap, RegistrationError, Stop, Violation};
 
 /// Exact specification revision applied by native draft assessment.
-pub const SPEC_REVISION: &str = "2f53fad8b3cb9907483afe3b88fd910a32d845ba";
+pub const SPEC_REVISION: &str = "cdca0c620570c3f1672d1d75d6058fb90560dba1";
 
 /// A registration under an exact absolute URI without a fragment.
 /// Omit a URI when its representation is unavailable.

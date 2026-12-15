@@ -93,7 +93,7 @@ The Rust interface APIs are provisional. TypeScript does not expose these APIs.
 - [Evaluator integration](docs/schema-evaluators.md)
 
 The explicit Rust `assess_native_draft` and TypeScript `assessNativeDraft` APIs
-apply [draft revision `2f53fad8b3cb9907483afe3b88fd910a32d845ba`](https://github.com/openbindings/spec/tree/2f53fad8b3cb9907483afe3b88fd910a32d845ba).
+apply [draft revision `cdca0c620570c3f1672d1d75d6058fb90560dba1`](https://github.com/openbindings/spec/tree/cdca0c620570c3f1672d1d75d6058fb90560dba1).
 Use them for native references and the updated name and alias rules, even
 for documents that contain no references. Register native resources separately
 from JSON Schema resources. Neither registration performs network access.

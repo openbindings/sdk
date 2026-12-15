@@ -137,7 +137,7 @@ export function validationLimits(): Readonly<ValidationLimits> {
   });
 }
 
-/** OpenBindings §10 conclusion or the SDK's decline. */
+/** OpenBindings §10 assessment outcome. Incomplete evidence can establish non-conformance. */
 export type Conformance = "conformant" | "non-conformant" | "undetermined";
 
 /** Normative OBI assessment at an exact specification revision. All rules retain independent evidence even if findings are omitted. By default presentation retains at most 4096 findings and 8 MiB aggregate generated-pointer bytes (UTF-8, or two per UTF-16 unit for a pointer through a name with an unpaired surrogate); the pinned 0.2 schema's largest keyword/schema/details tuple is 201 serialized JSON bytes (202 in Rust JSON), guarded by an exhaustive schema test without a runtime fact-size cap. Document.validate({ limits }) selects different retention allowances. findingsTruncated records omissions without changing the conclusion. */

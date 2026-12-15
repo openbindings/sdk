@@ -155,7 +155,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: openbindings/spec
-          ref: 2f53fad8b3cb9907483afe3b88fd910a32d845ba
+          ref: cdca0c620570c3f1672d1d75d6058fb90560dba1
           path: target/native-spec
           persist-credentials: false
       - name: Check native draft parity and compatibility
@@ -163,6 +163,16 @@ jobs:
           test "$(git -C target/native-spec rev-parse HEAD)" = "$(cat tools/qualification/native-revision.txt)"
           cargo build --locked --manifest-path tools/conformance-observer/Cargo.toml --features native-qualification --bin sdk-production-observer --example native-report
           python tools/qualification/replay/native-parity.py target/native-spec target/debug/sdk-production-observer target/debug/examples/native-report target/native-parity
+      - name: Reject native resolution faults on a disposable source copy
+        run: python tools/qualification/replay/native-faults.py target/native-spec target/debug/sdk-production-observer target/native-faults.json
+      - name: Keep evidence of native resolution faults
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-faults
+          path: target/native-faults.json
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
       - name: Hand the built package to the browser job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

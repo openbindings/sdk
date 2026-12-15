@@ -67,7 +67,7 @@ def main():
     if schema.read_bytes() != (args.spec / 'openbindings.schema.json').read_bytes():
         raise ValueError('Unexpected draft schema')
     cases, digest = DRAFT['load'](args.spec)
-    if digest != 'd72477d5cf83bd94702605930c92eb36409a8ba6fccfaf5a41786f55cba3789a':
+    if digest != '05880181f6b1c02c2b513a21aae72d653954ca08a8e704ccb2a671e67d0d814e':
         raise ValueError(('Unexpected local draft corpus', digest))
     by_id = {c['id']: c for c in cases}
     if len(cases) != len(by_id):
