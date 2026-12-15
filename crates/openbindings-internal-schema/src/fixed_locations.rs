@@ -160,6 +160,7 @@ struct LocationPlan {
 fn location_plan(
     schema: &Value,
     validators: &ValidatorMap<FlatJson>,
+    selected: &[&str],
 ) -> Result<LocationPlan, String> {
     let mut keys: Vec<_> = validators.keys().map(str::to_owned).collect();
     keys.sort();
@@ -293,6 +294,11 @@ fn location_plan(
     // Only actual schemas reached by the location walk become projections.
     let mut reachable = HashSet::new();
     let mut pending = vec![root];
+    // oneOf keeps its own failure local. Selected native objects also
+    // have independent schema obligations at the physical target.
+    for pointer in selected {
+        pending.push(*ids.get(pointer).ok_or("missing selection root")?);
+    }
     while let Some(id) = pending.pop() {
         if !reachable.insert(id) {
             continue;
@@ -401,36 +407,20 @@ impl LocationMap {
     /// document failures, so the public conversion can qualify the pinned schema.
     #[cfg(feature = "test-support")]
     pub fn visit_possible_facts(&self, mut offer: impl FnMut(&'static str, &str, &Value)) {
-        let mut pending = vec![self.root];
-        let mut seen = HashSet::new();
-        while let Some(id) = pending.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            let shape = &self.shapes[id];
-            if let Some((keyword, pointer, operand)) = shape.forbidden_fact() {
-                offer(keyword, pointer, operand);
-            }
-            for assertion in &shape.assertions {
-                let (keyword, pointer, operand) = &self.facts[assertion.fact];
-                offer(keyword, pointer, operand);
-            }
-            pending.extend(shape.properties.values().copied());
-            pending.extend(shape.patterns.iter().map(|(_, target)| *target));
-            pending.extend(shape.names);
-            pending.extend(shape.additional);
-            pending.extend(shape.prefix.iter().copied());
-            pending.extend(shape.items);
-            pending.extend(shape.reference);
+        for (keyword, pointer, operand) in &self.facts {
+            offer(keyword, pointer, operand);
         }
     }
 
     pub fn compile(schema: &Value) -> Result<Self, String> {
+        Self::compile_for(schema, &[])
+    }
+    pub(crate) fn compile_for(schema: &Value, selected: &[&str]) -> Result<Self, String> {
         require_single_resource(schema)?;
         let validators = super::fixed_schema::options(BTreeMap::new())
             .build_map(schema)
             .map_err(|e| e.to_string())?;
-        let plan = location_plan(schema, &validators)?;
+        let plan = location_plan(schema, &validators, selected)?;
         let containers = super::fixed_schema::options(BTreeMap::new())
             .build_map(&plan.schema)
             .map_err(|e| e.to_string())?;
@@ -619,7 +609,7 @@ impl LocationMap {
         root: JsonRef<'a>,
         mut offer: impl FnMut(JsonRef<'a>) -> bool,
     ) -> bool {
-        self.locate_with(root, |at, _| offer(at))
+        self.locate_with(self.root, root, |at, _| offer(at))
     }
 
     /// Offer each failed keyword, with only its fixed schema operand. Failed
@@ -649,7 +639,20 @@ impl LocationMap {
         root: JsonRef<'a>,
         mut offer: impl FnMut(JsonRef<'a>, Option<usize>) -> bool,
     ) -> bool {
-        self.locate_with(root, |at, shapes| {
+        self.locate_from("#", root, &mut offer)
+    }
+
+    pub(crate) fn locate_from<'a>(
+        &self,
+        pointer: &str,
+        root: JsonRef<'a>,
+        mut offer: impl FnMut(JsonRef<'a>, Option<usize>) -> bool,
+    ) -> bool {
+        let seed = self
+            .shapes
+            .binary_search_by(|shape| shape.pointer.as_str().cmp(pointer))
+            .expect("compiled location root");
+        self.locate_with(seed, root, |at, shapes| {
             let mut found = false;
             for &id in shapes {
                 let shape = &self.shapes[id];
@@ -675,10 +678,11 @@ impl LocationMap {
 
     fn locate_with<'a>(
         &self,
+        seed: usize,
         root: JsonRef<'a>,
         mut offer: impl FnMut(JsonRef<'a>, &[usize]) -> bool,
     ) -> bool {
-        let Ok(frame) = self.frame(root, vec![self.root]) else {
+        let Ok(frame) = self.frame(root, vec![seed]) else {
             offer(root, &[]);
             return true;
         };
@@ -1026,7 +1030,7 @@ mod tests {
                     "$defs" | "properties" | "patternProperties" => {
                         stack.extend(value.as_object().unwrap().values().map(|v| (v, false)))
                     }
-                    "anyOf" | "prefixItems" => {
+                    "anyOf" | "oneOf" | "prefixItems" => {
                         stack.extend(value.as_array().unwrap().iter().map(|v| (v, false)))
                     }
                     "additionalProperties" | "propertyNames" | "items" => {

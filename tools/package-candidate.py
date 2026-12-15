@@ -209,6 +209,25 @@ def artifact_manifests():
     return manifests
 
 
+def specification_provenance():
+    qualification = ROOT / "tools/qualification"
+    pin = json.loads((qualification / "applied-corpus.json").read_text(encoding="utf-8"))
+    revision = (qualification / "native-revision.txt").read_text().strip()
+    alignment = ROOT / "crates/openbindings-schema-evaluator-test-support/fixtures/alignment.json"
+    require(revision == json.loads(alignment.read_text(encoding="utf-8"))["spec_revision"],
+            "Applied revision differs from corpus pin.")
+    inventory = qualification / "inputs/blueprint/case-inventory.json"
+    history = json.loads(inventory.read_text(encoding="utf-8"))
+    schema = ROOT / "crates/openbindings-internal-schema/schemas/openbindings.schema.json"
+    current = {"commit": revision, "schemaSha256": digest(schema)}
+    return {
+        "specification": {**current, "cases": pin["cases"], "corpusSha256": pin["corpusSha256"]},
+        "compatibilityCorpus": {"commit": history["spec_commit"], "cases": history["count"],
+                                "inventorySha256": digest(inventory)},
+        "nativeDraft": current,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
@@ -218,6 +237,11 @@ def main():
     args = parser.parse_args()
     if args.self_test:
         self_test()
+        authorities = specification_provenance()
+        require(authorities["specification"]["cases"] == 650 and
+                authorities["compatibilityCorpus"]["cases"] == 513 and
+                authorities["specification"]["commit"] != authorities["compatibilityCorpus"]["commit"],
+                "Applied and historical corpus provenance must remain distinct.")
         print("Publication order and Wasm inventory self-tests passed.")
         return
     require(args.output is not None, "--output is required.")
@@ -358,14 +382,9 @@ def main():
     run("node-worker", ["node", "node_modules/@openbindings/sdk/examples/worker-parent-node.mjs"], node)
     require(run("source-head-after", ["git", "rev-parse", "HEAD"]).strip() == commit, "Candidate changed during packaging.")
     require(not run("source-status-after", ["git", "status", "--porcelain"]).strip(), "Source changed during packaging.")
-    spec_inventory = ROOT / "tools/qualification/inputs/blueprint/case-inventory.json"
-    spec = json.loads(spec_inventory.read_text(encoding='utf-8'))
     receipt = {"commit": commit, "version": version, "rustc": toolchain,
                "node": node_version, "npmVersion": npm_version,
-               "specification": {"commit": spec["spec_commit"], "cases": spec["count"],
-                                 "inventorySha256": digest(spec_inventory)},
-               "nativeDraft": {"commit": (ROOT / "tools/qualification/native-revision.txt").read_text().strip(),
-                               "schemaSha256": digest(ROOT / "crates/openbindings-internal-schema/src/fixed_schema/native-draft.json")},
+               **specification_provenance(),
                "dependencyIdentitiesSha256": digest(ROOT / "docs/dependency-isolation.json"),
                "workspaceLockSha256": digest(ROOT / "Cargo.lock"),
                "npm": {"archive": npm_archive.name, "sha256": digest(npm_archive), "buildIdentity": identity},

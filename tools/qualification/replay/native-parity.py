@@ -63,17 +63,18 @@ def main():
     parser.add_argument('reports', type=Path, help='native-report example binary')
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
-    schema = HERE.parents[2] / 'crates/openbindings-internal-schema/src/fixed_schema/native-draft.json'
+    schema = HERE.parents[2] / 'crates/openbindings-internal-schema/schemas/openbindings.schema.json'
     if schema.read_bytes() != (args.spec / 'openbindings.schema.json').read_bytes():
         raise ValueError('Unexpected draft schema')
     cases, digest = DRAFT['load'](args.spec)
-    if digest != 'f8bdc9322f1abc17be77522dfc4cfdc11ecc1f7b34a33c13464ba8fbdd55e047':
-        raise ValueError(('Unexpected local draft corpus', digest))
+    pin = json.loads((HERE.parent / 'applied-corpus.json').read_text(encoding='utf-8'))
+    if pin != dict(cases=len(cases), corpusSha256=digest):
+        raise ValueError(('Unexpected applied corpus', len(cases), digest))
     by_id = {c['id']: c for c in cases}
     if len(cases) != len(by_id):
         raise ValueError('Duplicate manifest case')
     request = DRAFT['request']
-    baseline = corpus.load()
+    baseline = corpus.historical_cases()
     revisions = DRAFT["check_baseline"](baseline, by_id)
     print('corpusDigest', digest, 'unchanged inputs', len(baseline), 'revisions', revisions)
     args.output.mkdir(parents=True, exist_ok=True)

@@ -167,8 +167,9 @@ uses `references({ limits: { maxReportBytes } })`. The default stays 8 MiB.
 
 `Evidence` is `Met`, `Violated`, `Inconclusive` or `NotApplicable`. A document's
 `Conformance` is conformant, non-conformant or undetermined. Findings explain rule
-evidence. `Inconclusive` and `Undetermined` record the SDK's declines for a rule
-and a document. OpenBindings §10 gives two conclusions. A version refusal is
+evidence. Under OpenBindings §10, incomplete evidence can establish
+non-conformance. Otherwise a partial assessment remains undetermined.
+A version refusal is
 represented by Rust's `Err(VersionRefusal)` and TypeScript's
 `version-refused` status. Only a version no published text governs yields the corpus outcome `not-assessed`. A refusal of another published line means a line this build does not implement. A repeated `openbindings` member declares no version
 and violates OBI-01. The keys of `ValidationReport::evidence` list every assessed rule,
@@ -183,7 +184,29 @@ remain 4,096 findings and 8 MiB of generated source-pointer text. TypeScript use
 `ValidationOptions { limits?: Partial<ValidationLimits> }`. Omitted options or
 limits use the cached default assessment; unknown option names are rejected.
 Zero allowances still assess every rule. Custom reports do not replace the
-cached default report.
+cached default report. A proof using local native references retains physical
+paths and requires fresh assessment when validation runs again.
+
+Both readers apply OBI-01 through OBI-16. Ordinary validation follows
+local references with no registered external representations.
+`assess_native_draft` and `assessNativeDraft` also accept supplied resources
+and explicit evidence of absence. An omitted address alone proves no violation.
+Supply JSON Schema resources separately for instance evaluation.
+
+Inspect `complete` for missing evidence and `contradiction` for joint
+impossibility even when the particular failing rule cannot be identified.
+Ordinary reports put explanations with no single rule in `observations`,
+sharing the retention limits with `findings`. Explicit assessment lists
+both in encounter order. The established rule evidence and conclusion
+remain available even when no explanations are retained.
+
+`is_native_draft()` and `isNativeDraft` indicate path retention. Explicit
+assessments retain paths even for direct entries. Ordinary by-value proofs
+omit paths. Use `uses_native_references()` or `usesNativeReferences` for
+transport checks. Both invocation request decoders, the corresponding encoders
+and HTTP publication refuse actual native hops, including local fragments.
+HTTP discovery exposes `UnsupportedNativeReferences` in Rust and
+`unsupported-native-references` in TypeScript for a conformant body using hops.
 
 Plain Rust records whose fields are public data expose `code`
 and `kind` as fields. Enums and types whose private fields protect an invariant
@@ -214,7 +237,8 @@ Failed `anyOf` and `oneOf` stop at their applicator with no branch details; find
 never carry the `Alternatives` or `Matched` details of value explanations. In
 particular, a schema that is neither object nor
 boolean fails `/$defs/JSONSchema/anyOf`; guessing a branch would lose its constraints.
-The pinned OBI-02 schema has no `oneOf`. `pattern` and `uniqueItems` have no matching
+Each selected object gets guidance from its required role.
+`pattern` and `uniqueItems` have no matching
 detail variant either. Guidance never copies document values or evaluates example
 or caller values. If keyword guidance is unavailable, the generic finding remains.
 
@@ -764,7 +788,7 @@ TypeScript facade carries no context, so it has no context admission path.
 Context admission is SDK policy: every object in context, including objects
 inside arrays, must have unique decoded member names. The pinned context
 document is silent on duplicates. This follows the parser-differential reason
-in [OBI-01](https://github.com/openbindings/spec/blob/0a4a37e387b86b12966c1470b4345da2065ca414/openbindings.md#10-conformance):
+in [OBI-01](https://github.com/openbindings/spec/blob/7f9d9b6980325d4ad90e7696ff857af7a2d15cf2/openbindings.md#10-conformance):
 the same bytes can yield different values across parsers. The SDK refuses
 ambiguity without interpreting members, using the exact JSON's existing index.
 

@@ -331,3 +331,149 @@ fn retention_includes_unused_bytes_and_shared_owners_once() {
         .unwrap();
     assert!(retained.retained_bytes() > after);
 }
+
+#[test]
+fn default_and_registered_reader_share_evidence_without_sharing_registrations() {
+    use openbindings::{Conformance, Document, ValidationLimits};
+    let doc = Document::parse(
+        r#"{"openbindings":"0.2.0","operations":{},"dependencies":{"d":{"$ref":"urn:missing"}}}"#,
+    )
+    .unwrap();
+    let mut limits = ValidationLimits::default();
+    limits.max_findings = 0;
+    let silent = doc.validate_with_limits(limits).unwrap();
+    let visible = doc.validate().unwrap();
+    let explicit = doc.assess_native_draft(vec![], Default::default()).unwrap();
+    assert_eq!(visible.report().evidence, explicit.report().evidence);
+    assert_eq!(silent.report().evidence, visible.report().evidence);
+    assert_eq!(silent.report().conclusion, Conformance::NonConformant);
+    assert!(silent.report().contradiction && !silent.report().complete);
+    assert!(silent.report().findings_truncated);
+    assert!(silent.report().observations.is_empty() && silent.report().findings.is_empty());
+    assert!(
+        visible
+            .report()
+            .observations
+            .iter()
+            .any(|f| f.code == "empty-operations")
+    );
+}
+
+#[test]
+fn repeated_bad_terminal_has_one_physical_schema_fact_at_exact_limits() {
+    let doc = Document::parse(r##"{"openbindings":"0.2.0","operations":{},"sources":{"one":{"$ref":"#/x-source"},"two":{"$ref":"#/x-source"}},"x-source":{}}"##).unwrap();
+    let mut limits = openbindings::ValidationLimits::default();
+    limits.max_findings = 1;
+    limits.max_pointer_bytes = "/x-source".len();
+    let checked = doc.validate_with_limits(limits).unwrap();
+    let report = checked.report();
+    assert_eq!(report.conclusion, Conformance::NonConformant);
+    assert_eq!(report.findings.len(), 1);
+    assert!(!report.findings_truncated);
+    let fact = &report.findings[0];
+    assert_eq!(fact.keyword, Some("required"));
+    assert_eq!(
+        fact.location.as_ref().unwrap().pointer().unwrap(),
+        "/x-source"
+    );
+    assert_eq!(
+        fact.schema.as_ref().unwrap().pointer,
+        "/$defs/SourceEntry/required"
+    );
+}
+
+#[test]
+fn non_object_entries_have_one_exact_role_failure_even_at_the_budget_boundary() {
+    use openbindings::{ValidationLimits, ValueProblemDetails};
+    let cases = [
+        (r#""operations":{"op":null}"#, "/operations/op", "Operation"),
+        (
+            r#""operations":{},"sources":{"httpApi":[]}"#,
+            "/sources/httpApi",
+            "SourceEntry",
+        ),
+        (
+            r#""operations":{},"bindings":{"b":false}"#,
+            "/bindings/b",
+            "BindingEntry",
+        ),
+        (
+            r#""operations":{},"dependencies":{"d":"private"}"#,
+            "/dependencies/d",
+            "DependencyEntry",
+        ),
+        (
+            r#""operations":{"op":{"examples":{"e":42}}}"#,
+            "/operations/op/examples/e",
+            "OperationExample",
+        ),
+        (
+            r##""operations":{},"sources":{"a":{"$ref":"#/x-target"},"b":{"$ref":"#/x-target"}},"x-target":[] "##,
+            "/x-target",
+            "SourceEntry",
+        ),
+    ];
+    for (fields, path, role) in cases {
+        let doc = Document::parse(format!(r#"{{"openbindings":"0.2.0",{fields}}}"#)).unwrap();
+        let baseline = doc.validate().unwrap();
+        assert_eq!(baseline.report().findings.len(), 1, "{path}");
+        let mut limits = ValidationLimits::default();
+        limits.max_findings = 1;
+        limits.max_pointer_bytes = path.len();
+        let exact = doc.validate_with_limits(limits).unwrap();
+        assert_eq!(baseline.report(), exact.report());
+        let f = &exact.report().findings[0];
+        assert_eq!(
+            (f.rule, f.code, f.keyword),
+            ("OBI-02", "schema-mismatch", Some("type"))
+        );
+        assert_eq!(
+            f.details,
+            Some(ValueProblemDetails::Type {
+                expected: vec!["object".into()]
+            })
+        );
+        assert_eq!(
+            f.schema.as_ref().unwrap().pointer.as_str().unwrap(),
+            format!("/$defs/{role}/type")
+        );
+        assert_eq!(f.location.as_ref().unwrap().pointer().unwrap(), path);
+        assert_eq!(exact.report().evidence["OBI-02"], Evidence::Violated);
+        assert!(!exact.report().findings_truncated);
+        limits.max_pointer_bytes -= 1;
+        let omitted = doc.validate_with_limits(limits).unwrap();
+        assert_eq!(omitted.report().evidence, exact.report().evidence);
+        assert!(omitted.report().findings_truncated && omitted.report().findings.is_empty());
+    }
+}
+
+#[test]
+fn non_object_reference_keeps_its_stop_reason_and_physical_coordinates() {
+    let doc = Document::parse(
+        r#"{"openbindings":"0.2.0","operations":{},"sources":{"s":{"$ref":"urn:data#/source"}}}"#,
+    )
+    .unwrap();
+    let result = doc
+        .assess_native_draft(
+            vec![Resource::Present {
+                uri: "urn:data".into(),
+                bytes: br#"{"source":42}"#.to_vec(),
+            }],
+            Limits::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        result.chain(Entry::Source("s")).unwrap().stop(),
+        Some(&Stop::Invalid(Violation::ExpectedObject))
+    );
+    assert_eq!(result.report().findings.len(), 1);
+    let f = &result.report().findings[0];
+    assert_eq!(f.code, "expected-object");
+    assert_eq!(f.uri.as_deref(), Some("urn:data"));
+    assert_eq!(f.location.as_ref().unwrap().pointer().unwrap(), "/source");
+    assert_eq!(f.keyword, Some("type"));
+    assert_eq!(
+        f.schema.as_ref().unwrap().pointer,
+        "/$defs/SourceEntry/type"
+    );
+}

@@ -27,7 +27,7 @@ const parsed = (result) => {
 // Every rule is inconclusive at the parser offset, with its specific code.
 const undetermined = (report, message, code, byteOffset) => {
   assert.equal(report.conclusion, "undetermined");
-  assert.equal(report.findings.length, 14);
+  assert.equal(report.findings.length, 16);
   for (const finding of report.findings) {
     assert.equal(finding.code, code);
     assert.deepEqual(finding.location, {
@@ -476,7 +476,7 @@ test("each conformance admission limit preserves its parser offset without API a
     const parser = sdk.Document.parse(text, { limits }).error;
     const report = sdk.validateDocument(text, { limits }).report;
     assert.equal(report.conclusion, "undetermined");
-    assert.equal(report.findings.length, 14);
+    assert.equal(report.findings.length, 16);
     for (const finding of report.findings) {
       assert.equal(finding.code, code);
       assert.equal(finding.location.byteOffset, parser.byteOffset);

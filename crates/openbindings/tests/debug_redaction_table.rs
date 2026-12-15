@@ -548,7 +548,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
             &[("rule", rule), ("code", "schema-mismatch")],
         ));
     }
-    for rule in ["OBI-15", "OBI-01-PROBE-BEARER-TOKEN-7391"] {
+    for rule in ["OBI-17", "OBI-01-PROBE-BEARER-TOKEN-7391"] {
         let finding = probe_finding(rule, "schema-mismatch", None);
         rows.push(row_with_fields(
             "Finding unknown OBI rule",
@@ -578,7 +578,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
         ));
     }
 
-    check_rows(rows, 73);
+    check_rows(rows, 75);
 }
 
 fn row_with_fields(label: &'static str, value: &impl Debug, fields: &[(&str, &str)]) -> Row {

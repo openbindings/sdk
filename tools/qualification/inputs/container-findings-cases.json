@@ -49,16 +49,29 @@
   },
   {
     "id": "unique-array-and-items",
-    "document": "{\"openbindings\":\"0.2.0\",\"operations\":{\"op\":{\"aliases\":[false,false]}}}",
+    "document": "{\"openbindings\":\"0.2.0\",\"operations\":{\"op\":{}},\"dependencies\":{\"dep\":{\"operation\":\"op\",\"kinds\":[false,false]}}}",
     "obi02_pointers": [
-      "/operations/op/aliases/0",
-      "/operations/op/aliases/1",
-      "/operations/op/aliases"
+      "/dependencies/dep/kinds/0",
+      "/dependencies/dep/kinds/1",
+      "/dependencies/dep/kinds"
     ],
     "obi02_keywords": [
       "type",
       "type",
       "uniqueItems"
+    ],
+    "required": []
+  },
+  {
+    "id": "repeated-alias-items",
+    "document": "{\"openbindings\":\"0.2.0\",\"operations\":{\"op\":{\"aliases\":[false,false]}}}",
+    "obi02_pointers": [
+      "/operations/op/aliases/0",
+      "/operations/op/aliases/1"
+    ],
+    "obi02_keywords": [
+      "type",
+      "type"
     ],
     "required": []
   }

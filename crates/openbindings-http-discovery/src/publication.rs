@@ -102,8 +102,8 @@ impl Publication {
     ///
     /// # Errors
     /// Returns a configuration error for an invalid exact CORS origin or
-    /// `unsupported-native-references` if the pinned discovery reader cannot
-    /// reconstruct the supplied proof from the consumer alone.
+    /// `unsupported-native-references` if the proof uses any native hop,
+    /// including a local fragment.
     pub fn new(
         document: &ConformantDocument,
         options: PublicationOptions,
@@ -136,6 +136,12 @@ impl Publication {
         match validate_body(bytes.as_ref(), openbindings::JsonLimits::default()) {
             DiscoveryOutcome::Found { document } => {
                 Self::new(&document, options).map_err(PublicationError::Configuration)
+            }
+            DiscoveryOutcome::UnsupportedNativeReferences => {
+                Err(PublicationError::Configuration(ConfigurationError {
+                    code: "unsupported-native-references",
+                    message: "HTTP discovery does not support native references",
+                }))
             }
             DiscoveryOutcome::VersionRefused { refusal } => {
                 Err(PublicationError::VersionRefused(refusal))

@@ -87,19 +87,24 @@ impl Snapshot {
     pub(crate) fn entries(&self) -> Result<impl Iterator<Item = Entry<'_>>, Violation> {
         let document = self.consumer.value();
         check_json(document)?;
+        Ok(self.checked_entries())
+    }
+    // Only after checking the consumer's JSON prerequisite.
+    pub(crate) fn checked_entries(&self) -> impl Iterator<Item = Entry<'_>> {
+        let document = self.consumer.value();
         let root = Origin {
             uri: None,
             document,
             value: document.view(),
         };
-        Ok([
+        [
             ("operations", Role::Operation),
             ("sources", Role::Source),
             ("bindings", Role::Binding),
             ("dependencies", Role::Dependency),
         ]
         .into_iter()
-        .flat_map(move |(name, role)| self.members(root, name, role)))
+        .flat_map(move |(name, role)| self.members(root, name, role))
     }
 
     fn members<'a>(
@@ -306,13 +311,28 @@ pub(crate) struct Trace<'a> {
 }
 
 impl<'a> Entry<'a> {
+    // Storage hint only. Selection still proves each entry independently.
+    pub(crate) fn may_require_path(self) -> bool {
+        self.origin.value.get("$ref").is_some()
+            || self.role == Role::Operation
+                && self
+                    .snapshot
+                    .members(self.origin, "examples", Role::Example)
+                    .any(|e| e.origin.value.get("$ref").is_some())
+    }
+
     #[cfg(test)]
     pub(crate) fn resolve(self, budget: &mut Budget) -> Trace<'a> {
         let mut work = usize::MAX;
-        self.resolve_bounded(budget, &mut work)
+        self.resolve_bounded(budget, &mut work, Vec::new())
     }
-    pub(crate) fn resolve_bounded(self, budget: &mut Budget, work: &mut usize) -> Trace<'a> {
-        let mut path = Vec::new();
+    pub(crate) fn resolve_bounded(
+        self,
+        budget: &mut Budget,
+        work: &mut usize,
+        mut path: Vec<Origin<'a>>,
+    ) -> Trace<'a> {
+        path.clear();
         // This path has a single role. A completed path never marks a node
         // active for another use, even one at exactly the same position.
         let mut active = BTreeSet::new();

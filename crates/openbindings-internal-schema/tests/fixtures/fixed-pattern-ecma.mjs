@@ -16,11 +16,11 @@ export const SPEC = {
   seed: 20261019,
   size: 60000,
   // Every regular expression in the pinned document schema and the 2020-12
-  // meta-schemas, in schema order: the SemVer `openbindings` value, the name
-  // grammar, extension member names, `$id` and anchor names.
+  // meta-schemas, in schema order: the SemVer `openbindings` value, the native
+  // reference prefix, extension member names, `$id` and anchor names.
   patterns: [
     "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
-    "^[A-Za-z0-9_][A-Za-z0-9_.-]*$",
+    "^(?:#|[A-Za-z][A-Za-z0-9+.-]*:)",
     "^x-",
     "^[^#]*#?$",
     "^[A-Za-z_][-A-Za-z0-9._]*$",

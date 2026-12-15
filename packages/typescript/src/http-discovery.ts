@@ -29,7 +29,7 @@ export const ACCEPT = MEDIA_TYPE + ", application/json";
 export const COMPANION_VERSION = "0.1.0";
 /** Applied companion specification revision. */
 export const APPLIED_COMPANION_REVISION =
-  "0a4a37e387b86b12966c1470b4345da2065ca414";
+  "7f9d9b6980325d4ad90e7696ff857af7a2d15cf2";
 /** Default decoded discovery-body limit in bytes. */
 export const DEFAULT_MAX_DOCUMENT_BYTES = 1 << 20;
 /** Maximum number of checked redirects. */
@@ -91,7 +91,10 @@ type DiscoveryBodyResult =
     }
   | {
       /** Result discriminant; narrow this before reading branch-specific fields. */
-      status: "non-conformant" | "undetermined";
+      status:
+        | "non-conformant"
+        | "undetermined"
+        | "unsupported-native-references";
       /** Caller-owned document handle for this branch; dispose independently. */
       document?: Document;
       /** Plain normative report for the exact snapshot. */

@@ -1,6 +1,6 @@
 //! Explicit assessment against the local native-reference working draft.
 //!
-//! This does not change the authority applied by [`Document::validate`]. No
+//! [`Document::validate`] uses these rules without registrations. No
 //! lookup performs I/O. Each run owns independent evidence and typed indexes.
 //! Supply external JSON Schemas separately when preparing an instance validator.
 //!
@@ -137,6 +137,12 @@ pub struct Finding {
     /// Physical source coordinates. Pointers with unpaired units are
     /// preserved here and replaced lossily in normal JSON serialization.
     pub location: Option<SourceLocation>,
+    /// Failed keyword in the derived schema.
+    pub keyword: Option<&'static str>,
+    /// Keyword location in the derived schema.
+    pub schema: Option<SchemaOrigin>,
+    /// Fixed schema operands, independent of rejected values.
+    pub details: Option<ValueProblemDetails>,
 }
 
 /// The local draft result. Completeness and diagnostic truncation are
@@ -245,7 +251,7 @@ impl Assessment {
             Input::Rejected(raw) => raw,
         }
     }
-    /// Consumer if admitted. Ordinary validation on it remains pinned.
+    /// Consumer if admitted. Ordinary validation on it has no registrations.
     pub fn document(&self) -> Option<&Document> {
         Some(&self.model()?.snapshot.consumer)
     }
@@ -266,7 +272,7 @@ impl Assessment {
     }
 }
 impl ConformantDocument {
-    /// True for proofs obtained through explicit native draft assessment.
+    /// True for proofs retaining selection paths, including explicit assessments.
     pub fn is_native_draft(&self) -> bool {
         self.effective.is_some()
     }
@@ -275,7 +281,7 @@ impl ConformantDocument {
     pub fn uses_native_references(&self) -> bool {
         self.effective.as_ref().is_some_and(|model| model.used)
     }
-    /// Inspect the retained draft path. Pinned proofs have no native paths.
+    /// Inspect the retained draft path. Compact by-value proofs have no paths.
     pub fn native_chain(&self, entry: Entry<'_>) -> Option<Chain<'_>> {
         self.effective.as_ref()?.chain(entry)
     }
@@ -382,7 +388,7 @@ pub fn assess(
 }
 impl Document {
     /// Assess this parsed consumer against a fresh native draft snapshot.
-    /// Never reads or replaces the ordinary pinned validation cache.
+    /// Never reads or replaces the ordinary validation cache.
     ///
     /// # Errors
     /// Returns a version refusal before selection or a registration error
@@ -424,14 +430,7 @@ impl Assessment {
             + report
                 .findings
                 .iter()
-                .map(|f| {
-                    f.message.capacity()
-                        + f.uri.as_ref().map_or(0, String::capacity)
-                        + f.location
-                            .as_ref()
-                            .and_then(SourceLocation::pointer)
-                            .map_or(0, backend::pointer_retained_bytes)
-                })
+                .map(crate::document::retained::physical_finding)
                 .sum::<usize>()
     }
 }

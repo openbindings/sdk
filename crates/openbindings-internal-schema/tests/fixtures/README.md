@@ -14,5 +14,5 @@ with `node crates/openbindings-internal-schema/tests/fixtures/fixed-pattern-ecma
 
 | Fixture | Evidence owner | SHA-256 |
 | --- | --- | --- |
-| `fixed-pattern-ecma.json` | V8 12.4.254.21-node.29 (Node v22.19.0) | `2dc2665e410e03d6a999209961b37483c5cf46b41404aae6bb170bb96418112d` |
-| `fixed-pattern-ecma.mjs` | SDK generator | `8a4a68548501b26f84db31fb296cdd50006b3165c1ee91a601e5858e62768225` |
+| `fixed-pattern-ecma.json` | V8 12.4.254.21-node.56 (Node v22.23.0) | `01d07869da1f4a8e24f26122137cbbf2ecf02f028d8c826a9c9b2d24a8b357d1` |
+| `fixed-pattern-ecma.mjs` | SDK generator | `8800b069cabd4cdee0c9b06b4e82484831517a321c771469515e00f81c6abf20` |

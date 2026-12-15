@@ -113,20 +113,13 @@ def run(cases, binary, output):
 def check_baseline(baseline, by_id):
     # Naming revisions change these expectations only. All inputs, including
     # exact document bytes and evidence, still have to match the pinned suite.
-    revised = {}
-    for rule, indices in {"02": [82], "04": [8, 9, 10, 11, 13, 22, 24, 25, 26, 27, 28, 31, 32],
-                          "05": [3, 4]}.items():
-        for index in indices:
-            revised[f"document/OBI-{rule}.json#/tests/{index}"] = {
-                "outcome": "conformant", "violates": [], "notViolated": []}
-    for rule, index, residual in [("02", 59, "06"), ("02", 62, "08"),
-                                  ("02", 72, "07"), ("04", 20, "06")]:
-        revised[f"document/OBI-{rule}.json#/tests/{index}"] = {
-            "outcome": "non-conformant", "violates": ["OBI-" + residual], "notViolated": []}
+    revised = corpus.naming_revisions()
     for original in baseline:
         current = by_id[original["id"]]
         if request(original) != request(current) or revised.get(original["id"], original["expected"]) != current["expected"]:
             raise ValueError(f'Changed baseline case {original["id"]}')
+    if set(revised) != {c["id"] for c in baseline if c["expected"] != by_id[c["id"]]["expected"]}:
+        raise ValueError("Unexpected naming revisions")
     return len(revised)
 
 
@@ -136,14 +129,14 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    schema = Path(__file__).resolve().parents[3] / "crates/openbindings-internal-schema/src/fixed_schema/native-draft.json"
+    schema = Path(__file__).resolve().parents[3] / "crates/openbindings-internal-schema/schemas/openbindings.schema.json"
     if schema.read_bytes() != (args.spec / "openbindings.schema.json").read_bytes():
         raise ValueError("Local qualification schema differs from the draft")
     cases, digest = load(args.spec)
     by_id = {c["id"]: c for c in cases}
     if len(by_id) != len(cases):
         raise ValueError("Duplicate manifest case")
-    baseline = corpus.load()
+    baseline = corpus.historical_cases()
     revised = check_baseline(baseline, by_id)
     observed = run(cases, args.binary, args.output)
     print("corpusDigest", digest)

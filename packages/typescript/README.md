@@ -205,8 +205,8 @@ covers asset loading, retries and recovery.
 
 ## Native references in the local draft
 
-The unreleased draft has separate entry points. `validateDocument` and
-`Document.validate()` still use the pinned rules. To assess a fixed resource
+`validateDocument` and `Document.validate()` apply the same 16 rules with no
+external registrations. They follow local references. To add a fixed resource
 snapshot, use `assessNativeDraft` on exact input or call
 `document.assessNativeDraft(options)` on a parsed consumer.
 

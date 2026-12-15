@@ -434,7 +434,7 @@ fn identifiers_have_one_consumer_owner_and_preserve_occurrences() {
     for key in ["é", "e\u{301}", "$ref", "a"] {
         assert_eq!(proof.operation_identified_by(key).unwrap().key(), key);
     }
-    // The independent by-value authority still uses the pinned grammar.
+    // Ordinary assessment has no registration for urn:src.
     assert!(doc.validate().unwrap().conformant().is_none());
 }
 
@@ -452,4 +452,61 @@ fn repeated_owner_cannot_hide_a_different_owner() {
         assert_eq!(result.findings.evidence["OBI-05"], Evidence::Violated);
         assert_eq!(result.findings.evidence["OBI-16"], Evidence::Inconclusive);
     }
+}
+
+#[test]
+fn consumer_shape_covers_only_direct_entries() {
+    let doc = Document::parse(
+        r##"{"openbindings":"0.2.0","operations":{"ok":{},"selected":{"$ref":"#/x-op"}},"x-op":{"tags":0}}"##,
+    )
+    .unwrap();
+    // The extension is outside the consumer's operation checks. Even a
+    // zero-sized diagnostic budget must preserve the target violation.
+    for max_findings in [0, 8] {
+        let result = Snapshot::new(doc.clone(), None::<(&str, Resource)>)
+            .unwrap()
+            .assess_with(api::Limits {
+                max_findings,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(result.findings.evidence["OBI-02"], Evidence::Violated);
+        assert!(result.conformant().is_none());
+        if max_findings == 0 {
+            assert!(result.findings.diagnostics.is_empty());
+        } else {
+            assert!(result.findings.diagnostics.iter().any(|d| {
+                d.rule == Some("OBI-02")
+                    && d.location.as_ref().unwrap().pointer.as_ref().unwrap() == "/x-op/tags"
+            }));
+        }
+    }
+    let invalid = local(r#"{"openbindings":"0.2.0","operations":{"bad":{"tags":0}}}"#);
+    assert!(invalid.findings.diagnostics.iter().any(|d| {
+        d.rule == Some("OBI-02")
+            && d.location.as_ref().unwrap().pointer.as_ref().unwrap() == "/operations/bad/tags"
+    }));
+}
+
+#[test]
+fn consumer_shape_does_not_replace_semantic_or_adopted_example_checks() {
+    let mixed = local(
+        r##"{"openbindings":"0.2.0","operations":{
+          "a":{"aliases":["same"],"input":{"type":17}},
+          "b":{"aliases":["same"]},"c":{"$ref":"#/x-op"}},
+          "x-op":{},"bindings":{"b":{"operation":"a","source":"missing"}}}"##,
+    );
+    assert_eq!(mixed.findings.evidence["OBI-02"], Evidence::Met);
+    for rule in ["OBI-05", "OBI-07", "OBI-10"] {
+        assert_eq!(mixed.findings.evidence[rule], Evidence::Violated, "{rule}");
+    }
+    let example = local(
+        r##"{"openbindings":"0.2.0","operations":{"a":{},"b":{"$ref":"#/x-op"}},
+          "x-op":{"examples":{"e":{"description":42}}}}"##,
+    );
+    assert!(example.findings.diagnostics.iter().any(|d| {
+        d.rule == Some("OBI-02")
+            && d.location.as_ref().unwrap().pointer.as_ref().unwrap()
+                == "/x-op/examples/e/description"
+    }));
 }

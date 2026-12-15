@@ -1597,3 +1597,49 @@ fn publication_requires_a_proof_the_discovery_reader_can_reconstruct() {
         DOCUMENT
     );
 }
+
+#[tokio::test]
+async fn discovery_and_requests_admit_repeated_aliases_but_refuse_native_transfer() {
+    use openbindings::JsonValue;
+    use openbindings_invocation::{BindingRequest, BoundaryFailureKind, OperationRequest};
+    let direct = br#"{"openbindings":"0.2.0","operations":{"go":{"aliases":["go","x","x"]}}}"#;
+    let DiscoveryOutcome::Found { document } = get(200, direct, direct.len()).await.0.outcome
+    else {
+        panic!("direct")
+    };
+    assert_eq!(document.operation_identified_by("x").unwrap().key(), "go");
+    let frame = OperationRequest::operation(document.clone(), "x")
+        .to_json()
+        .unwrap();
+    assert_eq!(
+        OperationRequest::from_json(&frame)
+            .unwrap()
+            .interface
+            .as_bytes(),
+        direct
+    );
+    let frame = BindingRequest::new(document, "b").to_json().unwrap();
+    assert_eq!(
+        BindingRequest::from_json(&frame)
+            .unwrap()
+            .interface
+            .as_bytes(),
+        direct
+    );
+    let local = r##"{"openbindings":"0.2.0","operations":{"go":{"examples":{"e":{"$ref":"#/x-demo"}}}},"x-demo":{}}"##;
+    assert!(matches!(
+        get(200, local.as_bytes(), local.len()).await.0.outcome,
+        DiscoveryOutcome::UnsupportedNativeReferences
+    ));
+    let frame = JsonValue::parse(format!(r#"{{"interface":{local},"binding":"b"}}"#)).unwrap();
+    for error in [
+        BindingRequest::from_json(&frame).unwrap_err(),
+        OperationRequest::from_json(&frame).unwrap_err(),
+    ] {
+        assert_eq!(
+            error.kind(),
+            BoundaryFailureKind::UnsupportedNativeReferences
+        );
+        assert_eq!(error.path(), "/interface");
+    }
+}

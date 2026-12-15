@@ -461,7 +461,7 @@ the failing keyword. Required details name one missing member per finding in
 schema-array order, and type details list all expected types. Disallowed members
 use the finding pointer and `additionalProperties`, with no rejected name or value
 in details. Failed `anyOf` and `oneOf` stay at their applicator without branch
-facts; findings never carry `"alternatives"` or `"matched"`. The pinned OBI-02 schema contains `anyOf` only. `pattern` and `uniqueItems`
+facts; findings never carry `"alternatives"` or `"matched"`. Selected entries use the schema for their required role. `pattern` and `uniqueItems`
 also have no detail variant. Numeric/size bounds and complete enum choices use
 exact schema JSON token strings. Document validation does not evaluate example or caller values.
 

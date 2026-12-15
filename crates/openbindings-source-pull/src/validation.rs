@@ -87,8 +87,8 @@ fn prospective(
     let prospective = request.interface().document().edit(&edits);
     attempt.check()?;
     let prospective = prospective.map_err(Failure::Edit)?;
-    // Preserve the selected authority. Never hand a provider an implicit
-    // reference resolver or accept additions that introduce a native hop.
+    // Keep the caller’s path retention and error shape. Both routes use the
+    // same assessment without registrations and refuse new native hops.
     if request.interface().is_native_draft() {
         let assessment = prospective
             .assess_native_draft(Vec::new(), Default::default())
@@ -108,5 +108,8 @@ fn prospective(
     let prospective = validation
         .conformant()
         .ok_or(Failure::Prospective(validation))?;
+    if prospective.uses_native_references() {
+        return Err(Failure::UnsupportedNativeReferences);
+    }
     Ok(prospective)
 }

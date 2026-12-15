@@ -30,6 +30,11 @@ fn document_validation_acquires_proof_only_for_conformance() {
         ),
         (
             r#"{"openbindings":"0.2.0","operations":{"bad name":{}}}"#,
+            "conformant",
+            0,
+        ),
+        (
+            r#"{"openbindings":"0.2.0","operations":{"":{}}}"#,
             "non-conformant",
             2,
         ),

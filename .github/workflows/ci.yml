@@ -129,11 +129,13 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: openbindings/spec
-          ref: 0a4a37e387b86b12966c1470b4345da2065ca414
+          ref: 7f9d9b6980325d4ad90e7696ff857af7a2d15cf2
           path: .ci-spec
-      - run: node tools/verify-spec.mjs . .ci-spec 0a4a37e387b86b12966c1470b4345da2065ca414 --self-test
-      - name: Remove temporary specification checkout before clean-candidate checks
-        run: python -c "import shutil; shutil.rmtree('.ci-spec')"
+          fetch-depth: 0
+          persist-credentials: false
+      - run: node tools/verify-spec.mjs . .ci-spec 7f9d9b6980325d4ad90e7696ff857af7a2d15cf2 --self-test
+      - name: Keep the verified specification for full corpus replay
+        run: mv .ci-spec target/native-spec
       - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked
       - run: npm ci --ignore-scripts
         working-directory: packages/typescript
@@ -151,13 +153,6 @@ jobs:
           python tools/qualification/replay/check-container-findings.py --binary target/debug/sdk-production-observer
       - run: python tools/verify-source-pull.py --archives --wasm
       - run: python tools/verify-invocation.py --archives --wasm
-      - name: Check out the native draft separately from the compatibility corpus
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: openbindings/spec
-          ref: 7f9d9b6980325d4ad90e7696ff857af7a2d15cf2
-          path: target/native-spec
-          persist-credentials: false
       - name: Check native draft parity and compatibility
         run: |
           test "$(git -C target/native-spec rev-parse HEAD)" = "$(cat tools/qualification/native-revision.txt)"

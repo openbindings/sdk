@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 // Read the existing source instead of introducing another production code list.
 const SOURCE: &str = include_str!("../src/conformance.rs");
+const SELECTION: &str = include_str!("../src/conformance/effective/findings.rs");
 const REFERENCE: &str = include_str!("../README.md");
 
 fn quoted_strings(source: &str) -> BTreeSet<String> {
@@ -87,6 +88,23 @@ fn documented_finding_codes_match_source() {
             }
         }
     }
+    // The native selection stop arms emit (rule, code, message) tuples.
+    // Include their actual codes in both the documentation and Debug checks.
+    let stops = SELECTION
+        .split_once("Stop::Invalid(ReferenceShape)")
+        .unwrap()
+        .1
+        .split_once("Stop::Incomplete(gap)")
+        .unwrap()
+        .0;
+    let mut count = 0;
+    for tuple in stops.split("=> (").skip(1) {
+        let code = argument(tuple, 1);
+        assert!(code.starts_with('"'));
+        emitted.extend(quoted_strings(code));
+        count += 1;
+    }
+    assert_eq!(count, 6, "native stop inventory changed");
     // `lines` strips both line endings, so a CRLF checkout reads the same table.
     let table: Vec<_> = REFERENCE
         .lines()

@@ -23,7 +23,7 @@ function assess(bytes, resources = [], limits) {
 test("identical bytes against distinct snapshots preserve literals, typed entries and independent ownership", () => {
   const raw = encode(sourceText);
   const doc = sdk.Document.parse(raw).value;
-  assert.equal(doc.validate().report.conclusion, "non-conformant");
+  assert.equal(doc.validate().report.conclusion, "undetermined");
   const bytes = runInNewContext("new Uint8Array(data)", {
     data: encode("  " + valid + "\n"),
   });
@@ -74,7 +74,7 @@ test("identical bytes against distinct snapshots preserve literals, typed entrie
   assert.deepEqual(retained.toBytes(), encode(sourceText));
   assert.equal(retained.source("s").kind, "first");
   const editable = retained.intoDocument();
-  assert.equal(editable.validate().report.conclusion, "non-conformant");
+  assert.equal(editable.validate().report.conclusion, "undetermined");
   editable.dispose();
   assert.equal(literal.text, sourceText.trim());
   assert.equal(data.text, "9007199254740993.00");
@@ -190,6 +190,27 @@ test("by-value draft, pinned proof and fragment use are distinguishable", () => 
     "/x-e",
   );
   proof.dispose();
+});
+
+test("default validation transfers a local proof independently of the consumer owner", () => {
+  const baseline = liveStorageOwners();
+  for (let i = 0; i < 20; i++) {
+    const owner = sdk.Document.parse(
+      '{"openbindings":"0.2.0","operations":{"go":{"$ref":"#/x-op"}},"x-op":{}}',
+    ).value;
+    const result = owner.validate();
+    owner.dispose();
+    assert.equal(result.status, "conformant");
+    const proof = result.document;
+    assert.ok(proof.usesNativeReferences);
+    assert.equal(
+      proof.chain({ kind: "operation", key: "go" }).site(1).location.pointer,
+      "/x-op",
+    );
+    proof.dispose();
+    assert.equal(result.report.complete, true);
+    assert.equal(liveStorageOwners(), baseline);
+  }
 });
 
 test("admission preflight is whole-set, byte exact and separate from evidence retention", () => {

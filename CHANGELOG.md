@@ -2,9 +2,15 @@
 
 ## Working draft
 
-- Add explicit native reference assessment in Rust and TypeScript against
-  `7f9d9b6980325d4ad90e7696ff857af7a2d15cf2`. Verify all 650 cases alongside
-  the original 513-case compatibility suite. Preserve the default validator.
+- Use the same 16 rules for ordinary validation and explicit native reference
+  assessment in Rust and TypeScript at
+  `7f9d9b6980325d4ad90e7696ff857af7a2d15cf2`. Names may contain any nonempty
+  text and aliases may repeat within one operation. Validate local references
+  by default and preserve explicit transport refusals for proofs using them.
+  Discovery adds `unsupported-native-references`.
+- Report completeness, joint contradictions and observations without an
+  individual rule. Keep diagnostic budgets shared. Replay all 650 current
+  cases and preserve the 513 historical inputs with 20 revised expectations.
 - Align source pull locations and interface declarations with
   `13168988d9f8289c8ce4af4d0856b0beefd705c5`.
 

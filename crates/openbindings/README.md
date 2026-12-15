@@ -143,7 +143,7 @@ type facts list expected types. Disallowed members use their source pointer and
 `additionalProperties`, without copying their names or values into details.
 Failed `anyOf` and `oneOf` report at the applicator, without branch facts; unlike
 value explanations, findings never carry `Alternatives` or `Matched` details.
-The pinned document schema uses `anyOf`, not `oneOf`.
+Selected entries use the schema for their required role, so the finding can identify the exact failing field.
 `pattern` and `uniqueItems` also have no detail variant. Numeric and size bounds
 use exact schema token strings; enum facts contain the complete choices.
 The pinned 0.2 schema's largest serialized keyword/schema/details tuple is 202
@@ -194,15 +194,15 @@ refusals, not finding codes.
 | `value` | OBI-01 | A JSON value is required at this position. |
 | `duplicate-member` | OBI-01 | An object repeats a decoded member name. |
 | `unpaired-surrogate` | OBI-01 | A member name or string contains an unpaired UTF-16 surrogate. |
-| `byte-limit` | OBI-01 through OBI-14 | The byte admission limit leaves rule evidence inconclusive, at the parser offset. |
-| `depth-limit` | OBI-01 through OBI-14 | The container nesting admission limit leaves rule evidence inconclusive, at the parser offset. |
-| `node-limit` | OBI-01 through OBI-14 | The JSON node admission limit leaves rule evidence inconclusive, at the parser offset. |
+| `byte-limit` | OBI-01 through OBI-16 | The byte admission limit leaves rule evidence inconclusive, at the parser offset. |
+| `depth-limit` | OBI-01 through OBI-16 | The container nesting admission limit leaves rule evidence inconclusive, at the parser offset. |
+| `node-limit` | OBI-01 through OBI-16 | The JSON node admission limit leaves rule evidence inconclusive, at the parser offset. |
 | `schema-mismatch` | OBI-02, OBI-10 | The document violates the derived schema (OBI-02), or a contained schema violates the meta-schemas (OBI-10). |
 | `schema-check-inconclusive` | OBI-02, OBI-10 | The check against the derived schema (OBI-02) or the meta-schemas (OBI-10) cannot establish a result. |
 | `semver` | OBI-03 | The `openbindings` member is not a SemVer 2.0.0 string. |
 | `missing-version` | OBI-03 | The required `openbindings` member is absent. |
 | `name-grammar` | OBI-04 | An entry key, operation alias or example key violates the name grammar. |
-| `duplicate-operation-name` | OBI-05 | An operation alias duplicates an operation key or another alias. |
+| `duplicate-operation-name` | OBI-05 | A key or alias identifies two different operations. |
 | `unknown-operation` | OBI-06, OBI-08 | A binding or dependency operation reference does not name an operation key. |
 | `unknown-source` | OBI-07 | A binding source reference does not name a source key. |
 | `schema-dialect` | OBI-09 | A contained schema declares a dialect other than JSON Schema 2020-12. |
@@ -213,6 +213,24 @@ refusals, not finding codes.
 | `duplicate-anchor` | OBI-13 | A plain name is declared repeatedly in the document resource. |
 | `duplicate-schema-id` | OBI-13 | Contained schemas declare the same compared identifier. |
 | `document-dynamic-anchor` | OBI-14 | A dynamic anchor appears outside an identified schema resource. |
+| `reference-shape` | OBI-15 | A native reference needs a string `$ref` and allows only extension siblings. |
+| `reference-uri` | OBI-15 | The reference needs a fragment alone or an absolute URI. |
+| `reference-pointer` | OBI-15 | The decoded fragment must be a JSON Pointer. |
+| `absent-resource` | OBI-16 | The supplied evidence confirms absence. |
+| `missing-target` | OBI-16 | The pointer selects no physical value. |
+| `reference-cycle` | OBI-16 | The selection repeats a reference on this path. |
+
+For a non-object entry or selected terminal, explicit assessment uses
+`expected-object`. Ordinary validation uses `schema-mismatch` for the same
+OBI-02 type fact.
+
+A partial assessment can still establish non-conformance. Check `complete`
+and `contradiction` independently. Explanations with no specific rule appear
+in `observations` and share both retention limits with `findings`. Joint
+contradictions use `empty-sources`, `empty-operations` or `incompatible-roles`.
+Incomplete lookups use `unavailable`, `hop-limit`, `reference-byte-limit`,
+`work-limit` or `resource-limit`. Explicit native assessment combines these
+observations and per-rule findings in one list.
 
 `Document::retained_bytes()` estimates the heap storage of a snapshot at the time
 of the call, including original source, parsed nodes and built indexes/caches.

@@ -38,7 +38,7 @@ def carriage(given):
     if kind=='documentText': return given[kind].encode('utf-8')
     return base64.b64decode(given[kind],validate=True)
 
-def load():
+def historical_cases():
     manifest=read(CORPUS/'manifest.json'); cases=[]; counted={}
     for file in manifest['files']:
         data=read(CORPUS/file['path']); counted[file['path']]=len(data['tests'])
@@ -56,6 +56,26 @@ def load():
     disk={p.relative_to(CORPUS).as_posix() for d in ('document','scenarios') for p in (CORPUS/d).glob('*.json')}
     if disk!=set(counted): raise ValueError('Uncounted fixture file')
     return cases
+
+def naming_revisions():
+    """The complete historical-to-current delta, verified against the applied corpus."""
+    revised = {}
+    for rule, indices in {"02": [82], "04": [8, 9, 10, 11, 13, 22, 24, 25, 26, 27, 28, 31, 32],
+                          "05": [3, 4]}.items():
+        for index in indices:
+            revised[f"document/OBI-{rule}.json#/tests/{index}"] = {
+                "outcome": "conformant", "violates": [], "notViolated": []}
+    for rule, index, residual in [("02", 59, "06"), ("02", 62, "08"),
+                                  ("02", 72, "07"), ("04", 20, "06")]:
+        revised[f"document/OBI-{rule}.json#/tests/{index}"] = {
+            "outcome": "non-conformant", "violates": ["OBI-" + residual], "notViolated": []}
+    return revised
+
+def load():
+    """Replay unchanged historical inputs using the applied naming rules."""
+    revised = naming_revisions()
+    return [dict(case, expected=revised.get(case['id'], case['expected']))
+            for case in historical_cases()]
 
 def request(case):
     given=case['given']; data={'documentBase64':base64.b64encode(carriage(given)).decode()}

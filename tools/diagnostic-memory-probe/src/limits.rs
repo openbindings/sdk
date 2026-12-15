@@ -94,30 +94,32 @@ fn shapes() -> Vec<(&'static str, String, &'static str)> {
     nested.extend(std::iter::repeat_n('a', fill));
     nested.push_str(&close);
     shapes.push(("nested-arrays-around-a-string", nested, "non-conformant"));
-    let invalid = joined(499_990, |i| format!(r#""!{i}":{{}}"#));
+    // Nonempty names containing punctuation and escapes are legal. Use
+    // equally wide non-object entries to exercise the same finding pressure.
+    let invalid = joined(499_990, |i| format!(r#""!{i}":[]"#));
     shapes.push((
-        "invalid-operation-names",
+        "invalid-operation-entries",
         format!(r#"{HEAD},"operations":{{{invalid}}}}}"#),
         "non-conformant",
     ));
     shapes.push((
-        "invalid-operation-names-filled",
+        "invalid-operation-entries-filled",
         filled(&format!(r#"{HEAD},"operations":{{{invalid}}}"#), "}", false),
         "non-conformant",
     ));
     drop(invalid);
-    // Invalid operation names that hold escapes, filling the byte limit: the
+    // Invalid operations whose names hold escapes, filling the byte limit: the
     // decoded names beside the findings and their pointers.
     let width = MAX_BYTES / 499_990 - 8;
     let names = joined(499_990, |i| {
-        format!(r#""\n{i:07}{}":{{}}"#, "a".repeat(width - 10))
+        format!(r#""\n{i:07}{}":[]"#, "a".repeat(width - 10))
     });
     let mut escaped_names = format!(r#"{HEAD},"operations":{{{names}}}}}"#);
     drop(names);
     assert!(escaped_names.len() <= MAX_BYTES, "{}", escaped_names.len());
     escaped_names.shrink_to_fit();
     shapes.push((
-        "escaped-invalid-operation-names",
+        "escaped-invalid-operation-entries",
         escaped_names,
         "non-conformant",
     ));
@@ -301,7 +303,7 @@ fn shapes() -> Vec<(&'static str, String, &'static str)> {
             "marker-operation-name",
             r#"{"openbindings":"0.2.0","operations":{""#,
             r#"":{}}}"#,
-            "non-conformant",
+            "conformant",
         ),
         marker(
             "marker-extension-name",
@@ -313,7 +315,7 @@ fn shapes() -> Vec<(&'static str, String, &'static str)> {
             "marker-alias",
             r#"{"openbindings":"0.2.0","operations":{"o":{"aliases":[""#,
             r#""]}}}"#,
-            "non-conformant",
+            "conformant",
         ),
         marker(
             "marker-operation-name-beside-an-unpaired-unit",

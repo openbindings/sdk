@@ -114,8 +114,7 @@ impl Serialize for Fields<'_> {
     }
 }
 
-// The receiver revalidates only the authored JSON with the pinned reader.
-// Even consumer-local native hops need a draft-aware reader. Keep this check
+// The transfer profile excludes even local native hops. Keep this check
 // out of in-process admission, where the provider receives the proof itself.
 pub(crate) fn transferable(interface: &ConformantDocument) -> Result<(), BoundaryFailure> {
     if interface.uses_native_references() {
@@ -129,11 +128,13 @@ pub(crate) fn transferable(interface: &ConformantDocument) -> Result<(), Boundar
 
 pub(crate) fn interface(value: JsonRef<'_>) -> Result<ConformantDocument, BoundaryFailure> {
     let document = Document::from_json(required(value, "interface", "/interface")?.to_owned());
-    document
+    let proof = document
         .validate()
         .map_err(|_| failure(BoundaryFailureKind::InvalidDocument, "/interface"))?
         .conformant()
-        .ok_or_else(|| failure(BoundaryFailureKind::InvalidDocument, "/interface"))
+        .ok_or_else(|| failure(BoundaryFailureKind::InvalidDocument, "/interface"))?;
+    transferable(&proof)?;
+    Ok(proof)
 }
 pub(crate) fn context(value: JsonRef<'_>) -> Result<Option<Context>, BoundaryFailure> {
     value

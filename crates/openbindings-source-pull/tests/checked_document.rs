@@ -177,3 +177,27 @@ fn native_ownership_is_refused_before_provider_work_and_result_validation() {
         .unwrap();
     assert_eq!(unchanged.as_bytes().as_ptr(), original.as_bytes().as_ptr());
 }
+
+#[test]
+fn checked_additions_cannot_introduce_a_local_native_hop() {
+    use openbindings_source_pull::PullValidationError;
+    let input = Document::parse(
+        r#"{"openbindings":"0.2.0","operations":{},"sources":{"s":{"kind":"fixture"}},"x-op":{}}"#,
+    )
+    .unwrap();
+    let result = PullResult::from_json(JsonValue::parse(r##"{"additions":{"operations":{"new":{"$ref":"#/x-op"}},"bindings":{"b":{"operation":"new","source":"s"}}},"report":{"exhaustive":true,"added":[{"binding":"b","operation":"new"}]}}"##).unwrap()).unwrap();
+    for proof in [
+        input.validate().unwrap().conformant().unwrap(),
+        input
+            .assess_native_draft(vec![], Default::default())
+            .unwrap()
+            .conformant()
+            .unwrap(),
+    ] {
+        let request = PullRequest::new(proof, "s");
+        assert!(matches!(
+            result.validate_for(&request, &PullLimits::default(), &CancellationToken::new()),
+            Err(PullValidationError::UnsupportedNativeReferences)
+        ));
+    }
+}

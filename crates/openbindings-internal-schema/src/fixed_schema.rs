@@ -170,7 +170,7 @@ pub(super) fn compile(schema: &Value, resources: BTreeMap<String, Value>) -> Com
 pub fn compile_locations() -> Result<super::fixed_locations::LocationMap, String> {
     let schema: Value = serde_json::from_str(include_str!("../schemas/openbindings.schema.json"))
         .map_err(|e| e.to_string())?;
-    super::fixed_locations::LocationMap::compile(&schema)
+    super::fixed_locations::LocationMap::compile_for(&schema, &native::ROOTS)
 }
 fn locations() -> &'static Result<super::fixed_locations::LocationMap, String> {
     static LOCATIONS: OnceLock<Result<super::fixed_locations::LocationMap, String>> =
@@ -625,6 +625,24 @@ pub fn check_with_retained<'a>(
     let validator = (if is_meta { meta() } else { document() })
         .as_ref()
         .map_err(Clone::clone)?;
+    check_at(
+        value,
+        validator,
+        if is_meta { None } else { Some("#") },
+        false,
+        max_problems,
+        already_retained,
+    )
+}
+
+fn check_at<'a>(
+    value: JsonRef<'a>,
+    validator: &Validator<FlatJson>,
+    root: Option<&str>,
+    walk_entries: bool,
+    max_problems: usize,
+    already_retained: impl Fn(JsonRef<'a>, &str) -> bool,
+) -> Result<Problems<'a>, String> {
     Ok(backend::fixed_strings(|| {
         let mut collector = ProblemCollector::new(max_problems);
         if valid(validator, value) {
@@ -636,7 +654,7 @@ pub fn check_with_retained<'a>(
         // every location of the derived schema. A process whose schemas or
         // documents all conform never builds either; the first failure builds
         // it once.
-        if is_meta {
+        let Some(root) = root else {
             if let Ok(meta) = meta_keywords()
                 && locate_meta(value, meta, &mut collector, &already_retained)
             {
@@ -644,11 +662,17 @@ pub fn check_with_retained<'a>(
             }
             collector.offer(value, GENERIC_MESSAGE.into(), false, &already_retained);
             return collector.finish();
-        }
+        };
         if let Ok(map) = locations().as_ref() {
             let mut offered = false;
-            let limited = map.locate_fact_indices(value, |at, fact| {
+            let limited = map.locate_from(root, value, |at, fact| {
                 offered = true;
+                // Each native entry, including a non-object, is diagnosed by
+                // role. Keep the union verdict and reserve space for the more
+                // specific keyword at the actual occurrence.
+                if walk_entries && fact.is_some_and(|index| map.facts()[index].0 == "oneOf") {
+                    return true;
+                }
                 collector.offer_fact(at, GENERIC_MESSAGE.into(), true, &already_retained, fact)
                     && !collector.expansion_exhausted
             });
@@ -715,7 +739,7 @@ mod tests {
         }
         let schema: Value =
             serde_json::from_str(include_str!("../schemas/openbindings.schema.json")).unwrap();
-        assert_eq!(positions(&schema, &schema, &mut Vec::new()), 80);
+        assert_eq!(positions(&schema, &schema, &mut Vec::new()), 110);
     }
 
     #[test]
@@ -863,10 +887,7 @@ mod tests {
             "!".to_owned() + &"a".repeat(n),
         ] {
             documents.push(format!(
-                r#"{{"openbindings":"0.2.0","operations":{{"{name}":{{}}}}}}"#
-            ));
-            documents.push(format!(
-                r#"{{"openbindings":"0.2.0","operations":{{"o":{{"aliases":["{name}"]}}}}}}"#
+                r#"{{"openbindings":"0.2.0","operations":{{"o":{{"$ref":"{name}:"}}}}}}"#
             ));
         }
         for text in &documents {
@@ -1016,11 +1037,12 @@ mod tests {
         let value = JsonValue::parse(
             r#"{"openbindings":"0.2.0","operations":{"a":{"description":1,"deprecated":2,"aliases":3}}}"#,
         ).unwrap();
-        let all = check(&value, false, 100).unwrap();
+        let entry = value.get("operations").unwrap().get("a").unwrap();
+        let all = native::Shape::Operation.check(entry, 100).unwrap();
         assert_eq!(all.entries.len(), 3);
         assert!(!all.truncated);
         for capacity in [0, 1, 2, 3] {
-            let bounded = check(&value, false, capacity).unwrap();
+            let bounded = native::Shape::Operation.check(entry, capacity).unwrap();
             let retained = capacity.min(3);
             assert_eq!(bounded.entries.len(), retained);
             assert!(bounded.violated);
