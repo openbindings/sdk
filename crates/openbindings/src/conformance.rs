@@ -73,12 +73,13 @@ pub enum Evidence {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-/// OpenBindings §10 gives two conclusions: conformant and non-conformant.
-/// `Undetermined` means this SDK declined to give either conclusion.
+/// Outcome of a document assessment under OpenBindings §10.
+/// A version outside the assessed line is refused separately.
 pub enum Conformance {
     /// Every applicable document rule was established; a conformant document can be obtained.
     Conformant,
-    /// At least one document rule was established as violated.
+    /// The evidence rules out conformance. Combined requirements may establish
+    /// this even when the particular failing rule is unknown.
     NonConformant,
     /// No violation was established, but evidence is insufficient to prove conformance.
     Undetermined,

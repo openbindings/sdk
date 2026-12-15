@@ -2,8 +2,17 @@
 
 Native assessment uses the independent pin in [native-revision.txt](native-revision.txt).
 The package job checks out that revision, checks its derived schema and corpus
-digest, and replays all 635 cases through Rust and Node. It also checks that
+digest, and replays all 650 cases through Rust and Node. It also checks that
 the original 513 inputs are preserved and only the expected verdicts change.
+
+The package job also runs `replay/native-faults.py` on a temporary copy.
+It first compares the unmodified observer with the copy under inactive
+switches. Six changes to native resolution must each fail a designated
+document fixture and the expected number of assessments. Removing the
+default meta-schemas or bypassing contained identifiers must fail the
+specified value scenarios. The job keeps the observations for each
+designated failure in the `native-faults` artifact. No switch is compiled
+into the distributed packages.
 
 The default validator’s specification corpus is copied from revision 0a4a37e387b86b12966c1470b4345da2065ca414: 373 document cases and 140 scenarios (513 total). The public-API observer and independent Python judge preserve exact text/base64 carriage and include deliberately wrong-result controls. Generated observations are ignored. The evaluator kit still carries its historical 1,566-case source; the migration adjudication assigns 1,546 value cases and 20 document-admission cases. Applying that adjudication to the evaluator runner is separate from this document-admission checkpoint.
 
