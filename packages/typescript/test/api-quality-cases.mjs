@@ -156,9 +156,12 @@ export async function apiQualityCases(sdk, http) {
     const duplicate = parsed(
       '{"openbindings":"0.2.0","operations":{"a":{"aliases":["x","x"]}}}',
     );
+    const repeated = duplicate.validate();
+    check(repeated.status === "conformant", "same owner repeated alias");
+    const repeatedProof = own(repeated.document);
     check(
-      duplicate.validate().report.evidence["OBI-05"] === "violated",
-      "same operation repetition excludes proof",
+      repeatedProof.operationIdentifiedBy("x").key === "a",
+      "one alias owner",
     );
     for (const text of [
       '{"openbindings":"0.2.0"}',

@@ -21,7 +21,6 @@ const warm = sdk.Document.parse(
 );
 check(warm.status === "parsed", "warm document");
 try {
-  warm.value.validate();
   const setup = prepareInput(warm.value, "run");
   check(setup.status === "ready", "warm contract");
   try {

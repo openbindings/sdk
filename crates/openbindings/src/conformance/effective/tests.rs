@@ -434,7 +434,7 @@ fn identifiers_have_one_consumer_owner_and_preserve_occurrences() {
     for key in ["é", "e\u{301}", "$ref", "a"] {
         assert_eq!(proof.operation_identified_by(key).unwrap().key(), key);
     }
-    // The independent by-value authority still uses the pinned grammar.
+    // Ordinary assessment has no registration for urn:src.
     assert!(doc.validate().unwrap().conformant().is_none());
 }
 

@@ -1,10 +1,10 @@
 //! Immutable exact document snapshots and retained conformance evidence.
-use crate::{conformance::assess_value, schema::inventory::SchemaIndex, *};
+use crate::{conformance::effective, schema::inventory::SchemaIndex, *};
 use openbindings_internal_json::backend;
 mod edit;
 pub(crate) mod index;
 mod model;
-mod retained;
+pub(crate) mod retained;
 use crate::{schema::references::SchemaSpace, schema::resources::ExternalSchemasInner};
 pub use edit::{Edit, EditError, PointerRef};
 use index::NamespaceCache;
@@ -199,7 +199,7 @@ impl Document {
     }
     /// Assess every rule with caller-selected finding retention. Rule evidence,
     /// conclusion and conformance proof are independent of retained findings.
-    /// The default report is cached; custom allowances do not replace it.
+    /// Direct default reports are cached. Custom allowances and proofs requiring native paths do not replace the cache.
     ///
     /// # Errors
     /// Returns the same version refusals as [`Self::validate`].
@@ -207,18 +207,29 @@ impl Document {
         &self,
         limits: ValidationLimits,
     ) -> Result<DocumentValidation, VersionRefusal> {
-        let report = if limits == ValidationLimits::default() {
-            self.inner
-                .validation
-                .get_or_init(|| assess_value(self, limits).map(Arc::new))
-                .clone()?
-        } else {
-            Arc::new(assess_value(self, limits)?)
-        };
-        Ok(DocumentValidation {
-            document: Some(self.clone()),
-            report,
-        })
+        if limits != ValidationLimits::default() {
+            return effective::validate(self, limits);
+        }
+        // Only detached reports may live on their consumer. Selection paths
+        // retaining that consumer live on the assessment and its proofs.
+        let cache = &self.inner.validation;
+        if let Some(cached) = cache.get() {
+            return Ok(DocumentValidation {
+                document: Some(self.clone()),
+                report: cached.clone()?,
+                effective: None,
+            });
+        }
+        let result = effective::validate(self, limits);
+        if !matches!(&result, Ok(v) if v.effective.is_some()) {
+            let _ = cache.set(
+                result
+                    .as_ref()
+                    .map(|v| v.report.clone())
+                    .map_err(Clone::clone),
+            );
+        }
+        result
     }
     pub(crate) fn schema_index(&self) -> &SchemaIndex {
         self.shared_schema_index()
@@ -226,7 +237,7 @@ impl Document {
     fn shared_schema_index(&self) -> &Arc<SchemaIndex> {
         self.inner
             .schemas
-            .get_or_init(|| Arc::new(SchemaIndex::build(self.value())))
+            .get_or_init(|| Arc::new(SchemaIndex::native(self.value(), None)))
     }
     /// The revision's value with its schema index, which preparation shares
     /// instead of indexing the document again. Validation checks each indexed

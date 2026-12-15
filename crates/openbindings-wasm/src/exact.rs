@@ -100,7 +100,8 @@ impl Exact for Finding {
 }
 record!(ValidationReport, v, {
     "release": v.release, "revision": v.revision, "conclusion": v.conclusion,
-    "evidence": &v.evidence, "findings": json(&v.findings),
+    "evidence": &v.evidence, "complete": v.complete, "contradiction": v.contradiction,
+    "observations": json(&v.observations), "findings": json(&v.findings),
     "findings_truncated": v.findings_truncated,
 });
 record!(ReferenceRefusal, v, {
@@ -228,6 +229,7 @@ record!(native_draft::Report, v, {
 record!(native_draft::Finding, v, {
     "rule": v.rule, "status": v.status, "code": v.code,
     "message": &v.message, "uri": &v.uri, "location": json(&v.location),
+    "keyword": v.keyword, "schema": json(&v.schema), "details": json(&v.details),
 });
 
 #[cfg(test)]
@@ -273,6 +275,7 @@ mod tests {
         for text in [
             "{}",
             r#"{"openbindings":"0.2.0","operations":{"op":{"input":null}}}"#,
+            r#"{"openbindings":"0.2.0","operations":{"op":{"$ref":"urn:missing"}}}"#,
             "[0,]",
         ] {
             let validation = validate_document(text).unwrap();

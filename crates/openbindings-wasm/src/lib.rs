@@ -1495,6 +1495,7 @@ impl WasmDiscovery {
             Ok(validation) => object!(
                 "report": exact::json(validation.report()),
                 "status": match validation.report().conclusion {
+                    Conformance::Conformant if validation.conformant().is_some_and(|p| p.uses_native_references()) => "unsupported-native-references",
                     Conformance::Conformant => "found",
                     Conformance::NonConformant => "non-conformant",
                     Conformance::Undetermined => "undetermined",

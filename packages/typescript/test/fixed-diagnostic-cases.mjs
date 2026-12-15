@@ -231,10 +231,10 @@ export function fixedDiagnosticCases(sdk) {
       check(
         JSON.stringify(fixed.map((f) => [f.rule, f.location.pointer])) ===
           JSON.stringify([
+            ["OBI-10", "/operations/run/input/type"],
             ["OBI-02", "/operations/run/aliases/1"],
             ["OBI-02", "/operations/run/aliases/2"],
             ["OBI-02", "/operations/run/description"],
-            ["OBI-10", "/operations/run/input/type"],
           ]),
         "multiple positions and localized meta keyword",
       );
@@ -265,11 +265,7 @@ export function fixedDiagnosticCases(sdk) {
     ],
     [
       '{"openbindings":"0.2.0","operations":{"op":{"aliases":[false,false]}}}',
-      [
-        "/operations/op/aliases/0",
-        "/operations/op/aliases/1",
-        "/operations/op/aliases",
-      ],
+      ["/operations/op/aliases/0", "/operations/op/aliases/1"],
     ],
   ]) {
     const report = sdk.validateDocument(text).report;
@@ -336,7 +332,7 @@ export function fixedDiagnosticCases(sdk) {
         "independent evidence",
       );
       check(
-        Object.keys(report.evidence).length === 14,
+        Object.keys(report.evidence).length === 16,
         "all rule evidence retained",
       );
     } finally {
@@ -413,7 +409,7 @@ export function fixedDiagnosticCases(sdk) {
     }
   }
   const invalidName = sdk.Document.parse(
-    '{"openbindings":"0.2.0","operations":{"/private":{"aliases":[".private"],"examples":{"-private":{}}}}}',
+    '{"openbindings":"0.2.0","operations":{"":{"aliases":[""],"examples":{"":{}}}}}',
   );
   check(invalidName.status === "parsed", "invalid names parse");
   try {
@@ -428,9 +424,7 @@ export function fixedDiagnosticCases(sdk) {
     );
     for (const f of names)
       check(
-        f.message.includes("start with a letter, digit or underscore") &&
-          f.message.includes("dots or hyphens") &&
-          !f.message.includes("private"),
+        f.message.includes("nonempty string") && !f.message.includes("private"),
         "grammar is useful and does not echo rejected names",
       );
   } finally {

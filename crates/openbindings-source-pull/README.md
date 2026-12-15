@@ -19,8 +19,8 @@ draft native references. The checked caller stops before provider work.
 A report addresses entries in one authored document and cannot assign edits
 to shared targets or other owners. Keep the original proof and its resources.
 
-With an explicit by-value draft proof, additions are assessed under that same
-draft. Input locations in `existing`, `through`, `references` and `alsoIdentifies`
+All additions undergo the same document assessment. A new native hop in
+the prospective document also prevents transfer. Input locations in `existing`, `through`, `references` and `alsoIdentifies`
 use JSON Pointer tokens without the leading slash. For instance
 `operations/a/input` is the input slot of `a`, while `operations/a~1input` is the
 operation `a/input`. Escape tilde as `~0` before escaping slash as `~1`.

@@ -728,6 +728,8 @@ pub enum DiscoveryOutcome {
         #[doc = "Retained immutable proof for the exact acquired body."]
         document: ConformantDocument,
     },
+    /// The complete document is conformant but uses native hops outside the transfer profile.
+    UnsupportedNativeReferences,
     /// A complete 200 body established at least one normative violation, including invalid JSON.
     NonConformant {
         #[doc = "Report and document snapshot when input was admitted."]
@@ -808,11 +810,16 @@ pub(crate) fn validate_body(body: &[u8], limits: JsonLimits) -> DiscoveryOutcome
     match validate_document_with_limits(body, limits) {
         Err(refusal) => DiscoveryOutcome::VersionRefused { refusal },
         Ok(validation) => match validation.report().conclusion {
-            Conformance::Conformant => DiscoveryOutcome::Found {
-                document: validation
+            Conformance::Conformant => {
+                let document = validation
                     .conformant()
-                    .expect("conformant validation has a document"),
-            },
+                    .expect("conformant validation has a document");
+                if document.uses_native_references() {
+                    DiscoveryOutcome::UnsupportedNativeReferences
+                } else {
+                    DiscoveryOutcome::Found { document }
+                }
+            }
             Conformance::NonConformant => DiscoveryOutcome::NonConformant { validation },
             Conformance::Undetermined => DiscoveryOutcome::Undetermined { validation },
         },

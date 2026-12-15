@@ -355,7 +355,7 @@ fn fixed_string_presentation_preserves_every_pinned_string_constraint() {
     let document: Value =
         serde_json::from_str(include_str!("../../schemas/openbindings.schema.json")).unwrap();
     let allowed_patterns = [
-        r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$",
+        r"^(?:#|[A-Za-z][A-Za-z0-9+.-]*:)",
         r"^[A-Za-z_][-A-Za-z0-9._]*$",
         r"^[^#]*#?$",
         r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$",

@@ -1,9 +1,10 @@
-/** Explicit opt-in to the local native-reference draft, independent of pinned validation. */
+/** Explicit registration and chain inspection under the same document rules. */
 import type * as wasm from "./wasm/core/openbindings_wasm.js";
 import { wasm as bridge, requireReady } from "./runtime.js";
 import { SdkError, decode, sdkCall, wasmCall } from "./diagnostics.js";
 import type { SourceLocation } from "./diagnostics.js";
 import { isUint8Array, optionEntries, scalar } from "./json.js";
+import type { SchemaOrigin, ValueProblemDetails } from "./schema.js";
 import type { ExactInput } from "./json.js";
 import { Managed, adopt, freeRaw, handle } from "./ownership.js";
 import { reportLimits } from "./report-limits.js";
@@ -73,6 +74,12 @@ export interface NativeDraftFinding {
   readonly code: string;
   /** Human-readable explanation. */
   readonly message: string;
+  /** Failed keyword in the derived schema, when available. */
+  readonly keyword: string | null;
+  /** Its physical location in the schema. */
+  readonly schema: SchemaOrigin | null;
+  /** Fixed schema facts, independent of rejected input. */
+  readonly details: ValueProblemDetails | null;
   /** Physical resource URI, null for the consumer or no physical site. */
   readonly uri: string | null;
   /** Original coordinates when available. */

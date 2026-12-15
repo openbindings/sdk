@@ -220,6 +220,9 @@ fn report_serialization_keeps_specification_evidence_without_application_policy(
         keys,
         std::collections::BTreeSet::from([
             "release",
+            "complete",
+            "observations",
+            "contradiction",
             "revision",
             "conclusion",
             "evidence",
@@ -227,4 +230,31 @@ fn report_serialization_keeps_specification_evidence_without_application_policy(
             "findings_truncated",
         ])
     );
+}
+
+#[test]
+fn repeated_role_findings_share_one_location_pass_over_the_consumer() {
+    let mut text = String::from(
+        r#"{"openbindings":"0.2.0","operations":{"a":{}},"sources":{"s":{"kind":"k@1"}},"bindings":{"#,
+    );
+    for i in 0..10_000 {
+        if i > 0 {
+            text.push(',');
+        }
+        text.push('\n');
+        text.push_str(&format!(r#""b{i}":{{"operation":"a","source":"s","preference":"x"}},"g{i}":{{"operation":"a","source":"s"}}"#));
+    }
+    text.push_str("}}");
+    let validation = validate_document(&text).unwrap();
+    let report = validation.report();
+    assert!(report.findings_truncated);
+    assert_eq!(report.findings.len(), 4096);
+    for (i, f) in report.findings.iter().enumerate() {
+        let location = f.location.as_ref().unwrap();
+        assert_eq!(location.line, i + 2);
+        assert_eq!(
+            location.pointer.as_ref().unwrap().as_str().unwrap(),
+            format!("/bindings/b{i}/preference")
+        );
+    }
 }

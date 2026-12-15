@@ -23,7 +23,7 @@ function assess(bytes, resources = [], limits) {
 test("identical bytes against distinct snapshots preserve literals, typed entries and independent ownership", () => {
   const raw = encode(sourceText);
   const doc = sdk.Document.parse(raw).value;
-  assert.equal(doc.validate().report.conclusion, "non-conformant");
+  assert.equal(doc.validate().report.conclusion, "undetermined");
   const bytes = runInNewContext("new Uint8Array(data)", {
     data: encode("  " + valid + "\n"),
   });
@@ -74,7 +74,7 @@ test("identical bytes against distinct snapshots preserve literals, typed entrie
   assert.deepEqual(retained.toBytes(), encode(sourceText));
   assert.equal(retained.source("s").kind, "first");
   const editable = retained.intoDocument();
-  assert.equal(editable.validate().report.conclusion, "non-conformant");
+  assert.equal(editable.validate().report.conclusion, "undetermined");
   editable.dispose();
   assert.equal(literal.text, sourceText.trim());
   assert.equal(data.text, "9007199254740993.00");

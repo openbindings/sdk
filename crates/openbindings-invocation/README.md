@@ -25,7 +25,7 @@ references. The current opening payload carries only the authored interface.
 Call `to_json` before starting a transport. Both request encoders and binding
 Serde serialization refuse native hops, including local fragments, before
 writing the opening. The local error is `UnsupportedNativeReferences` at
-`/interface`. The pinned reader cannot interpret these hops. Unused native
+`/interface`. Both request decoders enforce the same transfer restriction. Unused native
 registrations, JSON Schema references and opaque data still round-trip by value.
 
 Implement `handle_invoke` and `handle_preflight`, then import `BindingInvokerExt`

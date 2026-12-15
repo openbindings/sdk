@@ -13,10 +13,10 @@ use std::{
     sync::Arc,
 };
 
-/// Stable rule identifiers OBI-01 through OBI-14, in specification order.
-const DOCUMENT_RULES: [&str; 14] = [
+/// Stable rule identifiers OBI-01 through OBI-16, in specification order.
+const DOCUMENT_RULES: [&str; 16] = [
     "OBI-01", "OBI-02", "OBI-03", "OBI-04", "OBI-05", "OBI-06", "OBI-07", "OBI-08", "OBI-09",
-    "OBI-10", "OBI-11", "OBI-12", "OBI-13", "OBI-14",
+    "OBI-10", "OBI-11", "OBI-12", "OBI-13", "OBI-14", "OBI-15", "OBI-16",
 ];
 // The document rules, named by their identifiers and declared in
 // `DOCUMENT_RULES` order, so `Rule::Obi04 as usize` indexes OBI-04's evidence.
@@ -36,9 +36,11 @@ enum Rule {
     Obi12,
     Obi13,
     Obi14,
+    Obi15,
+    Obi16,
 }
 impl Rule {
-    const ALL: [Rule; 14] = [
+    const ALL: [Rule; 16] = [
         Rule::Obi01,
         Rule::Obi02,
         Rule::Obi03,
@@ -53,6 +55,8 @@ impl Rule {
         Rule::Obi12,
         Rule::Obi13,
         Rule::Obi14,
+        Rule::Obi15,
+        Rule::Obi16,
     ];
     fn id(self) -> &'static str {
         DOCUMENT_RULES[self as usize]
@@ -221,9 +225,9 @@ impl Default for ValidationLimits {
 /// The pinned 0.2 schema's largest OBI-02 keyword/schema/details tuple is 202
 /// serialized JSON bytes. An exhaustive schema test guards this fixed property;
 /// there is no runtime fact-size cap. Facts are never partial.
-/// Failed anyOf/oneOf report the applicator with no branch detail. Missing required
+/// Native entry objects are diagnosed by their required role. Other failed unions report the applicator. Missing required
 /// members produce separate findings in the published array order. Other keywords
-/// at one source position use fixed keyword order; source traversal is unchanged.
+/// at one source position use fixed keyword order.
 ///
 /// Only validation builds reports. Later versions may add fields: read them by
 /// name and match with `..`.
@@ -236,8 +240,14 @@ pub struct ValidationReport {
     pub revision: &'static str,
     /// Document conclusion or SDK decline derived from all rule evidence.
     pub conclusion: Conformance,
-    /// One entry for each rule from OBI-01 through OBI-14, including inconclusive and not-applicable rules.
+    /// One entry for each rule from OBI-01 through OBI-16, including inconclusive and not-applicable rules.
     pub evidence: BTreeMap<&'static str, Evidence>,
+    /// All the evidence required for assessment was available.
+    pub complete: bool,
+    /// A joint contradiction proves nonconformance independently of any single rule.
+    pub contradiction: bool,
+    /// Findings without a particular rule, sharing the same retention budget.
+    pub observations: Vec<native_draft::Finding>,
     /// Retained explanatory findings; an empty or truncated list alone does not prove conformance.
     pub findings: Vec<Finding>,
     /// True when findings exceed the selected count or aggregate generated-pointer byte allowance. Omission never changes rule evidence or fabricates a shortened source pointer.
@@ -313,6 +323,7 @@ impl std::error::Error for VersionRefusal {}
 pub struct DocumentValidation {
     pub(crate) document: Option<Document>,
     pub(crate) report: Arc<ValidationReport>,
+    pub(crate) effective: Option<Arc<effective::Effective>>,
 }
 
 impl DocumentValidation {
@@ -329,7 +340,7 @@ impl DocumentValidation {
         if self.report.conclusion == Conformance::Conformant {
             self.document.clone().map(|document| ConformantDocument {
                 document,
-                effective: None,
+                effective: self.effective.clone(),
             })
         } else {
             None
@@ -421,6 +432,7 @@ fn refused(error: &InputError, limits: JsonLimits) -> DocumentValidation {
     }
     DocumentValidation {
         document: None,
+        effective: None,
         report: Arc::new(checks.finish()),
     }
 }
@@ -517,7 +529,7 @@ const MAX_FINDINGS: usize = 4096;
 const MAX_FINDING_POINTER_BYTES: usize = backend::MAX_REPORT_POINTER_BYTES;
 struct Checks<'a> {
     limits: ValidationLimits,
-    evidence: [Evidence; 14],
+    evidence: [Evidence; 16],
     findings: Vec<Finding>,
     pending_locations: Vec<(usize, JsonRef<'a>)>,
     retained_at: HashMap<usize, Vec<usize>>,
@@ -536,7 +548,7 @@ impl<'a> Checks<'a> {
     fn with_limits(limits: ValidationLimits) -> Self {
         Self {
             limits,
-            evidence: [Evidence::Met; 14],
+            evidence: [Evidence::Met; 16],
             findings: Vec::new(),
             pending_locations: Vec::new(),
             retained_at: HashMap::new(),
@@ -748,10 +760,14 @@ impl<'a> Checks<'a> {
             revision: APPLIED_SPEC_REVISION,
             conclusion,
             evidence: DOCUMENT_RULES.into_iter().zip(self.evidence).collect(),
+            complete: !self.evidence.contains(&Evidence::Inconclusive),
+            contradiction: false,
+            observations: vec![],
             findings: self.findings,
             findings_truncated: self.truncated,
         }
     }
+    #[cfg(test)]
     fn fixed(&mut self, value: JsonRef<'a>, rule: Rule, is_meta: bool) {
         let checked = fixed_schema::check_with_retained(
             value,
@@ -808,35 +824,9 @@ impl<'a> Checks<'a> {
         }
     }
 }
-const NAME_GRAMMAR_MESSAGE: &str = "a name must be a nonempty ASCII string: start with a letter, digit or underscore; then use letters, digits, underscores, dots or hyphens";
-/// Test the pinned by-value name grammar: ASCII letter, digit or underscore first, followed by ASCII letters, digits, underscores, dots or hyphens. No Unicode normalization or case folding is performed.
+/// A name is nonempty. No normalization or case folding is performed.
 pub fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
-        && name.bytes().enumerate().all(|(i, c)| {
-            c.is_ascii_alphanumeric() || c == b'_' || (i > 0 && (c == b'-' || c == b'.'))
-        })
-}
-pub(crate) fn assess_value(
-    document: &Document,
-    limits: ValidationLimits,
-) -> Result<ValidationReport, VersionRefusal> {
-    let value = document.value();
-    if let Some(refusal) = version_refusal(value) {
-        return Err(refusal);
-    }
-    let mut c = Checks::with_limits(limits);
-    c.json_evidence(value);
-    if c.evidence[Rule::Obi01 as usize] == Evidence::Violated {
-        c.not_applicable_after_json();
-        return Ok(c.finish());
-    }
-    c.version(value);
-    c.fixed(value.view(), Rule::Obi02, false);
-    c.entry_names(value, is_valid_name, NAME_GRAMMAR_MESSAGE);
-    c.operation_names(value);
-    c.entry_references(value);
-    c.contained_schemas(document);
-    Ok(c.finish())
 }
 
 impl<'a> Checks<'a> {
@@ -861,7 +851,7 @@ impl<'a> Checks<'a> {
     }
     fn json_evidence(&mut self, value: &'a JsonValue) {
         // Version declaration follows §8.1's JSON grammar, independently of this
-        // line's OBI-01 exclusions. OBI-02 through OBI-14 require OBI-01 (§10).
+        // line's OBI-01 exclusions. OBI-02 through OBI-16 require OBI-01 (§10).
         for at in backend::unpaired_strings(value).take(self.limits.max_findings.saturating_add(1))
         {
             self.violation(
@@ -905,111 +895,6 @@ impl<'a> Checks<'a> {
                 for entry in entries {
                     if !entry.name.as_str().is_some_and(valid) {
                         self.violation(Rule::Obi04, entry.name, "name-grammar", message);
-                    }
-                }
-            }
-        }
-    }
-
-    fn operation_names(&mut self, value: &'a JsonValue) {
-        let Some(operations) = value.get("operations") else {
-            return;
-        };
-        let Some(entries) = operations.members() else {
-            return;
-        };
-        // Keys and aliases share one namespace. OBI-01 holds here, so no member
-        // name repeats and every string is scalar text: an alias repeats a name
-        // exactly when it is a key, found through the map's own index, or an
-        // earlier alias, found by sorting the aliases by text.
-        let aliases: Vec<u32> = operations
-            .members()
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| entry.value.get("aliases").and_then(|v| v.elements()))
-            .flatten()
-            .map(|alias| backend::ref_id(alias) as u32)
-            .collect();
-        let text =
-            |at: u32| backend::node(value, aliases[at as usize] as usize).and_then(|a| a.as_str());
-        // A stable sort keeps each text's aliases in document order.
-        let mut by_text: Vec<u32> = (0..aliases.len() as u32).collect();
-        by_text.sort_by_key(|&at| text(at));
-        let mut repeated = vec![false; aliases.len()];
-        for run in by_text.chunk_by(|&a, &b| text(a) == text(b)) {
-            if text(run[0]).is_some() {
-                for &later in &run[1..] {
-                    repeated[later as usize] = true;
-                }
-            }
-        }
-        drop(by_text);
-        drop(aliases);
-        let mut ordinal = 0;
-        for entry in entries {
-            if let Some(list) = entry.value.get("aliases").and_then(|v| v.elements()) {
-                for alias in list {
-                    let earlier = repeated[ordinal];
-                    ordinal += 1;
-                    if !alias.as_str().is_some_and(is_valid_name) {
-                        self.violation(Rule::Obi04, alias, "name-grammar", NAME_GRAMMAR_MESSAGE);
-                    }
-                    let Some(name) = alias.as_str() else {
-                        continue;
-                    };
-                    if earlier || operations.get(name).is_some() {
-                        self.violation(
-                            Rule::Obi05,
-                            alias,
-                            "duplicate-operation-name",
-                            "operation keys and aliases must be distinct",
-                        );
-                    }
-                }
-            }
-            if let Some(examples) = entry.value.get("examples").and_then(|v| v.members()) {
-                for example in examples {
-                    if !example.name.as_str().is_some_and(is_valid_name) {
-                        self.violation(
-                            Rule::Obi04,
-                            example.name,
-                            "name-grammar",
-                            NAME_GRAMMAR_MESSAGE,
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    fn entry_references(&mut self, value: &'a JsonValue) {
-        let operations = value.get("operations");
-        let sources = value.get("sources");
-        // References name map keys, including keys whose values are
-        // independently malformed. A large map's lookup uses its member index, so
-        // checking many references stays linear. Every string is scalar here.
-        for (map, field, targets, rule) in [
-            ("bindings", "operation", operations, Rule::Obi06),
-            ("bindings", "source", sources, Rule::Obi07),
-            ("dependencies", "operation", operations, Rule::Obi08),
-        ] {
-            if let Some(entries) = value.get(map).and_then(|v| v.members()) {
-                for entry in entries {
-                    if let Some(reference) = entry.value.get(field)
-                        && reference
-                            .as_str()
-                            .is_none_or(|name| targets.and_then(|map| map.get(name)).is_none())
-                    {
-                        self.violation(
-                            rule,
-                            reference,
-                            if field == "source" {
-                                "unknown-source"
-                            } else {
-                                "unknown-operation"
-                            },
-                            "reference must name an existing key",
-                        );
                     }
                 }
             }
@@ -1178,9 +1063,9 @@ mod finding_identity_tests {
             measured.push((size, keyword, pointer.to_owned()));
         });
         measured.sort();
-        // Includes 61 Assertions (one anyOf) and all six forbidden shapes.
+        // Includes the consumer and all independent selected-object roots.
         // A schema update must requalify this property, never truncate a fact.
-        assert_eq!(measured.len(), 67);
+        assert_eq!(measured.len(), 76);
         assert_eq!(
             measured.last().unwrap(),
             &(

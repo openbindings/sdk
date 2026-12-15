@@ -20,6 +20,8 @@ VALIDATE = "validate-document"
 PREFERENCE = "compare-binding-preference"
 MODEL = "crates/openbindings/src/document/model.rs"
 CHECKS = "crates/openbindings/src/conformance.rs"
+WALK = "crates/openbindings/src/conformance/effective.rs"
+FINDINGS = "crates/openbindings/src/conformance/effective/findings.rs"
 OBSERVER = "tools/conformance-observer/src/main.rs"
 EVALUATOR = "crates/openbindings-json-schema-evaluator/src/lib.rs"
 SWITCH = "OB_TEST_MUTATION"
@@ -61,19 +63,26 @@ def inject(root):
     def active(name):
         return f'std::env::var("{SWITCH}").as_deref() == Ok("{name}")'
 
-    def skip(name, text):
-        edit(CHECKS, text, f'if !({active(name)}) {{ {text} }}')
+    def skip(name, text, path=CHECKS):
+        edit(path, text, f'if !({active(name)}) {{ {text} }}')
 
     def replace(name, text, wrong, path=CHECKS):
         edit(path, text, f'if {active(name)} {{ {wrong} }} else {{ {text} }}')
 
     replace("OBI-01", "duplicates.len() != 0", "false")
-    skip("OBI-02", "c.fixed(value.view(), Rule::Obi02, false);")
+    skip("OBI-02", "checks.fixed_checked(at.value, Rule::Obi02, result);", FINDINGS)
+    skip("OBI-02", 'self.update("OBI-02", Evidence::Violated);', FINDINGS)
     replace("OBI-03", "check_version(s) != VersionDecision::Malformed", "true")
-    skip("OBI-04", "c.entry_names(value, is_valid_name, NAME_GRAMMAR_MESSAGE);")
-    replace("OBI-05", "earlier || operations.get(name).is_some()", "earlier")
-    marker = '("dependencies", "operation", operations, Rule::Obi08),\n        ] {'
-    edit(CHECKS, marker, marker + f'\n            if std::env::var("{SWITCH}").as_deref() == Ok(rule.id()) {{ continue; }}')
+    skip("OBI-04", "checks.entry_names(consumer, is_valid_name, NAME_MESSAGE);", WALK)
+    # Selected entries and aliases use the consumer's identity and relationship rules.
+    marker = "let (code, message) = match rule {"
+    edit(FINDINGS, marker, f'if std::env::var("{SWITCH}").as_deref() == Ok(rule) {{ return; }}\n        ' + marker)
+    replace("legacy-names", "!name.is_empty()", """!name.is_empty()
+        && name.bytes().enumerate().all(|(i, c)| {
+            c.is_ascii_alphanumeric() || c == b'_' || (i > 0 && (c == b'-' || c == b'.'))
+        })""")
+    replace("legacy-aliases", "first != owner", "true", WALK)
+    replace("legacy-aliases", "name != owner", "true", WALK)
     marker = 'if let Some(dialect) = schema.get("$schema")'
     edit(CHECKS, marker, marker + ' && !(' + active("OBI-09") + ')')
     marker = 'self.fixed_checked(value, rule, checked);\n    }\n    fn fixed_checked('
@@ -88,8 +97,10 @@ def inject(root):
     edit(CHECKS, marker, f'if !({active("OBI-14")}) && node.resource == 0 && let Some(anchor)')
     marker = 'VersionRefusal::new(declared)'
     edit(CHECKS, marker, f'if {active("all-lines")} {{ return None; }}\n    ' + marker)
-    marker = "c.contained_schemas(document);"
-    edit(CHECKS, marker, marker + """
+    marker = "checks.version(consumer);"
+    edit(WALK, marker, marker + """
+    let value = consumer;
+    let c = &mut checks;
     match std::env::var("OB_TEST_MUTATION").as_deref() {
         Ok("reject-claims") => {
             for entry in value.get("bindings").and_then(|m| m.members()).into_iter().flatten() {
@@ -101,7 +112,7 @@ def inject(root):
         Ok("source-schema") => {
             for entry in value.get("sources").and_then(|m| m.members()).into_iter().flatten() {
                 if let Some(data) = entry.value.get("data") {
-                    c.fixed(data, Rule::Obi10, true);
+                    c.fixed_checked(data, Rule::Obi10, fixed_schema::check_with_retained(data, true, 4096, |_, _| false));
                 }
             }
         }
@@ -203,14 +214,16 @@ def build(root):
 
 # Fixture offsets are zero-based. Pin one specific failure and the full failure
 # count for each independent switch on this SDK's frozen corpus revision.
-RULES = [(2, 7), (1, 75), (3, 10), (8, 14), (1, 2), (1, 7), (1, 6),
+RULES = [(2, 7), (1, 69), (3, 10), (15, 2), (1, 2), (1, 7), (1, 6),
          (3, 5), (7, 7), (9, 17), (3, 3), (9, 12), (11, 5), (0, 11)]
 FAULTS = {f"OBI-{i:02}": (f"document/OBI-{i:02}.json#/tests/{at}", count)
           for i, (at, count) in enumerate(RULES, 1)}
 FAULTS.update({
     "all-lines": ("CONFORMANCE-07", 1),
+    "legacy-names": ("document/OBI-04.json#/tests/8", 14),
+    "legacy-aliases": ("document/OBI-05.json#/tests/3", 2),
     "reject-claims": ("document/section-5.json#/tests/0", 4),
-    "source-schema": ("document/section-5.2.json#/tests/0", 7),
+    "source-schema": ("document/section-5.2.json#/tests/0", 9),
     "closed-root": ("document/section-12.json#/tests/0", 5),
     "keys-only": ("NAMES-01", 3),
     "no-examples": ("EXAMPLES-01", 7),
@@ -243,7 +256,7 @@ def inspect(name, sample, clean, actual, *, evidence=None):
         wanted = "non-conformant" if name in ("OBI-03", "OBI-04") else "conformant"
         if wrong["rules"][name] != "satisfied" or wrong["outcome"] != wanted:
             raise ValueError((name, "unexpected rule failure", wrong))
-    elif name in ("all-lines", "reject-claims", "source-schema", "closed-root", "keys-only", "fold-kind"):
+    elif name in ("all-lines", "legacy-names", "legacy-aliases", "reject-claims", "source-schema", "closed-root", "keys-only", "fold-kind"):
         expected = {"all-lines": "conformant", "keys-only": "not-found", "fold-kind": "meets"}
         if wrong["outcome"] != expected.get(name, "non-conformant"):
             raise ValueError((name, "wrong outcome", wrong))

@@ -12,6 +12,11 @@ assert(options.length === 0 || (options.length === 1 && options[0] === '--self-t
 const sdk = resolve(sdkArgument), spec = resolve(specArgument);
 assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], {cwd:spec, encoding:'utf8'}).trim(), expected);
 assert(readFileSync(join(sdk, 'README.md'), 'utf8').includes('Applied specification revision: `' + expected + '`'), 'SDK declared spec differs from selected qualification input');
+// Compatibility replay preserves the original byte stream and inventory.
+// Its naming revisions are checked separately against the applied corpus.
+const inventory = 'tools/qualification/inputs/blueprint/case-inventory.json';
+const historical = JSON.parse(readFileSync(join(sdk, inventory), 'utf8')).spec_commit;
+assert.equal(historical, '0a4a37e387b86b12966c1470b4345da2065ca414', 'Unexpected compatibility corpus revision');
 const frozen = join(sdk, 'tools/qualification/inputs/spec');
 let count = 0;
 function compare(directory = '') {
@@ -20,7 +25,7 @@ function compare(directory = '') {
     if (entry.isDirectory()) compare(name);
     else {
       assert(entry.isFile(), 'Only ordinary frozen input files are supported');
-      assert(readFileSync(join(frozen, name)).equals(readFileSync(join(spec, name))), 'Frozen spec input differs: ' + name);
+      assert(readFileSync(join(frozen, name)).equals(execFileSync('git', ['show', historical + ':' + name.split(sep).join('/')], {cwd:spec, maxBuffer:64 * 1024 * 1024})), 'Frozen spec input differs: ' + name);
       count++;
     }
   }
@@ -133,7 +138,7 @@ function testDrift() {
   const embedder = 'crates/openbindings-internal-schema/src';
   try {
     const copy = join(temporary, 'sdk');
-    for (const name of ['README.md', 'tools/qualification/inputs/spec', identityAuthorityPath, schemasPath, embedder]) {
+    for (const name of ['README.md', inventory, 'tools/qualification/inputs/spec', identityAuthorityPath, schemasPath, embedder]) {
       mkdirSync(dirname(join(copy, name)), {recursive:true});
       cpSync(join(sdk, name), join(copy, name), {recursive:true});
     }
@@ -145,6 +150,7 @@ function testDrift() {
     const baseline = run();
     assert.equal(baseline.status, 0, 'unmodified temporary inputs must pass: ' + baseline.stderr);
     const inputs = [
+      ['tools/qualification/inputs/spec/conformance/manifest.json', 'Frozen spec input differs: ' + join('conformance', 'manifest.json')],
       [derivedPath, 'Bundled derived schema differs from pinned spec: ' + derivedPath],
       ...allMetaSchemas.map(name => [schemasPath + '/' + name, 'Bundled meta-schema SHA-256 differs: ' + schemasPath + '/' + name]),
       ...identityAuthorities.map(name => [identityAuthorityPath + '/' + name, 'Identity authority SHA-256 differs: ' + name]),
@@ -214,4 +220,4 @@ function testDrift() {
 }
 
 const regression = options.length ? {driftRegressionTests:testDrift()} : {};
-console.log(JSON.stringify({appliedSpecification:expected, identicalFiles:count, verifiedMetaSchemas:metaSchemas.length, verifiedExternalMetaSchemas:externalMetaSchemas.length, verifiedIdentityAuthorities:identityAuthorities.length, ...regression}));
+console.log(JSON.stringify({appliedSpecification:expected, compatibilityRevision:historical, identicalFiles:count, verifiedMetaSchemas:metaSchemas.length, verifiedExternalMetaSchemas:externalMetaSchemas.length, verifiedIdentityAuthorities:identityAuthorities.length, ...regression}));

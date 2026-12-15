@@ -92,14 +92,17 @@ The Rust interface APIs are provisional. TypeScript does not expose these APIs.
   [performance measurements](docs/performance-boundaries.md)
 - [Evaluator integration](docs/schema-evaluators.md)
 
-The explicit Rust `assess_native_draft` and TypeScript `assessNativeDraft` APIs
-apply [draft revision `7f9d9b6980325d4ad90e7696ff857af7a2d15cf2`](https://github.com/openbindings/spec/tree/7f9d9b6980325d4ad90e7696ff857af7a2d15cf2).
-Use them for native references and the updated name and alias rules, even
-for documents that contain no references. Register native resources separately
-from JSON Schema resources. Neither registration performs network access.
+Default validation and explicit assessment apply the same 16 document rules.
+Entry names and aliases must be nonempty. An operation may repeat an alias
+or use its own key as an alias. Different operations cannot share a name.
 
-Default validation retains the earlier by-value rules for compatibility.
-Applied specification revision: `0a4a37e387b86b12966c1470b4345da2065ca414`.
+Default validation resolves local native references. For a supplied snapshot,
+use Rust `assess_native_draft` or TypeScript `assessNativeDraft`. An omitted
+resource leaves a lookup unresolved. Register confirmed absence explicitly.
+Keep native resources separate from JSON Schema resources. Neither registration
+performs network access.
+
+Applied specification revision: `7f9d9b6980325d4ad90e7696ff857af7a2d15cf2`.
 Package and specification versions are independent.
 
 Repository build and verification instructions are in

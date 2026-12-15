@@ -7,7 +7,7 @@ Start with a working example in the [Rust guide](docs/rust-first-use.md) or
 
 ## Documents and exact values
 
-The SDK applies OpenBindings `release/0.2` at `0a4a37e387b86b12966c1470b4345da2065ca414`.
+The SDK applies OpenBindings `release/0.2` at `7f9d9b6980325d4ad90e7696ff857af7a2d15cf2`.
 It checks the document rules and reports met, violated or
 inconclusive evidence where applicable. A parsed document keeps its exact bytes
 and supports immutable edits that return a new revision; validation that establishes every rule yields a
@@ -23,7 +23,7 @@ Pointers and preserve untouched bytes and opaque values. Checked conversion of o
 data refuses unsupported or inexact representations. Conversion cannot restore
 precision already lost by the application. Document conformance rejects an escaped
 unpaired surrogate in any member name or string value as OBI-01, including opaque
-content and embedded schemas. OBI-02 through OBI-14 then do not apply. Escaped
+content and embedded schemas. OBI-02 through OBI-16 then do not apply. Escaped
 surrogate pairs and noncharacters remain permitted. Draft inspection, caller
 values and supplied schema resources still retain unpaired UTF-16 units exactly,
 and so do the JSON Pointers that locate their nodes.

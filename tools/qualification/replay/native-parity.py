@@ -63,7 +63,7 @@ def main():
     parser.add_argument('reports', type=Path, help='native-report example binary')
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
-    schema = HERE.parents[2] / 'crates/openbindings-internal-schema/src/fixed_schema/native-draft.json'
+    schema = HERE.parents[2] / 'crates/openbindings-internal-schema/schemas/openbindings.schema.json'
     if schema.read_bytes() != (args.spec / 'openbindings.schema.json').read_bytes():
         raise ValueError('Unexpected draft schema')
     cases, digest = DRAFT['load'](args.spec)
@@ -73,7 +73,7 @@ def main():
     if len(cases) != len(by_id):
         raise ValueError('Duplicate manifest case')
     request = DRAFT['request']
-    baseline = corpus.load()
+    baseline = corpus.historical_cases()
     revisions = DRAFT["check_baseline"](baseline, by_id)
     print('corpusDigest', digest, 'unchanged inputs', len(baseline), 'revisions', revisions)
     args.output.mkdir(parents=True, exist_ok=True)

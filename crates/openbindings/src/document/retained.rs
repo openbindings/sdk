@@ -45,10 +45,26 @@ fn problem(problem: &ValueProblem) -> usize {
         + problem.message.capacity()
         + problem.details.as_ref().map_or(0, details)
 }
+pub(crate) fn physical_finding(f: &native_draft::Finding) -> usize {
+    f.message.capacity()
+        + f.uri.as_ref().map_or(0, String::capacity)
+        + f.location
+            .as_ref()
+            .and_then(SourceLocation::pointer)
+            .map_or(0, pointer_retained_bytes)
+        + f.schema.as_ref().map_or(0, origin)
+        + f.details.as_ref().map_or(0, details)
+}
 fn report(report: &ValidationReport) -> usize {
     size_of::<ValidationReport>()
         + 2 * size_of::<usize>()
         + btree_bytes(&report.evidence)
+        + vec_bytes(&report.observations)
+        + report
+            .observations
+            .iter()
+            .map(physical_finding)
+            .sum::<usize>()
         + vec_bytes(&report.findings)
         + report
             .findings

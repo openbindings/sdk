@@ -9,12 +9,12 @@ fn later_rules_require_scalar_document_strings_but_allow_deep_opaque_data() {
     // Each row pairs a document with the rules it independently violates.
     for (text, rules) in [
         (r#"{"openbindings":"0.2.0","description":"\ud800"}"#.to_owned(), vec!["OBI-02"]),
-        (r#"{"openbindings":"0.2.0","operations":{"-bad":{}},"description":"\ud800"}"#.into(), vec!["OBI-02", "OBI-04"]),
+        (r#"{"openbindings":"0.2.0","operations":{"":{}},"description":"\ud800"}"#.into(), vec!["OBI-02", "OBI-04"]),
         (r#"{"openbindings":"0.2.0","operations":{},"sources":{"s":{"kind":"k"}},"bindings":{"b":{"operation":"missing","source":"s","data":"\ud800"}}}"#.into(), vec!["OBI-06"]),
         (r##"{"openbindings":"0.2.0","operations":{"op":{"input":{"$ref":"#/nope"}}},"x-data":"\ud800"}"##.into(), vec!["OBI-12"]),
         (r#"{"openbindings":"0.2.0","operations":{"op":{"input":{"$schema":"draft-07"}}},"x-data":"\ud800"}"#.into(), vec!["OBI-02", "OBI-09"]),
         (format!(r#"{{"openbindings":"0.2.0","x-d":{}0{}}}"#, "[".repeat(10001), "]".repeat(10001)), vec!["OBI-02"]),
-        (format!(r#"{{"openbindings":"0.2.0","operations":{{"-bad":{{}}}},"x-d":{}0{}}}"#, "[".repeat(10001), "]".repeat(10001)), vec!["OBI-04"]),
+        (format!(r#"{{"openbindings":"0.2.0","operations":{{"":{{}}}},"x-d":{}0{}}}"#, "[".repeat(10001), "]".repeat(10001)), vec!["OBI-04"]),
     ] {
         let validation = validate_document_with_limits(&text, {
             let mut limits = JsonLimits::default();
@@ -24,7 +24,7 @@ fn later_rules_require_scalar_document_strings_but_allow_deep_opaque_data() {
         assert_eq!(validation.report().conclusion, Conformance::NonConformant, "{rules:?}");
         if text.contains(r"\ud") {
             assert_eq!(validation.report().evidence["OBI-01"], Evidence::Violated);
-            for number in 2..=14 {
+            for number in 2..=16 {
                 let rule = format!("OBI-{number:02}");
                 assert_eq!(validation.report().evidence[rule.as_str()], Evidence::NotApplicable);
             }
@@ -91,14 +91,14 @@ fn unpaired_document_strings_are_lossless_drafts_without_conformance() {
 }
 
 #[test]
-fn native_names_compare_decoded_pairs_even_when_grammar_is_violated() {
-    // invalid names still participate in exact namespace/reference rules.
+fn native_names_compare_decoded_pairs_and_allow_same_owner_aliases() {
+    // Strings are compared by exact decoded value.
     let validation = checked(
         r#"{"openbindings":"0.2.0","operations":{"\ud83d\ude00":{"aliases":["\uD83D\uDE00"]}},"sources":{"\uffff":{"kind":"k"}},"bindings":{"b":{"operation":"\uD83D\uDE00","source":"\uFFFF"}},"dependencies":{"d":{"operation":"\ud83d\ude00"}}}"#,
     );
     let evidence = &validation.report().evidence;
-    assert_eq!(evidence["OBI-04"], Evidence::Violated);
-    assert_eq!(evidence["OBI-05"], Evidence::Violated);
+    assert_eq!(evidence["OBI-04"], Evidence::Met);
+    assert_eq!(evidence["OBI-05"], Evidence::Met);
     for rule in ["OBI-06", "OBI-07", "OBI-08"] {
         assert_eq!(evidence[rule], Evidence::Met);
     }
@@ -189,7 +189,7 @@ fn the_default_byte_limit_admits_32_mib_and_locates_its_refusal() {
     let validation = checked(&over);
     let report = validation.report();
     assert_eq!(report.conclusion, Conformance::Undetermined);
-    assert_eq!(report.findings.len(), 14);
+    assert_eq!(report.findings.len(), 16);
     for finding in &report.findings {
         assert_eq!(finding.code, "byte-limit");
         let at = finding.location.as_ref().unwrap();

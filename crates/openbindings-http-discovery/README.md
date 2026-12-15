@@ -6,13 +6,14 @@ retrieval URI after redirects. OpenBindings 0.2 resolves references independentl
 of that URI. A caller reading a 0.1 document can use it to resolve relative references.
 
 The applied HTTP discovery companion is version 0.1.0 at specification revision
-[`0a4a37e3`](https://github.com/openbindings/spec/blob/0a4a37e387b86b12966c1470b4345da2065ca414/http-discovery.md).
+[`7f9d9b69`](https://github.com/openbindings/spec/blob/7f9d9b6980325d4ad90e7696ff857af7a2d15cf2/http-discovery.md).
 Its version and conformance classes remain separate from OpenBindings document
 conformance and the SDK package version.
 
 `Publication::new` returns `unsupported-native-references` for a proof using
-draft native references. The pinned discovery reader cannot interpret these
-hops, including fragment-only references. A by-value proof remains usable
+native references. Discovery returns `DiscoveryOutcome::UnsupportedNativeReferences`
+for a complete conformant body using local hops. Both checks enforce the
+by-value transfer profile, including for fragment-only references. A by-value proof remains usable
 even with unused registrations.
 
 For native discovery, add these dependencies to your `Cargo.toml`:

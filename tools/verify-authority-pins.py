@@ -24,6 +24,7 @@ def declaration_pattern(path, name):
 
 
 def check(sources, pins):
+    assert pins['native_revision'] == pins['spec_revision'], 'Both readers must qualify the applied revision'
     for path, name, authority in DECLARATIONS:
         expected = pins[authority]
         assert re.fullmatch('[0-9a-f]{40}', expected), f'invalid pinned revision: {authority}'

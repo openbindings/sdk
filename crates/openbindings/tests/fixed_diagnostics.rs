@@ -194,7 +194,8 @@ fn all_closed_objects_are_diagnosed_without_entering_opaque_or_schema_values() {
 
 #[test]
 fn name_guidance_describes_the_existing_grammar_for_every_name_position() {
-    let text = r#"{"openbindings":"0.2.0","operations":{"/private":{"aliases":[".private",false],"examples":{"-private":{}}}}}"#;
+    let text =
+        r#"{"openbindings":"0.2.0","operations":{"":{"aliases":["",false],"examples":{"":{}}}}}"#;
     let validation = validate_document(text).unwrap();
     let names: Vec<_> = validation
         .report()
@@ -204,22 +205,13 @@ fn name_guidance_describes_the_existing_grammar_for_every_name_position() {
         .collect();
     assert_eq!(names.len(), 4);
     for finding in names {
-        assert!(finding.message.contains("nonempty ASCII string"));
-        assert!(
-            finding
-                .message
-                .contains("start with a letter, digit or underscore")
-        );
-        assert!(finding.message.contains("dots or hyphens"));
+        assert!(finding.message.contains("nonempty string"));
         assert!(!finding.message.contains("private"));
     }
-    // The public name predicate keeps the specification grammar.
-    for name in ["1", "_", "A", "a-b.c_1"] {
+    for name in ["1", "_", "A", "a-b.c_1", ".a", "-a", "é", "a/b"] {
         assert!(is_valid_name(name));
     }
-    for name in ["", ".a", "-a", "é", "a/b"] {
-        assert!(!is_valid_name(name));
-    }
+    assert!(!is_valid_name(""));
 }
 
 #[test]
@@ -237,7 +229,7 @@ fn localized_findings_preserve_all_rule_evidence_under_the_findings_cap() {
         assert_eq!(report.findings_truncated, count > 4096);
         assert_eq!(report.evidence["OBI-02"], Evidence::Met);
         assert_eq!(report.evidence["OBI-10"], Evidence::Violated);
-        assert_eq!(report.evidence.len(), 14);
+        assert_eq!(report.evidence.len(), 16);
         assert!(
             report
                 .findings
@@ -329,7 +321,7 @@ fn ambiguous_json_refusals_are_not_replaced_by_field_guidance() {
 #[test]
 fn fixed_messages_are_value_free_and_property_names_locate_original_tokens() {
     // Findings use validity and original tokens, never library error payloads.
-    let text = r#"{"openbindings":"0.2.0","operations":{"-secret":{},".private":{},"\ud83d\ude00":{}},"dependencies":{"d":{"operation":"-secret","kinds":[]}},"schemas":{"s":{"$anchor":"1private","minLength":-1}}}"#;
+    let text = r#"{"openbindings":"0.2.0","operations":{"":{},"-secret":{},".private":{},"\ud83d\ude00":{}},"dependencies":{"d":{"operation":"-secret","kinds":[]}},"schemas":{"s":{"$anchor":"1private","minLength":-1}}}"#;
     let validation = validate_document(text).unwrap();
     for (fragment, pointer, message) in [
         (
@@ -367,18 +359,16 @@ fn fixed_messages_are_value_free_and_property_names_locate_original_tokens() {
             "{pointer}"
         );
     }
-    for token in [r#""-secret""#, r#"".private""#, r#""\ud83d\ude00""#] {
-        assert!(
-            validation
-                .report()
-                .findings
-                .iter()
-                .any(|f| f.rule == "OBI-02"
-                    && f.message == MESSAGE
-                    && f.location.as_ref().unwrap().byte_offset == text.find(token).unwrap()),
-            "{token}"
-        );
-    }
+    let empty_key = text.find(r#""""#).unwrap();
+    assert!(
+        validation
+            .report()
+            .findings
+            .iter()
+            .any(|f| f.rule == "OBI-02"
+                && f.message == MESSAGE
+                && f.location.as_ref().unwrap().byte_offset == empty_key)
+    );
     assert!(
         validation
             .report()
@@ -402,11 +392,7 @@ fn independent_container_findings_keep_children_and_truthful_omissions() {
         ),
         (
             r#"{"openbindings":"0.2.0","operations":{"op":{"aliases":[false,false]}}}"#,
-            vec![
-                "/operations/op/aliases/0",
-                "/operations/op/aliases/1",
-                "/operations/op/aliases",
-            ],
+            vec!["/operations/op/aliases/0", "/operations/op/aliases/1"],
         ),
     ] {
         let validation = validate_document(text).unwrap();

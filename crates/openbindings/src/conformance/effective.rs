@@ -1,5 +1,5 @@
-//! Assessment path for the combined local draft. A separate proof owns all
-//! adopted entries. The consumer's pinned validation cache is never consulted.
+//! Shared assessment for direct and referenced entries. Explicit registrations
+//! do not consult or replace the ordinary consumer validation cache.
 use super::*;
 use crate::document::index::{Bindings, Namespace, NamespaceCache, Operations};
 use crate::native::{self, Budget, Origin, Role, SchemaScope, Snapshot, Stop, Violation};
@@ -7,9 +7,6 @@ use fixed_schema::native::Shape;
 use std::sync::OnceLock;
 
 const NAME_MESSAGE: &str = "A name must be a nonempty string.";
-fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-}
 
 pub mod api;
 mod findings;
@@ -169,6 +166,71 @@ impl Assessment {
     }
 }
 
+// Project the same physical assessment onto the ordinary report. No
+// registrations means that every inspected occurrence belongs to the consumer.
+pub(crate) fn validate(
+    document: &Document,
+    limits: ValidationLimits,
+) -> Result<DocumentValidation, VersionRefusal> {
+    let snapshot = Snapshot {
+        consumer: document.clone(),
+        resources: BTreeMap::new(),
+        limited: false,
+    };
+    let result = snapshot.run(
+        false,
+        api::Limits {
+            max_findings: limits.max_findings,
+            max_pointer_bytes: limits.max_pointer_bytes,
+            ..Default::default()
+        },
+    )?;
+    let conclusion = result.conclusion();
+    let mut findings = Vec::new();
+    let mut observations = Vec::new();
+    for f in result.findings.diagnostics {
+        debug_assert!(f.uri.is_none());
+        if let Some(rule) = f.rule {
+            findings.push(Finding {
+                rule,
+                status: f.status,
+                // Preserve the ordinary reader's code for fixed schema facts.
+                code: if f.code == "expected-object" {
+                    "schema-mismatch"
+                } else {
+                    f.code
+                },
+                message: f.message,
+                location: f.location,
+                keyword: f.keyword,
+                schema: f.schema,
+                details: f.details,
+            });
+        } else {
+            observations.push(f);
+        }
+    }
+    // A direct proof can use the document's lazy indexes and shared schema
+    // environment. Only actual hops require ownership of the selection paths.
+    let effective =
+        (result.model.used && conclusion == Conformance::Conformant).then_some(result.model);
+    Ok(DocumentValidation {
+        document: Some(document.clone()),
+        effective,
+        report: Arc::new(ValidationReport {
+            release: APPLIED_SPEC_RELEASE,
+            revision: APPLIED_SPEC_REVISION,
+            conclusion,
+            findings,
+            observations,
+            complete: !result.findings.incomplete,
+            contradiction: result.findings.contradiction,
+            evidence: result.findings.evidence,
+            findings_truncated: result.findings.truncated,
+        }),
+    })
+}
+
 struct Walk<'a> {
     consumer: &'a JsonValue,
     budget: Budget,
@@ -191,6 +253,9 @@ impl Snapshot {
         })
     }
     fn assess_with(self, limits: api::Limits) -> Result<Assessment, VersionRefusal> {
+        self.run(true, limits)
+    }
+    fn run(self, request_paths: bool, limits: api::Limits) -> Result<Assessment, VersionRefusal> {
         let consumer = self.consumer.value();
         if let Some(refusal) = version_refusal(consumer) {
             return Err(refusal);
@@ -217,11 +282,11 @@ impl Snapshot {
             Entries::new(),
         );
         let mut consumer_environment = None;
-        let mut checks = walk.findings.checks();
+        let mut checks = walk.findings.checks(None);
         checks.json_evidence(consumer);
         if let Ok(entries) = self.entries() {
             checks.version(consumer);
-            checks.entry_names(consumer, valid_name, NAME_MESSAGE);
+            checks.entry_names(consumer, is_valid_name, NAME_MESSAGE);
             walk.findings.merge(None, checks);
             let root = Origin {
                 uri: None,
@@ -230,7 +295,15 @@ impl Snapshot {
             };
             walk.findings.shape(Shape::Consumer, root);
             consumer_environment = Some(walk.environment(root, SchemaScope::Carrier));
+            // Explicit chain queries require even one-site paths. The ordinary
+            // reader only needs paths if a native reference might be selected.
+            let retain_paths =
+                request_paths || self.checked_entries().any(native::Entry::may_require_path);
             for entry in entries {
+                if !retain_paths {
+                    walk.select(entry, false);
+                    continue;
+                }
                 let map = match entry.role {
                     Role::Operation => &mut operations,
                     Role::Source => &mut sources,
@@ -238,17 +311,14 @@ impl Snapshot {
                     Role::Dependency => &mut dependencies,
                     Role::Example => unreachable!("nested only"),
                 };
-                map.insert(Arc::from(entry.key), walk.select(entry));
+                map.insert(Arc::from(entry.key), walk.select(entry, true));
             }
         } else {
             checks.not_applicable_after_json();
             walk.findings.merge(None, checks);
-            for rule in ["OBI-15", "OBI-16"] {
-                walk.findings.update(rule, Evidence::NotApplicable);
-            }
         }
         Ok(Assessment {
-            findings: walk.findings,
+            findings: walk.findings.finish(),
             model: Arc::new(Effective {
                 used: walk.used,
                 snapshot: self,
@@ -270,20 +340,25 @@ impl<'a> Walk<'a> {
         self.environments
             .entry(key)
             .or_insert_with(|| {
-                let doc = Document::from_json(origin.document.clone());
-                let index = inventory::SchemaIndex::native(doc.value(), isolated);
-                doc.inner
-                    .schemas
-                    .set(Arc::new(index))
-                    .expect("fresh schema environment");
-                let mut checks = self.findings.checks();
+                let doc = if origin.uri.is_none() && isolated.is_none() {
+                    self.snapshot.consumer.clone()
+                } else {
+                    let doc = Document::from_json(origin.document.clone());
+                    let index = inventory::SchemaIndex::native(doc.value(), isolated);
+                    doc.inner
+                        .schemas
+                        .set(Arc::new(index))
+                        .expect("fresh schema environment");
+                    doc
+                };
+                let mut checks = self.findings.checks(origin.uri);
                 checks.contained_schemas(&doc);
                 self.findings.merge(origin.uri, checks);
                 doc
             })
             .clone()
     }
-    fn select(&mut self, entry: native::Entry<'a>) -> Selection {
+    fn select(&mut self, entry: native::Entry<'a>, retain: bool) -> Selection {
         let trace = entry.resolve_bounded(&mut self.budget, &mut self.work);
         self.used |= trace.path.len() > 1;
         for &site in &trace.path {
@@ -292,14 +367,25 @@ impl<'a> Walk<'a> {
             }
         }
         let mut selected = Selection {
-            path: trace.path.iter().copied().map(Site::from).collect(),
+            path: if retain {
+                trace.path.iter().copied().map(Site::from).collect()
+            } else {
+                vec![]
+            },
             stop: None,
             operation: None,
         };
         match trace.result {
             Ok(target) => {
                 let origin = target.origin();
-                if let Some(scope) = target.schema_scope() {
+                if !retain {
+                    assert_eq!(trace.path.len(), 1, "compact entries must be direct");
+                    self.terminal(entry.role, entry.key, origin);
+                    // Direct operations use the already checked carrier.
+                    for example in target.examples() {
+                        self.select(example, false);
+                    }
+                } else if let Some(scope) = target.schema_scope() {
                     let key = (origin.address(), backend::ref_id(origin.value), scope);
                     if let Some(operation) = self.adopted.get(&key) {
                         // Every adopted alias counts again, even when we
@@ -325,7 +411,7 @@ impl<'a> Walk<'a> {
                             embedding: self.environment(origin, scope),
                             examples: target
                                 .examples()
-                                .map(|example| (Arc::from(example.key), self.select(example)))
+                                .map(|example| (Arc::from(example.key), self.select(example, true)))
                                 .collect(),
                             example_index: OnceLock::new(),
                         });
@@ -341,23 +427,14 @@ impl<'a> Walk<'a> {
                 if matches!(stop, Stop::Incomplete(_)) {
                     self.unresolved(entry.role, last);
                 }
-                self.findings.stop(self.snapshot, last, &stop);
+                self.findings.stop(self.snapshot, entry.role, last, &stop);
                 selected.stop = Some(stop);
             }
         }
         selected
     }
     fn terminal(&mut self, role: Role, owner: &'a str, origin: Origin<'a>) {
-        self.findings.shape(
-            match role {
-                Role::Operation => Shape::Operation,
-                Role::Source => Shape::Source,
-                Role::Binding => Shape::Binding,
-                Role::Dependency => Shape::Dependency,
-                Role::Example => Shape::Example,
-            },
-            origin,
-        );
+        self.findings.shape(entry_shape(role), origin);
         let value = origin.value;
         if role == Role::Operation {
             for alias in value
@@ -366,7 +443,7 @@ impl<'a> Walk<'a> {
                 .into_iter()
                 .flatten()
             {
-                if !alias.as_str().is_some_and(valid_name) {
+                if !alias.as_str().is_some_and(is_valid_name) {
                     self.findings.violation(
                         "OBI-04",
                         Origin {
@@ -402,7 +479,7 @@ impl<'a> Walk<'a> {
                 .into_iter()
                 .flatten()
             {
-                if !example.name.as_str().is_some_and(valid_name) {
+                if !example.name.as_str().is_some_and(is_valid_name) {
                     self.findings.violation(
                         "OBI-04",
                         Origin {
@@ -486,6 +563,15 @@ impl<'a> Walk<'a> {
         } else {
             self.unknown.insert((uri, pointer), role);
         }
+    }
+}
+fn entry_shape(role: Role) -> Shape {
+    match role {
+        Role::Operation => Shape::Operation,
+        Role::Source => Shape::Source,
+        Role::Binding => Shape::Binding,
+        Role::Dependency => Shape::Dependency,
+        Role::Example => Shape::Example,
     }
 }
 fn relationships(role: Role) -> &'static [(&'static str, &'static str, &'static str)] {

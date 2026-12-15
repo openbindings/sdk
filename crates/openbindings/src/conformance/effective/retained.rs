@@ -29,7 +29,9 @@ impl Effective {
                 .filter_map(|entry| entry.operation.as_ref().map(|op| &op.embedding)),
         );
         for doc in documents {
-            if seen.insert(Arc::as_ptr(&doc.inner)) {
+            if !Arc::ptr_eq(&doc.inner, &self.snapshot.consumer.inner)
+                && seen.insert(Arc::as_ptr(&doc.inner))
+            {
                 visit(doc);
             }
         }

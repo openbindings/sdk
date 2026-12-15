@@ -492,10 +492,13 @@ test("Wasm reports retain specification evidence without application policy", ()
   assert.deepEqual(
     Object.keys(sdk.validateDocument(document.toBytes()).report).sort(),
     [
+      "complete",
       "conclusion",
+      "contradiction",
       "evidence",
       "findings",
       "findingsTruncated",
+      "observations",
       "release",
       "revision",
     ],
