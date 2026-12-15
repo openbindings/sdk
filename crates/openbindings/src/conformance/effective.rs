@@ -455,7 +455,16 @@ impl<'a> Walk<'a> {
     }
     fn terminal(&mut self, entry: native::Entry<'a>, origin: Origin<'a>) {
         let role = entry.role;
-        self.findings.shape(entry_shape(role), origin);
+        // A successful consumer check already proved the schema of every
+        // direct top-level entry. Selection proved this is the value arm
+        // (no $ref). Even a one-site example may belong to an adopted
+        // operation outside that consumer, so check it independently.
+        if self.path.len() != 1
+            || role == Role::Example
+            || self.findings.evidence["OBI-02"] != Evidence::Met
+        {
+            self.findings.shape(entry_shape(role), origin);
+        }
         let value = origin.value;
         if role == Role::Operation {
             // Every owner is a unique operation occurrence in this consumer,
