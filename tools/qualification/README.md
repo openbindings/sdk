@@ -1,7 +1,8 @@
 # Pinned qualification fixtures
 
-Native assessment uses the independent pin in [native-revision.txt](native-revision.txt).
-The package job checks out that revision, checks its derived schema and corpus
+Both readers apply the revision in [native-revision.txt](native-revision.txt).
+The authority check ties it to the applied specification and companion pins.
+The package job checks out that revision with history, checks its derived schema and corpus
 digest, and replays all 650 cases through Rust and Node. It also checks that
 the original 513 inputs are preserved and only the expected verdicts change.
 
@@ -14,16 +15,22 @@ specified value scenarios. The job keeps the observations for each
 designated failure in the `native-faults` artifact. No switch is compiled
 into the distributed packages.
 
-The default validator’s specification corpus is copied from revision 0a4a37e387b86b12966c1470b4345da2065ca414: 373 document cases and 140 scenarios (513 total). The public-API observer and independent Python judge preserve exact text/base64 carriage and include deliberately wrong-result controls. Generated observations are ignored. The evaluator kit still carries its historical 1,566-case source; the migration adjudication assigns 1,546 value cases and 20 document-admission cases. Applying that adjudication to the evaluator runner is separate from this document-admission checkpoint.
+The frozen compatibility corpus is copied from revision 0a4a37e387b86b12966c1470b4345da2065ca414: 373 document cases and 140 scenarios (513 total). The public-API observer and independent Python judge preserve exact text/base64 carriage and include deliberately wrong-result controls. Generated observations are ignored. The evaluator kit still carries its historical 1,566-case source; the migration adjudication assigns 1,546 value cases and 20 document-admission cases. Applying that adjudication to the evaluator runner is separate from this document-admission checkpoint.
 
-For a specification re-pin, replace only the files already present in
-`inputs/spec/` with the same paths from the selected checkout. Remove any that the specification deleted. Rebuild
-`inputs/blueprint/case-inventory.json` from `conformance/manifest.json`: for each
-`files` entry enumerate `path#/tests/index`; for each `scenarioFiles` entry collect
-its scenario `id` values. Sort the combined IDs, check uniqueness and the manifest
-counts, and update `spec_commit`, `count` and this README's revision/count sentence.
-`replay/corpus.py` independently reconciles that inventory during replay. Verify
-the snapshot with `node tools/verify-spec.mjs . SPEC_CHECKOUT FULL_REVISION --self-test`.
+Keep the original cases and inventory in `inputs/spec` and `inputs/blueprint`.
+`replay/corpus.py` reads the original expectations with `historical_cases()`.
+The default replay uses `load()` to apply 20 checked naming revisions.
+Sixteen cases now conform and four retain relationship violations.
+`replay/native-parity.py` checks the exact requests and complete expected
+delta against the current corpus. Fault probes deliberately restore each
+former naming restriction and require the exact 14 name and two alias failures.
+
+For an applied specification change, review and update the revision declarations,
+CI checkout, bundled schema, current corpus digest and expected delta together.
+Use a full specification checkout containing the historical commit for
+`node tools/verify-spec.mjs . SPEC_CHECKOUT FULL_REVISION --self-test`.
+The check reads historical files directly from Git and compares the embedded
+schema to the applied checkout. The replay compares the same embedded file.
 
 The inputs directory contains only the pinned specification snapshot and inventory,
 plus the independent container-finding regression cases. Historical migration
@@ -56,7 +63,7 @@ setup tags and the native observer's truncation field; shared cap tests cover th
 latter in Node and the installed package.
 
 
-Independent container failures have four additional public regression cases in
+Independent container failures have five additional public regression cases in
 `inputs/container-findings-cases.json`, outside the unchanged specification corpus
 inventory. `replay/check-container-findings.py --binary PATH` replays them through
 native and TypeScript APIs and compares complete findings, including coordinates.
