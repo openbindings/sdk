@@ -192,6 +192,27 @@ test("by-value draft, pinned proof and fragment use are distinguishable", () => 
   proof.dispose();
 });
 
+test("default validation transfers a local proof independently of the consumer owner", () => {
+  const baseline = liveStorageOwners();
+  for (let i = 0; i < 20; i++) {
+    const owner = sdk.Document.parse(
+      '{"openbindings":"0.2.0","operations":{"go":{"$ref":"#/x-op"}},"x-op":{}}',
+    ).value;
+    const result = owner.validate();
+    owner.dispose();
+    assert.equal(result.status, "conformant");
+    const proof = result.document;
+    assert.ok(proof.usesNativeReferences);
+    assert.equal(
+      proof.chain({ kind: "operation", key: "go" }).site(1).location.pointer,
+      "/x-op",
+    );
+    proof.dispose();
+    assert.equal(result.report.complete, true);
+    assert.equal(liveStorageOwners(), baseline);
+  }
+});
+
 test("admission preflight is whole-set, byte exact and separate from evidence retention", () => {
   const text = '{"kind":"🎵é"}';
   const limit = Buffer.byteLength(uri + text);

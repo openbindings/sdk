@@ -505,10 +505,10 @@ impl WasmDocument {
         self.handle.document().as_bytes().into()
     }
     pub fn validate(&self) -> WasmDocumentValidation {
-        let _ = self.handle.document().validate();
-        WasmDocumentValidation {
-            handle: DocumentHandle::new(self.handle.document().clone()),
-        }
+        // A local proof owns paths back to this revision and cannot live in
+        // its cache. Keep one assessment for both report and proof transfer.
+        let limits = ValidationLimits::default();
+        self.validate_with_limits(limits.max_findings, limits.max_pointer_bytes)
     }
     #[wasm_bindgen(js_name=validateWithLimits)]
     pub fn validate_with_limits(
@@ -1560,6 +1560,25 @@ fn edit_error(error: EditError) -> JsValue {
 #[cfg(test)]
 mod proof_mutation_tests {
     use super::*;
+    #[test]
+    fn local_proof_and_report_share_one_default_assessment() {
+        let raw = r##"{"openbindings":"0.2.0","operations":{"go":{"$ref":"#/x-op"}},"x-op":{}}"##;
+        let owner = WasmDocument::parse_text(raw.into(), None).unwrap();
+        let transfer = owner.validate();
+        drop(owner);
+        let assessment = transfer
+            .handle
+            .assessment
+            .as_deref()
+            .expect("captured assessment");
+        assert_eq!(transfer.report(), validation_report(assessment));
+        let proof = transfer.take_conformant().unwrap();
+        assert!(transfer.take_conformant().is_none());
+        drop(transfer);
+        assert!(proof.is_native_draft().unwrap());
+        assert_eq!(proof.to_bytes(), raw.as_bytes());
+    }
+
     #[test]
     fn proof_revision_has_no_mutable_document_even_in_an_editor_wrapper() {
         // The shared ABI layout does not grant editing authority.
