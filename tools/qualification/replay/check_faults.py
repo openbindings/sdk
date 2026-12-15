@@ -82,7 +82,7 @@ def inject(root):
             c.is_ascii_alphanumeric() || c == b'_' || (i > 0 && (c == b'-' || c == b'.'))
         })""")
     replace("legacy-aliases", "first != owner", "true", WALK)
-    replace("legacy-aliases", "name != owner", "true", WALK)
+    replace("legacy-aliases", "name != entry.key", "true", WALK)
     marker = 'if let Some(dialect) = schema.get("$schema")'
     edit(CHECKS, marker, marker + ' && !(' + active("OBI-09") + ')')
     marker = 'self.fixed_checked(value, rule, checked);\n    }\n    fn fixed_checked('

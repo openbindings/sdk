@@ -22,6 +22,24 @@ pub(super) const ROOTS: [&str; 6] = [
     "#/$defs/OperationExample",
 ];
 impl Shape {
+    /// The role's type fact when selection has proved the terminal is not
+    /// an object. Use only the pinned plan and fall back to normal checks
+    /// when this is not a simple object shape.
+    pub fn object_type_error(self) -> Option<(&'static str, usize)> {
+        static TYPES: OnceLock<[Option<usize>; 6]> = OnceLock::new();
+        let index = (self as usize).checked_sub(1)?;
+        let facts = TYPES.get_or_init(|| {
+            ROOTS.map(|root| {
+                let pointer = format!("{}/type", &root[1..]);
+                fact_templates()
+                    .iter()
+                    .position(|(keyword, path, operand)| {
+                        *keyword == "type" && path == &pointer && operand == "object"
+                    })
+            })
+        });
+        facts[index].map(|fact| (GENERIC_MESSAGE, fact))
+    }
     pub fn check(self, at: JsonRef<'_>, max_problems: usize) -> Result<Problems<'_>, String> {
         if matches!(self, Shape::Consumer) {
             return check_at(

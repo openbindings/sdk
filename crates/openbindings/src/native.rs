@@ -324,10 +324,15 @@ impl<'a> Entry<'a> {
     #[cfg(test)]
     pub(crate) fn resolve(self, budget: &mut Budget) -> Trace<'a> {
         let mut work = usize::MAX;
-        self.resolve_bounded(budget, &mut work)
+        self.resolve_bounded(budget, &mut work, Vec::new())
     }
-    pub(crate) fn resolve_bounded(self, budget: &mut Budget, work: &mut usize) -> Trace<'a> {
-        let mut path = Vec::new();
+    pub(crate) fn resolve_bounded(
+        self,
+        budget: &mut Budget,
+        work: &mut usize,
+        mut path: Vec<Origin<'a>>,
+    ) -> Trace<'a> {
+        path.clear();
         // This path has a single role. A completed path never marks a node
         // active for another use, even one at exactly the same position.
         let mut active = BTreeSet::new();

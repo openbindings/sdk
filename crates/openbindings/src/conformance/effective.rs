@@ -142,11 +142,11 @@ impl Effective {
     }
 }
 
-pub(crate) struct Assessment {
-    model: Arc<Effective>,
+pub(crate) struct Assessment<M = Arc<Effective>> {
+    model: M,
     findings: Findings,
 }
-impl Assessment {
+impl<M> Assessment<M> {
     pub(crate) fn conclusion(&self) -> Conformance {
         let evidence = &self.findings.evidence;
         if self.findings.contradiction || evidence.values().any(|e| *e == Evidence::Violated) {
@@ -157,7 +157,9 @@ impl Assessment {
             Conformance::Conformant
         }
     }
-    #[cfg(test)]
+}
+#[cfg(test)]
+impl Assessment {
     pub(crate) fn conformant(&self) -> Option<ConformantDocument> {
         (self.conclusion() == Conformance::Conformant).then(|| ConformantDocument {
             document: self.model.snapshot.consumer.clone(),
@@ -186,7 +188,7 @@ pub(crate) fn validate(
         },
     )?;
     let conclusion = result.conclusion();
-    let mut findings = Vec::new();
+    let mut findings = Vec::with_capacity(result.findings.diagnostics.len());
     let mut observations = Vec::new();
     for f in result.findings.diagnostics {
         debug_assert!(f.uri.is_none());
@@ -212,8 +214,8 @@ pub(crate) fn validate(
     }
     // A direct proof can use the document's lazy indexes and shared schema
     // environment. Only actual hops require ownership of the selection paths.
-    let effective =
-        (result.model.used && conclusion == Conformance::Conformant).then_some(result.model);
+    let effective = (result.model.used && conclusion == Conformance::Conformant)
+        .then(|| Arc::new(result.model));
     Ok(DocumentValidation {
         document: Some(document.clone()),
         effective,
@@ -236,8 +238,9 @@ struct Walk<'a> {
     budget: Budget,
     work: usize,
     used: bool,
+    path: Vec<Origin<'a>>,
     snapshot: &'a Snapshot,
-    aliases: HashMap<&'a str, &'a str>,
+    aliases: HashMap<&'a str, usize>,
     unknown: HashMap<(Option<&'a str>, Pointer), Role>,
     environments: HashMap<(Option<&'a str>, Option<usize>), Document>,
     adopted: HashMap<(Option<&'a str>, usize, SchemaScope), Arc<AdoptedOperation>>,
@@ -253,9 +256,19 @@ impl Snapshot {
         })
     }
     fn assess_with(self, limits: api::Limits) -> Result<Assessment, VersionRefusal> {
-        self.run(true, limits)
+        let result = self.run(true, limits)?;
+        Ok(Assessment {
+            model: Arc::new(result.model),
+            findings: result.findings,
+        })
     }
-    fn run(self, request_paths: bool, limits: api::Limits) -> Result<Assessment, VersionRefusal> {
+
+    // Sharing is needed only when a caller keeps the selection model.
+    fn run(
+        self,
+        request_paths: bool,
+        limits: api::Limits,
+    ) -> Result<Assessment<Effective>, VersionRefusal> {
         let consumer = self.consumer.value();
         if let Some(refusal) = version_refusal(consumer) {
             return Err(refusal);
@@ -268,6 +281,7 @@ impl Snapshot {
             },
             work: limits.max_work_bytes,
             used: false,
+            path: Vec::new(),
             snapshot: &self,
             aliases: HashMap::new(),
             unknown: HashMap::new(),
@@ -319,7 +333,7 @@ impl Snapshot {
         }
         Ok(Assessment {
             findings: walk.findings.finish(),
-            model: Arc::new(Effective {
+            model: Effective {
                 used: walk.used,
                 snapshot: self,
                 consumer_environment,
@@ -328,7 +342,7 @@ impl Snapshot {
                 bindings,
                 dependencies,
                 indexes: Indexes::default(),
-            }),
+            },
         })
     }
 }
@@ -359,7 +373,12 @@ impl<'a> Walk<'a> {
             .clone()
     }
     fn select(&mut self, entry: native::Entry<'a>, retain: bool) -> Selection {
-        let trace = entry.resolve_bounded(&mut self.budget, &mut self.work);
+        // Reuse scratch across entries. Only the selected proof paths are owned.
+        let trace = entry.resolve_bounded(
+            &mut self.budget,
+            &mut self.work,
+            std::mem::take(&mut self.path),
+        );
         self.used |= trace.path.len() > 1;
         for &site in &trace.path {
             if site.value.get("$ref").is_some() {
@@ -375,12 +394,13 @@ impl<'a> Walk<'a> {
             stop: None,
             operation: None,
         };
+        self.path = trace.path;
         match trace.result {
             Ok(target) => {
                 let origin = target.origin();
                 if !retain {
-                    assert_eq!(trace.path.len(), 1, "compact entries must be direct");
-                    self.terminal(entry.role, entry.key, origin);
+                    assert_eq!(self.path.len(), 1, "compact entries must be direct");
+                    self.terminal(entry, origin);
                     // Direct operations use the already checked carrier.
                     for example in target.examples() {
                         self.select(example, false);
@@ -406,7 +426,7 @@ impl<'a> Walk<'a> {
                         }
                         selected.operation = Some(operation.clone());
                     } else {
-                        self.terminal(entry.role, entry.key, origin);
+                        self.terminal(entry, origin);
                         let operation = Arc::new(AdoptedOperation {
                             embedding: self.environment(origin, scope),
                             examples: target
@@ -419,11 +439,11 @@ impl<'a> Walk<'a> {
                         selected.operation = Some(operation);
                     }
                 } else {
-                    self.terminal(entry.role, entry.key, origin);
+                    self.terminal(entry, origin);
                 }
             }
             Err(stop) => {
-                let last = *trace.path.last().expect("entry");
+                let last = *self.path.last().expect("entry");
                 if matches!(stop, Stop::Incomplete(_)) {
                     self.unresolved(entry.role, last);
                 }
@@ -433,10 +453,14 @@ impl<'a> Walk<'a> {
         }
         selected
     }
-    fn terminal(&mut self, role: Role, owner: &'a str, origin: Origin<'a>) {
+    fn terminal(&mut self, entry: native::Entry<'a>, origin: Origin<'a>) {
+        let role = entry.role;
         self.findings.shape(entry_shape(role), origin);
         let value = origin.value;
         if role == Role::Operation {
+            // Every owner is a unique operation occurrence in this consumer,
+            // even when two selections adopt the same physical terminal.
+            let owner = backend::ref_id(entry.origin.value);
             for alias in value
                 .get("aliases")
                 .and_then(JsonRef::elements)
@@ -457,7 +481,7 @@ impl<'a> Walk<'a> {
                         .aliases
                         .insert(name, owner)
                         .is_some_and(|first| first != owner)
-                        || name != owner
+                        || name != entry.key
                             && self
                                 .consumer
                                 .get("operations")

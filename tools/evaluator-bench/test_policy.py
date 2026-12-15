@@ -770,7 +770,7 @@ class FixtureCoverage(unittest.TestCase):
         large = json.loads(rows['document-1000']['document'])
         self.assertIn('$defs', large['schemas']['shared'])
         self.assertEqual(large['operations']['op0000']['input']['$ref'], '#/schemas/shared/$defs/item')
-        self.assertEqual(rows['document-invalid']['expected']['finding_count'], 6)
+        self.assertEqual(rows['document-invalid']['expected']['finding_count'], 4)
 
     def test_unevaluated_walks_reach_recursive_patterns_through_references(self):
         row = fixtures()['unevaluated-patterns']

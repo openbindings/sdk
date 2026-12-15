@@ -68,8 +68,8 @@ Pointer construction retains its existing ancestor scratch and output cost.
 
 The fixed checks have no work budget: their patterns run on the library's
 finite-automaton engine. The near-miss phase (`src/near_misses.rs`) validates
-near misses of the SemVer pattern (dotted and plain pre-release shapes), the name
-grammar (on an alias) and the meta-schemas' anchor and identifier patterns at
+near misses of the SemVer pattern (dotted and plain pre-release shapes), the native reference
+scheme prefix and the meta-schemas' anchor and identifier patterns at
 1 MiB and 8 MiB, after compiling the checks and warming the matcher caches. For
 each shape, validity alone and the check with findings must use no more peak
 bytes and no more allocations at 8 MiB than at 1 MiB. A backtracking matcher

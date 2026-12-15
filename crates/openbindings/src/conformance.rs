@@ -698,6 +698,11 @@ impl<'a> Checks<'a> {
         };
         self.pointer_bytes -= bytes;
         let index = self.findings.len();
+        if index == 0 {
+            // Many individual role checks return one fact.
+            self.findings.reserve_exact(1);
+            self.pending_locations.reserve_exact(1);
+        }
         self.pending_locations.push((index, at));
         self.retained_at
             .entry(fixed_schema::occurrence(at))

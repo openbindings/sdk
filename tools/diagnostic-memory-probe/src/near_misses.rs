@@ -50,12 +50,12 @@ pub fn run() {
             r#"!","operations":{}}"#,
             false,
         ),
-        // The name grammar, on an alias.
+        // An apparent URI scheme that never reaches the required colon.
         (
-            "name",
-            r#"{"openbindings":"0.2.0","operations":{"o":{"aliases":[""#,
+            "native-reference",
+            r#"{"openbindings":"0.2.0","operations":{"o":{"$ref":""#,
             "a.-",
-            r#"a!"]}}}"#,
+            r#"a!"}}}"#,
             false,
         ),
         // The meta-schemas' anchor and identifier patterns, on one schema.

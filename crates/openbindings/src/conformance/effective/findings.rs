@@ -156,6 +156,10 @@ impl Findings {
         }
         self.truncated |= checks.truncated;
         let uri = uri.map(AsRef::as_ref);
+        if self.diagnostics.is_empty() {
+            self.diagnostics.reserve_exact(checks.findings.len());
+            self.pending.reserve_exact(checks.pending_locations.len());
+        }
         let mut pending = checks.pending_locations.into_iter().peekable();
         for (index, f) in checks.findings.into_iter().enumerate() {
             let node = pending.next_if(|(i, _)| *i == index);
@@ -276,10 +280,34 @@ impl Findings {
                 // keeps no diagnostics. Use the role's fixed schema for the
                 // exact keyword and operand, retaining the native stop code.
                 self.update("OBI-02", Evidence::Violated);
+                let shape = entry_shape(role);
+                let key = (at.uri.cloned(), backend::ref_id(at.value), shape as usize);
+                if self.reported.contains(&key) {
+                    return;
+                }
                 let before = self.diagnostics.len();
-                self.shape(entry_shape(role), at);
-                for finding in &mut self.diagnostics[before..] {
-                    finding.code = "expected-object";
+                if let Some((message, index)) = shape.object_type_error() {
+                    if self.reserve(at.address(), Some(at)) {
+                        let fact = &fixed_facts()[index];
+                        self.pending.push((before, at.value.to_owned()));
+                        self.diagnostics.push(api::Finding {
+                            rule: Some("OBI-02"),
+                            status: Evidence::Violated,
+                            code: "expected-object",
+                            message: message.into(),
+                            uri: at.address().map(str::to_owned),
+                            keyword: Some(fact.keyword),
+                            schema: Some(fact.schema.clone()),
+                            details: fact.details.clone(),
+                            location: None,
+                        });
+                        self.reported.insert(key);
+                    }
+                } else {
+                    self.shape(shape, at);
+                    for finding in &mut self.diagnostics[before..] {
+                        finding.code = "expected-object";
+                    }
                 }
                 return;
             }

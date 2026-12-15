@@ -67,8 +67,9 @@ def main():
     if schema.read_bytes() != (args.spec / 'openbindings.schema.json').read_bytes():
         raise ValueError('Unexpected draft schema')
     cases, digest = DRAFT['load'](args.spec)
-    if digest != 'f8bdc9322f1abc17be77522dfc4cfdc11ecc1f7b34a33c13464ba8fbdd55e047':
-        raise ValueError(('Unexpected local draft corpus', digest))
+    pin = json.loads((HERE.parent / 'applied-corpus.json').read_text(encoding='utf-8'))
+    if pin != dict(cases=len(cases), corpusSha256=digest):
+        raise ValueError(('Unexpected applied corpus', len(cases), digest))
     by_id = {c['id']: c for c in cases}
     if len(cases) != len(by_id):
         raise ValueError('Duplicate manifest case')
