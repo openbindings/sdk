@@ -392,3 +392,39 @@ fn combined_bounds_use_the_stricter_endpoint_and_prefer_exclusive_on_ties() {
         }
     }
 }
+
+#[test]
+fn only_one_empty_fragment_is_allowed_on_the_standard_dialect_uri() {
+    let standard = "https://json-schema.org/draft/2020-12/schema";
+    let number = input(&json!({"$schema":standard,"type":"number"}));
+    let integer = input(&json!({"type":"integer"}));
+    for suffix in ["", "#", "##", "###", "#other"] {
+        let dialect = format!("{standard}{suffix}");
+        let recognized = matches!(suffix, "" | "#");
+        let direct = input(&json!({"$schema":dialect,"type":"number"}));
+        let root = exact(&json!({"$schema":dialect,"properties":{"n":{"type":"number"}}}));
+        let selected = ComparisonContext::new(root.clone())
+            .schema(root.at("/properties/n").unwrap().to_owned());
+        let reference = exact(&json!({"$ref":"https://r.test/a#/properties/n"}));
+        let external = ComparisonContext::new(reference.clone())
+            .with_resource("https://r.test/a", root)
+            .schema(reference);
+        for route in [&direct, &selected, &external] {
+            assert_eq!(
+                identical(Some(route), Some(&number), &ComparisonLimits::default()).unwrap(),
+                recognized,
+                "{suffix}"
+            );
+            assert_flow(
+                route,
+                &integer,
+                if recognized {
+                    Verdict::Incompatible
+                } else {
+                    Verdict::Indeterminate
+                },
+            );
+            assert_flow(route, route, Verdict::Compatible);
+        }
+    }
+}

@@ -290,9 +290,7 @@ impl Resources {
         let Some(dialect) = dialect else {
             return Ok(None);
         };
-        if dialect.as_str().is_some_and(|s| {
-            s.trim_end_matches('#') == "https://json-schema.org/draft/2020-12/schema"
-        }) {
+        if assigned == Some(Dialect::Draft202012) {
             return Ok(None);
         }
         let mut context = crate::value::Object::new();
