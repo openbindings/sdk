@@ -52,9 +52,9 @@ impl<'a> JsonNumberRef<'a> {
     /// and it is derived from the exact token. Borrowed when the token is already in
     /// this form.
     ///
-    /// Returns `None` when the numeral would be longer than `max_len` bytes. A short
-    /// token can stand for a very long numeral (`1e1000000000`), so the length is
-    /// computed before any text is built.
+    /// Returns `None` when the numeral would exceed `max_len` bytes or its storage
+    /// cannot be reserved. Short tokens such as `1e1000000000` can represent very
+    /// long numerals, so the length is computed before any text is built.
     pub fn canonical_text(self, max_len: usize) -> Option<Cow<'a, str>> {
         canonical(self.json.text(), max_len)
     }
@@ -111,6 +111,11 @@ fn canonical(token: &str, max_len: usize) -> Option<Cow<'_, str>> {
     let scale = exponent
         .checked_sub(fraction.len() as i128)?
         .checked_add(trailing as i128)?;
+    // A plain numeral has at least |scale| digits. Bound the scale before
+    // negating it or adding digits, even at the extremes of i128.
+    if scale.unsigned_abs() > max_len as u128 {
+        return None;
+    }
     let significant_len = significant as i128;
     let length = i128::from(negative)
         + if scale >= 0 {
@@ -123,7 +128,8 @@ fn canonical(token: &str, max_len: usize) -> Option<Cow<'_, str>> {
     if length > max_len as i128 {
         return None;
     }
-    let mut text = String::with_capacity(length as usize);
+    let mut text = String::new();
+    text.try_reserve_exact(length as usize).ok()?;
     if negative {
         text.push('-');
     }
@@ -179,6 +185,23 @@ mod tests {
         assert_eq!(canonical("-12.5", 4), None);
         assert_eq!(canonical("125e-1", 3), None);
         assert_eq!(canonical("0", 0), None);
+    }
+
+    #[test]
+    fn unrepresentable_capacity_is_declined_even_with_an_unlimited_budget() {
+        let token = format!("1e{}", isize::MAX);
+        assert_eq!(canonical(&token, usize::MAX), None);
+    }
+
+    #[test]
+    fn extreme_scales_exceed_the_numeral_budget() {
+        for exponent in [i128::MAX, i128::MAX - 1, i128::MIN, i128::MIN + 1] {
+            let value = crate::JsonValue::parse(format!("-12e{exponent}")).unwrap();
+            let number = value.view().as_number().unwrap();
+            assert_eq!(number.canonical_text(256), None);
+            assert_eq!(number.to_i64(), None);
+            assert_eq!(number.to_u64(), None);
+        }
     }
 
     #[test]
