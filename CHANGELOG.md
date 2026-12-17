@@ -2,6 +2,12 @@
 
 ## Working draft
 
+- Separate operation-value assessment from invocation. Construct
+  `DefaultOperationInvoker::new(provider)`, select via `OperationRequest` and
+  evaluate schemas separately as needed. Inputs can now reach a provider
+  despite a schema mismatch. Outputs arrive without a validation marker.
+  See [migration](docs/migration.md) before updating callers.
+
 - Use the same 16 rules for ordinary validation and explicit native reference
   assessment in Rust and TypeScript at
   `7f9d9b6980325d4ad90e7696ff857af7a2d15cf2`. Names may contain any nonempty

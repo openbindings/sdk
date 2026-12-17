@@ -16,7 +16,7 @@ The SDK supplies checked calls and exact JSON. Applications supply kind-specific
 transports, credential storage and routing, and decide retries.
 
 This page targets the current unpublished `0.2.0-alpha.1` SDK and its interface
-revision `13168988d9f8289c8ce4af4d0856b0beefd705c5`. The document model is
+revision `f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d`. The document model is
 OpenBindings 0.2. The [example crate](../examples/kind-adapter/README.md) contains
 every Rust block below, with tests. Its fictional in-memory protocol needs no
 network. It builds for native Rust and `wasm32-unknown-unknown`.
@@ -65,8 +65,8 @@ fails the checked pull before its hook runs.
 
 `BindingInvoker` executes an explicitly addressed binding and does not validate
 operation input or output schemas. Applications that want operation-name or
-alias resolution, binding selection and per-value validation use
-`DefaultOperationInvoker` with an explicit evaluator and `ExternalSchemas`.
+alias resolution and binding selection use `DefaultOperationInvoker::new(provider)`.
+Applications can [evaluate values separately](document-to-typed-result.md).
 Implement the separate `CanActOnKind::can_act_on` routing facet for that
 composition. It is not a portable kind-support query. An explicit binding call
 does not consult it. See [invocation](invocation.md) for the application side.
@@ -417,7 +417,7 @@ for each existing binding of the pulled source. A recognized binding with
 added Boolean operation schemas is stale
 and gets a removal proposal. Unrecognized binding data is unmatched.
 
-In the [Report contract](https://github.com/openbindings/interfaces/blob/13168988d9f8289c8ce4af4d0856b0beefd705c5/source-puller/README.md#report),
+In the [Report contract](https://github.com/openbindings/interfaces/blob/f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d/source-puller/README.md#report),
 omitted `item` labels are `operations/<key>` or `schemas/<key>` using offered
 keys; `existing` uses document keys in those forms, or
 `operations/<key>/input` or `operations/<key>/output` for identifier declarations. A conflict
@@ -718,8 +718,7 @@ Use `ERR_EXECUTION_FAILED` when no more specific governed meaning applies.
 | `ERR_BINDING_NOT_FOUND` | The named binding is absent; the checked call handles this. |
 
 A kind implementation must not return the operation-invoker-owned codes
-`ERR_OPERATION_NOT_FOUND`, `ERR_BINDING_SELECTION_REQUIRED`,
-`ERR_OPERATION_VALIDATION_FAILED` or `ERR_SCHEMA_UNRESOLVED`. Checked invocation
+`ERR_OPERATION_NOT_FOUND` or `ERR_BINDING_SELECTION_REQUIRED`. Checked invocation
 replaces these with `ERR_EXECUTION_FAILED` and records a local boundary finding.
 The SDK cannot prove a no-effects claim. It also does not reject a kind implementation's
 unsupported claim of cancellation, so test that your mapping is truthful.
@@ -730,14 +729,14 @@ object-form schema for the next attempt's context; mark secret properties
 `writeOnly`. The challenge is a request, not permission to release credentials.
 Use titled `oneOf` branches for alternatives and the optional `oauth2` annotation
 on an access-token property, as the pinned context interface defines in
-[the challenge](https://github.com/openbindings/interfaces/blob/13168988d9f8289c8ce4af4d0856b0beefd705c5/context/README.md#the-challenge)
-and [the annotation](https://github.com/openbindings/interfaces/blob/13168988d9f8289c8ce4af4d0856b0beefd705c5/context/README.md#the-oauth2-annotation).
+[the challenge](https://github.com/openbindings/interfaces/blob/f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d/context/README.md#the-challenge)
+and [the annotation](https://github.com/openbindings/interfaces/blob/f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d/context/README.md#the-oauth2-annotation).
 The application acquires values, decides whether to disclose them and starts a
 new attempt. The SDK never acquires context or retries for you.
 
 A provider that makes no prediction can use the one-line body
 `ready(Ok(None))` with `Ready<Result<Option<ContextChallenge>, InvocationError>>`.
-The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/13168988d9f8289c8ce4af4d0856b0beefd705c5/binding-invoker/README.md)
+The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d/binding-invoker/README.md)
 states that `null` is always conformant, even when invocation will need context.
 `None` means no prediction; it does not promise that invocation will proceed.
 
@@ -801,8 +800,7 @@ stream before sending it. A pending send dropped before commitment does not
 commit its value. Late failure leaves already delivered outputs in place. Only
 the terminal `Complete` establishes success; `Error` establishes failure.
 
-On the application side, only the output handle drives kind implementation and validation
-work. Poll input submission and output consumption concurrently. Awaiting a send
+On the application side, only the output handle drives the kind implementation. Poll input submission and output consumption concurrently. Awaiting a send
 while leaving output unpolled can stall the call. Closing input drains accepted
 values; dropping output cancels the attempt. A successful input send means queue
 acceptance, not processing. `InvocationControl::undelivered_inputs()` reports
@@ -813,8 +811,7 @@ Default `InvocationLimits` allow one queued input, four queued outputs and
 is `None` by default, so no extra size cap applies to already parsed values.
 Set it explicitly when needed. An oversized error becomes
 `ERR_EXECUTION_FAILED`; retain `call.control()` or `output.control()` to inspect
-`boundary_failure()`. Validation evidence is separately available through
-`validation_failure()`. These local findings are not portable error payloads.
+`boundary_failure()`. This finding stays local to the caller.
 
 ## Cancellation and cleanup
 
@@ -1506,7 +1503,7 @@ Run both native and Wasm builds and exercise any actual host transport separatel
 - Build for Wasm, then verify the host imports and local-future requirements.
 
 For the full current contracts, read the pinned
-[binding invocation](https://github.com/openbindings/interfaces/blob/13168988d9f8289c8ce4af4d0856b0beefd705c5/binding-invoker/README.md),
-[kind description](https://github.com/openbindings/interfaces/blob/13168988d9f8289c8ce4af4d0856b0beefd705c5/kind-descriptor/README.md) and
-[source pull](https://github.com/openbindings/interfaces/blob/13168988d9f8289c8ce4af4d0856b0beefd705c5/source-puller/README.md)
+[binding invocation](https://github.com/openbindings/interfaces/blob/f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d/binding-invoker/README.md),
+[kind description](https://github.com/openbindings/interfaces/blob/f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d/kind-descriptor/README.md) and
+[source pull](https://github.com/openbindings/interfaces/blob/f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d/source-puller/README.md)
 publications. Interface and SDK versions are independent.

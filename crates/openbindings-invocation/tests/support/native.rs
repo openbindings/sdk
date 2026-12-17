@@ -1,7 +1,6 @@
 //! Both the inherent and Stream receivers exercise these paths.
 use super::*;
 use openbindings::native_draft as nd;
-use openbindings_invocation::BindingChoice;
 
 const CONSUMER: &str = r#"{
     "openbindings":"0.2.0",
@@ -115,49 +114,55 @@ fn by_value_draft_with_unused_resources_roundtrips_both_openings() {
 }
 
 #[test]
-fn retained_estimate_includes_the_snapshot_even_without_validators() {
-    let provider = Provider::new(Mode::Empty);
-    let client = DefaultOperationInvoker::new(
-        &provider,
-        DefaultEvaluator::default(),
-        ExternalSchemas::default(),
-    );
+fn retained_estimate_includes_the_snapshot() {
     let interface = proof(
         r#"{"openbindings":"0.2.0","operations":{"local":{"$ref":"urn:carrier#/bare"}}}"#,
         1,
     );
-    let prepared = client.prepare(interface, "local", &control()).unwrap();
-    let bytes = prepared.interface().retained_bytes();
-    assert!(bytes > prepared.interface().document().retained_bytes());
-    assert_eq!(prepared.retained_bytes(), Some(bytes + "local".len()));
+    assert!(interface.retained_bytes() > interface.document().retained_bytes());
 }
-
 #[tokio::test]
-async fn prepared_call_keeps_scope_context_and_exactly_one_selected_attempt() {
+async fn call_keeps_scope_context_and_exactly_one_selected_attempt() {
     let provider = Provider::new(Mode::Echo);
-    let client = DefaultOperationInvoker::new(
-        &provider,
-        DefaultEvaluator::default(),
-        ExternalSchemas::default(),
-    );
-    let prepared = client
-        .prepare(proof(CONSUMER, 1), "alias", &control())
-        .unwrap();
+    let client = DefaultOperationInvoker::new(&provider);
+    let req = OperationRequest::operation(proof(CONSUMER, 1), "alias");
     let changed = proof(CONSUMER, 2);
+    // Same root bytes, distinct external resources. The caller checks the
+    // matching snapshot even though the provider echoes both values.
+    let assess = |interface: &ConformantDocument| {
+        interface
+            .operation_identified_by("alias")
+            .unwrap()
+            .input()
+            .unwrap()
+            .prepare(
+                &openbindings_json_schema_evaluator::DefaultEvaluator::new(),
+                &openbindings::ExternalSchemas::default(),
+            )
+            .unwrap()
+            .evaluate(&json("1"))
+    };
+    assert!(matches!(
+        assess(&req.interface),
+        openbindings::ValueOutcome::Satisfies
+    ));
+    assert!(matches!(
+        assess(&changed),
+        openbindings::ValueOutcome::Fails { .. }
+    ));
     assert_eq!(
-        prepared
-            .select(&provider, &BindingChoice::Sole)
+        client
+            .select(&req.interface, &req.address)
             .unwrap_err()
             .code(),
         "ERR_BINDING_SELECTION_REQUIRED"
     );
     assert_eq!(provider.calls.load(Ordering::Relaxed), 0);
     let context = Context::try_from(json(r#"{"opaque":1e9999}"#)).unwrap();
-    let (mut input, mut output) = prepared
+    let (mut input, mut output) = client
         .invoke(
-            &provider,
-            BindingChoice::Selection(vec!["b".into(), "a".into()]),
-            Some(context),
+            OperationRequest::selection(req.interface, "alias", vec!["b".into(), "a".into()])
+                .with_context(context),
             control(),
         )
         .unwrap()
@@ -196,18 +201,14 @@ async fn prepared_call_keeps_scope_context_and_exactly_one_selected_attempt() {
         .split();
     input.send(json("1")).await.unwrap();
     input.close();
-    assert_eq!(code(output.next().await), "ERR_OPERATION_VALIDATION_FAILED");
-    assert_eq!(provider.reads.load(Ordering::Relaxed), 2);
+    assert!(matches!(output.next().await, Some(OutputEvent::Output(value)) if value.text() == "1"));
+    assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
+    assert_eq!(provider.reads.load(Ordering::Relaxed), 3);
 }
-
 #[tokio::test]
 async fn challenge_never_replays_the_other_binding() {
     let provider = Provider::new(Mode::Challenge);
-    let client = DefaultOperationInvoker::new(
-        &provider,
-        DefaultEvaluator::default(),
-        ExternalSchemas::default(),
-    );
+    let client = DefaultOperationInvoker::new(&provider);
     let request =
         OperationRequest::selection(proof(CONSUMER, 1), "alias", vec!["a".into(), "b".into()]);
     client

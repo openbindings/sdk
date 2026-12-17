@@ -3,21 +3,20 @@
 `INVOKE_BINDING` and `PREFLIGHT_BINDING` are the full pinned binding-invoker
 operation keys for aliases and support claims. `CarrierError` and
 `CarrierErrorKind` are re-exported with `Context` and `ContextChallenge`.
-`OperationPreparationFailure` is non-exhaustive; downstream matches
-must refuse or propagate unknown failure categories.
 
 For the shortest application call, read
 [call an operation](https://github.com/openbindings/sdk/blob/main/docs/first-call.md);
-for schema gates, every failure and typed output, read
+for explicit schema checks, failure handling and typed output, read
 [handle every outcome](https://github.com/openbindings/sdk/blob/main/docs/document-to-typed-result.md).
 
 For a complete protocol implementation walkthrough, read
 [writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
 
 `BindingInvoker` runs one binding of an owned conformant document.
-`OperationInvoker` identifies operations, selects bindings and validates values.
-`DefaultOperationInvoker<P,E>` supplies that implementation using a binding invoker,
-an evaluator and external schemas. The SDK chooses
+`OperationInvoker` identifies operations, selects bindings and delegates the exchange.
+`DefaultOperationInvoker::new(provider)` supplies that implementation over a
+binding invoker. Neither invoker checks the operation's value schemas. A caller
+can evaluate them separately before sending or using each value. The SDK chooses
 no async runtime, registry, transport, credential store or retry policy.
 
 In-process requests retain the complete proof, including any draft native
@@ -42,7 +41,7 @@ Both implement `BindingInvoker` and `CanActOnKind`, so checked calls and
 `DefaultOperationInvoker` work over them; each call allocates its future once.
 
 This implementation targets the binding-invoker and operation-invoker **0.1**
-interfaces at revision `13168988d9f8289c8ce4af4d0856b0beefd705c5`, independently of
+interfaces at revision `f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d`, independently of
 OpenBindings **0.2** and the package version.
 
 ```rust
@@ -102,10 +101,10 @@ sent?;
 # }
 ```
 
-The caller's **output handle alone drives** provider and validation work. Poll
+The caller's **output handle alone drives** provider work. Poll
 input submission and output consumption concurrently when either can block.
 `Invocation` is `#[must_use]` because discarding the lazy owner runs no provider
-or validation work. Use `drop(invocation)` to abandon an attempt explicitly.
+work. Use `drop(invocation)` to abandon an attempt explicitly.
 The annotation does not apply to input or other lifecycle handles.
 Dropping output cancels the attempt and releases its future; input and control
 handles retain no provider future. `InvocationControl::cancel` settles the
@@ -124,10 +123,10 @@ error or cancellation; delivery alone does not establish processing.
 
 Providers may split `ProviderIo` into independently polled input/output handles.
 Both input and output implement bounded handoff, and input also implements
-`futures_core::Stream`. Invalid operation input never becomes a clean EOF.
+`futures_core::Stream`.
 A dropped pending output emission never commits its value. Finite per-poll I/O
-credits bound SDK-mediated progress, including directions without schemas;
-arbitrary provider CPU remains the provider's cooperative responsibility.
+credits bound SDK-mediated progress.
+Arbitrary provider CPU remains the provider's cooperative responsibility.
 
 `BindingRequest` and `OperationRequest` own the original `ConformantDocument`,
 address and optional opaque `openbindings_context::Context`. Their JSON decoders
@@ -149,9 +148,9 @@ No preference, deprecation flag, key order or registration order silently choose
 among multiple candidates. This routing facet is not a portable kind-description
 operation. Direct `BindingInvokerExt` calls need only `BindingInvoker` and do
 not validate operation schemas. `DefaultOperationInvoker` construction,
-configuration and `prepare` need only `BindingInvoker`. Its `invoke`, `preflight`
+configuration need only `BindingInvoker`. Its `invoke`, `preflight`
 and `OperationInvoker` implementation need `BindingInvoker + CanActOnKind`,
-even with an explicit binding; `PreparedOperation::invoke` also requires both traits.
+even with an explicit binding.
 
 Call `DefaultOperationInvoker::select(&interface, &address)` before loading
 source-specific context. It returns an `openbindings::Binding`, with its
@@ -167,34 +166,12 @@ the address: an empty ordered list or an empty key in that list returns
 lists with a `BoundaryFailure`. The `select` method itself needs only
 `P: CanActOnKind`.
 
-For a prepared operation, call `prepared.select(&provider, &choice)`, read its
-binding's source and load that source's context, then invoke with
-`BindingChoice::Binding(binding.key().into())` and that context. Prepared selection
-also requires the binding to realize the prepared operation, including for an
-explicit key. Its provider needs only `CanActOnKind`. To preflight that
-binding, use an explicit `OperationRequest::binding` with the prepared interface
-snapshot and the source's context. Selection does not pin a later operation-name
-or ordered-list selection.
-
-`prepared.input()` and `prepared.output()` borrow the prepared schemas, with
-`None` for an undeclared direction. Use the borrowed input schema to check inline
-values before loading context or consuming the prepared operation into a call.
-
-`DefaultOperationInvoker` requires an explicit `SchemaEvaluator` and `ExternalSchemas`.
-Lazy invocation prepares each declared direction when its first value reaches the
-boundary. `prepare` returns a `PreparedOperation` owning concrete validators and
-retaining no provider or evaluator. Supply a provider when consuming it into an
-attempt, or clone it when its
-validators support cloning. An input that does not pass its check ends the
-invocation and never reaches the provider. An output that does not pass is
-delivered unchanged as `OutputEvent::Unvalidated`, with its `ValidationFailure`,
-and the invocation goes on: the service has answered, and the application decides
-whether to use the value. An application that wants only validated values cancels
-the invocation there. Local Rc-based evaluators and validators are supported.
-A thread-safe composition retains conditional Send; no global Send/Sync trait
-bounds or evaluator erasure are imposed. `ValidationEvidence` distinguishes a
-preparation refusal from the original per-value outcome. This evidence stays local;
-portable validation errors have code only.
+The selected `Binding` identifies the actual operation. Read
+`binding.operation().input()` or `binding.operation().output()` for a declared
+per-value schema. Prepare a schema with the evaluator and resources you choose.
+A successful invocation establishes neither that a check ran nor that values
+satisfied their schemas. See the [typed example](https://github.com/openbindings/sdk/blob/main/docs/document-to-typed-result.md)
+for one consumer policy.
 
 Applications can route to several binding invokers by implementing the two
 `handle_*` methods and forwarding the same `ProviderIo` to the chosen kind implementation.
@@ -205,10 +182,9 @@ The SDK provides no aggregate or registry.
 
 Third parties can implement `OperationInvoker` directly. `Invocation::new` builds
 the full lazy lifecycle from limits, cancellation and a closure receiving I/O;
-it permits operation-owned error codes. It does not resolve requests or validate
-values. The implementation must do so, and can use `OperationRequest::admit` for
-the SDK's local address checks. `DefaultOperationInvoker` retains inherent methods
-and explicit preparation/validation settings. Generic calls through the
+it permits operation-owned error codes. The implementation resolves requests and
+can use `OperationRequest::admit` for the SDK's local address checks.
+Generic calls through the
 `OperationInvoker` trait do not promise `Send`; concrete return types can be `Send`.
 
 Binding preflight returns `None` for no prediction or `Some(ContextChallenge)`
@@ -235,13 +211,3 @@ Unknown codes in that domain and exact error data remain unchanged, subject to
 finite encoding limits and reserved-code admission. Providers
 own the no-output/no-operation-effect guarantee of `CONTEXT_REQUIRED`; the SDK
 rejects such a challenge after output has already committed.
-
-`PreparedOperation::retained_bytes()` returns an optional on-demand heap estimate
-for the document snapshot, operation name and present prepared-schema slots.
-An absent slot adds nothing; any present validator returning `None` makes the
-whole estimate `None`. Custom validators default to `None`; the default evaluator
-returns `Some` on its SDK lane and `None` on the compiled `jsonschema` lane.
-Shared storage is counted per owner, including across slots and clones. This is
-neither resident memory nor bytes freed by dropping one handle, and excludes
-allocator overhead and Wasm memory growth. No accounting runs in preparation or
-evaluation, and later cache growth can change the estimate.

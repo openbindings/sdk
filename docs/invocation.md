@@ -6,12 +6,12 @@ with an in-process kind implementation.
 
 `BindingInvoker` runs an explicitly named binding from an owned conformant
 interface. Import `BindingInvokerExt` to call its checked methods directly.
-`OperationInvoker` describes operation invocation; `DefaultOperationInvoker<P,E>`
+`OperationInvoker` describes operation invocation; `DefaultOperationInvoker<P>`
 provides the SDK implementation. It identifies operation keys/aliases, applies the
-caller's binding choice, and evaluates values against each declared input/output schema. Both return
+caller's binding choice and delegates to its binding invoker. Both return
 an invocation with separate input, output and control handles.
 
-kind implementations implement `handle_invoke` and `handle_preflight`. The checked
+Kind implementations implement `handle_invoke` and `handle_preflight`. The checked
 methods belong to a blanket implementation and cannot be overridden. Calling the
 public hooks explicitly bypasses those checks. Routers forward hooks to their
 selected kind implementations with the same I/O, so checks and channels are not duplicated.
@@ -21,18 +21,16 @@ invalid limits are local `BoundaryFailureKind::InvalidLimits` failures.
 Third-party `OperationInvoker` implementations can construct an `Invocation` with
 `Invocation::new(limits, control, start)`. The closure receives connected `ProviderIo`
 and local cancellation only when output is first polled. The constructor handles
-streaming lifecycle, not operation identification or schema validation; those remain
-the implementation's responsibility. It sends an output that does not pass with
-`ProviderIo::send_unvalidated`, with its own evidence or the evidence it received. `OperationRequest::admit` checks address shape
+the streaming lifecycle. The implementer resolves the operation and delegates
+the exchange. `OperationRequest::admit` checks address shape
 without serialization. The full handle and its input/output/control split are retained.
 
 ## Call an operation
 
 The [complete walkthrough](document-to-typed-result.md) constructs a kind implementation,
 prepares schemas, sends input, observes the terminal and decodes a typed output.
-For a lazy call, use `invoker.invoke(request, control)` instead of preparing first;
-it prepares each declared direction on its first value within that attempt.
-The invoker itself does not cache validators between attempts.
+Use `DefaultOperationInvoker::new(provider)` and `invoker.invoke(request, control)`
+for a lazy call. Schema assessment is an independent application choice.
 
 Requests own the original `ConformantDocument`, address and optional opaque
 `openbindings_context::Context`. No source/binding carrier is copied or sliced on
@@ -48,8 +46,8 @@ checking that **every** key belongs to the operation. Repeated keys are permitte
 No preference, deprecation flag, key order or registration order silently breaks
 ambiguity. The optional native `CanActOnKind` facet supplies routing knowledge;
 it is not a portable kind-description query. `BindingInvokerExt` needs no facet.
-`DefaultOperationInvoker` construction, configuration and `prepare` need only
-`BindingInvoker`; `invoke`, `preflight`, `PreparedOperation::invoke` and the
+`DefaultOperationInvoker` construction and configuration need only
+`BindingInvoker`; `invoke`, `preflight` and the
 `OperationInvoker` implementation require `BindingInvoker + CanActOnKind`,
 even for an explicit binding. A provider without routing knowledge implements
 `can_act_on` as `false`, never a blanket `true`. Operation-name selection then
@@ -57,7 +55,7 @@ fails closed with `ERR_BINDING_NOT_FOUND`; explicit bindings are unaffected.
 
 ## Driving, closure and cancellation
 
-The output handle alone polls provider work and value validation. Sending input
+The output handle alone polls provider work. Sending input
 accepts into a bounded queue; it does not start or advance the provider. Poll
 streaming input submission and output consumption concurrently. Dropping a pending
 input send does not submit its value. Dropping a pending output read releases that
@@ -73,11 +71,10 @@ before completing, the count is `Some(1)`. The walkthrough checks it even on suc
 
 Caller input closure drains previously accepted values. Provider input closure
 declines further values and may emit `InputClosed` while output continues. Terminal
-settlement suppresses an undelivered closure notice. Invalid operation input never
-becomes clean EOF: the driver settles the failure and disposes the provider future.
+settlement suppresses an undelivered closure notice.
 Providers may split `ProviderIo`; its input has both an async `next` and a Stream
 implementation, and its output `send` commits only when that live emission completes.
-Dropping an uncommitted emission withdraws it, including after validation accepted it.
+Dropping an uncommitted emission withdraws it.
 
 Committed outputs remain ordered before the terminal. An output alone never
 establishes success. After `Complete` or `Error`, subsequent reads return `None`.
@@ -101,54 +98,41 @@ allocations or retained parent JSON arenas. JSON parsing independently retains i
 32 MiB default byte limit. Error encoding checks its byte budget before extending
 the serialization buffer; it does not bound allocations already made by the provider.
 Sixty-four SDK I/O credits per outer output poll bound cooperative progress,
-including absent-schema bypass and graceful EOF. Already blocked polls consume no
+including graceful EOF. Already blocked polls consume no
 credits. Arbitrary provider CPU is outside that cooperative I/O bound.
 
-## Schema evaluation and prepared reuse
+## Optional assessment of operation values
 
-The evaluator and external schema set are explicit dependencies. Lazy invocation
-prepares a declared direction when its first value reaches that boundary, then
-reuses that validator within the attempt. An absent schema invokes no evaluator
-and makes no validation claim. No whole-graph readiness check is required.
+Each declared schema describes **one value**. It says nothing about the number
+of values or where to stop an exchange. Neither invoker evaluates it. A
+`Complete` terminal says that execution succeeded. It makes no claim about
+schema satisfaction. Kinds still enforce their own adaptation and protocol
+requirements, so sending a value does not guarantee a service will accept it.
 
-An established mismatch yields `ERR_OPERATION_VALIDATION_FAILED`; preparation
-refusal, undefinedness or inability to establish a value verdict yields
-`ERR_SCHEMA_UNRESOLVED`. An input that does not pass is never forwarded, and the
-invocation ends with that error. An output that does not pass is delivered
-unchanged as `OutputEvent::Unvalidated { value, failure }`, and the invocation goes
-on: the service has already answered, often with a value its own description left
-out, and the application decides whether to use it. `failure.code()` is the code
-above. An application that wants only validated values cancels the invocation
-there. `ValidationEvidence` keeps a `PreparationFailure` separate from
-`ValueOutcome`; it never manufactures a value verdict from preparation. Evidence
-stays local. Error data and context challenges are never checked against the
-operation's output schema.
+1. Resolve the operation with `operation_identified_by` or read
+   `binding.operation()` from the selection. Use the same document snapshot
+   for assessment and invocation.
+2. For each direction you need, get `operation.input()` or `operation.output()`.
+   When present, call `schema.prepare(&evaluator, &external_schemas)` once and
+   retain the resulting `PreparedSchema`. A preparation failure gives no verdict
+   about any value.
+3. Call `evaluate(&value)` or `explain(&value)` before sending an input or
+   using an output. Distinguish `Satisfies`, `Fails`, `Undefined` and
+   `NoVerdict`. A mismatch and an unavailable resource have different remedies.
+   See [reading explanations](schema-evaluators.md#read-an-explanation).
+4. Apply your policy. You can revise, omit or send an input, withhold or use
+   an output, continue reading, close input or cancel. Keep driving output
+   while sending a stream and remember that cancellation cannot undo effects.
 
-Call `invoker.with_validation_detail(Detail::Explain)` before invoking or preparing
-to request problems. The default is `Detail::Outcome`, which reports the verdict
-without problems. An unvalidated output carries its `ValidationFailure`. For an
-input, retain `call.control()` or `output.control()` and read
-`validation_failure()` after a validation terminal. A `ValidationFailure` gives the
-`direction()` and `evidence()`: either a preparation failure or the value outcome.
-`validation_failure()` is `None` when another terminal won, and never adds evidence
-to portable error data. Explanation limits and `problems_complete` still apply; see
-[reading explanations](schema-evaluators.md#read-an-explanation).
+The [typed example](document-to-typed-result.md) requires satisfaction.
+A [streaming test](../crates/openbindings-invocation/tests/prepared_sharing.rs)
+demonstrates omitting one input, correcting another, intentionally sending a
+mismatch and assessing later outputs in the same exchange.
 
-For reuse, call `invoker.prepare(interface, name, &control)`. The resulting
-`PreparedOperation<V>` owns the original document, operation key and
-optional validators. It retains no provider, evaluator or invoker lifetime, and can
-outlive the whole originating invoker. Failed or cancelled preparation releases
-partial validators; retry with healthy control and unchanged inputs is supported.
-
-Consume a prepared owner using
-`prepared.invoke(&provider, choice, context, control)`. `BindingChoice::Sole`,
-`Selection(keys)` and `Binding(key)` express the remaining caller choice. A foreign
-operation's binding fails before provider work. Clone the prepared owner when V
-supports cloning; callers decide whether V copies or shares compiled state. Each
-attempt owns V, so a Send-but-not-Sync validator can yield a Send future with a Sync
-provider and Send provider future. Local Rc evaluators/validators also work.
-Prepared schemas can move into spawned host tasks alongside an Arc provider;
-no leaked or global invoker is required.
+For a remote operation invoker, the outer exchange carries the inner frames as
+values. Assessing a frame against its carrier schema does not assess the inner
+operation value. Use the inner operation's schema for that question. An outer
+delivery failure can leave the inner outcome unknown.
 
 ## Keep a stream in a long-lived task
 
@@ -163,10 +147,9 @@ use std::{error::Error, sync::Arc};
 use openbindings::JsonValue;
 use openbindings_invocation::{BindingInvoker, CancellationToken,
     DefaultOperationInvoker, CanActOnKind, OperationRequest, OutputEvent};
-use openbindings_json_schema_evaluator::DefaultEvaluator;
 
 fn spawn_stream<P>(
-    invoker: Arc<DefaultOperationInvoker<P, DefaultEvaluator>>,
+    invoker: Arc<DefaultOperationInvoker<P>>,
     request: OperationRequest,
     value: JsonValue,
     mut on_event: impl FnMut(OutputEvent) + Send + 'static,
@@ -207,18 +190,15 @@ with no prediction returns `Ok(None)`; a known requirement
 returns `Ok(Some(challenge))`. An error carries no prediction.
 Both checked invocation entry points synchronously admit preflight requests, then return the advisory
 future. Operation preflight selects exactly as invocation does and returns
-`OperationPreflightResult { binding, challenge }`. It leaves preparation,
-dispatch and any later selection to a separate invocation.
+`OperationPreflightResult { binding, challenge }`. It leaves dispatch and any later selection to a separate invocation.
 `InvocationOutput::next_frame` reports the selected binding on the first frame,
 including a terminal error or completion with no outputs. Later frames carry no
 binding. Resolve an ambiguous choice using the keys in
 `ERR_BINDING_SELECTION_REQUIRED` data under `candidates`.
-Its future captures no evaluator, so a local evaluator does not prevent a Send
-advisory future when the provider supports it.
 
 The portable `InvocationError` carries only code and optional exact data, preserving
 absence versus null. Only current interface/kind-owned codes have portable meaning.
-Provider-supplied operation-layer identification/validation codes are rejected at the
+Provider-supplied operation-layer identification and selection codes are rejected at the
 provider boundary; `ERR_BINDING_NOT_FOUND` belongs to the binding interface and is
 allowed. Local evidence and resource-policy findings never become portable data.
 

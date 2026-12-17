@@ -47,9 +47,7 @@ ERR_CANCELLED
 ERR_EXECUTION_FAILED
 ERR_FRAME_PROTOCOL
 ERR_OPERATION_NOT_FOUND
-ERR_OPERATION_VALIDATION_FAILED
 ERR_REFUSED
-ERR_SCHEMA_UNRESOLVED
 ERR_TRANSPORT_CLOSED
 Edit
 EmptyArray
@@ -114,7 +112,6 @@ Relationship
 RelationshipError
 RelationshipErrorKind
 RequestError
-RequestIdentityLimit
 ReservedCode
 ReservedProviderCode
 Retain

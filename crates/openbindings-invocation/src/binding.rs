@@ -38,7 +38,7 @@ pub trait BindingInvoker {
     /// `Ok(None)` means no prediction, not a promise invocation will proceed.
     /// With `type Preflight<'a> = std::future::Ready<Result<Option<ContextChallenge>, InvocationError>>`,
     /// a provider with no prediction implements the body as `std::future::ready(Ok(None))`.
-    /// The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/13168988d9f8289c8ce4af4d0856b0beefd705c5/binding-invoker/README.md)
+    /// The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d/binding-invoker/README.md)
     /// states that `null` is always conformant, even if invocation needs context.
     fn handle_preflight<'a>(
         &'a self,
@@ -264,7 +264,7 @@ impl<P: BindingInvoker + ?Sized> BindingInvokerExt for P {
         control: CancellationToken,
     ) -> Result<Invocation<impl Future<Output = Result<(), InvocationError>>>, BoundaryFailure>
     {
-        invoke(self, InvocationLimits::default(), request, control)
+        invoke(self, InvocationLimits::default(), Ok(request), control)
     }
     fn invoke_with_limits(
         &self,
@@ -273,7 +273,7 @@ impl<P: BindingInvoker + ?Sized> BindingInvokerExt for P {
         limits: InvocationLimits,
     ) -> Result<Invocation<impl Future<Output = Result<(), InvocationError>>>, BoundaryFailure>
     {
-        invoke(self, limits.validate()?, request, control)
+        invoke(self, limits.validate()?, Ok(request), control)
     }
     fn preflight(
         &self,
@@ -301,20 +301,25 @@ impl<P: BindingInvoker + ?Sized> BindingInvokerExt for P {
 pub(crate) fn invoke<'a, P: BindingInvoker + ?Sized>(
     provider: &'a P,
     limits: InvocationLimits,
-    request: BindingRequest,
+    request: Result<BindingRequest, InvocationError>,
     control: CancellationToken,
 ) -> Result<
     Invocation<impl Future<Output = Result<(), InvocationError>> + 'a + use<'a, P>>,
     BoundaryFailure,
 > {
-    request.admit()?;
-    let shared = Shared::new(limits, [false; 2]);
+    if let Ok(request) = &request {
+        request.admit()?;
+    }
+    let shared = Shared::new(limits);
     let local = shared.control();
     let io = ProviderIo::new(shared.clone());
     let future = crate::channel::driver::drive(
         move || {
+            // Selection failures belong to the invocation. Keep them out of
+            // provider_result, which forbids provider-owned selection errors.
+            let request = request?;
             require_binding(&request)?;
-            Ok(provider.handle_invoke(request, io, local.clone()))
+            Ok(provider.handle_invoke(request, io, local))
         },
         control,
         shared.clone(),

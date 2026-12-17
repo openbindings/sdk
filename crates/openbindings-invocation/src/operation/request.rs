@@ -43,7 +43,7 @@ impl OperationRequest {
             context: None,
         }
     }
-    /// Address one binding directly, deriving its operation for value validation.
+    /// Address one binding directly.
     pub fn binding(interface: ConformantDocument, binding: impl Into<String>) -> Self {
         Self {
             interface,

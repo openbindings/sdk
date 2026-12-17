@@ -44,11 +44,7 @@ async fn invoke(
     context: Option<Context>,
     value: JsonValue,
 ) -> (Vec<JsonValue>, Result<(), InvocationError>) {
-    let client = DefaultOperationInvoker::new(
-        provider,
-        DefaultEvaluator::new(),
-        ExternalSchemas::default(),
-    );
+    let client = DefaultOperationInvoker::new(provider);
     let mut request = OperationRequest::binding(document, "echo.catalog");
     if let Some(context) = context {
         request = request.with_context(context);
@@ -286,19 +282,17 @@ async fn two_local_kinds_cross_description_authoring_pull_drift_context_and_invo
         assert_eq!(provider.values(), 0);
         let context =
             Context::try_from(json(r#"{"permit":"approved","opaque":9007199254740993}"#)).unwrap();
-        let (values, invalid) = invoke(
+        let (values, terminal) = invoke(
             provider.clone(),
             active.clone(),
             Some(context.clone()),
             json("42"),
         )
         .await;
-        assert!(values.is_empty());
-        assert_eq!(
-            invalid.unwrap_err().code(),
-            "ERR_OPERATION_VALIDATION_FAILED"
-        );
-        assert_eq!(provider.values(), 0);
+        terminal.unwrap();
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].text(), "42");
+        assert_eq!(provider.values(), 1);
         let (values, terminal) = invoke(
             provider.clone(),
             active.clone(),
@@ -309,7 +303,7 @@ async fn two_local_kinds_cross_description_authoring_pull_drift_context_and_invo
         terminal.unwrap();
         assert_eq!(values.len(), 1);
         assert_eq!(values[0].text(), r#""hello""#);
-        assert_eq!(provider.values(), 1);
+        assert_eq!(provider.values(), 2);
         assert_eq!(provider.predictions(), 0, "no implicit preflight");
         assert!(
             active

@@ -10,11 +10,7 @@ async fn typed_success_and_caller_failures() {
         ("{", "null", "JSON admission"),
         ("{}", "null", "document conformance"),
         (DOCUMENT, "{", "input JSON admission"),
-        (
-            DOCUMENT,
-            r#"{"count":"seven"}"#,
-            "ERR_OPERATION_VALIDATION_FAILED",
-        ),
+        (DOCUMENT, r#"{"count":"seven"}"#, "input mismatch"),
         (DOCUMENT, r#"{"count":70000}"#, "typed output decoding"),
     ] {
         assert!(
@@ -37,7 +33,7 @@ async fn selection_provider_and_output_failures() {
         ),
         (
             DOCUMENT.replace("#/operations/echo/input", "https://missing.example/schema"),
-            "ERR_SCHEMA_UNRESOLVED",
+            "output no verdict",
         ),
         (
             DOCUMENT.replace("example.echo@1", "example.other@1"),
@@ -55,7 +51,7 @@ async fn selection_provider_and_output_failures() {
                 r##""output":{"$ref":"#/operations/echo/input"}"##,
                 r#""output":false"#,
             ),
-            "ERR_OPERATION_VALIDATION_FAILED",
+            "output mismatch",
         ),
     ] {
         assert!(

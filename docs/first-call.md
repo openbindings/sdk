@@ -1,25 +1,24 @@
 # Call an operation in Rust
 
-Validate a document, prepare one of its operations and call it with one value.
+Validate a document, choose an operation and call it with one value.
 This page shows the shortest correct call. [Handling every outcome](document-to-typed-result.md)
 is the reference behind it: it decodes typed output and handles each failure the
 call can report.
 
-Add `openbindings-invocation` from the same checkout to the
-[first-use dependencies](rust-first-use.md), and Tokio with `rt` and `macros`.
-Tokio only drives this example; the SDK needs no runtime.
+Use `openbindings` and `openbindings-invocation` from the same
+[checkout](rust-first-use.md) and Tokio with `rt` and `macros`.
+This call uses no evaluator. Tokio drives the example. The SDK requires no runtime.
 
 The SDK ships no kinds, so the program defines a stand-in for one: the
 fictional `example.echo@1` returns every input unchanged. A real application uses
 the implementation for its kind instead, and the four numbered steps stay the same.
 
 ```rust
-use openbindings::{Document, ExternalSchemas, JsonValue};
+use openbindings::{Document, JsonValue};
 use openbindings_invocation::{
-    BindingChoice, BindingInvoker, BindingRequest, CancellationToken, ContextChallenge,
+    OperationRequest, BindingInvoker, BindingRequest, CancellationToken, ContextChallenge,
     DefaultOperationInvoker, InvocationError, CanActOnKind, OutputEvent, ProviderIo,
 };
-use openbindings_json_schema_evaluator::DefaultEvaluator;
 use std::{
     error::Error,
     future::{Future, Ready, ready},
@@ -71,13 +70,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // 1. Admit the document and establish its conformance.
     let validation = Document::parse(DOCUMENT)?.validate()?;
     let interface = validation.conformant().ok_or("document is not conformant")?;
-    // 2. Prepare the operation's input and output schemas.
-    let adapter = Echo;
-    let invoker =
-        DefaultOperationInvoker::new(&adapter, DefaultEvaluator::new(), ExternalSchemas::default());
-    let prepared = invoker.prepare(interface, "echo", &CancellationToken::new())?;
-    // 3. Call through the operation's one binding: send one value, then close the input.
-    let call = prepared.invoke(&adapter, BindingChoice::Sole, None, CancellationToken::new())?;
+    // 2. Choose the provider and address the operation.
+    let invoker = DefaultOperationInvoker::new(Echo);
+    let request = OperationRequest::operation(interface, "echo");
+    // 3. Start one attempt and close input after sending one value.
+    let call = invoker.invoke(request, CancellationToken::new())?;
     let (mut input, mut output) = call.split();
     input.send(JsonValue::integer(7)).await?;
     input.close();
@@ -86,9 +83,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     loop {
         match output.next().await {
             Some(OutputEvent::Output(value)) => outputs.push(value),
-            // The service answered with a value that fails the output schema.
-            // Use it, or stop here if only validated values will do.
-            Some(OutputEvent::Unvalidated { value, .. }) => outputs.push(value),
             Some(OutputEvent::Complete) => break,
             Some(OutputEvent::Error(error)) => return Err(error.into()),
             Some(_) => (),
@@ -106,10 +100,11 @@ What each step does:
 
 1. `validate()` refuses only an unsupported version. Any other problem is a
    finding in the report, and only a conformant document can be called.
-2. `prepare` identifies the operation by name or alias and prepares its declared
-   schemas. Keep the prepared operation to call it again.
-3. The input is checked against the input schema before the kind implementation receives it,
-   and each output against the output schema before you receive it.
+2. The request names the operation. The invoker selects its sole supported binding.
+3. The input goes to the kind implementation. The invoker forwards values in both
+   directions without evaluating the operation schemas. If a check matters, the
+   application can [assess each value](document-to-typed-result.md) before
+   sending or using it.
 4. An output is not success on its own: the call has succeeded only at
    `Complete`. An `Error` carries a code that says what happened.
 

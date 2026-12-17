@@ -57,7 +57,7 @@ and operation lookup. The companions are optional:
   [evaluator qualification](crates/openbindings-schema-evaluator-test-support/README.md)
   for a caller's own;
 - [invocation](crates/openbindings-invocation/README.md): kind implementations,
-  operation selection and per-value schema checks;
+  operation identification and binding selection;
 - [kind description and source checking](crates/openbindings-kind-description/README.md);
 - [source pulling](crates/openbindings-source-pull/README.md): additions and
   reports against an original document;

@@ -96,8 +96,9 @@ strips never makes an entry stale. Those annotations remain the author's.
 
 `openbindings-invocation` provides `BindingInvoker`, `OperationInvoker` and
 `DefaultOperationInvoker`. Checked invocation retains the original document and selected
-keys. Operation invocation adds selection and per-value schema gates through the
-caller's evaluator and resources. Caller polling drives bounded streaming I/O;
+keys. Operation invocation adds operation identification and binding
+selection. Applications can evaluate each value independently.
+Caller polling drives bounded streaming I/O;
 providers own realization effects. Preflight is separate and advisory. Context
 acquisition, permission and retries remain application decisions.
 

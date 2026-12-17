@@ -26,7 +26,7 @@ pub use request::PullRequest;
 pub const INTERFACE_VERSION: &str = "0.1";
 /// Exact interface publication used by this companion.
 #[allow(dead_code)] // Read by tools/verify-authority-pins.py.
-const APPLIED_INTERFACE_REVISION: &str = "13168988d9f8289c8ce4af4d0856b0beefd705c5";
+const APPLIED_INTERFACE_REVISION: &str = "f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d";
 
 /// Operation key for `pullSource` in the pinned source-puller interface.
 pub const PULL_SOURCE: &str = "openbindings.source-puller.pullSource";

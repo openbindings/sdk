@@ -1,8 +1,7 @@
-use openbindings::{Detail, Document, ExternalSchemas, JsonValue, ValueOutcome};
+use openbindings::{Document, ExternalSchemas, JsonValue, ValueOutcome};
 use openbindings_invocation::{
-    BindingChoice, BindingInvoker, BindingRequest, CanActOnKind, CancellationToken,
-    ContextChallenge, DefaultOperationInvoker, InvocationError, OperationPreparationFailure,
-    OutputEvent, ProviderIo, ValidationEvidence, ValidationFailure,
+    BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, ContextChallenge,
+    DefaultOperationInvoker, InvocationError, OperationRequest, OutputEvent, ProviderIo,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use serde::Deserialize;
@@ -100,32 +99,29 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
         .operation_identified_by("repeat")
         .ok_or("operation is missing")?;
     let adapter = Echo;
-    let invoker = DefaultOperationInvoker::new(
-        &adapter,
-        DefaultEvaluator::new(),
-        ExternalSchemas::default(),
-    )
-    .with_validation_detail(Detail::Explain);
-    let control = CancellationToken::new(); // A fresh token for this attempt.
-    // Prepares both declared input and output schemas before any provider work.
-    let prepared = invoker
-        .prepare(interface, operation.key(), &control)
-        .map_err(|e| match e {
-            OperationPreparationFailure::Identification(cause) => {
-                format!("operation identification: {cause}")
-            }
-            OperationPreparationFailure::Cancelled => "preparation cancelled".to_owned(),
-            OperationPreparationFailure::Schema(failure) => match failure.evidence() {
-                ValidationEvidence::Preparation(cause) => {
-                    format!("{} preparation: {cause}", failure.direction().as_str())
-                }
-                ValidationEvidence::Evaluation(_) => unreachable!("preparation judges no value"),
-            },
-            _ => "operation preparation refused".to_owned(),
-        })?;
+    // This application requires both checks. An absent declaration adds no check.
+    let evaluator = DefaultEvaluator::new();
+    let resources = ExternalSchemas::default();
+    let input_check = operation
+        .input()
+        .map(|s| s.prepare(&evaluator, &resources))
+        .transpose()
+        .map_err(|e| format!("input preparation: {e}"))?;
+    let output_check = operation
+        .output()
+        .map(|s| s.prepare(&evaluator, &resources))
+        .transpose()
+        .map_err(|e| format!("output preparation: {e}"))?;
     let value = JsonValue::parse(input_text).map_err(|e| format!("input JSON admission: {e}"))?;
-    let call = prepared
-        .invoke(&adapter, BindingChoice::Sole, None, control)
+    if let Some(check) = input_check {
+        require_match("input", check.explain(&value))?;
+    }
+    let invoker = DefaultOperationInvoker::new(&adapter);
+    let call = invoker
+        .invoke(
+            OperationRequest::operation(interface, operation.key()),
+            CancellationToken::new(),
+        )
         .map_err(|e| format!("request admission: {e}"))?;
     let receipt = call.control();
     let (mut input, mut output) = call.split();
@@ -138,12 +134,11 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
     let mut values = Vec::new();
     while let Some(event) = output.next().await {
         match event {
-            OutputEvent::Output(value) => values.push(value),
-            // The service answered with a value its description did not foresee.
-            // This program wants only validated values; another could use it.
-            OutputEvent::Unvalidated { failure, .. } => {
-                report(&failure)?;
-                return Err(failure.code().into());
+            OutputEvent::Output(value) => {
+                if let Some(check) = &output_check {
+                    require_match("output", check.explain(&value))?;
+                }
+                values.push(value);
             }
             OutputEvent::InputClosed => (),
             OutputEvent::Complete => {
@@ -160,9 +155,6 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
                     let _context_schema = challenge.schema();
                     eprintln!("Context is required for a new attempt.");
                 }
-                if let Some(failure) = receipt.validation_failure() {
-                    report(&failure)?;
-                }
                 if let Some(failure) = receipt.boundary_failure() {
                     eprintln!("{failure}");
                 }
@@ -175,37 +167,33 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
     Err(InvocationError::transport_closed().into())
 }
 
-/// Print the local evidence that a value did not pass its operation's schema.
-fn report(failure: &ValidationFailure) -> Result<(), Box<dyn Error>> {
-    eprintln!("{} validation", failure.direction().as_str());
-    match failure.evidence() {
-        ValidationEvidence::Preparation(cause) => eprintln!("{cause}"),
-        ValidationEvidence::Evaluation(outcome) => match outcome {
-            ValueOutcome::Fails {
-                problems,
-                problems_complete,
-                ..
-            } => {
-                eprintln!("fails; diagnostics complete: {problems_complete}");
-                for problem in problems {
-                    eprintln!(
-                        "instance={:?} code={} details={}",
-                        problem.instance.to_string(),
-                        problem.code,
-                        serde_json::to_string(&problem.details)?
-                    );
-                }
+/// This consumer keeps mismatches separate from indeterminate results.
+fn require_match(direction: &str, outcome: ValueOutcome) -> Result<(), Box<dyn Error>> {
+    match outcome {
+        ValueOutcome::Satisfies => Ok(()),
+        ValueOutcome::Fails {
+            problems,
+            problems_complete,
+            ..
+        } => {
+            eprintln!("fails; diagnostics complete: {problems_complete}");
+            for problem in problems {
+                eprintln!(
+                    "instance={:?} code={} details={}",
+                    problem.instance.to_string(),
+                    problem.code,
+                    serde_json::to_string(&problem.details)?
+                );
             }
-            ValueOutcome::Undefined { detail } => {
-                eprintln!("undefined: {}", detail.code);
-            }
-            ValueOutcome::NoVerdict { detail } => {
-                eprintln!("no verdict: {}", detail.code);
-            }
-            ValueOutcome::Satisfies => eprintln!("satisfies"),
-        },
+            Err(format!("{direction} mismatch").into())
+        }
+        ValueOutcome::Undefined { detail } => {
+            Err(format!("{direction} undefined: {}", detail.code).into())
+        }
+        ValueOutcome::NoVerdict { detail } => {
+            Err(format!("{direction} no verdict: {}", detail.code).into())
+        }
     }
-    Ok(())
 }
 
 #[tokio::main(flavor = "current_thread")]

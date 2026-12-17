@@ -16,14 +16,13 @@ Preparing a `Schema` requires an explicit evaluator. There is
 no fallback value evaluator in core. A stated `true`, `false` or `{}` schema
 still requires an evaluator. Absence alone means no schema is stated.
 
-`DefaultOperationInvoker::new(provider, evaluator, external_schemas)` makes the invocation
-dependencies explicit. Lazy invocation prepares a declared direction when its
-first value crosses that boundary. An absent schema invokes no evaluator and
-makes no validation claim. Provider effects can precede an output refusal.
-Use `invoker.prepare(interface, name, &control)` when the application requires both
-stated schemas to prepare before invocation. The resulting `PreparedOperation`
-owns its validators and does not retain a provider or evaluator. See the
-[invocation lifecycle](invocation.md) for binding selection and prepared reuse.
+`DefaultOperationInvoker::new(provider)` requires no evaluator. For explicit
+checks, prepare the original `operation.input()` or `operation.output()` when
+present. Keep and reuse each `PreparedSchema` under the same document and
+resource assumptions. Call `evaluate` or `explain` before sending or using each
+value. Service effects can precede an output check. See the
+[typed example](document-to-typed-result.md) and [invocation lifecycle](invocation.md).
+
 TypeScript callers pass `defaultEvaluator` from `@openbindings/sdk/json-schema-evaluator`
 or select an application module with `workerEvaluator`. Both accept original contained
 and supplied roots. See the [TypeScript examples](typescript-reference.md#evaluate-values).
@@ -108,9 +107,8 @@ keeps alive from current capacities, including retained sources and caches.
 Count shared storage per owner; exclude inline storage, allocator overhead,
 process-wide fixed schemas and Wasm memory growth. This is neither resident
 memory nor the bytes dropping one handle frees. Compute only when asked, with
-no preparation or per-value accounting. `PreparedSchema` forwards the answer;
-`PreparedOperation` adds its document, name and present slots, returning `None`
-if any present validator does. `Box`, `Rc` and `Arc` validators forward the
+no preparation or per-value accounting. `PreparedSchema` forwards the answer.
+`Box`, `Rc` and `Arc` validators forward the
 answer and include their own heap allocation. The default evaluator answers
 `Some` on its SDK lane and `None` when it retains a compiled `jsonschema`
 validator, since that library does not expose its allocation capacities.

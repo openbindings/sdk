@@ -62,8 +62,6 @@ pub enum BoundaryFailureKind {
     OutputResourceLimit,
     /// A context challenge followed committed output.
     ChallengeAfterOutput,
-    /// A private validation request identity cannot advance without reuse.
-    RequestIdentityLimit,
 }
 pub(crate) fn failure(kind: BoundaryFailureKind, path: &'static str) -> BoundaryFailure {
     BoundaryFailure { kind, path }

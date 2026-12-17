@@ -1,11 +1,11 @@
 //! Current-interface regressions preserve behavior while replacing obsolete APIs.
-use openbindings::{ConformantDocument, Document, ExternalSchemas, JsonValue};
+use openbindings::{ConformantDocument, Document, JsonValue};
 use openbindings_invocation::{
     BindingInvoker, BindingInvokerExt, BindingRequest, CanActOnKind, CancellationToken,
     ContextChallenge, DefaultOperationInvoker, Invocation, InvocationError, OperationRequest,
     OutputEvent, OutputFrame, ProviderIo, ProviderOutput,
 };
-use openbindings_json_schema_evaluator::DefaultEvaluator;
+
 use std::{
     future::{Future, Ready, ready},
     rc::Rc,
@@ -144,11 +144,7 @@ async fn check_forwarding<P: BindingInvoker + CanActOnKind>(
     let (_, mut output) = binding.invoke(request(), cancel()).unwrap().split();
     assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
     drop(output);
-    let operation = DefaultOperationInvoker::new(
-        provider,
-        DefaultEvaluator::default(),
-        ExternalSchemas::default(),
-    );
+    let operation = DefaultOperationInvoker::new(provider);
     let prediction = operation
         .preflight(OperationRequest::binding(doc("{}"), "b"), cancel())
         .unwrap()
@@ -186,11 +182,7 @@ async fn pointer_forwarding_preserves_separate_preflight_hooks() {
 #[tokio::test]
 async fn unsupported_ordered_selection_is_not_found_but_explicit_binding_is_attempted() {
     let provider = Provider::new(None);
-    let client = DefaultOperationInvoker::new(
-        &provider,
-        DefaultEvaluator::default(),
-        ExternalSchemas::default(),
-    );
+    let client = DefaultOperationInvoker::new(&provider);
     let (_, mut output) = client
         .invoke(
             OperationRequest::selection(doc("{}"), "o", vec!["b".into()]),
@@ -282,11 +274,7 @@ async fn refusal_diagnostic_is_local_to_the_binding_or_operation_attempt() {
             reported,
         )
         .await;
-        let operation = DefaultOperationInvoker::new(
-            provider,
-            DefaultEvaluator::default(),
-            ExternalSchemas::default(),
-        );
+        let operation = DefaultOperationInvoker::new(provider);
         check(
             operation
                 .invoke(OperationRequest::binding(doc("{}"), "b"), cancel())
@@ -331,21 +319,9 @@ fn split_provider_handles_replace_the_diagnostic_until_cancellation() {
 }
 #[tokio::test]
 async fn an_operation_invoker_relays_an_output_it_did_not_validate() {
-    use openbindings::ValueOutcome;
-    use openbindings_invocation::{Direction, ValidationEvidence, ValidationFailure};
-
-    let failure = Arc::new(ValidationFailure::new(
-        Direction::Output,
-        ValidationEvidence::Evaluation(ValueOutcome::Fails {
-            message: "the value fails".into(),
-            problems: vec![],
-            problems_complete: false,
-        }),
-    ));
-    let relayed = failure.clone();
     let call = Invocation::new(Default::default(), cancel(), |mut io, _| async move {
         io.send(json("1")).await?;
-        io.send_unvalidated(json("2"), relayed).await?;
+        io.send(json("2")).await?;
         io.send(json("3")).await
     })
     .unwrap();
@@ -354,18 +330,11 @@ async fn an_operation_invoker_relays_an_output_it_did_not_validate() {
     while let Some(event) = output.next().await {
         seen.push(match event {
             OutputEvent::Output(value) => value.text().to_owned(),
-            OutputEvent::Unvalidated { value, failure: f } => {
-                assert!(Arc::ptr_eq(&f, &failure));
-                format!("{} {}", value.text(), f.code())
-            }
             OutputEvent::Complete => "complete".into(),
             other => panic!("unexpected {other:?}"),
         });
     }
-    assert_eq!(
-        seen,
-        ["1", "2 ERR_OPERATION_VALIDATION_FAILED", "3", "complete"]
-    );
+    assert_eq!(seen, ["1", "2", "3", "complete"]);
 }
 #[tokio::test]
 async fn refused_reason_data_is_preserved_through_checked_invoke_and_preflight() {
@@ -378,11 +347,7 @@ async fn refused_reason_data_is_preserved_through_checked_invoke_and_preflight()
     ] {
         let mut provider = Provider::new(Some("ERR_REFUSED"));
         provider.data = data.clone();
-        let operation = DefaultOperationInvoker::new(
-            &provider,
-            DefaultEvaluator::default(),
-            ExternalSchemas::default(),
-        );
+        let operation = DefaultOperationInvoker::new(&provider);
         let (_, mut binding_output) = provider.invoke(request(), cancel()).unwrap().split();
         let (_, mut operation_output) = operation
             .invoke(OperationRequest::binding(doc("{}"), "b"), cancel())
@@ -423,19 +388,10 @@ async fn refused_reason_data_is_preserved_through_checked_invoke_and_preflight()
 
 #[tokio::test]
 async fn only_current_operation_owned_codes_are_reserved_at_provider_boundary() {
-    for code in [
-        "ERR_OPERATION_NOT_FOUND",
-        "ERR_BINDING_SELECTION_REQUIRED",
-        "ERR_OPERATION_VALIDATION_FAILED",
-        "ERR_SCHEMA_UNRESOLVED",
-    ] {
+    for code in ["ERR_OPERATION_NOT_FOUND", "ERR_BINDING_SELECTION_REQUIRED"] {
         let provider = Provider::new(Some(code));
         let binding = &provider;
-        let operation = DefaultOperationInvoker::new(
-            &provider,
-            DefaultEvaluator::default(),
-            ExternalSchemas::default(),
-        );
+        let operation = DefaultOperationInvoker::new(&provider);
         let call = binding.invoke(request(), cancel()).unwrap();
         let evidence = call.control();
         let (_, mut output) = call.split();
@@ -470,6 +426,8 @@ async fn only_current_operation_owned_codes_are_reserved_at_provider_boundary() 
     }
     for code in [
         "ERR_BINDING_NOT_FOUND",
+        "ERR_OPERATION_VALIDATION_FAILED",
+        "ERR_SCHEMA_UNRESOLVED",
         "ERR_UNKNOWN_SOURCE",
         "example.application",
     ] {
@@ -490,21 +448,27 @@ async fn only_current_operation_owned_codes_are_reserved_at_provider_boundary() 
 #[test]
 fn diagnostic_formatting_shows_only_governed_codes() {
     let governed = InvocationError::new(
-        "ERR_OPERATION_VALIDATION_FAILED",
+        "ERR_OPERATION_NOT_FOUND",
         Some(JsonValue::parse(r#""secret-data""#).unwrap()),
     )
     .unwrap();
     for text in [governed.to_string(), format!("{governed:?}")] {
-        assert!(text.contains("ERR_OPERATION_VALIDATION_FAILED"));
+        assert!(text.contains("ERR_OPERATION_NOT_FOUND"));
         assert!(!text.contains("secret-data"));
     }
-    let application = InvocationError::new("ACME_QUOTA", None).unwrap();
-    assert!(!application.to_string().contains("ACME_QUOTA"));
-    assert_eq!(application.code(), "ACME_QUOTA");
-    assert_eq!(
-        format!("{application:?}"),
-        r#"InvocationError { code: "<redacted>", data_present: false }"#
-    );
+    for code in [
+        "ACME_QUOTA",
+        "ERR_OPERATION_VALIDATION_FAILED",
+        "ERR_SCHEMA_UNRESOLVED",
+    ] {
+        let application = InvocationError::new(code, None).unwrap();
+        assert!(!application.to_string().contains(code));
+        assert_eq!(application.code(), code);
+        assert_eq!(
+            format!("{application:?}"),
+            r#"InvocationError { code: "<redacted>", data_present: false }"#
+        );
+    }
 }
 #[test]
 fn invocation_writer_preserves_exact_values_and_byte_limits() {
@@ -536,93 +500,6 @@ fn invocation_writer_preserves_exact_values_and_byte_limits() {
             })
             .is_err()
     );
-}
-
-#[tokio::test]
-async fn explain_detail_covers_both_directions_and_names_value_members() {
-    use openbindings::{Detail, ValueOutcome};
-    use openbindings_invocation::{Direction, ValidationEvidence};
-    struct EmitMember;
-    impl CanActOnKind for EmitMember {
-        fn can_act_on(&self, _: &str) -> bool {
-            true
-        }
-    }
-    impl BindingInvoker for EmitMember {
-        type Invoke<'a> = std::pin::Pin<Box<dyn Future<Output = Result<(), InvocationError>> + 'a>>;
-        type Preflight<'a> = Ready<Result<Option<ContextChallenge>, InvocationError>>;
-        fn handle_invoke<'a>(
-            &'a self,
-            _: BindingRequest,
-            mut io: ProviderIo,
-            _: CancellationToken,
-        ) -> Self::Invoke<'a> {
-            Box::pin(async move {
-                while io.next().await.is_some() {}
-                io.send(json(r#"{"provider-member":7}"#)).await
-            })
-        }
-        fn handle_preflight<'a>(
-            &'a self,
-            _: BindingRequest,
-            _: CancellationToken,
-        ) -> Self::Preflight<'a> {
-            ready(Ok(None))
-        }
-    }
-    let strings = r#"{"type":"object","additionalProperties":{"type":"string"}}"#;
-    for (detail, explained) in [(Detail::Outcome, false), (Detail::Explain, true)] {
-        for (direction, operation, member) in [
-            (
-                Direction::Input,
-                format!(r#"{{"input":{strings}}}"#),
-                "/caller-member",
-            ),
-            (
-                Direction::Output,
-                format!(r#"{{"output":{strings}}}"#),
-                "/provider-member",
-            ),
-        ] {
-            let client = DefaultOperationInvoker::new(
-                EmitMember,
-                DefaultEvaluator::default(),
-                ExternalSchemas::default(),
-            )
-            .with_validation_detail(detail);
-            let call = client
-                .invoke(OperationRequest::binding(doc(&operation), "b"), cancel())
-                .unwrap();
-            let control = call.control();
-            let (mut input, mut output) = call.split();
-            input.send(json(r#"{"caller-member":7}"#)).await.unwrap();
-            input.close();
-            let failure = match output.next().await.unwrap() {
-                OutputEvent::Unvalidated { value, failure } => {
-                    assert_eq!(value.text(), r#"{"provider-member":7}"#);
-                    failure
-                }
-                OutputEvent::Error(_) => control.validation_failure().unwrap(),
-                other => panic!("{other:?}"),
-            };
-            assert_eq!(failure.code(), "ERR_OPERATION_VALIDATION_FAILED");
-            assert_eq!(failure.direction(), direction);
-            let ValidationEvidence::Evaluation(ValueOutcome::Fails { problems, .. }) =
-                failure.evidence()
-            else {
-                panic!("established failure")
-            };
-            let instances: Vec<_> = problems
-                .iter()
-                .map(|problem| problem.instance.to_string())
-                .collect();
-            if explained {
-                assert_eq!(instances, [member]);
-            } else {
-                assert!(instances.is_empty());
-            }
-        }
-    }
 }
 
 struct HoldOutput(Arc<Mutex<Option<ProviderOutput>>>);

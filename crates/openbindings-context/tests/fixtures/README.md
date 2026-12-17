@@ -1,7 +1,7 @@
 # Pinned context test inputs
 
 Interface-derived inputs target revision
-`13168988d9f8289c8ce4af4d0856b0beefd705c5`. The crate's tests and guide state the
+`f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d`. The crate's tests and guide state the
 supported interface/profile scope. Additional SDK controls are identified below;
 they are test evidence, not replacements for the pinned publication.
 

@@ -1,6 +1,6 @@
 [package]
 name = "openbindings-invocation"
-description = "Optional checked binding and operation invocation with a bounded lifecycle for OpenBindings"
+description = "Binding and operation invocation with a bounded lifecycle for OpenBindings"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
