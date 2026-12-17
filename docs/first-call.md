@@ -1,17 +1,26 @@
 # Call an operation in Rust
 
-Validate a document, choose an operation and call it with one value.
-This page shows the shortest correct call. [Handling every outcome](document-to-typed-result.md)
-is the reference behind it: it decodes typed output and handles each failure the
-call can report.
+The application in `main` sends one integer, closes its input and reads until
+the invocation succeeds or fails. It receives a value before it knows whether
+the call succeeded. The echo provider below `main` makes the example runnable.
+
+## Application
 
 Use `openbindings` and `openbindings-invocation` from the same
-[checkout](rust-first-use.md) and Tokio with `rt` and `macros`.
-This call uses no evaluator. Tokio drives the example. The SDK requires no runtime.
+[checkout](rust-first-use.md) and Tokio with `rt` and `macros`. Tokio drives
+this example. The SDK leaves the choice of runtime to the host.
 
-The SDK ships no kinds, so the program defines a stand-in for one: the
-fictional `example.echo@1` returns every input unchanged. A real application uses
-the implementation for its kind instead, and the four numbered steps stay the same.
+1. Check the document and obtain a conformant interface. This establishes
+   document conformance. The application can separately [assess each
+   value](document-to-typed-result.md) before sending or using it.
+2. Supply a provider and name the operation. The invoker selects the sole
+   supported binding in this example.
+3. Send the one value this caller has and close its input. Closing input
+   leaves output open. For multiple inputs, [drive both sides
+   concurrently](invocation.md) so that a full queue can drain.
+4. Read each output and check the terminal result. This caller collects its
+   small result in memory. A caller can also process each value as it arrives
+   and handle a later failure.
 
 ```rust
 use openbindings::{Document, JsonValue};
@@ -32,7 +41,37 @@ const DOCUMENT: &str = r#"{
   "bindings":{"echo.local":{"operation":"echo","source":"local"}}
 }"#;
 
-// This kind implementation echoes every input.
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn Error>> {
+    // 1. Admit the document and establish its conformance.
+    let validation = Document::parse(DOCUMENT)?.validate()?;
+    let interface = validation.conformant().ok_or("document is not conformant")?;
+    // 2. Choose the provider and address the operation.
+    let invoker = DefaultOperationInvoker::new(Echo);
+    let request = OperationRequest::operation(interface, "echo");
+    // 3. Start one attempt and close input after sending one value.
+    let call = invoker.invoke(request, CancellationToken::new())?;
+    let (mut input, mut output) = call.split();
+    input.send(JsonValue::integer(7)).await?;
+    input.close();
+    // 4. Read outputs until the call completes or fails.
+    let mut outputs = Vec::new();
+    loop {
+        match output.next().await {
+            Some(OutputEvent::Output(value)) => outputs.push(value),
+            Some(OutputEvent::Complete) => break,
+            Some(OutputEvent::Error(error)) => return Err(error.into()),
+            Some(_) => (),
+            None => return Err(InvocationError::transport_closed().into()),
+        }
+    }
+    let texts: Vec<&str> = outputs.iter().map(JsonValue::text).collect();
+    assert_eq!(texts, ["7"]);
+    println!("outputs: {}", texts.join(", "));
+    Ok(())
+}
+
+// Provider for this example. A host can supply its own implementation.
 struct Echo;
 impl BindingInvoker for Echo {
     type Invoke<'a> = Pin<Box<dyn Future<Output = Result<(), InvocationError>> + 'a>>;
@@ -64,54 +103,16 @@ impl CanActOnKind for Echo {
         kind == "example.echo@1"
     }
 }
-
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn Error>> {
-    // 1. Admit the document and establish its conformance.
-    let validation = Document::parse(DOCUMENT)?.validate()?;
-    let interface = validation.conformant().ok_or("document is not conformant")?;
-    // 2. Choose the provider and address the operation.
-    let invoker = DefaultOperationInvoker::new(Echo);
-    let request = OperationRequest::operation(interface, "echo");
-    // 3. Start one attempt and close input after sending one value.
-    let call = invoker.invoke(request, CancellationToken::new())?;
-    let (mut input, mut output) = call.split();
-    input.send(JsonValue::integer(7)).await?;
-    input.close();
-    // 4. Read outputs until the call completes or fails.
-    let mut outputs = Vec::new();
-    loop {
-        match output.next().await {
-            Some(OutputEvent::Output(value)) => outputs.push(value),
-            Some(OutputEvent::Complete) => break,
-            Some(OutputEvent::Error(error)) => return Err(error.into()),
-            Some(_) => (),
-            None => return Err(InvocationError::transport_closed().into()),
-        }
-    }
-    let texts: Vec<&str> = outputs.iter().map(JsonValue::text).collect();
-    assert_eq!(texts, ["7"]);
-    println!("outputs: {}", texts.join(", "));
-    Ok(())
-}
 ```
 
-What each step does:
+## Provider
 
-1. `validate()` refuses only an unsupported version. Any other problem is a
-   finding in the report, and only a conformant document can be called.
-2. The request names the operation. The invoker selects its sole supported binding.
-3. The input goes to the kind implementation. The invoker forwards values in both
-   directions without evaluating the operation schemas. If a check matters, the
-   application can [assess each value](document-to-typed-result.md) before
-   sending or using it.
-4. An output is not success on its own: the call has succeeded only at
-   `Complete`. An `Error` carries a code that says what happened.
+The SDK ships no built-in kinds. Here `Echo` advertises support for
+`example.echo@1`, requires no context and echoes each input unchanged. The
+assertion about one output follows from this provider and the example input.
+The invocation itself permits zero or more values in either direction.
 
-Next:
-
-- [Handling every outcome](document-to-typed-result.md): each failure, the table
-  of error codes and decoding output into Rust types.
-- [Invocation](invocation.md): streams of values, cancellation and context.
-- [Writing a kind implementation](writing-a-kind.md): a real kind implementation in place of
-  the stand-in.
+An application can use a provider supplied by its environment in place of
+`Echo`. See [writing a kind implementation](writing-a-kind.md) for the provider
+side and [handling every outcome](document-to-typed-result.md) for typed
+output and failure handling.
