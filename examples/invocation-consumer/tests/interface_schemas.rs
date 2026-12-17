@@ -121,16 +121,19 @@ impl BindingInvoker for Audited {
     }
 }
 #[tokio::test]
-async fn output_mismatch_delivers_the_provider_value_marked_with_its_evidence() {
+async fn caller_establishes_output_mismatch_independently_of_completion() {
     let d = doc(
         r#"{"openbindings":"0.2.0","operations":{"echo":{"input":{"type":"string"},"output":{"type":"integer"}}},"sources":{"fixed":{"kind":"example.fixed@1"}},"bindings":{"b":{"source":"fixed","operation":"echo","data":{"item":"echo"}}}}"#,
     );
     let p = Arc::new(Catalog::default());
-    let c = DefaultOperationInvoker::new(
-        p.clone(),
-        DefaultEvaluator::new(),
-        ExternalSchemas::default(),
-    );
+    let c = DefaultOperationInvoker::new(p.clone());
+    let check = d
+        .operation_identified_by("echo")
+        .unwrap()
+        .output()
+        .unwrap()
+        .prepare(&DefaultEvaluator::new(), &ExternalSchemas::default())
+        .unwrap();
     let call = c
         .invoke(
             OperationRequest::operation(d, "echo"),
@@ -141,29 +144,23 @@ async fn output_mismatch_delivers_the_provider_value_marked_with_its_evidence() 
     let (mut input, mut output) = call.split();
     input.send(j(r#""hello""#)).await.unwrap();
     input.close();
-    let Some(OutputEvent::Unvalidated { value, failure }) = output.next().await else {
-        panic!("unvalidated output")
+    let Some(OutputEvent::Output(value)) = output.next().await else {
+        panic!("missing output")
     };
     assert_eq!(value.text(), r#""hello""#);
-    assert_eq!(failure.code(), "ERR_OPERATION_VALIDATION_FAILED");
-    assert_eq!(
-        failure.direction(),
-        openbindings_invocation::Direction::Output
-    );
-    while output.next().await.is_some() {}
+    assert!(matches!(
+        check.explain(&value),
+        openbindings::ValueOutcome::Fails { .. }
+    ));
+    assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
     assert!(state.outcome().unwrap().is_ok());
-    assert!(state.validation_failure().is_none());
     assert_eq!(p.values(), 1);
 }
 #[tokio::test]
 async fn operation_forwards_exact_challenge_and_context_without_implicit_preflight() {
     let d = fixed().await;
     let p = Arc::new(Audited::new(Catalog::requiring_context()));
-    let c = DefaultOperationInvoker::new(
-        p.clone(),
-        DefaultEvaluator::new(),
-        ExternalSchemas::default(),
-    );
+    let c = DefaultOperationInvoker::new(p.clone());
     let req = OperationRequest::operation(d, "echo");
     let challenge = match c
         .preflight(req.clone(), CancellationToken::new())
@@ -207,11 +204,7 @@ async fn selection_uses_exact_owned_codes_and_order_without_hidden_ranking() {
         r#"{"openbindings":"0.2.0","operations":{"echo":{"aliases":["say"]}},"sources":{"a":{"kind":"example.fixed@1"},"b":{"kind":"example.fixed@1"},"u":{"kind":"example.other@1"}},"bindings":{"a":{"source":"a","operation":"echo","preference":999,"data":{"item":"echo"}},"b":{"source":"b","operation":"echo","preference":-1,"data":{"item":"echo"}},"u":{"source":"u","operation":"echo","data":{"item":"echo"}}}}"#,
     );
     let p = Arc::new(Audited::new(Catalog::default()));
-    let c = DefaultOperationInvoker::new(
-        p.clone(),
-        DefaultEvaluator::new(),
-        ExternalSchemas::default(),
-    );
+    let c = DefaultOperationInvoker::new(p.clone());
     for (r, code) in [
         (
             OperationRequest::operation(d.clone(), "missing"),
@@ -349,7 +342,7 @@ impl CanActOnKind for Late {
 #[tokio::test]
 async fn output_does_not_become_success_and_late_failure_payload_is_exact() {
     let d = fixed().await;
-    let c = DefaultOperationInvoker::new(Late, DefaultEvaluator::new(), ExternalSchemas::default());
+    let c = DefaultOperationInvoker::new(Late);
     let (out, end) = exchange(
         c.invoke(
             OperationRequest::operation(d, "echo"),
@@ -393,35 +386,31 @@ async fn unresolved_input_is_distinct_from_mismatch_and_decisive_branch_can_proc
             r#"{{"openbindings":"0.2.0","operations":{{"echo":{{"input":{schema}}}}},"sources":{{"fixed":{{"kind":"example.fixed@1"}}}},"bindings":{{"b":{{"source":"fixed","operation":"echo","data":{{"item":"echo"}}}}}}}}"#
         ));
         let p = Arc::new(Catalog::default());
-        let c = DefaultOperationInvoker::new(
-            p.clone(),
-            DefaultEvaluator::new(),
-            ExternalSchemas::default(),
-        );
+        let c = DefaultOperationInvoker::new(p.clone());
+        let assessment = d
+            .operation_identified_by("echo")
+            .unwrap()
+            .input()
+            .unwrap()
+            .prepare(&DefaultEvaluator::new(), &ExternalSchemas::default())
+            .unwrap()
+            .explain(&j("null"));
+        match (success, assessment) {
+            (true, openbindings::ValueOutcome::Satisfies)
+            | (false, openbindings::ValueOutcome::NoVerdict { .. }) => (),
+            other => panic!("unexpected caller assessment {other:?}"),
+        }
+        // The caller elects to send in either case.
         let call = c
             .invoke(
                 OperationRequest::operation(d, "echo"),
                 CancellationToken::new(),
             )
             .unwrap();
-        let control = call.control();
         let (out, end) = exchange(call, vec![j("null")]).await;
-        if success {
-            end.unwrap();
-            assert_eq!(out.len(), 1);
-            assert_eq!(out[0].text(), "null");
-            assert_eq!(p.values(), 1);
-            assert!(control.validation_failure().is_none());
-        } else {
-            let e = end.unwrap_err();
-            assert_eq!(e.code(), "ERR_SCHEMA_UNRESOLVED");
-            assert!(e.data().is_none());
-            assert!(out.is_empty());
-            assert_eq!(p.values(), 0);
-            assert_eq!(
-                control.validation_failure().unwrap().direction(),
-                openbindings_invocation::Direction::Input
-            );
-        }
+        end.unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].text(), "null");
+        assert_eq!(p.values(), 1);
     }
 }

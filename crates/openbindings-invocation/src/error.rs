@@ -193,14 +193,11 @@ impl InvocationError {
     }
 
     // only call this on an error returned by a binding provider. Facade
-    // selection and validation errors legitimately use these reserved codes.
+    // selection errors legitimately use these reserved codes.
     pub(crate) fn admit_provider_code(self) -> Result<Self, BoundaryFailure> {
         if matches!(
             self.code(),
-            "ERR_OPERATION_NOT_FOUND"
-                | "ERR_BINDING_SELECTION_REQUIRED"
-                | "ERR_OPERATION_VALIDATION_FAILED"
-                | "ERR_SCHEMA_UNRESOLVED"
+            "ERR_OPERATION_NOT_FOUND" | "ERR_BINDING_SELECTION_REQUIRED"
         ) {
             Err(failure(
                 BoundaryFailureKind::ReservedProviderCode,
@@ -225,8 +222,6 @@ impl InvocationError {
             "ERR_OPERATION_NOT_FOUND" => "ERR_OPERATION_NOT_FOUND",
             "ERR_BINDING_NOT_FOUND" => "ERR_BINDING_NOT_FOUND",
             "ERR_BINDING_SELECTION_REQUIRED" => "ERR_BINDING_SELECTION_REQUIRED",
-            "ERR_OPERATION_VALIDATION_FAILED" => "ERR_OPERATION_VALIDATION_FAILED",
-            "ERR_SCHEMA_UNRESOLVED" => "ERR_SCHEMA_UNRESOLVED",
             _ => "<redacted>",
         }
     }

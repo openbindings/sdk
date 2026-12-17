@@ -149,10 +149,6 @@ excluded. The compiled `jsonschema` lane returns `None` because the library's
 retained allocations are opaque; its internals are neither modeled nor wrapped.
 Custom validators keep the default `None` unless they implement accounting.
 
-`PreparedOperation::retained_bytes` sums its document snapshot, operation name
-and present prepared-schema slots, returning `None` if any present slot does.
-Absent slots add nothing. Summing slots deliberately counts shared storage per
-owner, so an operation estimate can exceed its unique live allocation bytes.
 The qualification tool also checks SDK validator estimates against a counting
 allocator at 10, 100 and 500 operations, after dropping preparation inputs,
 and reports live bytes with `None` for the library lane. Queries do no retained

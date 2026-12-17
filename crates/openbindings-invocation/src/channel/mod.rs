@@ -1,18 +1,13 @@
 //! Bounded channels with a single caller-owned output driver. Provider handles
-//! carry values and request identities, never evaluator types or callbacks.
+//! exchange exact values with the caller.
 pub(crate) mod driver;
 mod signal;
 #[cfg(test)]
 mod tests;
-mod validation;
-use self::{
-    signal::{Signal, Waiter},
-    validation::{OfferFailure, RequestId, Slot},
-};
+use self::signal::{Signal, Waiter};
 use crate::{
     CancellationToken, InvocationError,
     boundary::{BoundaryFailure, BoundaryFailureKind, failure},
-    operation::ValidationFailure,
 };
 use futures_core::Stream;
 use openbindings::{JsonLimits, JsonValue};
@@ -34,7 +29,7 @@ const POLL_CREDITS: usize = 64;
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct InvocationLimits {
-    /// Accepted inputs awaiting delivery, plus at most one pending check.
+    /// Accepted inputs awaiting provider delivery.
     pub input_capacity: usize,
     /// Committed outputs awaiting the caller, plus at most one pending emission.
     pub output_capacity: usize,
@@ -96,21 +91,9 @@ impl std::error::Error for WriteError {}
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum OutputEvent {
-    /// One successful caller-facing value; it does not establish terminal success.
-    ///
-    /// From an operation invocation, the value satisfies the output schema the
-    /// operation states, if any. A binding invocation checks no schema.
+    /// One caller-facing value. Delivery makes no claim about schema
+    /// satisfaction or eventual completion.
     Output(JsonValue),
-    /// One caller-facing value that does not satisfy the operation's output
-    /// schema, or whose check gave no verdict. The value is the provider's,
-    /// unchanged, and the invocation goes on; whether to use the value is the
-    /// caller's decision.
-    Unvalidated {
-        /// The value as the provider returned it.
-        value: JsonValue,
-        /// Why the value is not validated.
-        failure: Arc<ValidationFailure>,
-    },
     /// The provider declined further input while output may continue.
     InputClosed,
     /// Normal terminal completion. No event follows it.
@@ -135,54 +118,17 @@ impl fmt::Debug for OutputFrame {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Direction {
-    Input,
-    Output,
-}
-impl Direction {
-    fn index(self) -> usize {
-        match self {
-            Self::Input => 0,
-            Self::Output => 1,
-        }
-    }
-}
-/// One value and, for an output, why it is not validated. A dropped offer drops
-/// both.
-struct Offered {
-    value: JsonValue,
-    unvalidated: Option<Arc<ValidationFailure>>,
-}
-impl From<JsonValue> for Offered {
-    fn from(value: JsonValue) -> Self {
-        Self {
-            value,
-            unvalidated: None,
-        }
-    }
-}
-impl From<Offered> for OutputEvent {
-    fn from(Offered { value, unvalidated }: Offered) -> Self {
-        match unvalidated {
-            Some(failure) => Self::Unvalidated { value, failure },
-            None => Self::Output(value),
-        }
-    }
-}
 struct State {
     input: VecDeque<JsonValue>,
     undelivered_inputs: usize,
-    output: VecDeque<OutputEvent>,
+    output: VecDeque<JsonValue>,
     caller_closed: bool,
     provider_closed: bool,
     input_closed_event: bool,
     terminal: Option<Outcome>,
     diagnostic: Option<Arc<dyn Error + Send + Sync + 'static>>,
     finding: Option<BoundaryFailure>,
-    validation_failure: Option<Arc<ValidationFailure>>,
     emitted: bool,
-    slots: [Option<Slot<Offered>>; 2],
     credits: usize,
     active_poll: bool,
     yield_notified: bool,
@@ -195,11 +141,6 @@ pub(crate) struct Shared {
     local: CancellationToken,
     limits: InvocationLimits,
 }
-pub(crate) struct Check {
-    direction: Direction,
-    id: RequestId,
-    pub(crate) value: JsonValue,
-}
 struct PollEpoch(Arc<Shared>);
 impl Drop for PollEpoch {
     fn drop(&mut self) {
@@ -207,7 +148,7 @@ impl Drop for PollEpoch {
     }
 }
 impl Shared {
-    pub(crate) fn new(limits: InvocationLimits, gated: [bool; 2]) -> Arc<Self> {
+    pub(crate) fn new(limits: InvocationLimits) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(State {
                 input: VecDeque::new(),
@@ -219,9 +160,7 @@ impl Shared {
                 terminal: None,
                 diagnostic: None,
                 finding: None,
-                validation_failure: None,
                 emitted: false,
-                slots: gated.map(|gate| gate.then(Slot::default)),
                 credits: POLL_CREDITS,
                 active_poll: false,
                 yield_notified: false,
@@ -281,8 +220,7 @@ impl Shared {
         state: &mut State,
         mut outcome: Outcome,
         finding: Option<BoundaryFailure>,
-        evidence: Option<Arc<ValidationFailure>>,
-    ) -> Vec<Offered> {
+    ) -> VecDeque<JsonValue> {
         if state.emitted
             && outcome
                 .as_ref()
@@ -298,12 +236,9 @@ impl Shared {
             state.finding.get_or_insert(finding);
         }
         state.terminal = Some(outcome);
-        state.validation_failure = evidence;
         state.provider_closed = true;
         state.input_closed_event = false;
-        let mut released: Vec<Offered> = state.input.drain(..).map(Into::into).collect();
-        released.extend(state.slots.iter_mut().flatten().filter_map(Slot::close));
-        released
+        std::mem::take(&mut state.input)
     }
     pub(crate) fn settle(&self, outcome: Outcome) -> bool {
         // A settled invocation keeps its terminal. Dropping a completed
@@ -317,88 +252,12 @@ impl Shared {
             if state.terminal.is_some() {
                 return false;
             }
-            Self::finish_locked(&mut state, outcome, finding, None)
+            Self::finish_locked(&mut state, outcome, finding)
         };
         drop(released);
         self.local.cancel();
         self.notify();
         true
-    }
-    pub(crate) fn pending_check(&self, direction: Direction) -> Option<Check> {
-        let mut state = self.state.lock().unwrap();
-        if state.terminal.is_some() {
-            return None;
-        }
-        let (id, value) = state.slots[direction.index()].as_mut()?.begin_check()?;
-        Some(Check {
-            direction,
-            id,
-            value: value.value,
-        })
-    }
-    /// An input that does not pass ends the invocation; an output that does not
-    /// pass is delivered with its evidence.
-    ///
-    /// Stale success AND failure are discarded. The direction and Arc-owned
-    /// attempt route a slot-local token; cancellation is settled independently.
-    pub(crate) fn checked(
-        &self,
-        check: Check,
-        result: Result<(), (InvocationError, Option<Arc<ValidationFailure>>)>,
-    ) {
-        let Check {
-            direction,
-            id,
-            value,
-        } = check;
-        let mut value = Some(value);
-        let (result, finding) = match result {
-            Ok(()) => (Ok(None), None),
-            Err((_, evidence @ Some(_))) if matches!(direction, Direction::Output) => {
-                (Ok(evidence), None)
-            }
-            Err((error, evidence)) => {
-                let (outcome, finding) = self.normalize(Err(error));
-                (Err((outcome.unwrap_err(), evidence)), finding)
-            }
-        };
-        let mut released = Vec::new();
-        let mut stale = None;
-        let settled = {
-            let mut state = self.state.lock().unwrap();
-            let current = state.terminal.is_none()
-                && state.slots[direction.index()]
-                    .as_ref()
-                    .is_some_and(|slot| slot.checking(id));
-            if !current {
-                false
-            } else {
-                match result {
-                    Ok(unvalidated) => {
-                        let slot = state.slots[direction.index()]
-                            .as_mut()
-                            .expect("current slot");
-                        let checked = Offered {
-                            value: value.take().expect("checked value"),
-                            unvalidated,
-                        };
-                        stale = slot.accept(id, checked).err();
-                        false
-                    }
-                    Err((error, evidence)) => {
-                        released = Self::finish_locked(&mut state, Err(error), finding, evidence);
-                        true
-                    }
-                }
-            }
-        };
-        drop(value);
-        drop(stale);
-        drop(released);
-        if settled {
-            self.local.cancel();
-        }
-        self.notify();
     }
     fn close_input(&self, provider: bool) {
         let released = {
@@ -407,12 +266,10 @@ impl Shared {
                 let newly_closed = !state.provider_closed;
                 state.provider_closed = true;
                 state.input_closed_event |= newly_closed && state.terminal.is_none();
-                let mut released: Vec<Offered> = state.input.drain(..).map(Into::into).collect();
-                released.extend(state.slots[0].as_mut().and_then(Slot::close));
-                released
+                std::mem::take(&mut state.input)
             } else {
                 state.caller_closed = true;
-                Vec::new()
+                VecDeque::new()
             }
         };
         drop(released);
@@ -460,8 +317,8 @@ impl Shared {
     }
 }
 
-/// A lazy invocation. The output half alone drives provider and validation work.
-/// Dropping an unused invocation runs neither.
+/// A lazy invocation. The output half alone drives provider work.
+/// Dropping an unused invocation leaves the provider unstarted.
 ///
 /// ```compile_fail
 /// #![deny(unused_must_use)]
@@ -482,7 +339,7 @@ impl Shared {
 /// ).unwrap();
 /// drop(invocation);
 /// ```
-#[must_use = "invocations are lazy; provider and validation work does not run unless the output is polled"]
+#[must_use = "invocations are lazy; provider work does not run unless the output is polled"]
 pub struct Invocation<F: Future<Output = Outcome>> {
     input: InvocationInput,
     output: InvocationOutput<F>,
@@ -512,11 +369,9 @@ impl<F: Future<Output = Outcome>> Invocation<F> {
     /// an attempt-local cancellation token. Cancellation, drop, backpressure and
     /// terminal framing use the SDK lifecycle. No async runtime is started.
     ///
-    /// This constructor does not resolve bindings or validate operation values.
-    /// An operation-invoker implementation owns those responsibilities and must
-    /// check input before effects and output before sending, and send an output
-    /// that does not pass with [`ProviderIo::send_unvalidated`]. Operation-owned
-    /// error codes are permitted here; binding hooks have stricter checks.
+    /// Operation invokers resolve bindings before relaying caller-facing values.
+    /// Evaluate operation schemas separately when needed. This constructor
+    /// permits operation-owned error codes. Binding hooks have stricter checks.
     /// # Errors
     /// Rejects invalid handoff limits before constructing provider work.
     pub fn new(
@@ -524,7 +379,7 @@ impl<F: Future<Output = Outcome>> Invocation<F> {
         control: CancellationToken,
         start: impl FnOnce(ProviderIo, CancellationToken) -> F,
     ) -> Result<Invocation<impl Future<Output = Outcome>>, LimitError> {
-        let shared = Shared::new(limits.validate()?, [false; 2]);
+        let shared = Shared::new(limits.validate()?);
         let local = shared.control();
         let io = ProviderIo::new(shared.clone());
         let future = driver::drive(
@@ -585,10 +440,6 @@ impl InvocationControl {
     pub fn boundary_failure(&self) -> Option<BoundaryFailure> {
         self.shared.state.lock().unwrap().finding.clone()
     }
-    /// Typed local evidence retained only for a winning validation failure.
-    pub fn validation_failure(&self) -> Option<Arc<ValidationFailure>> {
-        self.shared.state.lock().unwrap().validation_failure.clone()
-    }
     /// The latest diagnostic the provider reported for this attempt, or `None`.
     /// It is available as soon as reported and stays readable after the terminal.
     /// Use `downcast_ref` to read the kind's type and [`Error::source`] for its cause.
@@ -597,7 +448,7 @@ impl InvocationControl {
     }
 }
 
-/// Sole caller input owner. This type carries no provider or evaluator future.
+/// Sole caller input owner. This type carries no provider future.
 pub struct InvocationInput {
     shared: Arc<Shared>,
 }
@@ -744,8 +595,8 @@ impl<F: Future<Output = Outcome>> InvocationOutput<F> {
         }
         let result = {
             let mut state = self.shared.state.lock().unwrap();
-            if let Some(event) = state.output.pop_front() {
-                Poll::Ready(Some(event))
+            if let Some(value) = state.output.pop_front() {
+                Poll::Ready(Some(OutputEvent::Output(value)))
             } else if let Some(outcome) = &state.terminal {
                 self.exhausted = true;
                 Poll::Ready(Some(match outcome {
@@ -796,8 +647,7 @@ impl<F: Future<Output = Outcome>> Drop for InvocationOutput<F> {
     }
 }
 
-/// The provider's independently usable input and output handles. Their types
-/// and shared storage do not depend on an operation evaluator or its validator.
+/// The provider's independently usable input and output handles.
 pub struct ProviderIo {
     input: ProviderInput,
     output: ProviderOutput,
@@ -813,7 +663,6 @@ impl ProviderIo {
             input: ProviderInput {
                 waiter: Waiter::new(shared.provider_read.clone()),
                 shared: shared.clone(),
-                request: None,
             },
             output: ProviderOutput { shared },
         }
@@ -828,28 +677,16 @@ impl ProviderIo {
     pub fn report_diagnostic(&self, diagnostic: Arc<dyn Error + Send + Sync + 'static>) {
         self.output.report_diagnostic(diagnostic);
     }
-    /// Receive one value or graceful end-of-input. Rejection is never clean EOF.
+    /// Receive one value or graceful end-of-input. Failure is never clean EOF.
     pub async fn next(&mut self) -> Option<JsonValue> {
         self.input.next().await
     }
-    /// Commit one exact output under backpressure and any operation validation.
+    /// Commit one exact output under backpressure.
     ///
     /// # Errors
     /// Returns the winning terminal failure if this emission cannot be committed.
     pub async fn send(&mut self, value: JsonValue) -> Result<(), InvocationError> {
         self.output.send(value).await
-    }
-    /// Commit one output as an operation invoker that did not validate it. See
-    /// [`ProviderOutput::send_unvalidated`].
-    ///
-    /// # Errors
-    /// The same as [`send`](Self::send).
-    pub async fn send_unvalidated(
-        &mut self,
-        value: JsonValue,
-        failure: Arc<ValidationFailure>,
-    ) -> Result<(), InvocationError> {
-        self.output.send_unvalidated(value, failure).await
     }
     /// Decline further input while allowing output to continue.
     pub fn close_input(&mut self) {
@@ -858,11 +695,10 @@ impl ProviderIo {
 }
 
 /// Sole provider reader. A cancelled read keeps accepted input for its owner.
-/// An unsuccessful terminal suspends reads instead of presenting invalid input
-/// as graceful EOF; use the provider cancellation token for independent cleanup.
+/// An unsuccessful terminal suspends reads. Only a graceful close produces EOF.
+/// Use the provider cancellation token for independent cleanup.
 pub struct ProviderInput {
     shared: Arc<Shared>,
-    request: Option<RequestId>,
     waiter: Waiter,
 }
 impl fmt::Debug for ProviderInput {
@@ -875,7 +711,7 @@ impl ProviderInput {
     pub fn report_diagnostic(&self, diagnostic: Arc<dyn Error + Send + Sync + 'static>) {
         self.shared.report_diagnostic(diagnostic);
     }
-    /// Receive one validated input, or None after genuine graceful closure.
+    /// Receive one input, or None after genuine graceful closure.
     #[allow(clippy::should_implement_trait)]
     pub async fn next(&mut self) -> Option<JsonValue> {
         self.waiter.clear();
@@ -888,87 +724,28 @@ impl ProviderInput {
     }
     fn receive(&mut self) -> Poll<Option<JsonValue>> {
         let mut notify = false;
-        let mut refused = None;
         let result = {
             let mut state = self.shared.state.lock().unwrap();
-            if matches!(state.terminal, Some(Err(_))) {
+            if matches!(state.terminal, Some(Err(_)))
+                || (state.input.is_empty() && !state.provider_closed && !state.caller_closed)
+            {
                 Poll::Pending
-            } else if state.provider_closed {
+            } else {
                 let (credit, wake) = Shared::credit(&mut state);
-                notify |= wake;
-                if credit {
-                    Poll::Ready(None)
-                } else {
-                    Poll::Pending
-                }
-            } else if let Some(id) = self.request {
-                if state.slots[0]
-                    .as_ref()
-                    .is_some_and(|slot| slot.accepted(id))
-                {
-                    let (credit, wake) = Shared::credit(&mut state);
-                    notify |= wake;
-                    if credit {
-                        let value = state.slots[0]
-                            .as_mut()
-                            .and_then(|slot| slot.take_accepted(id))
-                            .map(|accepted| accepted.value);
-                        if value.is_some() {
-                            state.undelivered_inputs -= 1;
-                        }
-                        self.request = None;
-                        Poll::Ready(value)
-                    } else {
-                        Poll::Pending
-                    }
-                } else {
-                    Poll::Pending
-                }
-            } else if !state.input.is_empty() {
-                let (credit, wake) = Shared::credit(&mut state);
-                notify |= wake;
+                notify = wake;
                 if !credit {
                     Poll::Pending
                 } else {
-                    let value = state.input.pop_front().expect("nonempty input");
-                    if let Some(slot) = &mut state.slots[0] {
-                        match slot.offer(value.into()) {
-                            Ok(id) => {
-                                self.request = Some(id);
-                                notify = true;
-                            }
-                            Err(
-                                OfferFailure::Busy(value)
-                                | OfferFailure::Closed(value)
-                                | OfferFailure::Exhausted(value),
-                            ) => {
-                                refused = Some(value);
-                            }
-                        }
-                        Poll::Pending
-                    } else {
+                    // Provider close drains the queue. Caller close leaves
+                    // accepted values available before EOF.
+                    let value = state.input.pop_front();
+                    if value.is_some() {
                         state.undelivered_inputs -= 1;
-                        Poll::Ready(Some(value))
                     }
+                    Poll::Ready(value)
                 }
-            } else if state.caller_closed {
-                let (credit, wake) = Shared::credit(&mut state);
-                notify |= wake;
-                if credit {
-                    Poll::Ready(None)
-                } else {
-                    Poll::Pending
-                }
-            } else {
-                Poll::Pending
             }
         };
-        if refused.is_some() {
-            drop(refused);
-            self.shared
-                .record_finding(failure(BoundaryFailureKind::RequestIdentityLimit, "/input"));
-            self.shared.settle(Err(InvocationError::execution_failed()));
-        }
         if notify || result.is_ready() {
             self.shared.signal.notify();
         }
@@ -977,7 +754,6 @@ impl ProviderInput {
     /// Decline further input, release unread values, and schedule InputClosed.
     pub fn close(&mut self) {
         self.waiter.clear();
-        self.request = None;
         self.shared.close_input(true);
     }
 }
@@ -999,8 +775,8 @@ impl Drop for ProviderInput {
     }
 }
 
-/// Sole provider emitter. Acknowledged validation is still only an offer until
-/// this live send future commits it and returns Ready in the same poll.
+/// Sole provider emitter. Each output is committed when the send future
+/// returns Ready in the same poll.
 pub struct ProviderOutput {
     shared: Arc<Shared>,
 }
@@ -1009,158 +785,60 @@ impl fmt::Debug for ProviderOutput {
         f.debug_struct("ProviderOutput").finish_non_exhaustive()
     }
 }
-struct OutputOffer {
-    shared: Arc<Shared>,
-    id: Option<RequestId>,
-}
-impl Drop for OutputOffer {
-    fn drop(&mut self) {
-        if let Some(id) = self.id.take() {
-            let released = {
-                let mut state = self.shared.state.lock().unwrap();
-                state.slots[1].as_mut().and_then(|slot| slot.withdraw(id))
-            };
-            drop(released);
-            // Withdrawing Checking returns no value but still changes state.
-            self.shared.notify();
-        }
-    }
-}
 impl ProviderOutput {
     /// Report a host diagnostic with the same semantics as [`ProviderIo::report_diagnostic`].
     pub fn report_diagnostic(&self, diagnostic: Arc<dyn Error + Send + Sync + 'static>) {
         self.shared.report_diagnostic(diagnostic);
     }
-    /// Commit one output. Dropping the future before Ready withdraws its offer;
-    /// no value from that send can later be committed by the validation driver.
+    /// Commit one output. Dropping a pending send withdraws the value.
     ///
     /// # Errors
-    /// Returns the invocation's terminal failure on rejection, cancellation,
+    /// Returns the invocation's terminal failure on cancellation,
     /// oversized output or prior failure; after success it returns ERR_CANCELLED.
     pub async fn send(&mut self, value: JsonValue) -> Result<(), InvocationError> {
-        self.commit(value.into()).await
-    }
-    /// Commit one output that an operation invoker checked, or received, without
-    /// its passing. The caller gets [`OutputEvent::Unvalidated`]. Where the SDK
-    /// checks outputs itself, its own result decides instead.
-    ///
-    /// # Errors
-    /// The same as [`send`](Self::send).
-    pub async fn send_unvalidated(
-        &mut self,
-        value: JsonValue,
-        failure: Arc<ValidationFailure>,
-    ) -> Result<(), InvocationError> {
-        self.commit(Offered {
-            value,
-            unvalidated: Some(failure),
-        })
-        .await
-    }
-    async fn commit(&mut self, offered: Offered) -> Result<(), InvocationError> {
         let oversized = self
             .shared
             .limits
             .max_value_bytes
-            .is_some_and(|maximum| offered.value.bytes().len() > maximum);
-        let mut value = Some(offered);
-        let mut offer = OutputOffer {
-            shared: self.shared.clone(),
-            id: None,
-        };
+            .is_some_and(|maximum| value.bytes().len() > maximum);
+        let mut value = Some(value);
         let mut waiter = Waiter::new(self.shared.provider_write.clone());
         poll_fn(|cx| {
             waiter.register(cx.waker());
             let mut notify = false;
             let mut invalid = false;
-            let mut refused = None;
             let result = {
                 let mut state = self.shared.state.lock().unwrap();
-                if state.terminal.is_some() {
+                if state.terminal.is_none()
+                    && !oversized
+                    && state.output.len() >= self.shared.limits.output_capacity
+                {
+                    Poll::Pending
+                } else {
                     let (credit, wake) = Shared::credit(&mut state);
-                    notify |= wake;
-                    if credit {
-                        Poll::Ready(Err(state
-                            .terminal
-                            .as_ref()
-                            .unwrap()
+                    notify = wake;
+                    if !credit {
+                        Poll::Pending
+                    } else if let Some(outcome) = &state.terminal {
+                        Poll::Ready(Err(outcome
                             .clone()
                             .err()
                             .unwrap_or_else(InvocationError::cancelled)))
-                    } else {
-                        Poll::Pending
-                    }
-                } else if oversized {
-                    let (credit, wake) = Shared::credit(&mut state);
-                    notify |= wake;
-                    invalid = credit;
-                    Poll::Pending
-                } else if let Some(id) = offer.id {
-                    if state.output.len() < self.shared.limits.output_capacity
-                        && state.slots[1]
-                            .as_ref()
-                            .is_some_and(|slot| slot.accepted(id))
-                    {
-                        let (credit, wake) = Shared::credit(&mut state);
-                        notify |= wake;
-                        if credit {
-                            let accepted = state.slots[1]
-                                .as_mut()
-                                .and_then(|slot| slot.take_accepted(id))
-                                .expect("accepted offer");
-                            state.output.push_back(accepted.into());
-                            state.emitted = true;
-                            offer.id = None;
-                            Poll::Ready(Ok(()))
-                        } else {
-                            Poll::Pending
-                        }
-                    } else {
-                        Poll::Pending
-                    }
-                } else if state.slots[1].is_some()
-                    || state.output.len() < self.shared.limits.output_capacity
-                {
-                    let (credit, wake) = Shared::credit(&mut state);
-                    notify |= wake;
-                    if !credit {
-                        Poll::Pending
-                    } else if let Some(slot) = &mut state.slots[1] {
-                        match slot.offer(value.take().expect("uncommitted value")) {
-                            Ok(id) => {
-                                offer.id = Some(id);
-                                notify = true;
-                            }
-                            Err(
-                                OfferFailure::Busy(value)
-                                | OfferFailure::Closed(value)
-                                | OfferFailure::Exhausted(value),
-                            ) => {
-                                refused = Some(value);
-                            }
-                        }
+                    } else if oversized {
+                        invalid = true;
                         Poll::Pending
                     } else {
                         state
                             .output
-                            .push_back(value.take().expect("uncommitted value").into());
+                            .push_back(value.take().expect("uncommitted value"));
                         state.emitted = true;
                         Poll::Ready(Ok(()))
                     }
-                } else {
-                    Poll::Pending
                 }
             };
-            if invalid || refused.is_some() {
-                drop(refused);
-                self.shared.record_finding(failure(
-                    if invalid {
-                        BoundaryFailureKind::OutputResourceLimit
-                    } else {
-                        BoundaryFailureKind::RequestIdentityLimit
-                    },
-                    "/output",
-                ));
+            if invalid {
+                self.shared
+                    .record_finding(failure(BoundaryFailureKind::OutputResourceLimit, "/output"));
                 self.shared.settle(Err(InvocationError::execution_failed()));
             }
             if notify || result.is_ready() {

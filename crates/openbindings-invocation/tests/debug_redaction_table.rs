@@ -1,8 +1,7 @@
 //! Debug remains structural across current carriers in four rendering modes.
-use openbindings::{Document, JsonValue, PreparationFailure, PreparationFailureKind};
+use openbindings::{Document, JsonValue};
 use openbindings_invocation::{
-    BindingChoice, BindingRequest, Context, ContextChallenge, InvocationError, OperationAddress,
-    OperationPreparationFailure, OperationRequest, ValidationEvidence,
+    BindingRequest, Context, ContextChallenge, InvocationError, OperationAddress, OperationRequest,
 };
 use std::fmt::Debug;
 const SECRET: &str = "PROBE-BEARER-TOKEN-7391";
@@ -56,11 +55,6 @@ fn debug_redacts_caller_text_at_every_boundary() {
     assert_eq!(error.code(), SECRET);
     assert!(!error.to_string().contains(SECRET));
     let admission = BindingRequest::from_json(&value).unwrap_err();
-    let evidence = ValidationEvidence::Preparation(PreparationFailure::new(
-        PreparationFailureKind::Implementation {
-            message: SECRET.into(),
-        },
-    ));
     let rows = vec![
         row("BindingRequest", &binding),
         row("OperationRequest", &operation),
@@ -72,12 +66,13 @@ fn debug_redacts_caller_text_at_every_boundary() {
         row("ContextChallenge", &challenge),
         row("InvocationError", &error),
         row("BoundaryFailure", &admission),
-        row("ValidationEvidence", &evidence),
-        row("BindingChoice", &BindingChoice::Binding(SECRET.into())),
         row(
-            "OperationPreparationFailure",
-            &OperationPreparationFailure::Identification(error.clone()),
+            "OperationAddress::Operation",
+            &OperationAddress::Operation {
+                name: SECRET.into(),
+                selection: Some(vec![SECRET.into()]),
+            },
         ),
     ];
-    check_rows(rows, 10);
+    check_rows(rows, 8);
 }

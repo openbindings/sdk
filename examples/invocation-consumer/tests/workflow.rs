@@ -1,7 +1,7 @@
 use invocation_consumer::Catalog;
-use openbindings::{ConformantDocument, Document, Edit, ExternalSchemas, JsonValue};
+use openbindings::{ConformantDocument, Document, Edit, JsonValue};
 use openbindings_invocation::*;
-use openbindings_json_schema_evaluator::DefaultEvaluator;
+
 use openbindings_source_pull::{PullRequest, SourcePullerExt};
 use source_pull_consumer::Fixed;
 use std::{future::Future, sync::Arc};
@@ -92,7 +92,7 @@ async fn pull_adopt_then_explicit_binding_echo_preserves_exact_values_and_queue_
 }
 
 #[tokio::test]
-async fn operation_alias_and_contracts_use_the_adopted_original_document() {
+async fn operation_alias_and_explicit_binding_preserve_each_input() {
     let original = authored().await;
     let document = original
         .document()
@@ -106,11 +106,7 @@ async fn operation_alias_and_contracts_use_the_adopted_original_document() {
         .conformant()
         .unwrap();
     let provider = Arc::new(Catalog::default());
-    let client = DefaultOperationInvoker::new(
-        provider.clone(),
-        DefaultEvaluator::new(),
-        ExternalSchemas::default(),
-    );
+    let client = DefaultOperationInvoker::new(provider.clone());
     let call = client
         .invoke(
             OperationRequest::operation(document.clone(), "say"),
@@ -128,14 +124,11 @@ async fn operation_alias_and_contracts_use_the_adopted_original_document() {
             CancellationToken::new(),
         )
         .unwrap();
-    let (values, terminal, _) = exchange(call, vec![json("42")]).await;
-    assert!(values.is_empty());
-    assert!(terminal.is_err());
-    assert_eq!(
-        provider.values(),
-        consumed,
-        "invalid input reached the realization"
-    );
+    let (values, terminal, sent) = exchange(call, vec![json("42")]).await;
+    sent.unwrap();
+    terminal.unwrap();
+    assert_eq!(values[0].text(), "42");
+    assert_eq!(provider.values(), consumed + 1);
 }
 
 #[tokio::test]
@@ -179,11 +172,7 @@ async fn preflight_and_context_require_a_separate_explicit_attempt() {
 async fn invalid_selection_and_missing_binding_produce_no_operation_effects() {
     let original = authored().await;
     let provider = Arc::new(Catalog::default());
-    let client = DefaultOperationInvoker::new(
-        provider.clone(),
-        DefaultEvaluator::new(),
-        ExternalSchemas::default(),
-    );
+    let client = DefaultOperationInvoker::new(provider.clone());
     let requests = [
         OperationRequest::binding(original.clone(), "missing"),
         OperationRequest::selection(

@@ -1,9 +1,5 @@
 //! Checked entry points, application routing and third-party invocation construction.
-use openbindings::{
-    ConformantDocument, Detail, Document, EvaluationRequest, ExternalSchemas, JsonValue,
-    PreparationFailure, PreparationLimits, SchemaEvaluator, SchemaValidator, ValueOutcome,
-    WorkControl,
-};
+use openbindings::{ConformantDocument, Document, JsonValue};
 use openbindings_invocation::ContextChallenge;
 use openbindings_invocation::{
     BindingInvoker, BindingInvokerExt, BindingRequest, BoundaryFailure, BoundaryFailureKind,
@@ -106,26 +102,6 @@ impl CanActOnKind for Router<'_> {
         matches!(kind, "example.a" | "example.b")
     }
 }
-struct CountingEvaluator(Rc<Cell<usize>>, Rc<Cell<usize>>);
-struct CountingValidator(Rc<Cell<usize>>);
-impl SchemaEvaluator for CountingEvaluator {
-    type Validator = CountingValidator;
-    fn prepare(
-        &self,
-        _: EvaluationRequest<'_>,
-        _: &PreparationLimits,
-        _: &dyn WorkControl,
-    ) -> Result<Self::Validator, PreparationFailure> {
-        self.0.set(self.0.get() + 1);
-        Ok(CountingValidator(self.1.clone()))
-    }
-}
-impl SchemaValidator for CountingValidator {
-    fn evaluate(&self, _: &JsonValue, _: Detail, _: &dyn WorkControl) -> ValueOutcome {
-        self.0.set(self.0.get() + 1);
-        ValueOutcome::Satisfies
-    }
-}
 fn generic_send<'a, P: BindingInvoker + Sync>(
     p: &'a P,
     request: BindingRequest,
@@ -156,7 +132,7 @@ async fn echo<F: Future<Output = Result<(), InvocationError>>>(call: Invocation<
     assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
 }
 #[tokio::test]
-async fn aggregate_routes_both_interfaces_and_checks_each_value_once() {
+async fn aggregate_routes_both_interfaces_and_preserves_preflight() {
     let a = AtomicUsize::new(0);
     let b = AtomicUsize::new(0);
     let router = Router {
@@ -172,13 +148,7 @@ async fn aggregate_routes_both_interfaces_and_checks_each_value_once() {
         (a.load(Ordering::Relaxed), b.load(Ordering::Relaxed)),
         (2, 2)
     );
-    let preparations = Rc::new(Cell::new(0));
-    let evaluations = Rc::new(Cell::new(0));
-    let invoker = DefaultOperationInvoker::new(
-        router,
-        CountingEvaluator(preparations.clone(), evaluations.clone()),
-        ExternalSchemas::default(),
-    );
+    let invoker = DefaultOperationInvoker::new(router);
     for key in ["a", "b"] {
         let request = OperationRequest::operation(document(), key);
         echo(OperationInvoker::invoke(&invoker, request.clone(), cancel()).unwrap()).await;
@@ -194,16 +164,6 @@ async fn aggregate_routes_both_interfaces_and_checks_each_value_once() {
     assert_eq!(
         (a.load(Ordering::Relaxed), b.load(Ordering::Relaxed)),
         (4, 4)
-    );
-    assert_eq!(
-        preparations.get(),
-        4,
-        "one preparation for each declared direction"
-    );
-    assert_eq!(
-        evaluations.get(),
-        4,
-        "one check for each input/output, no second channel"
     );
 }
 // A third-party implementation for an interface with no available operations.
@@ -337,113 +297,4 @@ async fn public_constructor_cancels_before_dropping_started_work() {
     drop(output);
     assert!(dropped.get());
     assert!(!parent.is_cancelled());
-}
-
-#[test]
-fn preparing_operation_schemas_needs_no_routing_support() {
-    let calls = AtomicUsize::new(0);
-    let preparations = Rc::new(Cell::new(0));
-    let invoker = DefaultOperationInvoker::new(
-        Echo(&calls),
-        CountingEvaluator(preparations.clone(), Rc::new(Cell::new(0))),
-        ExternalSchemas::default(),
-    )
-    .with_limits(InvocationLimits::default())
-    .unwrap()
-    .with_preparation_limits(PreparationLimits::default())
-    .with_validation_detail(Detail::Explain);
-    invoker.prepare(document(), "a", &cancel()).unwrap();
-    assert_eq!(preparations.get(), 2);
-    assert_eq!(calls.load(Ordering::Relaxed), 0);
-}
-
-#[test]
-fn custom_validator_without_accounting_keeps_prepared_estimates_unknown() {
-    let calls = AtomicUsize::new(0);
-    let prepares = Rc::new(Cell::new(0));
-    let evaluations = Rc::new(Cell::new(0));
-    let invoker = DefaultOperationInvoker::new(
-        Echo(&calls),
-        CountingEvaluator(prepares.clone(), evaluations.clone()),
-        ExternalSchemas::default(),
-    );
-    let prepared = invoker.prepare(document(), "a", &cancel()).unwrap();
-    assert_eq!(prepares.get(), 2);
-    assert_eq!(prepared.input().unwrap().retained_bytes(), None);
-    assert_eq!(prepared.output().unwrap().retained_bytes(), None);
-    assert_eq!(prepared.retained_bytes(), None);
-    assert_eq!(prepares.get(), 2);
-    assert_eq!(evaluations.get(), 0);
-    assert_eq!(calls.load(Ordering::Relaxed), 0);
-}
-
-#[test]
-fn absent_schema_slots_add_no_validator_bytes() {
-    let calls = AtomicUsize::new(0);
-    let prepares = Rc::new(Cell::new(0));
-    let invoker = DefaultOperationInvoker::new(
-        Echo(&calls),
-        CountingEvaluator(prepares.clone(), Rc::new(Cell::new(0))),
-        ExternalSchemas::default(),
-    );
-    let proof = Document::parse(r#"{"openbindings":"0.2.0","operations":{"run":{}}}"#)
-        .unwrap()
-        .validate()
-        .unwrap()
-        .conformant()
-        .unwrap();
-    let prepared = invoker.prepare(proof, "run", &cancel()).unwrap();
-    assert_eq!(
-        prepared.retained_bytes(),
-        Some(prepared.interface().document().retained_bytes() + 3)
-    );
-    assert_eq!(prepares.get(), 0);
-}
-
-#[test]
-fn prepared_operation_sums_present_estimates_and_propagates_unknown_slots() {
-    struct Evaluator;
-    #[derive(Clone)]
-    struct Validator(Option<usize>);
-    impl SchemaEvaluator for Evaluator {
-        type Validator = Validator;
-        fn prepare(
-            &self,
-            request: EvaluationRequest<'_>,
-            _: &PreparationLimits,
-            _: &dyn WorkControl,
-        ) -> Result<Validator, PreparationFailure> {
-            let openbindings::SchemaRoot::Contained(schema) = request.root else {
-                unreachable!()
-            };
-            Ok(Validator(
-                schema.json().view().as_bool().unwrap().then_some(7),
-            ))
-        }
-    }
-    impl SchemaValidator for Validator {
-        fn retained_bytes(&self) -> Option<usize> {
-            self.0
-        }
-        fn evaluate(&self, _: &JsonValue, _: Detail, _: &dyn WorkControl) -> ValueOutcome {
-            ValueOutcome::Satisfies
-        }
-    }
-    let calls = AtomicUsize::new(0);
-    let invoker = DefaultOperationInvoker::new(Echo(&calls), Evaluator, ExternalSchemas::default());
-    let proof = Document::parse(r#"{"openbindings":"0.2.0","operations":{"both":{"input":true,"output":true},"input":{"input":true},"output":{"output":true},"mixed":{"input":true,"output":false},"unknown":{"input":false}}}"#)
-        .unwrap().validate().unwrap().conformant().unwrap();
-    for (name, slots) in [
-        ("both", Some(14)),
-        ("input", Some(7)),
-        ("output", Some(7)),
-        ("mixed", None),
-        ("unknown", None),
-    ] {
-        let prepared = invoker.prepare(proof.clone(), name, &cancel()).unwrap();
-        let expected = slots.map(|bytes| proof.document().retained_bytes() + name.len() + bytes);
-        assert_eq!(prepared.retained_bytes(), expected);
-        assert_eq!(prepared.clone().retained_bytes(), expected);
-    }
-    assert_eq!(calls.load(Ordering::Relaxed), 0);
 }

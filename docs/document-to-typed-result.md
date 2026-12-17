@@ -22,11 +22,10 @@ with `rt` and `macros`. Tokio here only drives the example; the SDK requires no
 runtime. The complete `src/main.rs` below prints `count: 7`:
 
 ```rust
-use openbindings::{Detail, Document, ExternalSchemas, JsonValue, ValueOutcome};
+use openbindings::{Document, ExternalSchemas, JsonValue, ValueOutcome};
 use openbindings_invocation::{
-    BindingChoice, BindingInvoker, BindingRequest, CanActOnKind, CancellationToken,
-    ContextChallenge, DefaultOperationInvoker, InvocationError, OperationPreparationFailure,
-    OutputEvent, ProviderIo, ValidationEvidence, ValidationFailure,
+    BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, ContextChallenge,
+    DefaultOperationInvoker, InvocationError, OperationRequest, OutputEvent, ProviderIo,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use serde::Deserialize;
@@ -124,32 +123,29 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
         .operation_identified_by("repeat")
         .ok_or("operation is missing")?;
     let adapter = Echo;
-    let invoker = DefaultOperationInvoker::new(
-        &adapter,
-        DefaultEvaluator::new(),
-        ExternalSchemas::default(),
-    )
-    .with_validation_detail(Detail::Explain);
-    let control = CancellationToken::new(); // A fresh token for this attempt.
-    // Prepares both declared input and output schemas before any provider work.
-    let prepared = invoker
-        .prepare(interface, operation.key(), &control)
-        .map_err(|e| match e {
-            OperationPreparationFailure::Identification(cause) => {
-                format!("operation identification: {cause}")
-            }
-            OperationPreparationFailure::Cancelled => "preparation cancelled".to_owned(),
-            OperationPreparationFailure::Schema(failure) => match failure.evidence() {
-                ValidationEvidence::Preparation(cause) => {
-                    format!("{} preparation: {cause}", failure.direction().as_str())
-                }
-                ValidationEvidence::Evaluation(_) => unreachable!("preparation judges no value"),
-            },
-            _ => "operation preparation refused".to_owned(),
-        })?;
+    // This application requires both checks. An absent declaration adds no check.
+    let evaluator = DefaultEvaluator::new();
+    let resources = ExternalSchemas::default();
+    let input_check = operation
+        .input()
+        .map(|s| s.prepare(&evaluator, &resources))
+        .transpose()
+        .map_err(|e| format!("input preparation: {e}"))?;
+    let output_check = operation
+        .output()
+        .map(|s| s.prepare(&evaluator, &resources))
+        .transpose()
+        .map_err(|e| format!("output preparation: {e}"))?;
     let value = JsonValue::parse(input_text).map_err(|e| format!("input JSON admission: {e}"))?;
-    let call = prepared
-        .invoke(&adapter, BindingChoice::Sole, None, control)
+    if let Some(check) = input_check {
+        require_match("input", check.explain(&value))?;
+    }
+    let invoker = DefaultOperationInvoker::new(&adapter);
+    let call = invoker
+        .invoke(
+            OperationRequest::operation(interface, operation.key()),
+            CancellationToken::new(),
+        )
         .map_err(|e| format!("request admission: {e}"))?;
     let receipt = call.control();
     let (mut input, mut output) = call.split();
@@ -162,12 +158,11 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
     let mut values = Vec::new();
     while let Some(event) = output.next().await {
         match event {
-            OutputEvent::Output(value) => values.push(value),
-            // The service answered with a value its description did not foresee.
-            // This program wants only validated values; another could use it.
-            OutputEvent::Unvalidated { failure, .. } => {
-                report(&failure)?;
-                return Err(failure.code().into());
+            OutputEvent::Output(value) => {
+                if let Some(check) = &output_check {
+                    require_match("output", check.explain(&value))?;
+                }
+                values.push(value);
             }
             OutputEvent::InputClosed => (),
             OutputEvent::Complete => {
@@ -184,9 +179,6 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
                     let _context_schema = challenge.schema();
                     eprintln!("Context is required for a new attempt.");
                 }
-                if let Some(failure) = receipt.validation_failure() {
-                    report(&failure)?;
-                }
                 if let Some(failure) = receipt.boundary_failure() {
                     eprintln!("{failure}");
                 }
@@ -199,37 +191,33 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
     Err(InvocationError::transport_closed().into())
 }
 
-/// Print the local evidence that a value did not pass its operation's schema.
-fn report(failure: &ValidationFailure) -> Result<(), Box<dyn Error>> {
-    eprintln!("{} validation", failure.direction().as_str());
-    match failure.evidence() {
-        ValidationEvidence::Preparation(cause) => eprintln!("{cause}"),
-        ValidationEvidence::Evaluation(outcome) => match outcome {
-            ValueOutcome::Fails {
-                problems,
-                problems_complete,
-                ..
-            } => {
-                eprintln!("fails; diagnostics complete: {problems_complete}");
-                for problem in problems {
-                    eprintln!(
-                        "instance={:?} code={} details={}",
-                        problem.instance.to_string(),
-                        problem.code,
-                        serde_json::to_string(&problem.details)?
-                    );
-                }
+/// This consumer keeps mismatches separate from indeterminate results.
+fn require_match(direction: &str, outcome: ValueOutcome) -> Result<(), Box<dyn Error>> {
+    match outcome {
+        ValueOutcome::Satisfies => Ok(()),
+        ValueOutcome::Fails {
+            problems,
+            problems_complete,
+            ..
+        } => {
+            eprintln!("fails; diagnostics complete: {problems_complete}");
+            for problem in problems {
+                eprintln!(
+                    "instance={:?} code={} details={}",
+                    problem.instance.to_string(),
+                    problem.code,
+                    serde_json::to_string(&problem.details)?
+                );
             }
-            ValueOutcome::Undefined { detail } => {
-                eprintln!("undefined: {}", detail.code);
-            }
-            ValueOutcome::NoVerdict { detail } => {
-                eprintln!("no verdict: {}", detail.code);
-            }
-            ValueOutcome::Satisfies => eprintln!("satisfies"),
-        },
+            Err(format!("{direction} mismatch").into())
+        }
+        ValueOutcome::Undefined { detail } => {
+            Err(format!("{direction} undefined: {}", detail.code).into())
+        }
+        ValueOutcome::NoVerdict { detail } => {
+            Err(format!("{direction} no verdict: {}", detail.code).into())
+        }
     }
-    Ok(())
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -241,34 +229,30 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
-`prepare` identifies the selected operation and prepares its declared input and
-output schemas without selecting a binding or running the kind implementation. Keep the
-prepared owner for reuse; clone it for each attempt when its validator is
-cloneable. `BindingChoice::Sole` requires exactly one supported binding.
-`BindingChoice::Binding("echo.local".into())` would address that binding directly,
-but currently still requires a kind implementation implementing `CanActOnKind`.
-Input is checked before provider delivery and output before caller delivery.
-Only `Satisfies` passes a declared schema gate. An absent schema adds no check.
+This example chooses to require every declared check to pass. It resolves the
+operation once and prepares both schemas in their original document scope. An
+absent schema adds no check. Reuse these prepared schemas for subsequent
+values or calls using the same document, resources and evaluation policy.
 
-When context is stored per source, select before loading it. Call
-`prepared.select(&adapter, &BindingChoice::Sole)` (or use your ordered choice),
-read the returned `Binding`'s `source()`, and load that source's context.
-Then invoke with `BindingChoice::Binding(binding.key().into())` and the loaded
-context. Prepared selection checks that even an explicit binding belongs to the
-prepared operation. Selection reads no context and performs no schema work or
-provider work beyond `CanActOnKind::can_act_on` queries.
+An input mismatch here prevents the attempt from starting. For an output
+mismatch, the caller already has the value and chooses to stop reading. Dropping
+the output handle cancels any remaining work. Earlier effects may persist.
+A different caller could forward a mismatching input, keep an output with a
+warning or continue to later values. These decisions require no new frames.
 
-For lazy invocation or preflight, use
-`invoker.select(&interface, &address)` first, read the binding's source and load
-its context, then pass an explicit `OperationRequest::binding` with the selected
-key and that context to `invoke` or `preflight`. Both selection methods return
-invocation's resolution errors and check the entire ordered selection before any
-support query. A later operation-name selection runs independently; address the
-selected binding explicitly to use the source whose context you loaded.
+Only `Fails` establishes a mismatch. A preparation failure, `Undefined` or
+`NoVerdict` has its own local diagnostic. For example, an unavailable resource
+may prevent a verdict. None of these outcomes is an invocation terminal.
+
+When context is stored per source, call
+`invoker.select(&request.interface, &request.address)` before loading it.
+Read the returned binding's `source()`, then use
+`OperationRequest::binding(interface, binding.key()).with_context(context)`
+for invocation or preflight. This keeps the attempt on the selected source.
+A later operation-name selection runs independently.
 
 The example handles JSON admission, unsupported version, document nonconformance
-or undetermined conformance, missing operation, all four preparation-failure
-kinds, request admission, send failure, unsuccessful terminal and typed decoding
+or undetermined conformance, missing operation, schema preparation errors, request admission, send failure, unsuccessful terminal and typed decoding
 separately. `Document::parse` returns syntax errors; use `validate_document`
 instead when syntax itself should appear as an OBI-01 report finding.
 For a streaming writer, continue reading the terminal even if a send fails;
@@ -280,8 +264,6 @@ Use `InvocationError::code()` to decide how your application handles a terminal:
 | --- | --- |
 | `ERR_OPERATION_NOT_FOUND`, `ERR_BINDING_NOT_FOUND` | Correct the address or available candidates; resolution failed before provider dispatch. |
 | `ERR_BINDING_SELECTION_REQUIRED` | Choose a binding or an ordered list; multiple candidates remained. |
-| `ERR_OPERATION_VALIDATION_FAILED` | Inspect local direction and `Fails` evidence. An input was not sent; an output arrives as `Unvalidated`, and this program stops there. Earlier values or effects may exist. |
-| `ERR_SCHEMA_UNRESOLVED` | Inspect preparation, `Undefined` or `NoVerdict` evidence. No satisfaction was established; fix resources/capability/limits as appropriate. |
 | `CONTEXT_REQUIRED` | Inspect `context_required()` and obtain approved context through the host before a fresh attempt. The provider asserts no output or observable operation effect. |
 | `ERR_REFUSED` | Respect refusal; the provider asserts no observable operation effect. |
 | `ERR_CANCELLED` | Treat the attempt as cancelled; cancellation promises no rollback or remote termination. |

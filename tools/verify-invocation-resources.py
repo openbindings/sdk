@@ -68,9 +68,9 @@ def main():
         "streams_exceed_queue_capacity": measurements["stream_values_per_call"] > max(measurements["input_capacity"], measurements["output_capacity"]),
         "one_byte_subtree_retains_one_mib_backing": measurements["subtree_logical_bytes"] == 1 and measurements["subtree_backing_bytes"] == 1024 * 1024,
         "no_full_source_sized_allocation_per_call": all(row["max_single_allocation"] < measurements["source_logical_bytes"] and row["allocated_bytes"] / row["iterations"] < measurements["source_logical_bytes"] for row in checked),
-        "operation_complete_cancel_and_validation_failure_10000_each": all(
+        "operation_complete_cancel_and_selection_failure_10000_each": all(
             any(row["name"] == name and row["iterations"] >= 10_000 for row in rows)
-            for name in ["operation_unary_1_byte", "operation_cancel_release", "operation_validation_failure_release"]),
+            for name in ["operation_unary_1_byte", "operation_cancel_release", "operation_selection_failure_release"]),
         "default_capacities_one_and_four": measurements["input_capacity"] == 1 and measurements["output_capacity"] == 4,
         "operation_invoker_creation_allocates_nothing": any(
             row["name"] == "operation_invoker_creation_release" and row["iterations"] >= 10_000

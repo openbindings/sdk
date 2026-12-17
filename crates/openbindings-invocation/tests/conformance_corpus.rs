@@ -1,11 +1,10 @@
-//! Pinned selection cases through selection, lazy/prepared invocation and preflight.
-use openbindings::{Document, ExternalSchemas, JsonValue};
+//! Pinned selection cases through selection, lazy invocation and preflight.
+use openbindings::{Document, JsonValue};
 use openbindings_invocation::ContextChallenge;
 use openbindings_invocation::{
-    BindingChoice, BindingInvoker, BindingRequest, CanActOnKind, CancellationToken,
-    DefaultOperationInvoker, InvocationError, OperationRequest, OutputEvent, ProviderIo,
+    BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, DefaultOperationInvoker,
+    InvocationError, OperationRequest, OutputEvent, ProviderIo,
 };
-use openbindings_json_schema_evaluator::DefaultEvaluator;
 use serde_json::Value;
 use std::{
     collections::HashSet,
@@ -104,7 +103,7 @@ fn selection_failure(error: InvocationError, expected: &Value) -> String {
 }
 
 #[tokio::test]
-async fn published_selection_cases_resolve_through_invocation_preparation_and_preflight() {
+async fn published_selection_cases_resolve_through_selection_invocation_and_preflight() {
     let mut total = 0;
     for (cluster, text) in SELECTION {
         let fixture: Value = serde_json::from_str(text).unwrap();
@@ -121,28 +120,14 @@ async fn published_selection_cases_resolve_through_invocation_preparation_and_pr
             let provider = Corpus {
                 supported: strings(&case["supported"]).into_iter().collect(),
             };
-            let client = DefaultOperationInvoker::new(
-                &provider,
-                DefaultEvaluator::default(),
-                ExternalSchemas::default(),
-            );
+            let client = DefaultOperationInvoker::new(&provider);
             let name = case["operation"].as_str().unwrap();
-            let (request, choice) = if let Some(key) = case.get("binding").and_then(Value::as_str) {
-                (
-                    OperationRequest::binding(interface.clone(), key),
-                    BindingChoice::Binding(key.into()),
-                )
+            let request = if let Some(key) = case.get("binding").and_then(Value::as_str) {
+                OperationRequest::binding(interface.clone(), key)
             } else if let Some(keys) = case.get("selection") {
-                let keys = strings(keys);
-                (
-                    OperationRequest::selection(interface.clone(), name, keys.clone()),
-                    BindingChoice::Selection(keys),
-                )
+                OperationRequest::selection(interface.clone(), name, strings(keys))
             } else {
-                (
-                    OperationRequest::operation(interface.clone(), name),
-                    BindingChoice::Sole,
-                )
+                OperationRequest::operation(interface.clone(), name)
             };
             let expected = &case["expected"];
             let want = match expected.get("binding") {
@@ -184,28 +169,6 @@ async fn published_selection_cases_resolve_through_invocation_preparation_and_pr
                 .await,
                 want,
                 "{cluster}: {description}"
-            );
-            let prepared = client
-                .prepare(interface, name, &CancellationToken::new())
-                .unwrap();
-            assert_eq!(
-                prepared
-                    .select(&provider, &choice)
-                    .map(|binding| binding.key().to_owned())
-                    .map_err(|error| error.code().to_owned()),
-                want,
-                "{cluster} prepared select: {description}"
-            );
-            assert_eq!(
-                outcome(
-                    prepared
-                        .invoke(&provider, choice, None, CancellationToken::new())
-                        .unwrap(),
-                    expected,
-                )
-                .await,
-                want,
-                "{cluster} prepared: {description}"
             );
             let prediction = client
                 .preflight(request, CancellationToken::new())

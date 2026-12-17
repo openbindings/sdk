@@ -1,18 +1,13 @@
 //! Independent review witnesses for driver cancellation and value ownership.
 #[cfg(test)]
 mod tests {
-    use openbindings::{
-        ConformantDocument, Detail, Document, EvaluationRequest, ExternalSchemas, JsonValue,
-        PreparationFailure, PreparationFailureKind, PreparationLimits, SchemaEvaluator,
-        SchemaValidator, ValueOutcome, WorkControl,
-    };
+    use openbindings::{ConformantDocument, Document, JsonValue};
     use openbindings_invocation::{
         BindingInvoker, BindingInvokerExt, BindingRequest, CanActOnKind, CancellationToken,
         ContextChallenge, DefaultOperationInvoker, InvocationError, OperationRequest, OutputEvent,
         ProviderInput, ProviderIo, ProviderOutput,
     };
     use std::{
-        cell::Cell,
         future::{Future, pending},
         pin::{Pin, pin},
         sync::{
@@ -32,7 +27,6 @@ mod tests {
     }
     #[derive(Clone, Copy)]
     enum Mode {
-        Echo,
         PublishOutput,
         PublishInput,
         Park,
@@ -41,7 +35,6 @@ mod tests {
         mode: Mode,
         writer: Arc<Mutex<Option<ProviderOutput>>>,
         reader: Arc<Mutex<Option<ProviderInput>>>,
-        reads: Arc<AtomicUsize>,
         calls: Arc<AtomicUsize>,
         advisory_control: Arc<Mutex<Option<CancellationToken>>>,
         advisory_cancelled_on_drop: Arc<Mutex<Option<bool>>>,
@@ -52,7 +45,6 @@ mod tests {
                 mode,
                 writer: Arc::default(),
                 reader: Arc::default(),
-                reads: Arc::default(),
                 calls: Arc::default(),
                 advisory_control: Arc::default(),
                 advisory_cancelled_on_drop: Arc::default(),
@@ -72,19 +64,12 @@ mod tests {
         fn handle_invoke<'a>(
             &'a self,
             _: BindingRequest,
-            mut io: ProviderIo,
+            io: ProviderIo,
             _: CancellationToken,
         ) -> Self::Invoke<'a> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             Box::pin(async move {
                 match self.mode {
-                    Mode::Echo => {
-                        if let Some(value) = io.next().await {
-                            self.reads.fetch_add(1, Ordering::Relaxed);
-                            io.send(value).await?;
-                        }
-                        Ok(())
-                    }
                     Mode::PublishOutput => {
                         let (reader, writer) = io.split();
                         *self.writer.lock().unwrap() = Some(writer);
@@ -128,92 +113,6 @@ mod tests {
             *self.cancelled_on_drop.lock().unwrap() = Some(self.control.is_cancelled());
         }
     }
-    #[derive(Clone, Copy)]
-    enum EvalMode {
-        Satisfy,
-        CancelPrepare,
-        CancelEvaluate,
-        CloseThenRefuse,
-        CloseThenCancel,
-    }
-    struct E {
-        mode: EvalMode,
-        external: CancellationToken,
-        reader: Arc<Mutex<Option<ProviderInput>>>,
-        preps: Arc<AtomicUsize>,
-        evals: Arc<AtomicUsize>,
-        drops: Arc<AtomicUsize>,
-    }
-    struct V {
-        mode: EvalMode,
-        external: CancellationToken,
-        evals: Arc<AtomicUsize>,
-        drops: Arc<AtomicUsize>,
-        local: Cell<usize>,
-    }
-    impl Drop for V {
-        fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-    impl SchemaEvaluator for E {
-        type Validator = V;
-        fn prepare(
-            &self,
-            _: EvaluationRequest<'_>,
-            _: &PreparationLimits,
-            _: &dyn WorkControl,
-        ) -> Result<V, PreparationFailure> {
-            self.preps.fetch_add(1, Ordering::Relaxed);
-            match self.mode {
-                EvalMode::CancelPrepare => self.external.cancel(),
-                EvalMode::CloseThenRefuse | EvalMode::CloseThenCancel => {
-                    self.reader.lock().unwrap().as_mut().unwrap().close();
-                    return Err(PreparationFailure::new(
-                        if matches!(self.mode, EvalMode::CloseThenCancel) {
-                            PreparationFailureKind::Cancelled
-                        } else {
-                            PreparationFailureKind::UnsupportedCapability {
-                                capability: "review".into(),
-                            }
-                        },
-                    ));
-                }
-                _ => (),
-            }
-            Ok(V {
-                mode: self.mode,
-                external: self.external.clone(),
-                evals: self.evals.clone(),
-                drops: self.drops.clone(),
-                local: Cell::new(0),
-            })
-        }
-    }
-    impl SchemaValidator for V {
-        fn evaluate(&self, _: &JsonValue, _: Detail, _: &dyn WorkControl) -> ValueOutcome {
-            self.evals.fetch_add(1, Ordering::Relaxed);
-            self.local.set(self.local.get() + 1);
-            if matches!(self.mode, EvalMode::CancelEvaluate) {
-                self.external.cancel();
-            }
-            ValueOutcome::Satisfies
-        }
-    }
-    fn evaluator(
-        mode: EvalMode,
-        external: &CancellationToken,
-        reader: Arc<Mutex<Option<ProviderInput>>>,
-    ) -> E {
-        E {
-            mode,
-            external: external.clone(),
-            reader,
-            preps: Arc::default(),
-            evals: Arc::default(),
-            drops: Arc::default(),
-        }
-    }
     fn error(p: Poll<Option<OutputEvent>>) -> String {
         let Poll::Ready(Some(OutputEvent::Error(e))) = p else {
             panic!("expected error, got {p:?}")
@@ -221,11 +120,10 @@ mod tests {
         e.code().into()
     }
     #[test]
-    fn external_cancellation_withholds_independent_acknowledged_output_before_commit() {
+    fn external_cancellation_preserves_committed_prefix_and_stops_blocked_send() {
         let p = P::new(Mode::PublishOutput);
         let external = CancellationToken::new();
-        let e = evaluator(EvalMode::Satisfy, &external, p.reader.clone());
-        let client = DefaultOperationInvoker::new(&p, e, ExternalSchemas::default());
+        let client = DefaultOperationInvoker::new(&p);
         let (_input, mut output) = client
             .invoke(
                 OperationRequest::binding(doc(r#"{"output":true}"#), "b"),
@@ -235,23 +133,33 @@ mod tests {
             .split();
         assert!(poll(pin!(output.next())).is_pending());
         let mut writer = p.writer.lock().unwrap().take().unwrap();
+        let capacity = openbindings_invocation::InvocationLimits::default().output_capacity;
+        for _ in 0..capacity {
+            assert!(matches!(
+                poll(pin!(writer.send(j("1")))),
+                Poll::Ready(Ok(()))
+            ))
+        }
         let mut send = pin!(writer.send(j("42")));
         assert!(poll(send.as_mut()).is_pending());
-        assert!(poll(pin!(output.next())).is_pending());
         external.cancel();
         let completion = poll(send.as_mut());
         assert!(
             !matches!(completion, Poll::Ready(Ok(()))),
             "output committed after external cancellation returned: {completion:?}"
         );
+        for _ in 0..capacity {
+            assert!(
+                matches!(poll(pin!(output.next())),Poll::Ready(Some(OutputEvent::Output(v))) if v.text()=="1")
+            );
+        }
         assert_eq!(error(poll(pin!(output.next()))), "ERR_CANCELLED");
     }
     #[test]
     fn external_cancellation_withholds_independent_acknowledged_input_before_delivery() {
         let p = P::new(Mode::PublishInput);
         let external = CancellationToken::new();
-        let e = evaluator(EvalMode::Satisfy, &external, p.reader.clone());
-        let client = DefaultOperationInvoker::new(&p, e, ExternalSchemas::default());
+        let client = DefaultOperationInvoker::new(&p);
         let (mut input, mut output) = client
             .invoke(
                 OperationRequest::binding(doc(r#"{"input":true}"#), "b"),
@@ -261,10 +169,6 @@ mod tests {
             .split();
         assert!(poll(pin!(output.next())).is_pending());
         assert!(poll(pin!(input.send(j("42")))).is_ready());
-        {
-            let mut guard = p.reader.lock().unwrap();
-            assert!(poll(pin!(guard.as_mut().unwrap().next())).is_pending());
-        }
         assert!(poll(pin!(output.next())).is_pending());
         external.cancel();
         {
@@ -278,66 +182,11 @@ mod tests {
         assert_eq!(error(poll(pin!(output.next()))), "ERR_CANCELLED");
     }
     #[test]
-    fn cancellation_inside_prepare_and_evaluate_withholds_input_and_releases_validator() {
-        for mode in [EvalMode::CancelPrepare, EvalMode::CancelEvaluate] {
-            let p = P::new(Mode::Echo);
-            let external = CancellationToken::new();
-            let e = evaluator(mode, &external, p.reader.clone());
-            let drops = e.drops.clone();
-            let client = DefaultOperationInvoker::new(&p, e, ExternalSchemas::default());
-            let (mut input, mut output) = client
-                .invoke(
-                    OperationRequest::binding(doc(r#"{"input":true}"#), "b"),
-                    external,
-                )
-                .unwrap()
-                .split();
-            assert!(poll(pin!(input.send(j("1")))).is_ready());
-            assert_eq!(error(poll(pin!(output.next()))), "ERR_CANCELLED");
-            assert_eq!(p.reads.load(Ordering::Relaxed), 0);
-            assert_eq!(drops.load(Ordering::Relaxed), 1);
-        }
-    }
-    #[test]
-    fn stale_refusal_is_discarded_but_stale_observed_cancellation_is_global() {
-        for mode in [EvalMode::CloseThenRefuse, EvalMode::CloseThenCancel] {
-            let p = P::new(Mode::PublishInput);
-            let external = CancellationToken::new();
-            let e = evaluator(mode, &external, p.reader.clone());
-            let client = DefaultOperationInvoker::new(&p, e, ExternalSchemas::default());
-            let (mut input, mut output) = client
-                .invoke(
-                    OperationRequest::binding(doc(r#"{"input":true}"#), "b"),
-                    external,
-                )
-                .unwrap()
-                .split();
-            assert!(poll(pin!(output.next())).is_pending());
-            assert!(poll(pin!(input.send(j("1")))).is_ready());
-            {
-                let mut g = p.reader.lock().unwrap();
-                assert!(poll(pin!(g.as_mut().unwrap().next())).is_pending());
-            }
-            let result = poll(pin!(output.next()));
-            if matches!(mode, EvalMode::CloseThenCancel) {
-                assert_eq!(error(result), "ERR_CANCELLED");
-            } else {
-                assert!(matches!(
-                    result,
-                    Poll::Ready(Some(OutputEvent::InputClosed))
-                ));
-                assert!(output.control().outcome().is_none());
-                assert!(output.control().validation_failure().is_none());
-            }
-        }
-    }
-    #[test]
-    fn cell_validator_is_send_without_sync_and_advisory_drop_cancels_provider() {
+    fn operation_call_is_send_and_advisory_drop_cancels_provider() {
         fn send<T: Send>(_: &T) {}
         let p = P::new(Mode::Park);
         let external = CancellationToken::new();
-        let e = evaluator(EvalMode::Satisfy, &external, p.reader.clone());
-        let client = DefaultOperationInvoker::new(&p, e, ExternalSchemas::default());
+        let client = DefaultOperationInvoker::new(&p);
         let call = client
             .invoke(
                 OperationRequest::binding(doc(r#"{"input":true}"#), "b"),

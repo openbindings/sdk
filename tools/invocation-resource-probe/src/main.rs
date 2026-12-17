@@ -3,11 +3,11 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 use openbindings_invocation::ContextChallenge;
 
-use openbindings::{ConformantDocument, Document, ExternalSchemas, JsonValue};
+use openbindings::{ConformantDocument, Document, JsonValue};
 use openbindings_invocation::CancellationToken;
 use openbindings_invocation::{
-    BindingInvoker, BindingInvokerExt, BindingRequest, DefaultOperationInvoker, InvocationError,
-    InvocationLimits, CanActOnKind, OperationRequest, OutputEvent, ProviderIo, WriteError,
+    BindingInvoker, BindingInvokerExt, BindingRequest, CanActOnKind, DefaultOperationInvoker,
+    InvocationError, InvocationLimits, OperationRequest, OutputEvent, ProviderIo, WriteError,
 };
 use serde::Serialize;
 use std::{
@@ -267,36 +267,6 @@ impl BindingInvoker for Fixture {
 impl CanActOnKind for Fixture {
     fn can_act_on(&self, kind: &str) -> bool {
         kind == "resource.fixture"
-    }
-}
-
-// A current DefaultOperationInvoker requires an explicit evaluator. Absent contracts
-// bypass it; the diagnostic lane deliberately asks an incapable evaluator.
-struct RefusingEvaluator;
-struct NeverPrepared;
-impl openbindings::SchemaEvaluator for RefusingEvaluator {
-    type Validator = NeverPrepared;
-    fn prepare(
-        &self,
-        _: openbindings::EvaluationRequest<'_>,
-        _: &openbindings::PreparationLimits,
-        _: &dyn openbindings::WorkControl,
-    ) -> Result<Self::Validator, openbindings::PreparationFailure> {
-        Err(openbindings::PreparationFailure::new(
-            openbindings::PreparationFailureKind::UnsupportedCapability {
-                capability: "measurement.fixture".into(),
-            },
-        ))
-    }
-}
-impl openbindings::SchemaValidator for NeverPrepared {
-    fn evaluate(
-        &self,
-        _: &JsonValue,
-        _: openbindings::Detail,
-        _: &dyn openbindings::WorkControl,
-    ) -> openbindings::ValueOutcome {
-        unreachable!("preparation always refuses")
     }
 }
 
@@ -605,24 +575,15 @@ fn main() {
     measurements.push(measure("checked_cancel_release", iterations, 0, || {
         cancelled(&parked_invoker, request.clone(), &subtree)
     }));
-    let operation =
-        DefaultOperationInvoker::new(&fixture, RefusingEvaluator, ExternalSchemas::default());
-    let operation_park =
-        DefaultOperationInvoker::new(&parked, RefusingEvaluator, ExternalSchemas::default());
-    // Resource acquisition/creation is setup, as document construction is above.
-    // Measure retaining already supplied dependencies, not a resource-set factory.
-    let external = ExternalSchemas::default();
+    let operation = DefaultOperationInvoker::new(&fixture);
+    let operation_park = DefaultOperationInvoker::new(&parked);
     // Client construction only retains its explicit dependencies.
     measurements.push(measure(
         "operation_invoker_creation_release",
         iterations,
         0,
         || {
-            drop(black_box(DefaultOperationInvoker::new(
-                &fixture,
-                RefusingEvaluator,
-                external.clone(),
-            )))
+            black_box(DefaultOperationInvoker::new(&fixture));
         },
     ));
     measurements.push(measure("operation_unary_1_byte", iterations, 1, || {
@@ -672,41 +633,25 @@ fn main() {
             &subtree,
         );
     }));
-    // Explicit incapable evaluation exercises diagnostic ownership. The old
-    // implicit missing-evaluator API is not a compatibility target.
-    let declared = Document::parse(r#"{"openbindings":"0.2.0","operations":{"echo":{"input":true}},"bindings":{"b":{"operation":"echo","source":"s"}},"sources":{"s":{"kind":"resource.fixture","data":null}}}"#)
-        .unwrap().validate().unwrap().conformant().unwrap();
-    let unresolved =
-        DefaultOperationInvoker::new(&fixture, RefusingEvaluator, ExternalSchemas::default());
+    // Exercise an actual operation-layer failure and release its diagnostic.
     measurements.push(measure(
-        "operation_validation_failure_release",
+        "operation_selection_failure_release",
         iterations,
         0,
         || {
-            let call = unresolved
+            let call = operation
                 .invoke(
-                    OperationRequest::operation(declared.clone(), "echo"),
+                    OperationRequest::operation(proof.clone(), "missing"),
                     CancellationToken::new(),
                 )
                 .unwrap();
-            let control = call.control();
-            let (mut input, mut output) = call.split();
+            let (_input, mut output) = call.split();
             block_on(async {
-                input.send(small.clone()).await.unwrap();
-                input.close();
-                let mut rejected = false;
-                while let Some(event) = output.next().await {
-                    match event {
-                        OutputEvent::Error(error) => {
-                            assert_eq!(error.code(), "ERR_SCHEMA_UNRESOLVED");
-                            rejected = true;
-                        }
-                        OutputEvent::InputClosed => {}
-                        _ => panic!("unexpected validation event: {event:?}"),
-                    }
-                }
-                assert!(rejected);
-                assert!(control.validation_failure().is_some());
+                assert!(matches!(
+                    output.next().await,
+                    Some(OutputEvent::Error(e)) if e.code() == "ERR_OPERATION_NOT_FOUND"
+                ));
+                assert!(output.next().await.is_none());
             });
         },
     ));
@@ -714,8 +659,7 @@ fn main() {
     let owners_before = Snapshot::now();
     {
         let proof = document(&JsonValue::parse("null").unwrap());
-        let invoker =
-            DefaultOperationInvoker::new(&fixture, RefusingEvaluator, ExternalSchemas::default());
+        let invoker = DefaultOperationInvoker::new(&fixture);
         echo_call(
             invoker
                 .invoke(
@@ -733,7 +677,7 @@ fn main() {
     let retention = retention();
     let defaults = InvocationLimits::default();
     let receipt = Receipt {
-        format: "openbindings-invocation-resource-probe-v2",
+        format: "openbindings-invocation-resource-probe-v3",
         scope: "single-thread synthetic public-API measurement, release build, no network or RSS claim",
         counting: "successful System allocation/reallocation calls; realloc counts full new reservation and frees old reservation; allocator atomics and fixture guard atomics are included in timings; setup/receipt encoding excluded",
         input_capacity: defaults.input_capacity,

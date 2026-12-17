@@ -21,12 +21,7 @@ async function main() {
   if (await pending !== '9007199254740993') throw Error('binding value was rounded');
   if (await pullAdoptAndEcho('null', false) !== 'null') throw Error('null changed');
   if (await pullAdoptAndEcho('"hello"', true) !== '"hello"') throw Error('operation value changed');
-  try {
-    await pullAdoptAndEcho('42', true);
-    throw Error('invalid operation input was forwarded');
-  } catch (error) {
-    if (!String(error).includes('ERR_OPERATION_VALIDATION_FAILED')) throw error;
-  }
-  console.log('current partial Wasm workflow: kind descriptions, exact values and operation validation passed');
+  if (await pullAdoptAndEcho('42', true) !== '42') throw Error('schema mismatch changed');
+  console.log('current partial Wasm workflow: kind descriptions, exact values and unchecked operation delivery passed');
 }
 void main().catch(error => { throw error; });

@@ -539,7 +539,7 @@ pub fn sample(id: &str, n: usize) -> Value {
         }
         "kind-list" => kind_list(n),
         "binding-encode" | "operation-encode" | "terminal-encode" => encode(id, n),
-        "invoke-frame" | "invoke-terminal" | "operation-prepare" | "operation-preflight" => {
+        "invoke-frame" | "invoke-terminal" | "operation-select" | "operation-preflight" => {
             invocation(id, n)
         }
         "kind-check" | "kind-describe" => checked_kind(id, n),
@@ -631,7 +631,7 @@ fn invocation(id: &str, n: usize) -> Value {
             },
         );
     }
-    let schema = if id == "operation-prepare" {
+    let schema = if id == "operation-select" {
         json!({"properties":object(n, |_| json!({"type":"integer"}))})
     } else {
         json!({"type":"string"})
@@ -641,20 +641,16 @@ fn invocation(id: &str, n: usize) -> Value {
     doc["bindings"] = object(bindings, |_| json!({"operation":"run","source":"s"}));
     let bytes = serde_json::to_vec(&doc).unwrap();
     let doc = proof(&bytes);
-    let invoker = inv::DefaultOperationInvoker::new(
-        Echo,
-        openbindings_json_schema_evaluator::DefaultEvaluator::new(),
-        Default::default(),
-    );
-    if id == "operation-prepare" {
+    let invoker = inv::DefaultOperationInvoker::new(Echo);
+    if id == "operation-select" {
+        let address = inv::OperationRequest::operation(doc.clone(), "run").address;
         return measured(
             bytes.len(),
             None,
-            || invoker.prepare(doc, "run", &token),
+            || invoker.select(&doc, &address),
             |r| {
-                let result = r.unwrap();
-                assert!(result.input().is_some() && result.output().is_some());
-                Outcome::new("ready")
+                assert_eq!(r.unwrap().operation().key(), "run");
+                Outcome::new("selected")
             },
         );
     }

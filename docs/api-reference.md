@@ -86,8 +86,7 @@ through unchanged, and their closures are not called. Checked source checks use
 The pull errors `RequestError`, `PullValidationError`, `PullFailure` and `PullError`
 are non-exhaustive. Handle unknown failures by refusal or propagation.
 
-`InterfaceIssueKind` and `OperationPreparationFailure` are
-non-exhaustive. Downstream matches need a fallback that refuses or propagates
+`InterfaceIssueKind` is non-exhaustive. Downstream matches need a fallback that refuses or propagates
 unknown categories. `ReferenceResolution` is exhaustive. `PreparationLimits`, `ReferenceLimits`
 and the default evaluator's `Limits` are non-exhaustive.
 
@@ -409,9 +408,7 @@ for an on-demand estimate of heap allocations it keeps alive. The defaulted
 `SchemaValidator::retained_bytes` returns `None` for custom validators unless
 they override it. The default evaluator returns `Some` on its SDK lane and
 `None` on its compiled `jsonschema` lane, whose allocations are opaque.
-`PreparedOperation::retained_bytes(&self) -> Option<usize>` adds the retained
-document, operation name and present schema slots; any present unknown estimate
-makes the result `None`. Absent slots add nothing. Shared allocations are counted
+Shared allocations are counted
 per owner, including across slots; these are neither resident-memory readings
 nor bytes freed by dropping one handle. Allocator overhead, process-wide fixed
 schemas and Wasm memory growth are excluded. Later caches can grow the estimate.
@@ -680,7 +677,7 @@ Binding preflight returns `Option<ContextChallenge>`. Operation preflight return
 `None` means no prediction. Read `InvocationOutput::next_frame` for the binding on
 the first operation frame. The event-only `next` and `Stream` consume those same
 frames. `ERR_BINDING_SELECTION_REQUIRED` carries `{"candidates":[...]}` as its data. `Invocation` is `#[must_use]` because an unused lazy owner
-runs no provider or validation work. Explicit `drop(invocation)` abandons it
+runs no provider work. Explicit `drop(invocation)` abandons it
 intentionally. `InvocationError::binding_not_found()` constructs the
 binding interface's missing-binding error. Invocation carriers decode through
 `from_json(&JsonValue)`; retain a borrowed frame with `to_owned()` first, a
@@ -755,18 +752,18 @@ Repeating with `&|_| true` asks whether drift lies only behind unaccounted targe
 All controlled calls share one shared `ComparisonLimits` work and memory policy per call.
 Public diagnostic formatting omits reasons and document values.
 
-`DefaultOperationInvoker::select(&interface, &address)` and
-`PreparedOperation::select(&provider, &choice)` return an `openbindings::Binding` using only
-the document, address or choice, and `CanActOnKind::can_act_on`. Read its
+`DefaultOperationInvoker::new(provider)` constructs the operation invoker.
+Its `select(&interface, &address)` returns an `openbindings::Binding` using only
+the document, address and `CanActOnKind::can_act_on`. Read its
 source, load that source's context, then invoke or preflight the selected binding
-explicitly with that context. Prepared selection also checks operation membership.
+explicitly with that context.
 Selection does not admit the address: an empty ordered list or an empty key in
 that list returns `ERR_BINDING_NOT_FOUND`; invocation and preflight return a
 `BoundaryFailure` for those malformed lists.
 
-`PreparedOperation::input()` and `output()` borrow its prepared schemas, with
-`None` for an undeclared direction. They allow inline value checks before context
-loading and invocation without preparing a direction again.
+For explicit assessment, read `binding.operation().input()` or
+`binding.operation().output()`. Prepare each declared schema independently.
+Invocation never checks those schemas. See [caller choices](invocation.md#optional-assessment-of-operation-values).
 
 ### Context admission
 

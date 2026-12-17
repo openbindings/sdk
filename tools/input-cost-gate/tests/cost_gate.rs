@@ -209,9 +209,11 @@ families! {
     heap_cheap: (8, 4, 102, "fails"), (1000, 4, 102, "fails"), 328316;
     heap_referenced: (8, 4, 102, "fails"), (1000, 4, 102, "fails"), 328316;
     heap_capped: (512, 7, 1895, "evaluation-work-limit"), (131072, 7, 1895, "evaluation-work-limit"), 776047;
-    invoke_frame: (8, 471, 41255, "complete"), (2048, 471, 41255, "complete"), 776047;
+    // Echo delivery includes no automatic schema preparation or evaluation.
+    invoke_frame: (8, 62, 6715, "complete"), (2048, 62, 6715, "complete"), 776047;
     invoke_terminal: (256, 28, 3012, "example-error"), (65536, 28, 303300, "example-error"), 776047;
-    operation_prepare: (2, 474, 42506, "ready"), (256, 8295, 1296625, "ready"), 337795;
+    // Selecting the sole binding is independent of its operation's schema width.
+    operation_select: (2, 21, 3763, "selected"), (256, 21, 3763, "selected"), 337795;
     operation_preflight: (2, 30, 4236, "no-prediction"), (256, 358, 52112, "no-prediction"), 337795;
     serde_depth: (1, 11, 853, "parsed"), (128, 37, 23152, "parsed"), 337795;
     register_identity: (256, 36, 6928, "registered"), (65536, 36, 757648, "registered"), 776047;

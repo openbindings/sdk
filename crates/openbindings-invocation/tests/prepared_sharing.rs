@@ -1,9 +1,9 @@
 //! Prepared schemas outlive their compiler and enter caller-owned spawned tasks.
-use openbindings::{Document, ExternalSchemas, JsonValue, SchemaValidator, ValueOutcome};
+use openbindings::{Document, ExternalSchemas, JsonValue, ValueOutcome};
 use openbindings_invocation::ContextChallenge;
 use openbindings_invocation::{
-    BindingChoice, BindingInvoker, BindingRequest, CanActOnKind, CancellationToken,
-    DefaultOperationInvoker, InvocationError, OutputEvent, PreparedOperation, ProviderIo,
+    BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, DefaultOperationInvoker,
+    InvocationError, OperationRequest, OutputEvent, ProviderIo,
 };
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use std::{
@@ -42,111 +42,143 @@ impl BindingInvoker for Echo {
     }
 }
 fn shareable<T: Send + Sync + 'static>(_: &T) {}
-fn spawn_attempts<P, V>(
-    provider: Arc<P>,
-    prepared: &PreparedOperation<V>,
-    values: &[&str],
-) -> Vec<tokio::task::JoinHandle<Result<String, InvocationError>>>
-where
-    P: BindingInvoker + CanActOnKind + Send + Sync + 'static,
-    for<'a> P::Invoke<'a>: Send,
-    V: SchemaValidator + Clone + Send + 'static,
-{
-    values
-        .iter()
-        .map(|value| {
-            let provider = provider.clone();
-            let prepared = prepared.clone();
-            let value = JsonValue::parse(*value).unwrap();
-            tokio::spawn(async move {
-                let (mut input, mut output) = prepared
-                    .invoke(
-                        &*provider,
-                        BindingChoice::Sole,
-                        None,
-                        CancellationToken::new(),
-                    )
-                    .unwrap()
-                    .split();
-                input.send(value).await.unwrap();
-                input.close();
-                let mut returned = None;
-                while let Some(event) = output.next().await {
-                    match event {
-                        OutputEvent::Output(value) => {
-                            assert!(returned.is_none(), "exactly one output per attempt");
-                            returned = Some(value.text().to_owned());
-                        }
-                        OutputEvent::Complete => return Ok(returned.expect("one output")),
-                        OutputEvent::Error(error) => return Err(error),
-                        OutputEvent::InputClosed => (),
-                        _ => panic!("unknown event"),
-                    }
-                }
-                panic!("terminal required")
-            })
-        })
-        .collect()
-}
 #[tokio::test]
-async fn prepared_operation_moves_into_spawned_tasks_and_outlives_its_invoker() {
+async fn independent_assessments_can_be_shared_across_spawned_calls() {
     let document=Document::parse(r#"{"openbindings":"0.2.0","operations":{"echo":{"input":{"type":"integer"},"output":{"type":"integer"}}},"sources":{"s":{"kind":"example.echo"}},"bindings":{"b":{"operation":"echo","source":"s"}}}"#).unwrap().validate().unwrap().conformant().unwrap();
-    let client = DefaultOperationInvoker::new(
-        Echo,
-        DefaultEvaluator::default(),
-        ExternalSchemas::default(),
-    );
-    let prepared = client
-        .prepare(document, "echo", &CancellationToken::new())
-        .unwrap();
-    shareable(&prepared);
-    drop(client);
-    assert!(matches!(
-        prepared.input().unwrap().evaluate(&JsonValue::integer(1)),
-        ValueOutcome::Satisfies
-    ));
-    assert!(matches!(
-        prepared.output().unwrap().evaluate(&JsonValue::null()),
-        ValueOutcome::Fails { .. }
-    ));
-    let provider = Arc::new(Echo);
-    let mut outputs = Vec::new();
-    for task in spawn_attempts(provider.clone(), &prepared, &["1", "9007199254740993", "3"]) {
-        outputs.push(task.await.unwrap().unwrap());
+    let operation = document.operation_identified_by("echo").unwrap();
+    let prepare = |schema: openbindings::Schema| {
+        Arc::new(
+            schema
+                .prepare(&DefaultEvaluator::default(), &ExternalSchemas::default())
+                .unwrap(),
+        )
+    };
+    let request_schema = prepare(operation.input().unwrap());
+    let reply_schema = prepare(operation.output().unwrap());
+    shareable(&request_schema);
+    let mut tasks = Vec::new();
+    for text in ["1", "9007199254740993", "false"] {
+        let request_schema = request_schema.clone();
+        let reply_schema = reply_schema.clone();
+        let request = OperationRequest::operation(document.clone(), "echo");
+        tasks.push(tokio::spawn(async move {
+            let value = JsonValue::parse(text).unwrap();
+            let check = |outcome: ValueOutcome| match outcome {
+                ValueOutcome::Satisfies => assert_ne!(text, "false"),
+                ValueOutcome::Fails { .. } => assert_eq!(text, "false"),
+                other => panic!("expected definitive assessment: {other:?}"),
+            };
+            check(request_schema.explain(&value));
+            // This consumer deliberately forwards the mismatch as well.
+            let client = DefaultOperationInvoker::new(Echo);
+            let (mut input, mut output) = client
+                .invoke(request, CancellationToken::new())
+                .unwrap()
+                .split();
+            input.send(value).await.unwrap();
+            input.close();
+            let Some(OutputEvent::Output(value)) = output.next().await else {
+                panic!("echo required")
+            };
+            assert_eq!(value.text(), text);
+            check(reply_schema.explain(&value));
+            assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
+            assert!(output.next().await.is_none());
+        }));
     }
-    assert_eq!(outputs, ["1", "9007199254740993", "3"]);
-    let rejected = spawn_attempts(provider, &prepared, &[r#""text""#])
-        .pop()
-        .unwrap();
-    assert_eq!(
-        rejected.await.unwrap().unwrap_err().code(),
-        "ERR_OPERATION_VALIDATION_FAILED"
-    );
+    for task in tasks {
+        task.await.unwrap();
+    }
 }
 
-#[test]
-fn prepared_schema_accessors_preserve_absent_directions() {
-    let document = Document::parse(r#"{"openbindings":"0.2.0","operations":{"absent":{},"input":{"input":false},"output":{"output":true}}}"#)
-        .unwrap().validate().unwrap().conformant().unwrap();
-    let client =
-        DefaultOperationInvoker::new(Echo, DefaultEvaluator::new(), ExternalSchemas::default());
-    for name in ["absent", "input", "output"] {
-        let prepared = client
-            .prepare(document.clone(), name, &CancellationToken::new())
-            .unwrap();
-        assert_eq!(prepared.input().is_some(), name == "input");
-        assert_eq!(prepared.output().is_some(), name == "output");
-        if let Some(input) = prepared.input() {
-            assert!(matches!(
-                input.evaluate(&JsonValue::null()),
-                ValueOutcome::Fails { .. }
-            ));
+#[tokio::test]
+async fn caller_can_omit_correct_and_forward_mismatches_within_one_exchange() {
+    let document = Document::parse(
+        r#"{
+        "openbindings":"0.2.0",
+        "operations":{"echo":{"input":{"type":"integer"},"output":{"type":"integer","minimum":2}}},
+        "sources":{"s":{"kind":"example.echo"}},
+        "bindings":{"b":{"operation":"echo","source":"s"}}
+    }"#,
+    )
+    .unwrap()
+    .validate()
+    .unwrap()
+    .conformant()
+    .unwrap();
+    let operation = document.operation_identified_by("echo").unwrap();
+    let evaluator = DefaultEvaluator::new();
+    let resources = ExternalSchemas::default();
+    let request = operation
+        .input()
+        .unwrap()
+        .prepare(&evaluator, &resources)
+        .unwrap();
+    let reply = operation
+        .output()
+        .unwrap()
+        .prepare(&evaluator, &resources)
+        .unwrap();
+    let client = DefaultOperationInvoker::new(Echo);
+    let call = client
+        .invoke(
+            OperationRequest::operation(document, "echo"),
+            CancellationToken::new(),
+        )
+        .unwrap();
+    let receipt = call.control();
+    let (mut input, mut output) = call.split();
+    let send = async move {
+        for text in ["1", "null", r#""2""#, r#""legacy""#, "3"] {
+            let value = JsonValue::parse(text).unwrap();
+            let selected = match request.evaluate(&value) {
+                ValueOutcome::Satisfies => value,
+                ValueOutcome::Fails { .. } => match text {
+                    "null" => continue,
+                    r#""2""# => {
+                        let corrected = JsonValue::integer(2);
+                        assert!(matches!(
+                            request.evaluate(&corrected),
+                            ValueOutcome::Satisfies
+                        ));
+                        corrected
+                    }
+                    r#""legacy""# => value, // An explicit exception in this caller.
+                    _ => panic!("unexpected mismatch"),
+                },
+                other => panic!("expected a definitive verdict, got {other:?}"),
+            };
+            input.send(selected).await.unwrap();
         }
-        if let Some(output) = prepared.output() {
-            assert!(matches!(
-                output.evaluate(&JsonValue::null()),
-                ValueOutcome::Satisfies
-            ));
+        input.close();
+    };
+    let read = async move {
+        let mut events = Vec::new();
+        while let Some(event) = output.next().await {
+            match event {
+                OutputEvent::Output(value) => {
+                    let accepted = match reply.evaluate(&value) {
+                        ValueOutcome::Satisfies => true,
+                        ValueOutcome::Fails { .. } => false,
+                        other => panic!("expected a definitive verdict, got {other:?}"),
+                    };
+                    events.push((value.text().to_owned(), accepted));
+                }
+                OutputEvent::Complete => return events,
+                other => panic!("unexpected event {other:?}"),
+            }
         }
-    }
+        panic!("missing terminal")
+    };
+    let (_, events) = tokio::join!(send, read);
+    assert_eq!(
+        events,
+        [
+            ("1".to_owned(), false),
+            ("2".to_owned(), true),
+            (r#""legacy""#.to_owned(), false),
+            ("3".to_owned(), true),
+        ]
+    );
+    assert_eq!(receipt.undelivered_inputs(), Some(0));
 }

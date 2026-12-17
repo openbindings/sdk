@@ -1,7 +1,6 @@
 use super::Catalog;
-use openbindings::{Document, ExternalSchemas, JsonValue};
+use openbindings::{Document, JsonValue};
 use openbindings_invocation::*;
-use openbindings_json_schema_evaluator::DefaultEvaluator;
 use openbindings_source_pull::{PullRequest, SourcePullerExt};
 use source_pull_consumer::Fixed;
 use std::future::Future;
@@ -53,9 +52,6 @@ async fn exchange<F: Future<Output = Result<(), InvocationError>>>(
         while let Some(event) = output.next().await {
             match event {
                 OutputEvent::Output(output) => value = Some(output),
-                OutputEvent::Unvalidated { failure, .. } => {
-                    return Err(JsValue::from_str(failure.code()));
-                }
                 OutputEvent::Complete => {
                     return value
                         .map(|v: JsonValue| v.text().to_owned())
@@ -73,7 +69,7 @@ async fn exchange<F: Future<Output = Result<(), InvocationError>>>(
     Ok(received)
 }
 
-/// The host explicitly chooses whether to apply operation value schemas.
+/// Both routes preserve operation values, including schema mismatches.
 #[wasm_bindgen(js_name = pullAdoptAndEcho)]
 pub async fn pull_adopt_and_echo(text: String, operation: bool) -> Result<String, JsValue> {
     let original = Document::parse(r#"{"openbindings":"0.2.0","operations":{},"sources":{"fixed":{"kind":"example.fixed@1"}}}"#).map_err(failure)?.validate().map_err(failure)?.conformant().unwrap();
@@ -86,11 +82,7 @@ pub async fn pull_adopt_and_echo(text: String, operation: bool) -> Result<String
         .expect("source pulled");
     let value = JsonValue::parse(&text).map_err(failure)?;
     if operation {
-        let client = DefaultOperationInvoker::new(
-            Catalog::default(),
-            DefaultEvaluator::new(),
-            ExternalSchemas::default(),
-        );
+        let client = DefaultOperationInvoker::new(Catalog::default());
         exchange(
             client
                 .invoke(

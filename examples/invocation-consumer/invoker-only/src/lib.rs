@@ -6,6 +6,11 @@ use std::{
 };
 
 pub struct Echo;
+impl CanActOnKind for Echo {
+    fn can_act_on(&self, kind: &str) -> bool {
+        kind == "example.echo"
+    }
+}
 impl BindingInvoker for Echo {
     type Invoke<'a> = Pin<Box<dyn Future<Output = Result<(), InvocationError>> + 'a>>;
     type Preflight<'a> = Ready<Result<Option<ContextChallenge>, InvocationError>>;
@@ -44,6 +49,40 @@ mod tests {
             Poll::Ready(value) => value,
             Poll::Pending => panic!("local ready boundary"),
         }
+    }
+    #[test]
+    fn operation_invocation_needs_no_evaluator_even_with_declared_schemas() {
+        let interface = Document::parse(
+            r#"{
+            "openbindings":"0.2.0",
+            "operations":{"echo":{"input":false,"output":false}},
+            "sources":{"s":{"kind":"example.echo"}},
+            "bindings":{"b":{"source":"s","operation":"echo"}}
+        }"#,
+        )
+        .unwrap()
+        .validate()
+        .unwrap()
+        .conformant()
+        .unwrap();
+        let client = DefaultOperationInvoker::new(Echo);
+        let (mut input, mut output) = client
+            .invoke(
+                OperationRequest::operation(interface, "echo"),
+                CancellationToken::new(),
+            )
+            .unwrap()
+            .split();
+        ready_value(input.send(JsonValue::parse("null").unwrap())).unwrap();
+        input.close();
+        let first = ready_value(output.next_frame()).unwrap();
+        assert_eq!(first.binding.as_deref(), Some("b"));
+        assert!(matches!(first.event, OutputEvent::Output(value) if value.text()=="null"));
+        assert!(matches!(
+            ready_value(output.next()),
+            Some(OutputEvent::Complete)
+        ));
+        assert!(ready_value(output.next()).is_none());
     }
     #[test]
     fn explicit_binding_invocation_with_no_other_interface_or_runtime() {
