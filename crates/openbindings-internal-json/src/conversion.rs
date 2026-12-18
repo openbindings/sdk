@@ -1576,7 +1576,7 @@ mod tests {
 
 impl JsonValue {
     /// Experimental opt-in conversion. In this profile, serialize_bytes explicitly
-    /// requests a Base64 string. Standard Vec<u8> serializes as a JSON array.
+    /// requests a Base64 string. Standard `Vec<u8>` serializes as a JSON array.
     ///
     /// Flattening follows [`from_serializable`](Self::from_serializable): a
     /// flattened `JsonValue` is refused, while a flattened third-party RawValue

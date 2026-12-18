@@ -45,7 +45,8 @@ fn retained(count: usize, width: usize) -> (usize, usize) {
             .node(target.node)
             .value
             .get("type")
-            .and_then(|v| v.as_str()),
+            .and_then(|v| v.as_str())
+            .as_deref(),
         Some("integer")
     );
     (retained, peak)

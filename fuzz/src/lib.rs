@@ -242,8 +242,8 @@ pub fn pattern(data: &[u8]) -> bool {
             v.view().element(1)?.as_str()?,
         ))
     });
-    let (pattern, text) = match pair {
-        Some(pair) => pair,
+    let (pattern, text): (&str, &str) = match &pair {
+        Some((pattern, text)) => (pattern.as_ref(), text.as_ref()),
         None => match std::str::from_utf8(data) {
             Ok(pattern) => (pattern, "a😀\n"),
             Err(_) => return false,
@@ -292,7 +292,7 @@ pub fn comparison(data: &[u8]) -> bool {
         .map_or_else(|| root.clone(), |v| v.to_owned());
     let selected = |name: &str, index| {
         if envelope {
-            document.at(root.get(name)?.as_str()?)
+            document.at(&root.get(name)?.as_str()?)
         } else {
             document.view().element(index)
         }
@@ -307,7 +307,7 @@ pub fn comparison(data: &[u8]) -> bool {
                 if let (Some(uri), Some(pointer)) = (
                     resource.element(0).and_then(|v| v.as_str()),
                     resource.element(1).and_then(|v| v.as_str()),
-                ) && let Some(value) = root.at(pointer)
+                ) && let Some(value) = root.at(&pointer)
                 {
                     let value = if separate_resources {
                         JsonValue::parse(value.text().as_bytes()).expect("parsed resource subtree")
@@ -326,7 +326,7 @@ pub fn comparison(data: &[u8]) -> bool {
     if let Some(warm) = root
         .get("warm")
         .and_then(|v| v.as_str())
-        .and_then(|p| document.at(p))
+        .and_then(|p| document.at(&p))
     {
         let warm = reused.schema(warm.to_owned());
         let _ = identical(Some(&warm), Some(&warm), &limits);

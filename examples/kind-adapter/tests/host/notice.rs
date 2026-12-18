@@ -38,7 +38,7 @@ impl KindDescriptor for Notice {
         request: DescribeKindRequest,
         _: CancellationToken,
     ) -> Self::Describe<'_> {
-        if request.kind().as_str() != Some(KIND) {
+        if request.kind().as_str().as_deref() != Some(KIND) {
             return ready(Err(AdapterError("unsupported kind")));
         }
         ready(Ok(KindDescription::builder(KIND, "One local notice.")
@@ -57,7 +57,7 @@ impl SourceChecker for Notice {
         request: CheckSourceRequest,
         _: CancellationToken,
     ) -> Self::Check<'_> {
-        if request.kind().as_str() != Some(KIND) || request.data().is_some() {
+        if request.kind().as_str().as_deref() != Some(KIND) || request.data().is_some() {
             return ready(Err(CheckFailure::Operational(AdapterError(
                 "unsupported source",
             ))));

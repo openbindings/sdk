@@ -52,9 +52,12 @@ async fn accepted_entry_excludes_context_and_rejection_has_fixed_text() {
     let CheckResult::Rejected(rejection) = rejected else {
         panic!("expected a source rejection");
     };
-    assert_eq!(rejection.code().as_str(), Some("example.invalid-source"));
     assert_eq!(
-        rejection.message().as_str(),
+        rejection.code().as_str().as_deref(),
+        Some("example.invalid-source")
+    );
+    assert_eq!(
+        rejection.message().as_str().as_deref(),
         Some("The proposed source does not have this local kind's catalog carriage.")
     );
 }

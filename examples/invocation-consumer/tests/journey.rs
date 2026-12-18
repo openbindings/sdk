@@ -92,7 +92,7 @@ async fn two_local_kinds_cross_description_authoring_pull_drift_context_and_invo
         assert!(
             listed
                 .iter()
-                .any(|entry| entry.kind().as_str() == Some(kind))
+                .any(|entry| entry.kind().as_str().as_deref() == Some(kind))
         );
         let checks = kinds.checks();
         let description = kinds
@@ -106,7 +106,7 @@ async fn two_local_kinds_cross_description_authoring_pull_drift_context_and_invo
         assert_eq!(
             description
                 .supports()
-                .map(|s| s.as_str().unwrap().to_owned())
+                .map(|s| s.as_str().unwrap().into_owned())
                 .collect::<std::collections::BTreeSet<_>>(),
             [
                 openbindings_kind_description::CHECK_SOURCE,
@@ -174,7 +174,7 @@ async fn two_local_kinds_cross_description_authoring_pull_drift_context_and_invo
         let chosen = result
             .report()
             .added()
-            .find(|entry| entry.binding().as_str() == Some("echo.catalog"))
+            .find(|entry| entry.binding().as_str().as_deref() == Some("echo.catalog"))
             .unwrap();
         assert!(
             chosen.uses().is_none_or(|uses| uses.len() == 0),
@@ -218,7 +218,7 @@ async fn two_local_kinds_cross_description_authoring_pull_drift_context_and_invo
             again
                 .report()
                 .added()
-                .all(|entry| entry.binding().as_str() != Some("echo.catalog"))
+                .all(|entry| entry.binding().as_str().as_deref() != Some("echo.catalog"))
         );
         let current = again.report().existing().unwrap().collect::<Vec<_>>();
         assert_eq!(current.len(), 1);
@@ -381,7 +381,10 @@ async fn described_data_shapes_agree_with_the_kind_carriage_reader() {
                 assert_eq!(checked.data().unwrap().text(), text)
             }
             (false, Ok(CheckResult::Rejected(rejection))) => {
-                assert_eq!(rejection.code().as_str(), Some("example.invalid-source"))
+                assert_eq!(
+                    rejection.code().as_str().as_deref(),
+                    Some("example.invalid-source")
+                )
             }
             (_, other) => panic!("description/check disagreement for {text}: {other:?}"),
         }

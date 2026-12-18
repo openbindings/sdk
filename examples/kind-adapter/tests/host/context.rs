@@ -12,7 +12,7 @@ impl Entry {
     fn of(source: &Source) -> Self {
         Self {
             key: source.key().to_owned(),
-            kind: source.kind().to_owned(),
+            kind: source.kind().into_owned(),
             data: source.data(), // Retain a handle, without copying the source text.
         }
     }

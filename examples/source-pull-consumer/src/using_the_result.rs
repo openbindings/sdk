@@ -44,7 +44,7 @@ fn proposal_writes(
     };
     match (entry.target(), entry.proposal()) {
         (ExistingTarget::Binding(key), Some(Proposal::Binding(proposal))) => {
-            let key = key.as_str().unwrap();
+            let key: &str = &key.as_str().unwrap();
             let binding = request.interface().binding(key).unwrap();
             let operation: &str = &binding.operation_key();
             if let Some(data) = proposal.data() {
@@ -57,17 +57,18 @@ fn proposal_writes(
                 write(&["operations", operation, "output"], Some(output));
             }
             for field in proposal.remove().into_iter().flatten() {
-                match field.as_str().unwrap() {
+                match field.as_str().as_deref().unwrap() {
                     "data" => write(&["bindings", key, "data"], None),
                     field => write(&["operations", operation, field], None),
                 }
             }
         }
         (ExistingTarget::Schema(key), Some(Proposal::Schema(proposal))) => {
-            write(&["schemas", key.as_str().unwrap()], Some(proposal.schema()));
+            let key: &str = &key.as_str().unwrap();
+            write(&["schemas", key], Some(proposal.schema()));
         }
         (ExistingTarget::Source(key), Some(Proposal::Source(proposal))) => {
-            let key = key.as_str().unwrap();
+            let key: &str = &key.as_str().unwrap();
             write(&["sources", key, "data"], proposal.data());
         }
         _ => {}

@@ -37,7 +37,7 @@ impl Registry {
             .await?;
         let summary = listed
             .iter()
-            .find(|s| s.kind().as_str() == Some(kind))
+            .find(|s| s.kind().as_str().as_deref() == Some(kind))
             .ok_or("kind missing from listing")?;
         let description = slot
             .descriptor
@@ -78,7 +78,7 @@ impl Registry {
             .interface
             .binding(&request.binding)
             .ok_or_else(InvocationError::binding_not_found)?;
-        self.get(binding.source().kind())
+        self.get(&binding.source().kind())
             .and_then(|slot| slot.invoker.as_ref())
             .ok_or_else(InvocationError::refused)
     }

@@ -67,7 +67,7 @@ fn borrowed_provider_suspends_and_retained_result_outlives_every_originating_own
         data.get("exact").unwrap().number_text(),
         Some("9007199254740993")
     );
-    assert_eq!(data.get("id").unwrap().as_str(), Some("空.🚲"));
+    assert_eq!(data.get("id").unwrap().as_str().as_deref(), Some("空.🚲"));
     assert_eq!(data.get("present").unwrap().text(), "null");
     assert!(data.get("absent").is_none());
 }

@@ -125,7 +125,8 @@ async fn schemas_and_reference_conflict_pass_the_checked_pull() {
             .value()
             .at("/schemas/User/type")
             .unwrap()
-            .as_str(),
+            .as_str()
+            .as_deref(),
         Some("integer")
     );
 }

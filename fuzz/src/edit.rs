@@ -248,7 +248,8 @@ pub fn edit(data: &[u8]) -> bool {
         let Some(path) = request.element(1).and_then(|v| v.as_str()) else {
             return false;
         };
-        let value = match request.element(0).and_then(|v| v.as_str()) {
+        let path: &str = &path;
+        let value = match request.element(0).and_then(|v| v.as_str()).as_deref() {
             Some("set") => {
                 let Some(value) = request.element(2) else {
                     return false;

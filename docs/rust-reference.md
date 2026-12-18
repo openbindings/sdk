@@ -220,7 +220,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let proven = changed.validate()?.conformant().ok_or("nonconformant")?;
     assert!(proven.operations().is_empty());
     let document = proven.document().set("/description", &JsonValue::string("Editing again")?)?;
-    assert_eq!(document.value().get("description").unwrap().as_str(), Some("Editing again"));
+    assert_eq!(document.value().get("description").unwrap().as_str().as_deref(), Some("Editing again"));
     Ok(())
 }
 ```

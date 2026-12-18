@@ -116,7 +116,7 @@ async fn operation_alias_and_explicit_binding_preserve_each_input() {
     let (values, terminal, sent) = exchange(call, vec![json(r#""hello""#)]).await;
     terminal.unwrap();
     sent.unwrap();
-    assert_eq!(values[0].view().as_str(), Some("hello"));
+    assert_eq!(values[0].view().as_str().as_deref(), Some("hello"));
     let consumed = provider.values();
     let call = client
         .invoke(

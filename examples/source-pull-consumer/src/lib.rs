@@ -6,7 +6,7 @@ use openbindings_schema_comparison::{
     identical_with_references,
 };
 use openbindings_source_pull::*;
-use std::{collections::BTreeMap, future::Future, pin::Pin};
+use std::{borrow::Cow, collections::BTreeMap, future::Future, pin::Pin};
 
 mod kinds;
 pub mod using_the_result;
@@ -73,7 +73,7 @@ struct Observation {
 
 // example.fixed@1 has no source data. It describes a fixed echo surface.
 fn fixed(source: JsonRef<'_>) -> Result<Observation, CatalogError> {
-    if source.get("kind").and_then(|v| v.as_str()) != Some("example.fixed@1")
+    if source.get("kind").and_then(|v| v.as_str()).as_deref() != Some("example.fixed@1")
         || source.get("data").is_some()
     {
         return Err(CatalogError::Source);
@@ -92,7 +92,7 @@ fn fixed(source: JsonRef<'_>) -> Result<Observation, CatalogError> {
 // example.embedded@1 reads only its embedded catalog. Each item owns its offered
 // operation schemas and binding data. The catalog may explicitly mark a partial read.
 fn embedded(source: JsonRef<'_>) -> Result<Observation, CatalogError> {
-    if source.get("kind").and_then(|v| v.as_str()) != Some("example.embedded@1") {
+    if source.get("kind").and_then(|v| v.as_str()).as_deref() != Some("example.embedded@1") {
         return Err(CatalogError::Source);
     }
     let root = source.get("data").ok_or(CatalogError::Source)?.to_owned();
@@ -178,13 +178,16 @@ fn reconcile(request: &PullRequest, observed: Observation) -> Result<PullResult,
     let accounted_slots: Vec<_> = bindings
         .into_iter()
         .flat_map(|v| v.members().unwrap())
-        .filter(|b| b.value.get("source").and_then(|s| s.as_str()) == Some(request.source()))
+        .filter(|b| {
+            b.value.get("source").and_then(|s| s.as_str()).as_deref() == Some(request.source())
+        })
         .filter(|b| {
             observed.offers.iter().any(|o| {
                 b.value
                     .get("data")
                     .and_then(|d| d.get("item"))
                     .and_then(|v| v.as_str())
+                    .as_deref()
                     == Some(o.key.as_str())
             })
         })
@@ -215,17 +218,18 @@ fn reconcile(request: &PullRequest, observed: Observation) -> Result<PullResult,
             .into_iter()
             .flat_map(|v| v.members().unwrap())
             .any(|b| {
-                b.value.get("source").and_then(|s| s.as_str()) == Some(request.source())
+                b.value.get("source").and_then(|s| s.as_str()).as_deref() == Some(request.source())
                     && b.value
                         .get("data")
                         .and_then(|d| d.get("item"))
                         .and_then(|i| i.as_str())
+                        .as_deref()
                         == Some(&offer.key)
             });
         if accounted {
             continue;
         }
-        let identifiers = std::iter::once(offer.key.as_str()).chain(
+        let identifiers = std::iter::once(Cow::Borrowed(offer.key.as_str())).chain(
             offer
                 .operation
                 .get("aliases")
@@ -235,7 +239,7 @@ fn reconcile(request: &PullRequest, observed: Observation) -> Result<PullResult,
         );
         let mut identified = Vec::new();
         for identifier in identifiers {
-            if let Some(operation) = request.interface().operation_identified_by(identifier)
+            if let Some(operation) = request.interface().operation_identified_by(&identifier)
                 && !identified.contains(&operation.key().to_owned())
             {
                 identified.push(operation.key().to_owned());
@@ -294,10 +298,16 @@ fn reconcile(request: &PullRequest, observed: Observation) -> Result<PullResult,
         )));
     }
     for binding in bindings.into_iter().flat_map(|v| v.members().unwrap()) {
-        if binding.value.get("source").and_then(|s| s.as_str()) != Some(request.source()) {
+        if binding
+            .value
+            .get("source")
+            .and_then(|s| s.as_str())
+            .as_deref()
+            != Some(request.source())
+        {
             continue;
         }
-        let key = binding.name.as_str().unwrap();
+        let key: &str = &binding.name.as_str().unwrap();
         let item = binding
             .value
             .get("data")
@@ -306,7 +316,7 @@ fn reconcile(request: &PullRequest, observed: Observation) -> Result<PullResult,
         let offer = observed
             .offers
             .iter()
-            .find(|o| Some(o.key.as_str()) == item);
+            .find(|o| Some(o.key.as_str()) == item.as_deref());
         let Some(offer) = offer else {
             existing.push(json(&format!(
                 r#"{{"binding":{},"status":"unmatched"}}"#,
@@ -315,7 +325,7 @@ fn reconcile(request: &PullRequest, observed: Observation) -> Result<PullResult,
             continue;
         };
         let operation = operations
-            .get(binding.value.get("operation").unwrap().as_str().unwrap())
+            .get(&binding.value.get("operation").unwrap().as_str().unwrap())
             .unwrap();
         let mut proposal = BTreeMap::new();
         if binding

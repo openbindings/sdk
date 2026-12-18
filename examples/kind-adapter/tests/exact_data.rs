@@ -12,7 +12,7 @@ fn navigate_exact_json_and_retain_a_subtree() {
     let items = root.get("items").unwrap();
     let item = items.elements().unwrap().next().unwrap();
     let JsonMember { name, value } = item.members().unwrap().next().unwrap();
-    assert_eq!(name.as_str(), Some("n"));
+    assert_eq!(name.as_str().as_deref(), Some("n"));
     assert_eq!(value.number_text(), Some("123456789012345678901234567890"));
     assert_eq!(root.at("/items/0/n").unwrap().text(), value.text());
     assert!(root.get("text").unwrap().as_str().is_none());

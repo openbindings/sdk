@@ -51,7 +51,7 @@ async fn insertion_before_existing_offerings_adds_only_the_new_identity() {
         .expect("source pulled");
     let additions = report.report().added().collect::<Vec<_>>();
     assert_eq!(additions.len(), 1);
-    assert_eq!(additions[0].operation().as_str(), Some("a"));
+    assert_eq!(additions[0].operation().as_str().as_deref(), Some("a"));
     let existing = report.report().existing().unwrap().collect::<Vec<_>>();
     assert_eq!(existing.len(), 2);
     assert!(

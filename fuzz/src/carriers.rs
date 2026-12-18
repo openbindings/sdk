@@ -293,7 +293,7 @@ fn same_fields(original: JsonRef<'_>, encoded: JsonRef<'_>) {
         encoded.members().unwrap().len()
     );
     for field in original.members().unwrap() {
-        let again = encoded.get(field.name.as_str().unwrap()).unwrap();
+        let again = encoded.get(&field.name.as_str().unwrap()).unwrap();
         if field.value.to_owned().has_duplicate_names() {
             assert_eq!(field.value.text(), again.text());
         } else {
@@ -303,7 +303,7 @@ fn same_fields(original: JsonRef<'_>, encoded: JsonRef<'_>) {
             );
         }
         // Opaque nested owners must keep numeric spellings and string escapes.
-        if field.name.as_str() != Some("selection")
+        if field.name.as_str().as_deref() != Some("selection")
             && (field.value.members().is_some() || field.value.elements().is_some())
         {
             assert_eq!(field.value.text(), again.text());
