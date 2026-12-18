@@ -36,7 +36,7 @@ impl Format {
         value: JsonRef<'_>,
         attempt: &dyn Control,
     ) -> Result<Self, PreparationFailure> {
-        attempt.charge_work(value.text().len().saturating_add(1))?;
+        attempt.charge_work(value.encoded_len().saturating_add(1))?;
         if value.kind() != JsonKind::String {
             return Err(PreparationFailure::new(
                 PreparationFailureKind::InvalidExternalSchema,
@@ -82,8 +82,8 @@ impl Format {
         if value.kind() != JsonKind::String {
             return Ok(true);
         }
-        graph.work(value.text().len().saturating_mul(64).saturating_add(1))?;
-        graph.charge(value.text().len().saturating_mul(128).saturating_add(8192))?;
+        graph.work(value.encoded_len().saturating_mul(64).saturating_add(1))?;
+        graph.charge(value.encoded_len().saturating_mul(128).saturating_add(8192))?;
         let string = value.as_string().expect("string");
         if self.0 == 16 {
             return Ok(pointer(string.utf16_units()));

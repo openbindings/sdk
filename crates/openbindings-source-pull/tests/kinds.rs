@@ -60,7 +60,8 @@ fn a_caller_can_keep_part_of_a_pull_by_following_schema_references() {
             .unwrap()
             .get("$ref")
             .unwrap()
-            .as_str(),
+            .as_str()
+            .as_deref(),
         Some("#/schemas/S")
     );
     let schema = additions

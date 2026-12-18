@@ -1,10 +1,25 @@
 //! Shared internal adapter: the schema engine reads immutable flat JSON without re-parsing.
 use crate::decimal::Decimal;
+pub use crate::raw::Numeral;
 use crate::raw::{Arena, Id, Kind, NO_PARENT, Text};
+
+/// Facts from the existing number scanner. Never renders or visits digits.
+#[inline]
+pub fn numeral(value: crate::JsonRef<'_>) -> Option<Numeral> {
+    match value.owner.nodes[value.id].kind {
+        Kind::Number(shape) => Some(shape),
+        _ => None,
+    }
+}
 use jsonschema_value::types::JsonType;
 use jsonschema_value::{Array, Json, JsonNumber, Node, NodeIdentity, Object};
 use serde_json::Value;
 use std::borrow::Cow;
+
+mod operation_snapshot;
+pub use operation_snapshot::{
+    SnapshotError, native_selection, operation_reservation, operation_snapshot,
+};
 
 /// Charge `units` of this adapter's reads to the default evaluator's current
 /// evaluation work allowance; `false` once it is spent. Outside an allowance,
@@ -63,16 +78,19 @@ pub fn member_at(value: crate::JsonRef<'_>, index: usize) -> Option<crate::JsonM
 /// compares each candidate exactly. Work is prepaid and cancellation checked on
 /// every search step. A name holding unpaired units is copied first, with a
 /// check every 1,024 UTF-16 units; other names are compared where they are.
+/// A byte-backed query is read once as its Base64, which work prepays by its
+/// length as for any other scalar text.
 pub fn member_candidates<'a, E>(
     object: crate::JsonRef<'a>,
     name: crate::JsonRef<'_>,
     mut work: impl FnMut(usize) -> Result<(), E>,
 ) -> Result<MemberCandidates<'a>, E> {
+    let scalar = logical_text(name.owner, name.id);
     let members = object.owner.member_candidates(
         object.id,
-        name.as_str(),
+        scalar.as_deref(),
         name.as_string().expect("member name").utf16_units(),
-        name.text().len(),
+        name.encoded_len(),
         &mut work,
     )?;
     Ok(MemberCandidates { object, members })
@@ -188,6 +206,10 @@ fn present_string(arena: &Arena, id: Id) -> Option<Cow<'_, str>> {
         }
         return Some(Cow::Owned(doubled));
     }
+    // Base64 is ASCII, never the marker, so it is its own presentation.
+    if arena.octets(id).is_some() {
+        return arena.logical_string(id);
+    }
     let units = arena.unpaired_units(id)?;
     // Sized first, so the presentation is written once.
     let size = char::decode_utf16(units.clone())
@@ -230,9 +252,60 @@ fn read_string(arena: &Arena, id: Id) -> Option<Cow<'_, str>> {
     // Without an unpaired unit every string is read as itself, in either
     // presentation, so the pass's string state need not be read.
     if arena.unpaired.is_empty() {
-        return arena.string(id).map(Cow::Borrowed);
+        return match arena.string(id) {
+            Some(text) => Some(Cow::Borrowed(text)),
+            None if matches!(arena.nodes[id].kind, Kind::String { .. }) => octets_text(arena, id),
+            None => None,
+        };
     }
     presented_string(arena, id)
+}
+// A string's logical text: scalar text borrowed, a byte-backed string's
+// canonical Base64 generated; `None` for one holding an unpaired unit.
+#[inline]
+fn logical_text(arena: &Arena, id: Id) -> Option<Cow<'_, str>> {
+    match arena.string(id) {
+        Some(text) => Some(Cow::Borrowed(text)),
+        None => octets_text(arena, id),
+    }
+}
+// A byte-backed string's Base64, generated on every read: the arena keeps no
+// copy of it. Kept out of line so that the readers above inline.
+#[cold]
+#[inline(never)]
+fn octets_text(arena: &Arena, id: Id) -> Option<Cow<'_, str>> {
+    arena.octets(id)?;
+    arena.logical_string(id)
+}
+// The length of the padded Base64 of `len` bytes.
+#[inline]
+fn base64_len(len: usize) -> usize {
+    len.div_ceil(3) * 4
+}
+// Whether `text` spells the canonical Base64 of `bytes`, streamed without a
+// copy; a length mismatch answers at once.
+fn base64_is(bytes: &[u8], text: &str) -> bool {
+    text.len() == base64_len(bytes.len()) && base64_bytes(bytes).eq(text.bytes())
+}
+// Whether `value` reads as `expected`, as `as_string` reads it, without
+// generating a byte-backed string's Base64.
+#[inline]
+fn string_is(value: View<'_>, expected: &str) -> bool {
+    match value {
+        View::Text(text) => text == expected,
+        View::Stored(arena, id) => match arena.string(id) {
+            Some(text) if arena.unpaired.is_empty() => text == expected,
+            _ => stored_string_is(arena, id, expected),
+        },
+    }
+}
+#[cold]
+#[inline(never)]
+fn stored_string_is(arena: &Arena, id: Id, expected: &str) -> bool {
+    match arena.octets(id) {
+        Some(bytes) => base64_is(bytes, expected),
+        None => read_string(arena, id).as_deref() == Some(expected),
+    }
 }
 // A string of an arena holding an unpaired unit, as the pass presents it;
 // kept out of line so that the readers above inline.
@@ -245,13 +318,18 @@ fn presented_string(arena: &Arena, id: Id) -> Option<Cow<'_, str>> {
     if let Some(text) = arena.string(id) {
         return Some(Cow::Borrowed(text));
     }
+    // A byte-backed string is scalar text, its Base64; it interprets no unit.
+    if arena.octets(id).is_some() {
+        return arena.logical_string(id);
+    }
     if matches!(arena.nodes[id].kind, Kind::String { .. }) {
         interpreted_unpaired();
     }
     present_string(arena, id)
 }
 /// The injective spelling of a string: the marker doubled and unpaired units
-/// encoded with it. The schema space names members by it.
+/// encoded with it; a byte-backed string is its Base64. The schema space names
+/// members by it.
 pub fn fixed_string(value: crate::JsonRef<'_>) -> Option<Cow<'_, str>> {
     present_string(value.owner, value.id)
 }
@@ -266,6 +344,35 @@ pub struct FlatJson;
 pub enum View<'a> {
     Stored(&'a Arena, Id),
     Text(&'a str),
+}
+impl<'a> View<'a> {
+    pub fn native_octets(self) -> Option<&'a [u8]> {
+        if let View::Stored(a, id) = self {
+            a.octets(id)
+        } else {
+            None
+        }
+    }
+}
+pub fn base64_bytes(bytes: &[u8]) -> impl Iterator<Item = u8> + '_ {
+    use base64::prelude::*;
+    bytes.chunks(3).flat_map(|chunk| {
+        let mut out = [0; 4];
+        BASE64_STANDARD.encode_slice(chunk, &mut out).unwrap();
+        #[cfg(test)]
+        crate::probe::scratch();
+        out
+    })
+}
+pub fn base64_prefix(bytes: &[u8], output: &mut [u8]) -> usize {
+    use base64::prelude::*;
+    let n = bytes.len().min(output.len() / 4 * 3);
+    #[cfg(test)]
+    crate::probe::scratch();
+    BASE64_STANDARD.encode_slice(&bytes[..n], output).unwrap()
+}
+pub fn contains_octets(value: &crate::JsonValue) -> bool {
+    value.owner.contains_octets(value.id)
 }
 impl std::fmt::Debug for View<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -286,7 +393,7 @@ impl Json for FlatJson {
         f(View::Text(text))
     }
 }
-pub struct Number<'a>(&'a str);
+pub struct Number<'a>(&'a Arena, Id);
 impl std::fmt::Debug for Number<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Number").finish_non_exhaustive()
@@ -296,19 +403,23 @@ impl std::fmt::Debug for Number<'_> {
 impl JsonNumber for Number<'_> {
     #[inline]
     fn as_u64(&self) -> Option<u64> {
-        self.0.parse().ok()
+        self.0.raw(self.1).parse().ok()
     }
     #[inline]
     fn as_i64(&self) -> Option<i64> {
-        self.0.parse().ok()
+        self.0.raw(self.1).parse().ok()
     }
     #[inline]
     fn as_f64(&self) -> Option<f64> {
-        self.0.parse::<f64>().ok().filter(|v| v.is_finite())
+        self.0
+            .raw(self.1)
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
     }
     #[inline]
     fn as_str(&self) -> Cow<'_, str> {
-        Cow::Borrowed(self.0)
+        Cow::Borrowed(self.0.raw(self.1))
     }
     // Opaque cold-path payload, never an authoritative number or SDK report.
     fn to_number(&self) -> Cow<'_, serde_json::Number> {
@@ -318,11 +429,24 @@ impl JsonNumber for Number<'_> {
     fn is_integer(&self) -> bool {
         // The arena has already admitted JSON number syntax. Without a decimal
         // point or exponent, even -0 and tokens longer than i64 are integers.
-        if !self.0.bytes().any(|b| matches!(b, b'.' | b'e' | b'E')) {
+        if matches!(
+            self.0.nodes[self.1].kind,
+            Kind::Number(Numeral::Whole { .. })
+        ) {
             return true;
         }
-        Decimal::parse(self.0).is_integer()
+        let raw = self.0.raw(self.1);
+        if plain_integer(raw) {
+            return true;
+        }
+        Decimal::parse(raw).is_integer()
     }
+}
+/// A previously admitted JSON numeral with no decimal point or exponent.
+/// This is a sufficient lexical proof only. Other tokens need exact evaluation.
+#[inline]
+pub fn plain_integer(text: &str) -> bool {
+    !text.bytes().any(|b| matches!(b, b'.' | b'e' | b'E'))
 }
 impl<'a> Node<'a, FlatJson> for View<'a> {
     type Object = ObjectView<'a>;
@@ -350,10 +474,17 @@ impl<'a> Node<'a, FlatJson> for View<'a> {
         }
     }
     #[inline]
+    fn string_length(&self) -> Option<u64> {
+        if let Some(b) = self.native_octets() {
+            return Some((b.len().div_ceil(3) * 4) as u64);
+        }
+        self.as_string().map(|s| s.chars().count() as u64)
+    }
+    #[inline]
     fn as_number(&self) -> Option<Number<'a>> {
         match self {
-            Self::Stored(a, id) if matches!(a.nodes[*id].kind, Kind::Number) => {
-                Some(Number(a.raw(*id)))
+            Self::Stored(a, id) if matches!(a.nodes[*id].kind, Kind::Number(_)) => {
+                Some(Number(a, *id))
             }
             _ => None,
         }
@@ -375,7 +506,7 @@ impl<'a> Node<'a, FlatJson> for View<'a> {
     // `as_number().is_some()`, without borrowing the token.
     #[inline]
     fn is_number(&self) -> bool {
-        matches!(self, Self::Stored(a, id) if matches!(a.nodes[*id].kind, Kind::Number))
+        matches!(self, Self::Stored(a, id) if matches!(a.nodes[*id].kind, Kind::Number(_)))
     }
     #[inline]
     fn json_type(&self) -> JsonType {
@@ -384,7 +515,7 @@ impl<'a> Node<'a, FlatJson> for View<'a> {
             Self::Stored(a, id) => match a.nodes[*id].kind {
                 Kind::Null => JsonType::Null,
                 Kind::Bool(_) => JsonType::Boolean,
-                Kind::Number => JsonType::Number,
+                Kind::Number(_) => JsonType::Number,
                 Kind::String { .. } => JsonType::String,
                 Kind::Array { .. } => JsonType::Array,
                 Kind::Object { .. } => JsonType::Object,
@@ -412,15 +543,14 @@ impl<'a> Node<'a, FlatJson> for View<'a> {
                     }
                 }
                 Value::String(s) => {
-                    if left.as_string().as_deref() != Some(s) {
+                    if !string_is(left, s) {
                         return false;
                     }
                 }
                 Value::Number(n) => {
-                    if left
-                        .as_number()
-                        .is_none_or(|m| Decimal::parse(m.0) != Decimal::parse(&n.to_string()))
-                    {
+                    if left.as_number().is_none_or(|m| {
+                        Decimal::parse(m.0.raw(m.1)) != Decimal::parse(&n.to_string())
+                    }) {
                         return false;
                     }
                 }
@@ -533,6 +663,8 @@ impl<'a> Iterator for Members<'a> {
                         Some(text) if self.0.unpaired.is_empty() => Cow::Borrowed(text),
                         _ => presented_name(self.0, name, scalar),
                     },
+                    // A name is never byte-backed: without scalar text it
+                    // holds an unpaired unit.
                     unpaired: scalar.is_none(),
                 },
                 // A member's value is the node after its name.
@@ -643,16 +775,56 @@ impl<'a> Array<'a, FlatJson> for ArrayView<'a> {
 /// check uniqueness without allocating.
 const SMALL: usize = 16;
 // A scalar element as exact equality compares it: numbers by value, strings
-// by their UTF-16 units, which for scalar text is the text and otherwise the
-// string's own units.
+// by their UTF-16 units, which for scalar text is the text, for a byte-backed
+// string its canonical Base64, and otherwise the string's own units.
 #[derive(PartialEq)]
 enum Scalar<'a> {
     Null,
     Bool(bool),
     Number(Decimal),
     Text(&'a str),
+    // A byte-backed string by its bytes, which canonical Base64 spells
+    // injectively; equal to `Text` spelling that Base64.
+    Octets(&'a [u8]),
     // A string holding an unpaired unit, by its node; never equal to `Text`.
     Units(Id),
+}
+/// Bytes of logical string text hashed per write. Scalar text and a
+/// byte-backed string's streamed Base64 are written in the same chunks, so
+/// that equal texts hash alike whatever the hasher does with separate writes;
+/// text no longer than this is one write, as before.
+const HASH_CHUNK: usize = 256;
+// A string's logical text, its length closing it.
+fn hash_text(hasher: &impl std::hash::BuildHasher, text: &str) -> u64 {
+    use std::hash::Hasher;
+    let mut state = hasher.build_hasher();
+    state.write_u8(3);
+    for chunk in text.as_bytes().chunks(HASH_CHUNK) {
+        state.write(chunk);
+    }
+    state.write_usize(text.len());
+    state.finish()
+}
+// A byte-backed string's Base64, hashed as `hash_text` hashes that text,
+// streamed through one chunk on the stack.
+fn hash_octets(hasher: &impl std::hash::BuildHasher, bytes: &[u8]) -> u64 {
+    use std::hash::Hasher;
+    let mut state = hasher.build_hasher();
+    state.write_u8(3);
+    let (mut chunk, mut filled) = ([0u8; HASH_CHUNK], 0);
+    for byte in base64_bytes(bytes) {
+        chunk[filled] = byte;
+        filled += 1;
+        if filled == HASH_CHUNK {
+            state.write(&chunk);
+            filled = 0;
+        }
+    }
+    if filled > 0 {
+        state.write(&chunk[..filled]);
+    }
+    state.write_usize(base64_len(bytes.len()));
+    state.finish()
 }
 // The id after `id`'s subtree. A subtree's ids are contiguous in source order,
 // so it ends after its last descendant, found down the chain of last items.
@@ -699,12 +871,17 @@ impl ArrayView<'_> {
                 match self.0.nodes[id].kind {
                     Kind::Null => hasher.hash_one((0u8, 0u8)),
                     Kind::Bool(b) => hasher.hash_one((1u8, b)),
-                    Kind::Number => hasher.hash_one((2u8, Decimal::parse(self.0.raw(id)))),
+                    Kind::Number(_) => hasher.hash_one((2u8, Decimal::parse(self.0.raw(id)))),
                     Kind::String {
                         text: Text::UNPAIRED,
                         ..
                     } => hasher.hash_one((3u8, 1u8, self.0.units(id))),
-                    Kind::String { .. } => hasher.hash_one((3u8, 0u8, self.0.string(id))),
+                    Kind::String { .. } => match self.0.string(id) {
+                        Some(text) => hash_text(&hasher, text),
+                        None => {
+                            hash_octets(&hasher, self.0.octets(id).expect("a byte-backed string"))
+                        }
+                    },
                     Kind::Array { .. } => {
                         items.clear();
                         items.extend(
@@ -751,10 +928,13 @@ impl ArrayView<'_> {
             *scalar = match self.0.nodes[id].kind {
                 Kind::Null => Scalar::Null,
                 Kind::Bool(b) => Scalar::Bool(b),
-                Kind::Number => Scalar::Number(Decimal::parse(self.0.raw(id))),
+                Kind::Number(_) => Scalar::Number(Decimal::parse(self.0.raw(id))),
                 Kind::String { .. } => match self.0.string(id) {
                     Some(text) => Scalar::Text(text),
-                    None => Scalar::Units(id),
+                    None => match self.0.octets(id) {
+                        Some(bytes) => Scalar::Octets(bytes),
+                        None => Scalar::Units(id),
+                    },
                 },
                 Kind::Array { .. } | Kind::Object { .. } => unreachable!("only scalars"),
             };
@@ -764,6 +944,8 @@ impl ArrayView<'_> {
                 let units = |id: &Id| self.0.unpaired_units(*id).expect("an unpaired string");
                 units(left).eq(units(right))
             }
+            (Scalar::Octets(bytes), Scalar::Text(text))
+            | (Scalar::Text(text), Scalar::Octets(bytes)) => base64_is(bytes, text),
             _ => left == right,
         };
         for at in 1..self.1.len() {
@@ -873,8 +1055,13 @@ pub fn escaped_pointer(text: String) -> crate::Pointer {
     crate::Pointer::escaped(text)
 }
 /// Read a pointer from an exact JSON string, keeping unpaired units. `None` for
-/// a non-string or text that is not an RFC 6901 pointer.
+/// a non-string or text that is not an RFC 6901 pointer. A byte-backed string
+/// is read as its Base64, which can spell one.
 pub fn string_pointer(value: crate::JsonRef<'_>) -> Option<crate::Pointer> {
+    if let Some(bytes) = value.owner.octets(value.id) {
+        let units: Vec<u16> = base64_bytes(bytes).map(u16::from).collect();
+        return crate::Pointer::parse_units(&units);
+    }
     crate::Pointer::parse_units(&value.utf16_units()?)
 }
 /// The exact pointer of `value` from its ancestor `root`, a value's own frame.
@@ -1179,10 +1366,12 @@ fn locations_with_work(values: &[crate::JsonRef<'_>]) -> (Vec<crate::SourceLocat
             previous = Some(arena);
         }
         let byte_offset = arena.nodes[value.id].span.start;
-        for (relative, &byte) in arena.source().as_bytes()[cursor..byte_offset]
-            .iter()
-            .enumerate()
-        {
+        let region = if arena.is_native() {
+            &[][..]
+        } else {
+            &arena.source().as_bytes()[cursor..byte_offset]
+        };
+        for (relative, &byte) in region.iter().enumerate() {
             if byte == b'\n' {
                 line += 1;
                 line_start = cursor + relative + 1;
@@ -1319,12 +1508,15 @@ fn equals_charged(left: View<'_>, right: View<'_>, counting: bool) -> bool {
                 stack.push((View::Stored(items.0, name + 1), other));
             }
         } else if kind == JsonType::Number {
-            let (n, other) = (left.as_number().unwrap(), right.as_number().unwrap().0);
+            let (n, other) = (left.as_number().unwrap(), right.as_number().unwrap());
             // Parsing both tokens as i64 proves exact representability, including
             // -0 == 0. Mixed, fractional, exponent and wider pairs use Decimal.
-            let same = match (n.0.parse::<i64>(), other.parse::<i64>()) {
+            let same = match (
+                n.0.raw(n.1).parse::<i64>(),
+                other.0.raw(other.1).parse::<i64>(),
+            ) {
                 (Ok(left), Ok(right)) => left == right,
-                _ => Decimal::parse(n.0) == Decimal::parse(other),
+                _ => Decimal::parse(n.0.raw(n.1)) == Decimal::parse(other.0.raw(other.1)),
             };
             if !same {
                 return false;
@@ -1336,15 +1528,7 @@ fn equals_charged(left: View<'_>, right: View<'_>, counting: bool) -> bool {
                     View::Text(text) => Some(text),
                 }
             }
-            fn unpaired(value: View<'_>) -> Option<crate::raw::Utf16<'_>> {
-                match value {
-                    View::Stored(arena, id) => arena.unpaired_units(id),
-                    View::Text(_) => None,
-                }
-            }
-            // Strings are equal exactly when their UTF-16 units are (§5). A
-            // string with an unpaired unit never equals a scalar one, and two
-            // such strings compare their units, so neither needs interpretation.
+            // Strings are equal exactly when their UTF-16 units are (§5).
             match (scalar(left), scalar(right)) {
                 (Some(a), Some(b)) => {
                     if a != b {
@@ -1352,11 +1536,7 @@ fn equals_charged(left: View<'_>, right: View<'_>, counting: bool) -> bool {
                     }
                 }
                 _ => {
-                    let same = match (unpaired(left), unpaired(right)) {
-                        (Some(left), Some(right)) => left.eq(right),
-                        (left, right) => left.is_none() && right.is_none(),
-                    };
-                    if !same {
+                    if !same_unscalar_string(left, right) {
                         return false;
                     }
                 }
@@ -1366,6 +1546,40 @@ fn equals_charged(left: View<'_>, right: View<'_>, counting: bool) -> bool {
         }
     }
     true
+}
+// Two strings, at least one without scalar text, compared by their units. A
+// byte-backed string reads as its canonical Base64, which is injective: two
+// compare their bytes, and one compares with scalar text by streaming its
+// Base64. A string with an unpaired unit equals only another with the same
+// units, so neither kind needs interpretation. A string of neither kind is
+// never treated as equal.
+#[cold]
+#[inline(never)]
+fn same_unscalar_string(left: View<'_>, right: View<'_>) -> bool {
+    enum Read<'a> {
+        Text(&'a str),
+        Octets(&'a [u8]),
+        Units(crate::raw::Utf16<'a>),
+    }
+    fn read(value: View<'_>) -> Option<Read<'_>> {
+        match value {
+            View::Text(text) => Some(Read::Text(text)),
+            View::Stored(arena, id) => match arena.string(id) {
+                Some(text) => Some(Read::Text(text)),
+                None => match arena.octets(id) {
+                    Some(bytes) => Some(Read::Octets(bytes)),
+                    None => arena.unpaired_units(id).map(Read::Units),
+                },
+            },
+        }
+    }
+    match (read(left), read(right)) {
+        (Some(Read::Octets(a)), Some(Read::Octets(b))) => a == b,
+        (Some(Read::Octets(bytes)), Some(Read::Text(text)))
+        | (Some(Read::Text(text)), Some(Read::Octets(bytes))) => base64_is(bytes, text),
+        (Some(Read::Units(a)), Some(Read::Units(b))) => a.eq(b),
+        _ => false,
+    }
 }
 
 pub fn node_id(value: &crate::JsonValue) -> usize {
@@ -1437,7 +1651,7 @@ pub fn standalone_list(values: &[crate::JsonRef<'_>]) -> Vec<crate::JsonValue> {
     let mut text = String::with_capacity(size);
     for value in values {
         text.push(if text.is_empty() { '[' } else { ',' });
-        text.push_str(value.text());
+        text.push_str(&value.text());
     }
     text.push(']');
     let list = crate::JsonValue::parse_with_limits(
@@ -1517,8 +1731,9 @@ pub fn longest_string(value: &crate::JsonValue) -> usize {
 /// Callers can observe control even across long nonnumeric spans.
 pub fn number_nodes(value: &crate::JsonValue) -> impl Iterator<Item = Option<&str>> {
     let count = node_count(value.view());
-    (value.id..value.id + count)
-        .map(|id| matches!(value.owner.nodes[id].kind, Kind::Number).then(|| value.owner.raw(id)))
+    (value.id..value.id + count).map(|id| {
+        matches!(value.owner.nodes[id].kind, Kind::Number(_)).then(|| value.owner.raw(id))
+    })
 }
 
 /// Whether [`depth`] is at most `limit`, without allocating for a value that
@@ -1622,7 +1837,13 @@ pub fn retained_bytes(value: &crate::JsonValue) -> usize {
 /// capacities and pending-item scratch instead bound its detached construction. Shared views have the same owner identity (`occurrence().0`).
 /// Uses representation capacities, never allocator statistics. The extra source
 /// checkpoints also cover lookups performed after the owner is registered.
+/// A native owner has neither source nor checkpoints and stores nothing once
+/// built, so it reserves only the synchronization backing beside its arena.
 pub fn retained_reservation(value: &crate::JsonValue) -> usize {
+    if value.owner.is_native() {
+        // JSON and Base64 asked for by a caller are the caller's own.
+        return retained_bytes(value).saturating_add(128);
+    }
     if value.id != 0 {
         return standalone_storage(value);
     }
@@ -1728,11 +1949,11 @@ fn standalone_storage(value: &crate::JsonValue) -> usize {
     }
     [
         size_of::<Arena>() + 2 * size_of::<usize>(),
-        value.bytes().len(),
+        value.encoded_len(),
         capacity(nodes).saturating_mul(size_of::<crate::raw::Node>()),
         item_capacity.saturating_mul(size_of::<u32>()),
         capacity(pending_peak).saturating_mul(size_of::<u32>()),
-        decoded_peak.saturating_mul(2).min(value.bytes().len()),
+        decoded_peak.saturating_mul(2).min(value.encoded_len()),
         capacity(strings).saturating_mul(size_of::<usize>()),
         capacity(unpaired).saturating_mul(size_of::<u32>()),
         capacity(indexed).saturating_mul(size_of::<(u32, std::ops::Range<usize>, usize)>()),

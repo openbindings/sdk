@@ -402,13 +402,13 @@ fn assert_facts_match_source(problem: &ValueProblem, operand: JsonRef<'_>) {
                 operand
                     .elements()
                     .unwrap()
-                    .any(|v| v.as_str() == Some(member))
+                    .any(|v| v.as_str().as_deref() == Some(member))
             );
         }
         Some(
             ValueProblemDetails::NumericBound { bound } | ValueProblemDetails::SizeBound { bound },
         ) => {
-            assert_eq!(bound, operand.text());
+            assert_eq!(bound, &operand.text());
         }
         Some(ValueProblemDetails::Enum { choices }) => {
             assert_eq!(

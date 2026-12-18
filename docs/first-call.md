@@ -65,7 +65,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             None => return Err(InvocationError::transport_closed().into()),
         }
     }
-    let texts: Vec<&str> = outputs.iter().map(JsonValue::text).collect();
+    let texts: Vec<_> = outputs.iter().map(JsonValue::text).collect();
     assert_eq!(texts, ["7"]);
     println!("outputs: {}", texts.join(", "));
     Ok(())

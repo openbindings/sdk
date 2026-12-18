@@ -483,11 +483,11 @@ fn batched_strings_preserve_utf8_escaping_and_every_byte_limit_boundary() {
         let admitted = JsonValue::from_serializable(value).unwrap();
         let expected = JsonValue::parse(serde_json::to_vec(value).unwrap()).unwrap();
         assert_eq!(admitted.semantic_eq(&expected), Some(true));
-        for max_bytes in 0..=admitted.bytes().len() {
+        for max_bytes in 0..=admitted.encoded_len() {
             let mut limits = JsonLimits::default();
             limits.max_bytes = max_bytes;
             let result = JsonValue::from_serializable_with_limits(value, limits);
-            if max_bytes == admitted.bytes().len() {
+            if max_bytes == admitted.encoded_len() {
                 assert_eq!(result.unwrap().bytes(), admitted.bytes());
             } else {
                 assert_eq!(result.unwrap_err().kind(), ValueConversionErrorKind::Limit);
@@ -752,7 +752,7 @@ fn nested_exact_values_preserve_tokens_units_and_conversion_limits() {
     // Root + two names + tail + the complete embedded subtree.
     let nodes = 4 + openbindings_internal_json::backend::node_count(envelope.payload.view());
     let mut limits = JsonLimits::default();
-    limits.max_bytes = value.text().len();
+    limits.max_bytes = value.encoded_len();
     limits.max_nodes = nodes;
     limits.max_depth = 3;
     assert_eq!(

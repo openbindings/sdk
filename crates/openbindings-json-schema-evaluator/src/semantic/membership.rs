@@ -23,9 +23,8 @@ fn strings<L: Ledger>(
     ledger: &mut L,
 ) -> Result<Ordering, L::Error> {
     ledger.work(
-        a.text()
-            .len()
-            .saturating_add(b.text().len())
+        a.encoded_len()
+            .saturating_add(b.encoded_len())
             .saturating_mul(16)
             .saturating_add(1),
     )?;
@@ -58,7 +57,7 @@ fn named<'a, L: Ledger>(
 ) -> Result<Option<JsonRef<'a>>, L::Error> {
     if name.as_str().is_none() {
         // The arena's candidate lookup decodes an unpaired name into scratch.
-        ledger.allocation(name.text().len().saturating_mul(2).saturating_add(64))?;
+        ledger.allocation(name.encoded_len().saturating_mul(2).saturating_add(64))?;
     }
     for candidate in backend::member_candidates(object, name, |units| ledger.work(units))? {
         if strings(name, candidate.name, ledger)? == Ordering::Equal {

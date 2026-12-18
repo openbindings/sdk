@@ -173,7 +173,7 @@ fn adoption_preserves_nested_origins_claims_and_consumer_keys() {
     assert_eq!(binding.operation().key(), dependency.operation().key());
     assert_eq!(binding.idempotent(), Some(false));
     assert_eq!(binding.preference(), Some(2));
-    assert!(dependency.accepts_kind(binding.source().kind()));
+    assert!(dependency.accepts_kind(&binding.source().kind()));
     assert_eq!(binding.source().data().unwrap().kind(), JsonKind::Null);
     let example = op.example("ex").unwrap();
     assert_eq!(example.input().unwrap().text(), r##"{"$ref":"#/literal"}"##);
@@ -201,11 +201,20 @@ fn adoption_preserves_nested_origins_claims_and_consumer_keys() {
     assert_eq!(item.value.location().pointer.unwrap(), "/item");
     assert_eq!(item.value.original_source(), catalog.as_bytes());
     assert_eq!(
-        op.value().at("/examples/ex/$ref").unwrap().as_str(),
+        op.value()
+            .at("/examples/ex/$ref")
+            .unwrap()
+            .as_str()
+            .as_deref(),
         Some("#/item")
     );
     assert_eq!(
-        proof.value().at("/operations/local/$ref").unwrap().as_str(),
+        proof
+            .value()
+            .at("/operations/local/$ref")
+            .unwrap()
+            .as_str()
+            .as_deref(),
         Some("urn:src#/alias")
     );
     let bad = assess(&doc, Some(given(&catalog.replace("\"local\"", "\"old\""))));
@@ -263,7 +272,10 @@ fn schema_environments_and_names_never_cross_snapshots() {
     assert!(after.resolve(&before.root(), "#anchor").is_err());
     for (env, kind) in [(&after, "integer"), (&before, "string")] {
         let target = env.resolve(&env.root(), "#anchor").unwrap().schema;
-        assert_eq!(target.value().get("type").unwrap().as_str(), Some(kind));
+        assert_eq!(
+            target.value().get("type").unwrap().as_str().as_deref(),
+            Some(kind)
+        );
     }
     for version in ["0.3.0", "0.2.0-rc.1"] {
         let invalid = assess(&doc, Some(given(&catalog.replace("0.2.7+build", version))));
@@ -400,7 +412,10 @@ fn observer_can_inspect_partial_and_retained_chains_without_substitution() {
         partial.stop(),
         Some(&Stop::Incomplete(native::Gap::Unavailable))
     );
-    assert_eq!(partial.sites().next().unwrap().1.original_source(), raw);
+    assert_eq!(
+        partial.sites().next().unwrap().1.original_source(),
+        &raw[..]
+    );
     let catalog = br##" {"examples":{"t":{"$ref":"#/x-t"}},"x-t":{"input":null}} "##;
     let proof = qualification::assess(raw, [("urn:src", Some(catalog.to_vec()))])
         .unwrap()
@@ -409,9 +424,9 @@ fn observer_can_inspect_partial_and_retained_chains_without_substitution() {
     let chain = qualification::chain(&proof, Entry::Example("a", "t")).unwrap();
     let (uri, terminal) = chain.sites().last().unwrap();
     assert_eq!(uri, Some("urn:src"));
-    assert_eq!(terminal.original_source(), catalog);
+    assert_eq!(terminal.original_source(), &catalog[..]);
     assert_eq!(terminal.location().pointer.unwrap(), "/x-t");
-    assert_eq!(proof.as_bytes(), raw);
+    assert_eq!(proof.as_bytes(), &raw[..]);
 }
 
 #[test]
@@ -451,6 +466,74 @@ fn repeated_owner_cannot_hide_a_different_owner() {
         let result = assess(&doc, None);
         assert_eq!(result.findings.evidence["OBI-05"], Evidence::Violated);
         assert_eq!(result.findings.evidence["OBI-16"], Evidence::Inconclusive);
+    }
+}
+
+// A native consumer whose operations each have one alias: Ok for byte-backed
+// octets, Err for scalar text.
+fn byte_backed(aliases: [(&str, Result<&[u8], &str>); 2]) -> Assessment {
+    use openbindings_internal_json::{JsonLimits, NativeBuilder};
+    let mut b = NativeBuilder::for_iterative_events(JsonLimits::default());
+    b.begin_object().unwrap();
+    b.key("openbindings").unwrap();
+    b.string("0.2.0").unwrap();
+    b.key("operations").unwrap();
+    b.begin_object().unwrap();
+    for (key, alias) in aliases {
+        b.key(key).unwrap();
+        b.begin_object().unwrap();
+        b.key("aliases").unwrap();
+        b.begin_array().unwrap();
+        match alias {
+            Ok(octets) => b.bytes(octets).unwrap(),
+            Err(text) => b.string(text).unwrap(),
+        }
+        b.end().unwrap();
+        b.end().unwrap();
+    }
+    b.end().unwrap();
+    b.end().unwrap();
+    assess(&Document::from_json(b.finish().unwrap()), None)
+}
+
+#[test]
+fn byte_backed_aliases_are_unique_by_their_base64_text() {
+    // 50 octets span two 48-octet hash chunks.
+    let octets: Vec<u8> = (0..50).collect();
+    let text = String::from_utf8(backend::base64_bytes(&octets).collect()).unwrap();
+    for (aliases, expected) in [
+        (
+            [("one", Ok(&octets[..])), ("two", Err(&text[..]))],
+            Evidence::Violated,
+        ),
+        (
+            [("one", Err(&text[..])), ("two", Ok(&octets[..]))],
+            Evidence::Violated,
+        ),
+        (
+            [("one", Ok(&octets[..])), ("two", Ok(&octets[..]))],
+            Evidence::Violated,
+        ),
+        (
+            [("aGk=", Err("x")), ("two", Ok(&b"hi"[..]))],
+            Evidence::Violated,
+        ),
+        (
+            [("one", Ok(&octets[..])), ("two", Ok(&octets[..49]))],
+            Evidence::Met,
+        ),
+        // The Base64 of the first 48 octets ends exactly at a chunk.
+        (
+            [("one", Ok(&octets[..])), ("two", Err(&text[..64]))],
+            Evidence::Met,
+        ),
+        (
+            [("one", Ok(&octets[..48])), ("two", Err(&text[..64]))],
+            Evidence::Violated,
+        ),
+    ] {
+        let result = byte_backed(aliases);
+        assert_eq!(result.findings.evidence["OBI-05"], expected, "{aliases:?}");
     }
 }
 

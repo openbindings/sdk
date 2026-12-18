@@ -6,8 +6,14 @@
 pub mod allocation;
 pub mod backend;
 #[warn(missing_docs)]
+mod export;
+#[warn(missing_docs)]
 mod json;
+#[cfg(test)]
+mod probe;
 mod raw;
+#[cfg(test)]
+mod result_builder;
 pub use json::*;
 #[warn(missing_docs)]
 mod number;
@@ -27,3 +33,6 @@ pub mod work;
 #[warn(missing_docs)]
 mod conversion;
 pub use conversion::{ValueConversionError, ValueConversionErrorKind};
+mod construct;
+
+pub use conversion::{NativeBuilder, ValueConversionError as BuildError};

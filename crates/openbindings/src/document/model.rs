@@ -19,19 +19,47 @@ impl Entry {
         }
     }
 }
-fn text<'a>(value: JsonRef<'a>, field: &str) -> Option<&'a str> {
+fn scalar(value: JsonRef<'_>) -> Cow<'_, str> {
+    value.as_str().expect("conformant scalar text")
+}
+fn text<'a>(value: JsonRef<'a>, field: &str) -> Option<Cow<'a, str>> {
+    value.get(field).map(scalar)
+}
+fn texts<'a>(
+    value: JsonRef<'a>,
+    field: &str,
+) -> Option<impl ExactSizeIterator<Item = Cow<'a, str>>> {
     value
         .get(field)
-        .map(|value| value.as_str().expect("conformant scalar text"))
+        .map(|value| Texts(value.elements().expect("conformant string array")))
 }
-fn texts<'a>(value: JsonRef<'a>, field: &str) -> Option<impl ExactSizeIterator<Item = &'a str>> {
-    value.get(field).map(|value| {
-        value
-            .elements()
-            .expect("conformant string array")
-            .map(|value| value.as_str().expect("conformant scalar text"))
-    })
+/// Its own methods read only the text they return: `next`, `nth` and `last`
+/// produce one element, `count`, `len` and `size_hint` none. `Map` would run its
+/// closure over every element `nth` or `skip` passes. A std adaptor that skips
+/// through these methods still receives what it skips: `Skip::{count, last}`
+/// call `nth(n - 1)`, and others step with `next`, so a byte-backed element can
+/// be generated and dropped unseen. Stable `Iterator` cannot advance without
+/// returning the element (`advance_by` is unstable), so nothing stronger holds.
+struct Texts<I>(I);
+impl<'a, I: ExactSizeIterator<Item = JsonRef<'a>>> Iterator for Texts<I> {
+    type Item = Cow<'a, str>;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(scalar)
+    }
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.0.nth(n).map(scalar)
+    }
+    fn last(self) -> Option<Self::Item> {
+        self.0.last().map(scalar)
+    }
+    fn count(self) -> usize {
+        self.0.len()
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
 }
+impl<'a, I: ExactSizeIterator<Item = JsonRef<'a>>> ExactSizeIterator for Texts<I> {}
 fn flag(value: JsonRef<'_>, field: &str) -> Option<bool> {
     value
         .get(field)
@@ -63,7 +91,7 @@ macro_rules! entry {
                 self.entry.value.view()
             }
             /// Optional human-facing description; absence is distinct from empty text.
-            pub fn description(&self) -> Option<&str> {
+            pub fn description(&self) -> Option<Cow<'_, str>> {
                 text(self.value(), "description")
             }
         }
@@ -138,18 +166,22 @@ impl ConformantDocument {
     }
     /// The specification version declaration, distinct from the interface's version label.
     pub fn openbindings(&self) -> &str {
-        text(self.value(), "openbindings").expect("conformant version")
+        match text(self.value(), "openbindings").expect("conformant version") {
+            Cow::Borrowed(version) => version,
+            // Canonical Base64 has no '.', which every SemVer version contains.
+            Cow::Owned(_) => unreachable!("a conformant version is never byte-backed"),
+        }
     }
     /// Optional human-friendly label. The label does not identify the interface.
-    pub fn name(&self) -> Option<&str> {
+    pub fn name(&self) -> Option<Cow<'_, str>> {
         text(self.value(), "name")
     }
     /// Optional interface version label, distinct from the specification version.
-    pub fn version(&self) -> Option<&str> {
+    pub fn version(&self) -> Option<Cow<'_, str>> {
         text(self.value(), "version")
     }
     /// Optional human-facing interface description.
-    pub fn description(&self) -> Option<&str> {
+    pub fn description(&self) -> Option<Cow<'_, str>> {
         text(self.value(), "description")
     }
     /// Retain all operations in lexical key order.
@@ -223,11 +255,12 @@ impl Operation {
         flag(self.value(), "deprecated")
     }
     /// Optional descriptive tags in authored order. Order carries no meaning and a repeated tag adds nothing.
-    pub fn tags(&self) -> Option<impl ExactSizeIterator<Item = &str>> {
+    pub fn tags(&self) -> Option<impl ExactSizeIterator<Item = Cow<'_, str>>> {
         texts(self.value(), "tags")
     }
     /// Optional aliases in authored order. They share the operation identifier namespace and their order carries no meaning.
-    pub fn aliases(&self) -> Option<impl ExactSizeIterator<Item = &str>> {
+    /// Text the document holds is borrowed; a byte-backed alias is its canonical Base64, generated for the caller on each read.
+    pub fn aliases(&self) -> Option<impl ExactSizeIterator<Item = Cow<'_, str>>> {
         texts(self.value(), "aliases")
     }
     /// The optional input schema in its retained original document context.
@@ -293,24 +326,25 @@ impl Operation {
     }
 }
 impl Binding {
-    /// The referenced operation's key, never an alias.
-    pub fn operation_key(&self) -> &str {
+    /// The referenced operation's key, never an alias. Text the declaration holds
+    /// is borrowed; a byte-backed reference is generated for the caller on each read.
+    pub fn operation_key(&self) -> Cow<'_, str> {
         text(self.value(), "operation").expect("conformant operation key")
     }
     /// Retain the referenced operation in the same document snapshot.
     pub fn operation(&self) -> Operation {
         self.document()
-            .operation(self.operation_key())
+            .operation(&self.operation_key())
             .expect("conformant operation relation")
     }
-    /// The referenced source's key.
-    pub fn source_key(&self) -> &str {
+    /// The referenced source's key, borrowed or generated as [`Self::operation_key`] is.
+    pub fn source_key(&self) -> Cow<'_, str> {
         text(self.value(), "source").expect("conformant source key")
     }
     /// Retain the referenced source in the same document snapshot.
     pub fn source(&self) -> Source {
         self.document()
-            .source(self.source_key())
+            .source(&self.source_key())
             .expect("conformant source relation")
     }
     /// Among bindings of this operation, a higher integer expresses stronger author preference.
@@ -342,7 +376,7 @@ impl Binding {
 }
 impl Source {
     /// The exact decoded kind name, without asserting compatibility or provider support.
-    pub fn kind(&self) -> &str {
+    pub fn kind(&self) -> Cow<'_, str> {
         text(self.value(), "kind").expect("conformant kind")
     }
     /// Retain opaque source data, preserving explicit null separately from absence.
@@ -351,25 +385,32 @@ impl Source {
     }
 }
 impl Dependency {
-    /// The referenced operation's key, never an alias.
-    pub fn operation_key(&self) -> &str {
+    /// The referenced operation's key, never an alias, borrowed or generated as
+    /// [`Binding::operation_key`] is.
+    pub fn operation_key(&self) -> Cow<'_, str> {
         text(self.value(), "operation").expect("conformant operation key")
     }
     /// Retain the referenced operation in the same document snapshot.
     pub fn operation(&self) -> Operation {
         self.document()
-            .operation(self.operation_key())
+            .operation(&self.operation_key())
             .expect("conformant operation relation")
     }
     /// Optional any-of constraint on kind. A present list contains one or more unique kinds
     /// in authored order. Order carries no meaning. Absence accepts every kind.
-    pub fn kinds(&self) -> Option<impl ExactSizeIterator<Item = &str>> {
+    pub fn kinds(&self) -> Option<impl ExactSizeIterator<Item = Cow<'_, str>>> {
         texts(self.value(), "kinds")
     }
     /// Compare exact kind names without assuming compatibility or retrieval.
     pub fn accepts_kind(&self, kind: &str) -> bool {
-        self.kinds()
-            .is_none_or(|mut names| names.any(|name| name == kind))
+        // Equality only: a byte-backed kind streams its Base64 rather than
+        // encoding a string that `kinds` would hand to the caller.
+        self.value().get("kinds").is_none_or(|kinds| {
+            kinds
+                .elements()
+                .expect("conformant string array")
+                .any(|name| name.as_string().expect("conformant kind").eq_str(kind))
+        })
     }
 }
 impl Example {

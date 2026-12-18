@@ -1090,7 +1090,7 @@ fn bounds(
                 ("maximum", true) => "exclusiveMaximum",
                 _ => key,
             };
-            decision = decision.side(side, named, bound.value.text(), attempt)?;
+            decision = decision.side(side, named, &bound.value.text(), attempt)?;
         }
     }
     let reason = match (t, c) {
@@ -1107,7 +1107,7 @@ fn bounds(
             )
         }
         (None, Some(c)) => {
-            attempt.allocate(c.value.text().len().saturating_add(128))?;
+            attempt.allocate(c.value.encoded_len().saturating_add(128))?;
             report!(
                 attempt,
                 "{key}: candidate has {key} {}{} but target is unconstrained",
@@ -1116,7 +1116,7 @@ fn bounds(
             )
         }
         (Some(t), None) => {
-            attempt.allocate(t.value.text().len().saturating_add(128))?;
+            attempt.allocate(t.value.encoded_len().saturating_add(128))?;
             report!(
                 attempt,
                 "{key}: candidate missing {key} required by target {}{}",
@@ -1369,9 +1369,9 @@ fn render(v: &Value, depth: usize, attempt: &mut Attempt<'_>) -> Result<String, 
         Value::Null => out.push_str("null"),
         Value::Boolean(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) | Value::Cycle { authored: n, .. } => {
-            attempt.allocate(n.text().len())?;
-            attempt.work(n.text().len())?;
-            out.push_str(n.text());
+            attempt.allocate(n.encoded_len())?;
+            attempt.work(n.encoded_len())?;
+            out.push_str(&n.text());
         }
         Value::String(s) => return quote(s, attempt),
         Value::Array(a) | Value::Union(a) => {

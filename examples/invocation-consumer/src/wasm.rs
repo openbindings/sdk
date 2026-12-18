@@ -33,7 +33,7 @@ pub async fn describe_local_kinds() -> Result<String, JsValue> {
             .describe_kind(request, CancellationToken::new())
             .await
             .map_err(failure)?;
-        descriptions.push(description.value().value().text().to_owned());
+        descriptions.push(description.value().value().text().into_owned());
     }
     Ok(format!("[{}]", descriptions.join(",")))
 }
@@ -54,7 +54,7 @@ async fn exchange<F: Future<Output = Result<(), InvocationError>>>(
                 OutputEvent::Output(output) => value = Some(output),
                 OutputEvent::Complete => {
                     return value
-                        .map(|v: JsonValue| v.text().to_owned())
+                        .map(|v: JsonValue| v.text().into_owned())
                         .ok_or_else(|| JsValue::from_str("missing output"));
                 }
                 OutputEvent::Error(error) => return Err(failure(error)),

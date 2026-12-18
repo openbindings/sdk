@@ -223,7 +223,7 @@ async fn checked_pull<E, F: Future<Output = Result<PullOutcome, PullFailure<E>>>
     let result = match response {
         Ok(PullOutcome::Pulled(result)) => result,
         Ok(PullOutcome::Challenge(challenge)) => {
-            attempt.response(challenge.value().value().text().len())?;
+            attempt.response(challenge.value().value().encoded_len())?;
             return Ok(PullOutcome::Challenge(challenge));
         }
         Err(PullFailure::Cancelled) => return Err(PullError::Cancelled),

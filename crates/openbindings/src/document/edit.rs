@@ -271,10 +271,10 @@ impl WriteJson for JsonValue {
         if self.has_duplicate_names() {
             return Err(EditError::DuplicateMembers);
         }
-        Ok(Some(self.bytes().len()))
+        Ok(Some(self.encoded_len()))
     }
     fn write(&self, out: &mut BoundedWriter) -> Result<(), EditError> {
-        out.write_all(self.bytes()).map_err(|_| limit(out.limits))
+        out.write_all(&self.bytes()).map_err(|_| limit(out.limits))
     }
 }
 struct BoundedWriter {

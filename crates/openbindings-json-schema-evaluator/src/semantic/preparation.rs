@@ -89,11 +89,11 @@ pub(super) fn meta_syntax(
             continue;
         }
         for field in value.members().into_iter().flatten() {
-            control.charge_work(field.name.text().len().saturating_add(1))?;
+            control.charge_work(field.name.encoded_len().saturating_add(1))?;
             let Some(keyword) = field.name.as_str() else {
                 continue;
             };
-            let Some(selector) = profile.selector(keyword, field.value) else {
+            let Some(selector) = profile.selector(&keyword, field.value) else {
                 continue;
             };
             control.charge_allocation(64)?;
@@ -324,12 +324,14 @@ impl<'s> Reachable<'s> {
                 // Each original occurrence retains its own keyword/effect
                 // identity even when immutable static query results are shared.
                 memory::map(&mut self.queries, 0, control)?;
-                let query = self.shared_queries.query(node, reference, control)?;
+                let query = self
+                    .shared_queries
+                    .query(node, reference.clone(), control)?;
                 self.queries
                     .insert((node, ReferenceKind::for_keyword(keyword)), query.clone());
                 match query.as_ref() {
                     Ok(target) => {
-                        self.target(target, keyword, reference, space, scratch)?;
+                        self.target(target, keyword, &reference, space, scratch)?;
                     }
                     Err(QueryFailure::ResourceUnavailable(uri)) => {
                         // A cache hit still clones/hashes the missing name and
@@ -405,10 +407,11 @@ fn scan_fields(
     let mut leaf = true;
     if let Some(fields) = schema.value.members() {
         for field in fields {
-            control.charge_work(field.name.text().len().saturating_add(1))?;
+            control.charge_work(field.name.encoded_len().saturating_add(1))?;
             let Some(keyword) = field.name.as_str() else {
                 continue;
             };
+            let keyword = &*keyword;
             // Presence disqualifies even empty or malformed applicators.
             // A permissive custom meta-schema can admit those operands;
             // finding no child positions does not make their behavior inert.
@@ -479,7 +482,7 @@ fn prepare_readings(
     }
     let mut prepare_pattern = |pattern: JsonRef<'_>| -> Result<(), PreparationFailure> {
         if let Some(source) = pattern.as_str() {
-            let reading = construction.pattern(source)?;
+            let reading = construction.pattern(&source)?;
             memory::map(readings, 0, control)?;
             readings.insert(backend::occurrence(pattern), reading);
         }

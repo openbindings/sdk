@@ -42,7 +42,13 @@ fn original_queries_and_reached_checks_isolate_the_two_supplied_false_refusals()
             assert_eq!(routed.dynamic_name, target.dynamic_name);
             space.check_known_node(target.node).unwrap();
             assert_eq!(
-                space.node(target.node).value.get("type").unwrap().as_str(),
+                space
+                    .node(target.node)
+                    .value
+                    .get("type")
+                    .unwrap()
+                    .as_str()
+                    .as_deref(),
                 Some("string")
             );
             assert_eq!(
@@ -60,7 +66,13 @@ fn queries_retain_exact_contained_selection_and_supplied_alias_conflicts() {
     let t = space.query(e.entry(), "https://e.test/r").unwrap();
     space.check_known_node(t.node).unwrap();
     assert_eq!(
-        space.node(t.node).value.get("type").unwrap().as_str(),
+        space
+            .node(t.node)
+            .value
+            .get("type")
+            .unwrap()
+            .as_str()
+            .as_deref(),
         Some("integer")
     );
     let e = env(

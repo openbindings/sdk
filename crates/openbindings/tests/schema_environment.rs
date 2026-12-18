@@ -284,7 +284,7 @@ fn original_sources_bases_and_resource_roots_are_separate() {
     );
     drop((env, root, selected, supplied));
     assert_eq!(
-        nested.value().get("type").unwrap().as_str(),
+        nested.value().get("type").unwrap().as_str().as_deref(),
         Some("boolean")
     );
 }
@@ -436,7 +436,12 @@ fn unknown_required_vocabularies_do_not_certify_external_name_absence() {
         .find(|r| r.uri == "https://fetch.test/unknown")
         .unwrap();
     assert_eq!(
-        original.document.get("$schema").unwrap().as_str(),
+        original
+            .document
+            .get("$schema")
+            .unwrap()
+            .as_str()
+            .as_deref(),
         Some("https://dialect.test/custom")
     );
     assert!(original.document.get("$defs").is_some());
@@ -502,7 +507,8 @@ fn exact_contained_identifiers_outrank_normalized_aliases_for_general_queries() 
                 .value()
                 .get("type")
                 .unwrap()
-                .as_str(),
+                .as_str()
+                .as_deref(),
             Some(expected)
         );
     }
@@ -741,7 +747,7 @@ fn document_and_external_schema_locations_use_the_original_source_coordinates() 
         .resolve(&env.root(), "https://example.test/schema#/properties/field")
         .unwrap()
         .schema;
-    let expected = value(subtree.text())
+    let expected = value(&subtree.text())
         .at("/properties/field")
         .unwrap()
         .location();

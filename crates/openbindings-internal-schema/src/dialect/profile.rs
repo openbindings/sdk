@@ -86,14 +86,14 @@ impl Profile {
         };
         for field in fields {
             control.check()?;
-            let bytes = field.name.text().len();
+            let bytes = openbindings_internal_json::backend::byte_range(field.name).len();
             control.charge_work(bytes.saturating_mul(16))?;
             control.charge_allocation(bytes.saturating_mul(8).saturating_add(64))?;
             let uri = field
                 .name
                 .as_str()
                 .ok_or(ProfileFailure::InvalidVocabularyMap)?;
-            if !normalized_vocabulary_uri(uri) {
+            if !normalized_vocabulary_uri(&uri) {
                 return Err(ProfileFailure::InvalidVocabularyMap.into());
             }
             let required = field
@@ -103,7 +103,7 @@ impl Profile {
             // Vocabulary identifiers name processing contracts. Schema-resource
             // retrieval aliases (including an empty fragment) do not rename
             // those contracts.
-            let vocabulary = match uri {
+            let vocabulary = match &*uri {
                 "https://json-schema.org/draft/2020-12/vocab/core" => {
                     if !required {
                         return Err(ProfileFailure::CoreNotRequired.into());
@@ -212,7 +212,7 @@ impl Profile {
                 if let Some(selector) = field
                     .name
                     .as_str()
-                    .and_then(|k| self.selector(k, field.value))
+                    .and_then(|k| self.selector(&k, field.value))
                 {
                     crate::schema_index::selected_children(field.value, selector, &mut visit);
                 }

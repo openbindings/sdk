@@ -4,6 +4,7 @@
 //! The complete localized-resource snapshot and read-shape controls bind this
 //! table to those validators. This table does not apply to actual custom metas.
 use crate::{Control, Failure, FailureReason, JsonKind, JsonRef, dialect::Dialect};
+use openbindings_internal_json::backend::byte_range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Children {
@@ -140,35 +141,36 @@ fn cut(bytes: &mut usize, child: JsonRef<'_>, control: &dyn Control) -> Result<(
     // Wrong kinds, and especially dependencies' string arrays in ALL editions,
     // retain their complete extent. Each cut is one disjoint immediate token.
     if matches!(child.kind(), JsonKind::Object | JsonKind::Boolean) {
-        *bytes = subtract(*bytes, child.text().len())?;
+        *bytes = subtract(*bytes, byte_range(child).len())?;
     }
     Ok(())
 }
 
 fn extent(value: JsonRef<'_>, dialect: Dialect, control: &dyn Control) -> Result<usize, Failure> {
     control.check()?;
-    let mut bytes = value.text().len();
+    let mut bytes = byte_range(value).len();
     for field in value.members().into_iter().flatten() {
-        let work = field
-            .name
-            .text()
+        let work = byte_range(field.name)
             .len()
             .checked_add(1)
             .ok_or_else(invalid_extent)?;
         control.charge_work(work)?;
         let keyword = field.name.as_str();
-        if !keyword.is_some_and(|name| constrained(name, dialect)) {
+        if !keyword
+            .as_deref()
+            .is_some_and(|name| constrained(name, dialect))
+        {
             // Fixed metas leave unknown properties unconstrained. Keep the
             // complete name and one value token, but do not reserve work for an
             // opaque payload they never inspect. A non-scalar name cannot equal
             // any of the fixed ASCII names above.
-            bytes = subtract(bytes, field.value.text().len())?;
+            bytes = subtract(bytes, byte_range(field.value).len())?;
             continue;
         }
-        let keyword = keyword.expect("constrained ASCII name");
+        let keyword = keyword.as_deref().expect("constrained ASCII name");
         if reference_string(keyword, dialect) && field.value.kind() == JsonKind::String {
             control.charge_work(1)?;
-            bytes = subtract(bytes, field.value.text().len())?;
+            bytes = subtract(bytes, byte_range(field.value).len())?;
             continue;
         }
         match children(keyword, field.value, dialect) {
@@ -219,9 +221,9 @@ pub(super) fn reserve(
     // Every pinned localized meta-schema gives const the true schema. Syntax
     // checking retains no copy or traversal storage for its existing payload.
     // Keep the work reservation independent of this storage-only adjustment.
-    let allocation_bytes = value
-        .get("const")
-        .map_or(Ok(bytes), |operand| subtract(bytes, operand.text().len()))?;
+    let allocation_bytes = value.get("const").map_or(Ok(bytes), |operand| {
+        subtract(bytes, byte_range(operand).len())
+    })?;
     reserve_bytes(bytes, allocation_bytes, control)
 }
 

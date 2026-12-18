@@ -40,7 +40,7 @@ fn updates(request: &PullRequest, result: &PullResult) -> Result<ConformantDocum
     )
 }
 fn value(document: &ConformantDocument) -> Value {
-    serde_json::from_slice(document.as_bytes()).unwrap()
+    serde_json::from_slice(&document.as_bytes()).unwrap()
 }
 fn keys(document: &Value, map: &str) -> BTreeSet<String> {
     document[map]

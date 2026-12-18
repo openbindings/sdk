@@ -129,7 +129,7 @@ async fn list<E, F: Future<Output = Result<Vec<KindSummary>, E>>>(
         }
         bytes = bytes
             .saturating_add(usize::from(index != 0))
-            .saturating_add(value.value().value().text().len());
+            .saturating_add(value.value().value().encoded_len());
         bound(bytes, limits.max_response_bytes, "response-bytes")?;
     }
     bound(bytes, limits.max_response_bytes, "response-bytes")?;
@@ -148,7 +148,7 @@ async fn describe<E, F: Future<Output = Result<KindDescription, E>>>(
         return Err(KindError::Cancelled);
     }
     bound(
-        request.value().value().text().len(),
+        request.value().value().encoded_len(),
         limits.max_request_bytes,
         "request-bytes",
     )?;
@@ -163,7 +163,7 @@ async fn describe<E, F: Future<Output = Result<KindDescription, E>>>(
         return Err(KindError::Cancelled);
     }
     bound(
-        value.value().value().text().len(),
+        value.value().value().encoded_len(),
         limits.max_response_bytes,
         "response-bytes",
     )?;
@@ -182,7 +182,7 @@ async fn check<E, F: Future<Output = Result<CheckResult, CheckFailure<E>>>>(
         return Err(KindError::Cancelled);
     }
     bound(
-        request.value().value().text().len(),
+        request.value().value().encoded_len(),
         limits.max_request_bytes,
         "request-bytes",
     )?;
@@ -202,7 +202,7 @@ async fn check<E, F: Future<Output = Result<CheckResult, CheckFailure<E>>>>(
         return Err(KindError::Cancelled);
     }
     bound(
-        value.value().value().text().len(),
+        value.value().value().encoded_len(),
         limits.max_response_bytes,
         "response-bytes",
     )?;

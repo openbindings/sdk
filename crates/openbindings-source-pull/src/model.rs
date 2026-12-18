@@ -33,7 +33,7 @@ macro_rules! finite {
         pub enum $name { $(#[doc=$text] $variant),+ }
         impl $name {
             fn read(value:openbindings::JsonRef<'_>)->Result<Self,CarrierError> {
-                match value.as_str() { $(Some($text)=>Ok(Self::$variant),)+ _=>Err(CarrierError::from(CarrierErrorKind::FieldType($field))) }
+                match value.as_str().as_deref() { $(Some($text)=>Ok(Self::$variant),)+ _=>Err(CarrierError::from(CarrierErrorKind::FieldType($field))) }
             }
             /// Return the published carrier spelling.
             pub fn as_str(self)->&'static str { match self { $(Self::$variant=>$text),+ } }

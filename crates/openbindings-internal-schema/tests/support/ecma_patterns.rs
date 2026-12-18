@@ -48,7 +48,7 @@ fn spec(fixture: &JsonValue) -> Spec {
             .get(name)
             .and_then(|v| v.elements())
             .expect(name)
-            .map(|v| v.as_str().expect("scalar string").to_owned())
+            .map(|v| v.as_str().expect("scalar string").into_owned())
             .collect()
     };
     Spec {
@@ -61,7 +61,7 @@ fn spec(fixture: &JsonValue) -> Spec {
         decorations: list("decorations"),
         prerelease: list("prerelease"),
         build: list("build"),
-        digest: text("digest").to_owned(),
+        digest: text("digest").into_owned(),
         matches: strings("matches")
             .iter()
             .map(|hex| {

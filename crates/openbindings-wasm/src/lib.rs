@@ -6,6 +6,7 @@ use openbindings::*;
 #[cfg(feature = "json-schema-evaluator")]
 use openbindings_json_schema_evaluator::{DefaultEvaluator, DefaultValidator, Limits};
 use serde_json::json;
+use std::borrow::Cow;
 use std::cell::Cell;
 use wasm_bindgen::prelude::*;
 
@@ -51,7 +52,7 @@ fn schema_location(text: &str) -> Result<SchemaOrigin, JsValue> {
     let value = JsonValue::parse(text).map_err(|_| invalid())?;
     let retrieval = match value.get("retrieval_uri") {
         Some(uri) if uri.kind() == JsonKind::Null => None,
-        Some(uri) => Some(uri.as_str().ok_or_else(invalid)?.to_owned()),
+        Some(uri) => Some(uri.as_str().ok_or_else(invalid)?.into_owned()),
         None => return Err(invalid()),
     };
     let pointer = value
@@ -450,7 +451,7 @@ impl WasmDocument {
                 .chain(indices.iter().map(|index| {
                     values
                         .get(*index as usize)
-                        .map_or(usize::MAX, |value| value.value.text().len())
+                        .map_or(usize::MAX, |value| value.value.encoded_len())
                 }))
             {
                 size = size
@@ -470,7 +471,7 @@ impl WasmDocument {
             let mut text = String::with_capacity(size);
             for (chunk, index) in chunks.iter().zip(&indices) {
                 text.push_str(chunk);
-                text.push_str(values[*index as usize].value.text());
+                text.push_str(&values[*index as usize].value.text());
             }
             text.push_str(chunks.last().expect("fragment layout was checked"));
             self.edit_batch(&text, envelope)
@@ -912,7 +913,7 @@ impl WasmDocument {
                 None => Err(openbindings_internal_json::backend::string_pointer(pointer)
                     .ok_or_else(|| edit_error(EditError::InvalidPointer))?),
             };
-            let value = match row.get("op").and_then(|v| v.as_str()) {
+            let value = match row.get("op").and_then(|v| v.as_str()).as_deref() {
                 Some("set") => Some(
                     row.get("value")
                         .ok_or_else(|| error("missing-value", "set requires a value"))?
@@ -929,7 +930,7 @@ impl WasmDocument {
             .zip(&values)
             .map(|(pointer, value)| {
                 let pointer = match pointer {
-                    Ok(text) => PointerRef::from(*text),
+                    Ok(text) => PointerRef::from(&**text),
                     Err(exact) => PointerRef::from(exact),
                 };
                 match value {
@@ -956,17 +957,18 @@ fn admission_error(error: InputError) -> JsValue {
     }
 }
 // Only the declared scalar projection crosses the metadata boundary. Borrow
-// strings while encoding; no entry boxes or document references escape to JS.
+// strings while encoding, generating only byte-backed text; no entry boxes or
+// document references escape to JS.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct OperationMetadata<'a> {
     key: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<&'a str>,
+    description: Option<Cow<'a, str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    tags: Option<Vec<&'a str>>,
+    tags: Option<Vec<Cow<'a, str>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    aliases: Option<Vec<&'a str>>,
+    aliases: Option<Vec<Cow<'a, str>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     deprecated: Option<bool>,
 }
@@ -983,10 +985,10 @@ fn operation_metadata(view: &Operation) -> OperationMetadata<'_> {
 #[serde(rename_all = "camelCase")]
 struct BindingMetadata<'a> {
     key: &'a str,
-    operation_key: &'a str,
-    source_key: &'a str,
+    operation_key: Cow<'a, str>,
+    source_key: Cow<'a, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<&'a str>,
+    description: Option<Cow<'a, str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     preference: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1009,9 +1011,9 @@ fn binding_metadata(view: &Binding) -> BindingMetadata<'_> {
 #[serde(rename_all = "camelCase")]
 struct SourceMetadata<'a> {
     key: &'a str,
-    kind: &'a str,
+    kind: Cow<'a, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<&'a str>,
+    description: Option<Cow<'a, str>>,
 }
 fn source_metadata(view: &Source) -> SourceMetadata<'_> {
     SourceMetadata {
@@ -1024,11 +1026,11 @@ fn source_metadata(view: &Source) -> SourceMetadata<'_> {
 #[serde(rename_all = "camelCase")]
 struct DependencyMetadata<'a> {
     key: &'a str,
-    operation_key: &'a str,
+    operation_key: Cow<'a, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<&'a str>,
+    description: Option<Cow<'a, str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    kinds: Option<Vec<&'a str>>,
+    kinds: Option<Vec<Cow<'a, str>>>,
 }
 fn dependency_metadata(view: &Dependency) -> DependencyMetadata<'_> {
     DependencyMetadata {
@@ -1043,7 +1045,7 @@ fn dependency_metadata(view: &Dependency) -> DependencyMetadata<'_> {
 struct ExampleMetadata<'a> {
     key: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<&'a str>,
+    description: Option<Cow<'a, str>>,
 }
 fn example_metadata(view: &Example) -> ExampleMetadata<'_> {
     ExampleMetadata {
@@ -1331,26 +1333,31 @@ impl std::fmt::Debug for WasmPrepared {
 #[wasm_bindgen]
 impl WasmPrepared {
     pub fn evaluate(&self, value: &WasmJson, cancelled: bool) -> String {
-        encoded(exact::json(
-            &self
-                .prepared
-                .evaluate_with_control(&value.value, &control(cancelled)),
-        ))
+        self.evaluate_value(&value.value, cancelled)
     }
     pub fn explain(&self, value: &WasmJson, cancelled: bool) -> String {
-        encoded(exact::json(
-            &self
-                .prepared
-                .explain_with_control(&value.value, &control(cancelled)),
-        ))
+        self.explain_value(&value.value, cancelled)
+    }
+    fn evaluate_value(&self, value: &JsonValue, cancelled: bool) -> String {
+        let outcome = if cancelled {
+            self.prepared.evaluate_with_control(value, &control(true))
+        } else {
+            self.prepared.evaluate(value)
+        };
+        encoded(exact::json(&outcome))
+    }
+    fn explain_value(&self, value: &JsonValue, cancelled: bool) -> String {
+        let outcome = if cancelled {
+            self.prepared.explain_with_control(value, &control(true))
+        } else {
+            self.prepared.explain(value)
+        };
+        encoded(exact::json(&outcome))
     }
     #[wasm_bindgen(js_name=evaluateJson)]
     pub fn evaluate_json(&self, bytes: &[u8], cancelled: bool) -> Result<String, JsValue> {
         let value = JsonValue::parse(bytes).map_err(input_error)?;
-        let outcome = self
-            .prepared
-            .evaluate_with_control(&value, &control(cancelled));
-        Ok(encoded(exact::json(&outcome)))
+        Ok(self.evaluate_value(&value, cancelled))
     }
     /// As [`Self::evaluate_json`], for text encoded into module memory directly.
     #[wasm_bindgen(js_name=evaluateJsonText)]
@@ -1361,10 +1368,7 @@ impl WasmPrepared {
     #[wasm_bindgen(js_name=explainJson)]
     pub fn explain_json(&self, bytes: &[u8], cancelled: bool) -> Result<String, JsValue> {
         let value = JsonValue::parse(bytes).map_err(input_error)?;
-        let outcome = self
-            .prepared
-            .explain_with_control(&value, &control(cancelled));
-        Ok(encoded(exact::json(&outcome)))
+        Ok(self.explain_value(&value, cancelled))
     }
     /// As [`Self::explain_json`], for text encoded into module memory directly.
     #[wasm_bindgen(js_name=explainJsonText)]
@@ -1752,7 +1756,7 @@ fn operation_direct(view: &Operation, js_key: &JsValue) -> JsValue {
     let description = view.description();
     let deprecated = view.deprecated();
     if aliases.is_none() && tags.is_none() {
-        return operation_scalars(js_key, description, deprecated);
+        return operation_scalars(js_key, description.as_deref(), deprecated);
     }
     let alias_count = aliases.as_ref().map_or(0, |items| items.len());
     let tag_count = tags.as_ref().map_or(0, |items| items.len());
@@ -1772,13 +1776,13 @@ fn operation_direct(view: &Operation, js_key: &JsValue) -> JsValue {
         } as u32);
     };
     if let Some(description) = description {
-        add(description);
+        add(&description);
     }
     for value in aliases.into_iter().flatten() {
-        add(value);
+        add(&value);
     }
     for value in tags.into_iter().flatten() {
-        add(value);
+        add(&value);
     }
     operation_packed(
         js_key,

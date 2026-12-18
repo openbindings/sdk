@@ -13,7 +13,7 @@ fn as_bytes_include_whitespace_and_rebased_children_have_local_locations() {
         JsonValue::parse(r#"{"child":{"openbindings":"0.2.0","operations":{},"unknown":true}}"#)
             .unwrap();
     let child = parent.get("child").unwrap().to_owned();
-    let expected = child.text().to_owned();
+    let expected = child.text().into_owned();
     let doc = Document::from_json(child);
     drop(parent);
     assert_eq!(doc.as_bytes(), expected.as_bytes());

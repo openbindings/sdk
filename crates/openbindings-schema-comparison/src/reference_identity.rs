@@ -18,7 +18,8 @@ pub(crate) type ReferenceKey = ((usize, usize), bool, Name);
 /// different targets. Formatting this context never prints caller values.
 #[derive(Clone)]
 pub struct ReferenceContext<'a> {
-    pub(crate) spelling: &'a str,
+    // Borrowed from parsed text; byte-backed reference data is canonical Base64.
+    pub(crate) spelling: std::borrow::Cow<'a, str>,
     pub(crate) schema: JsonRef<'a>,
     pub(crate) resource: JsonValue,
     pub(crate) base: Option<String>,
@@ -30,9 +31,10 @@ impl std::fmt::Debug for ReferenceContext<'_> {
     }
 }
 impl<'a> ReferenceContext<'a> {
-    /// Decoded reference spelling, without URI normalization.
-    pub fn spelling(&self) -> &'a str {
-        self.spelling
+    /// Decoded reference spelling, without URI normalization. A byte-backed
+    /// value is spelled as its canonical Base64 text.
+    pub fn spelling(&self) -> &str {
+        &self.spelling
     }
     /// Original schema containing the reference and its siblings.
     pub fn schema(&self) -> JsonRef<'a> {
@@ -345,7 +347,7 @@ impl Inventory {
             if let Some(reference) = schema.get(keyword) {
                 let text = reference.as_str().ok_or(FailureKind::InvalidReference)?;
                 attempt.work(text.len().saturating_mul(8).saturating_add(1))?;
-                if !uri::valid(text) {
+                if !uri::valid(&text) {
                     return Err(Failure::from(FailureKind::InvalidReference));
                 }
                 attempt.allocate(path.len().saturating_mul(2).saturating_add(256))?;

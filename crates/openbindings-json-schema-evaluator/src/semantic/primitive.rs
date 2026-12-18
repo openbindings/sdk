@@ -133,7 +133,7 @@ impl Run<'_> {
         })
     }
     fn typed(&mut self, name: JsonRef<'_>, value: JsonRef<'_>) -> Result<bool, NoVerdict> {
-        Ok(match name.as_str().ok_or_else(shape)? {
+        Ok(match &*name.as_str().ok_or_else(shape)? {
             "null" => value.kind() == JsonKind::Null,
             "boolean" => value.kind() == JsonKind::Boolean,
             "object" => value.kind() == JsonKind::Object,

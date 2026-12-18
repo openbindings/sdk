@@ -826,12 +826,14 @@ dependencies = [
 name = "openbindings-internal-json"
 version = "0.2.0-alpha.1"
 dependencies = [
+ "base64",
  "itoa",
  "jsonschema-value",
  "num-bigint",
  "num-traits",
  "serde",
  "serde_json",
+ "zmij",
 ]
 
 [[package]]

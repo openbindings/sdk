@@ -5,6 +5,7 @@ use crate::{
     budget::Attempt,
 };
 use openbindings::JsonRef;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 type Map<'a> = BTreeMap<&'a str, JsonRef<'a>>;
@@ -17,8 +18,16 @@ enum Section {
 }
 type Labels<'a> = BTreeMap<(Section, &'a str), ()>;
 
-fn key(value: JsonRef<'_>) -> Result<&str, Failure> {
+// A string value can be byte-backed, so its text may be owned.
+fn key(value: JsonRef<'_>) -> Result<Cow<'_, str>, Failure> {
     value.as_str().ok_or_else(|| Rule::Identifier.into())
+}
+// Member names have no byte backing, so a map key borrows its document.
+fn map_key(name: JsonRef<'_>) -> Result<&str, Failure> {
+    match key(name)? {
+        Cow::Borrowed(name) => Ok(name),
+        Cow::Owned(_) => unreachable!("a member name has no byte backing"),
+    }
 }
 fn member<'a>(value: JsonRef<'a>, field: &str) -> JsonRef<'a> {
     value.get(field).expect("admitted carrier field")
@@ -27,7 +36,7 @@ fn index<'a>(value: Option<JsonRef<'a>>, attempt: &mut Attempt<'_>) -> Result<Ma
     let mut map = Map::new();
     if let Some(value) = value {
         for entry in value.members().expect("admitted map") {
-            let name = key(entry.name)?;
+            let name = map_key(entry.name)?;
             attempt.map_insert::<&str, JsonRef<'_>>(map.len(), name.len())?;
             map.insert(name, entry.value);
         }
@@ -39,8 +48,17 @@ fn lookup<'a>(
     name: &str,
     attempt: &mut Attempt<'_>,
 ) -> Result<Option<JsonRef<'a>>, Failure> {
+    Ok(lookup_entry(map, name, attempt)?.map(|(_, value)| value))
+}
+// The stored key equals `name` and outlives it, so a label decoded from a
+// value can be retained as that key without copying its text.
+fn lookup_entry<'a>(
+    map: &Map<'a>,
+    name: &str,
+    attempt: &mut Attempt<'_>,
+) -> Result<Option<(&'a str, JsonRef<'a>)>, Failure> {
     attempt.search(map.len(), name.len())?;
-    Ok(map.get(name).copied())
+    Ok(map.get_key_value(name).map(|(&key, &value)| (key, value)))
 }
 fn contains(
     labels: &Labels<'_>,
@@ -140,9 +158,10 @@ impl<'a> Maps<'a> {
                     "bindings" if Some(name) != own_binding => (Section::Bindings, &self.bindings),
                     _ => return Err(Rule::Uses.into()),
                 };
-                if lookup(map, name, attempt)?.is_none()
-                    || !retain(&mut uses, section, name, attempt)?
-                {
+                let Some((name, _)) = lookup_entry(map, name, attempt)? else {
+                    return Err(Rule::Uses.into());
+                };
+                if !retain(&mut uses, section, name, attempt)? {
                     return Err(Rule::Uses.into());
                 }
             }
@@ -173,7 +192,7 @@ fn addition_failure(
         if let Err(error) = attempt.work(name.len().saturating_add(1)) {
             return error;
         }
-        if entry.get(field).and_then(|value| value.as_str()) == Some(name) {
+        if entry.get(field).and_then(|value| value.as_str()).as_deref() == Some(name) {
             row = Some(index);
         }
     }
@@ -250,12 +269,18 @@ impl<'a> Maps<'a> {
     ) -> Result<(), Failure> {
         // Original aliases also reserve names against newly added operation keys.
         // Added aliases and their mutual collisions are checked when validating the pulled document.
-        let mut aliases = Labels::new();
+        // Aliases are values, not map keys, so the set retains their decoded text.
+        let mut aliases = BTreeMap::new();
         for operation in original.operations.values() {
             attempt.work(1)?;
             if let Some(values) = operation.get("aliases") {
                 for alias in values.elements().expect("conformant aliases") {
-                    retain(&mut aliases, Section::Operations, key(alias)?, attempt)?;
+                    let alias = key(alias)?;
+                    attempt.map_insert::<Cow<'_, str>, ()>(
+                        aliases.len(),
+                        alias.len().saturating_add(1),
+                    )?;
+                    aliases.insert(alias, ());
                 }
             }
         }
@@ -277,7 +302,8 @@ impl<'a> Maps<'a> {
             }
         }
         for name in self.operations.keys() {
-            if contains(&aliases, Section::Operations, name, attempt)? {
+            attempt.search(aliases.len(), name.len().saturating_add(1))?;
+            if aliases.contains_key(*name) {
                 return Err(addition_failure(
                     Rule::KeyCollision,
                     report,
@@ -326,7 +352,9 @@ impl<'a> Maps<'a> {
     ) -> Result<(), Failure> {
         let name = key(member(entry, "binding"))?;
         let operation = key(member(entry, "operation"))?;
-        let binding = lookup(&self.bindings, name, attempt)?.ok_or(Rule::AddedCoverage)?;
+        // Retain the equal binding key, which borrows the result.
+        let (name, binding) =
+            lookup_entry(&self.bindings, &name, attempt)?.ok_or(Rule::AddedCoverage)?;
         attempt.work(operation.len().saturating_add(1))?;
         if key(member(binding, "operation"))? != operation {
             return Err(Rule::BindingOperation.into());
@@ -337,7 +365,7 @@ impl<'a> Maps<'a> {
         } else {
             &self.operations
         };
-        if lookup(operation_map, operation, attempt)?.is_none() {
+        if lookup(operation_map, &operation, attempt)?.is_none() {
             return Err(Rule::Reuse.into());
         }
         self.uses(entry.get("uses"), Some(name), attempt)?;
@@ -351,18 +379,27 @@ impl<'a> Maps<'a> {
     fn existing<'r>(
         &self,
         entry: JsonRef<'r>,
-        request: &PullRequest,
+        request: &'r PullRequest,
         additions: &Maps<'r>,
         existing: &mut Labels<'r>,
         attempt: &mut Attempt<'_>,
-    ) -> Result<(), Failure> {
+    ) -> Result<(), Failure>
+    where
+        'a: 'r,
+    {
         let (section, name) = self.existing_target(entry, request, attempt)?;
         if !retain(existing, section, name, attempt)? {
             return Err(Rule::DuplicateTarget.into());
         }
         if let Some(references) = entry.get("references") {
             for label in references.elements().expect("admitted references") {
-                if !input_target(key(label)?, &self.operations, &self.schemas, false, attempt)? {
+                if !input_target(
+                    &key(label)?,
+                    &self.operations,
+                    &self.schemas,
+                    false,
+                    attempt,
+                )? {
                     return Err(Rule::ReferenceTarget.into());
                 }
             }
@@ -375,15 +412,21 @@ impl<'a> Maps<'a> {
         Ok(())
     }
 
+    // A target is retained as the equal text it names: an original map key or
+    // the request's source, never the report's possibly owned decoded text.
     fn existing_target<'r>(
         &self,
         entry: JsonRef<'r>,
-        request: &PullRequest,
+        request: &'r PullRequest,
         attempt: &mut Attempt<'_>,
-    ) -> Result<(Section, &'r str), Failure> {
+    ) -> Result<(Section, &'r str), Failure>
+    where
+        'a: 'r,
+    {
         Ok(if let Some(value) = entry.get("binding") {
             let name = key(value)?;
-            let binding = lookup(&self.bindings, name, attempt)?.ok_or(Rule::ExistingTarget)?;
+            let (name, binding) =
+                lookup_entry(&self.bindings, &name, attempt)?.ok_or(Rule::ExistingTarget)?;
             let source = key(member(binding, "source"))?;
             attempt.work(source.len().saturating_add(1))?;
             if source != request.source() {
@@ -392,9 +435,9 @@ impl<'a> Maps<'a> {
             (Section::Bindings, name)
         } else if let Some(value) = entry.get("schema") {
             let name = key(value)?;
-            if lookup(&self.schemas, name, attempt)?.is_none() {
+            let Some((name, _)) = lookup_entry(&self.schemas, &name, attempt)? else {
                 return Err(Rule::ExistingTarget.into());
-            }
+            };
             (Section::Schemas, name)
         } else {
             let name = key(member(entry, "source"))?;
@@ -402,20 +445,26 @@ impl<'a> Maps<'a> {
             if name != request.source() {
                 return Err(Rule::ExistingTarget.into());
             }
-            (Section::Sources, name)
+            (Section::Sources, request.source())
         })
     }
 
     fn omitted(&self, entry: JsonRef<'_>, attempt: &mut Attempt<'_>) -> Result<(), Failure> {
         attempt.work(1)?;
         if let Some(label) = entry.get("existing")
-            && !input_target(key(label)?, &self.operations, &self.schemas, true, attempt)?
+            && !input_target(&key(label)?, &self.operations, &self.schemas, true, attempt)?
         {
             return Err(Rule::OmittedTarget.into());
         }
         if let Some(labels) = entry.get("through") {
             for label in labels.elements().expect("admitted through") {
-                if !input_target(key(label)?, &self.operations, &self.schemas, false, attempt)? {
+                if !input_target(
+                    &key(label)?,
+                    &self.operations,
+                    &self.schemas,
+                    false,
+                    attempt,
+                )? {
                     return Err(Rule::OmittedTarget.into());
                 }
             }

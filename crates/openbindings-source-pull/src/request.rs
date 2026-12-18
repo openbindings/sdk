@@ -87,7 +87,7 @@ impl PullRequest {
             .members()
             .ok_or_else(|| shape(CarrierErrorKind::ExpectedObject, ""))?
         {
-            let index = match member.name.as_str() {
+            let index = match member.name.as_str().as_deref() {
                 Some("interface") => 0,
                 Some("source") => 1,
                 Some("context") => 2,

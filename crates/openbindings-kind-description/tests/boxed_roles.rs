@@ -83,7 +83,7 @@ fn a_send_box_forwards_both_hooks_and_maps_only_the_native_error() {
     let list = boxed.list_kinds(CancellationToken::new());
     send(&list);
     let listed = complete(list).unwrap();
-    assert_eq!(listed[0].kind().as_str(), Some("example.a"));
+    assert_eq!(listed[0].kind().as_str().as_deref(), Some("example.a"));
     let describe = boxed.describe_kind(
         DescribeKindRequest::new("example.a").unwrap(),
         CancellationToken::new(),
@@ -99,7 +99,7 @@ fn a_send_box_forwards_both_hooks_and_maps_only_the_native_error() {
     let CheckResult::Rejected(rejection) = complete(check).unwrap() else {
         panic!("rejection")
     };
-    assert_eq!(rejection.code().as_str(), Some("bad"));
+    assert_eq!(rejection.code().as_str().as_deref(), Some("bad"));
 }
 
 #[test]

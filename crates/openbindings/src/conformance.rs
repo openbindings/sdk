@@ -449,12 +449,12 @@ pub(crate) fn version_refusal(value: &JsonValue) -> Option<VersionRefusal> {
     let mut declarations = value
         .view()
         .members()?
-        .filter(|m| m.name.as_str() == Some("openbindings"));
+        .filter(|m| m.name.as_str().as_deref() == Some("openbindings"));
     let declared = declarations.next()?.value.as_str()?;
     if declarations.next().is_some() {
         return None;
     }
-    VersionRefusal::new(declared)
+    VersionRefusal::new(&declared)
 }
 // Human-facing admission facts; recovery API advice belongs in API docs.
 fn input_limit_message(code: &str, limits: JsonLimits) -> String {
@@ -538,7 +538,7 @@ struct Checks<'a> {
     evidence: [Evidence; 16],
     findings: Vec<Finding>,
     pending_locations: Vec<(usize, JsonRef<'a>)>,
-    retained_at: HashMap<usize, Vec<usize>>,
+    retained_at: HashMap<(usize, usize), Vec<usize>>,
     retained_direct: Vec<usize>,
     pointer_bytes: usize,
     // Once one location's pointer has not fitted the allowance, every later
@@ -845,6 +845,7 @@ impl<'a> Checks<'a> {
         match value.get("openbindings") {
             Some(v)
                 if v.as_str()
+                    .as_deref()
                     .is_some_and(|s| check_version(s) != VersionDecision::Malformed) => {}
             Some(v) => self.violation(
                 Rule::Obi03,
@@ -904,7 +905,7 @@ impl<'a> Checks<'a> {
         ] {
             if let Some(entries) = value.get(map).and_then(|v| v.members()) {
                 for entry in entries {
-                    if !entry.name.as_str().is_some_and(valid) {
+                    if !entry.name.as_str().as_deref().is_some_and(valid) {
                         self.violation(Rule::Obi04, entry.name, "name-grammar", message);
                     }
                 }
@@ -923,7 +924,7 @@ impl<'a> Checks<'a> {
             self.meta_fixed(&mut meta);
             if let Some(dialect) = schema.get("$schema")
                 && !matches!(
-                    dialect.as_str(),
+                    dialect.as_str().as_deref(),
                     Some(DIALECT) | Some("https://json-schema.org/draft/2020-12/schema#")
                 )
             {
@@ -991,7 +992,7 @@ impl<'a> Checks<'a> {
         schema: JsonRef<'a>,
     ) {
         if let Some(id) = schema.get("$id") {
-            if !id.as_str().is_some_and(uri::absolute) {
+            if !id.as_str().as_deref().is_some_and(uri::absolute) {
                 self.violation(
                     Rule::Obi11,
                     id,
@@ -1012,6 +1013,7 @@ impl<'a> Checks<'a> {
                     );
                     continue;
                 };
+                let text: &str = &text;
                 if !uri::valid(text)
                     || (!uri::absolute(text) && !text.is_empty() && !text.starts_with('#'))
                 {
@@ -1150,6 +1152,35 @@ mod finding_identity_tests {
         );
         assert_eq!(report.evidence["OBI-01"], Evidence::Violated);
         assert!(!report.findings_truncated);
+    }
+
+    #[test]
+    fn native_same_size_sibling_schemas_keep_distinct_findings() {
+        // Native text is a fresh export per call; identity must not depend on
+        // its address. Clones share the original occurrence.
+        let typed = serde_json::json!({"a":{"minimum":1},"b":{"minimum":2}});
+        let native = JsonValue::from_native(&typed).unwrap();
+        let parsed = JsonValue::parse(r#"{"a":{"minimum":1},"b":{"minimum":2}}"#).unwrap();
+        for value in [&native, &parsed] {
+            let clone = value.clone();
+            let a = value.get("a").unwrap();
+            let b = value.get("b").unwrap();
+            assert_eq!(a.encoded_len(), b.encoded_len());
+            let mut checks = Checks::new();
+            for at in [a, b, clone.get("a").unwrap(), clone.get("b").unwrap()] {
+                checks.violation(Rule::Obi10, at, "test", "same");
+            }
+            assert_eq!(checks.retained_at.len(), 2);
+            let report = checks.finish();
+            assert_eq!(report.findings.len(), 2);
+            assert!(!report.findings_truncated);
+            let pointers: Vec<_> = report
+                .findings
+                .iter()
+                .map(|f| f.location.as_ref().unwrap().pointer.clone().unwrap())
+                .collect();
+            assert_eq!(pointers, ["/a", "/b"]);
+        }
     }
 
     #[test]

@@ -617,9 +617,8 @@ impl Run<'_> {
         // writing, including UTF-16 decoding and keyword lookup. Include the
         // original retrieval URI's copy; no temporary ancestry is allocated.
         let work = root
-            .text()
-            .len()
-            .checked_add(source.value.text().len())
+            .encoded_len()
+            .checked_add(source.value.encoded_len())
             .and_then(|size| size.checked_add(source.uri.as_ref().map_or(0, String::len)))
             .and_then(|size| size.checked_mul(8))
             .and_then(|size| size.checked_add(1))
@@ -921,20 +920,13 @@ fn schema_facts(
             expected.map(|expected| ValueProblemDetails::Type { expected })
         }
         "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" => {
-            fact_string(graph, Some(operand.text()))?
-                .map(|bound| ValueProblemDetails::NumericBound { bound })
+            fact_text(graph, operand)?.map(|bound| ValueProblemDetails::NumericBound { bound })
         }
         "minLength" | "maxLength" | "minItems" | "maxItems" | "minProperties" | "maxProperties" => {
-            fact_string(graph, Some(operand.text()))?
-                .map(|bound| ValueProblemDetails::SizeBound { bound })
+            fact_text(graph, operand)?.map(|bound| ValueProblemDetails::SizeBound { bound })
         }
-        "enum" => fact_strings(graph, || {
-            operand
-                .elements()
-                .expect("validated enum")
-                .map(|v| Some(v.text()))
-        })?
-        .map(|choices| ValueProblemDetails::Enum { choices }),
+        "enum" => fact_texts(graph, || operand.elements().expect("validated enum"))?
+            .map(|choices| ValueProblemDetails::Enum { choices }),
         _ => return Ok((None, true)),
     };
     let complete = details.is_some();
@@ -949,15 +941,44 @@ fn fact_fits(graph: &mut Graph<'_>, bytes: Option<usize>) -> Result<bool, NoVerd
     Ok(true)
 }
 
-fn fact_string(graph: &mut Graph<'_>, text: Option<&str>) -> Result<Option<String>, NoVerdict> {
+fn fact_string(
+    graph: &mut Graph<'_>,
+    text: Option<std::borrow::Cow<'_, str>>,
+) -> Result<Option<String>, NoVerdict> {
     let Some(text) = text else {
         // A Rust String cannot preserve an unpaired UTF-16 unit.
         return Ok(None);
     };
-    Ok(fact_fits(graph, Some(text.len()))?.then(|| text.to_owned()))
+    Ok(fact_fits(graph, Some(text.len()))?.then(|| text.into_owned()))
 }
 
-fn fact_strings<'a, I: ExactSizeIterator<Item = Option<&'a str>>>(
+// Exact token text, charged by its encoded length before any export or copy.
+fn fact_text(graph: &mut Graph<'_>, value: JsonRef<'_>) -> Result<Option<String>, NoVerdict> {
+    Ok(fact_fits(graph, Some(value.encoded_len()))?.then(|| value.text().into_owned()))
+}
+
+fn fact_texts<'a, I: ExactSizeIterator<Item = JsonRef<'a>>>(
+    graph: &mut Graph<'_>,
+    values: impl Fn() -> I,
+) -> Result<Option<Vec<String>>, NoVerdict> {
+    // As fact_strings: charge every token and the vector backing first.
+    let bytes = values().try_fold(0usize, |bytes, value| {
+        bytes
+            .checked_add(size_of::<String>())?
+            .checked_add(value.encoded_len())
+    });
+    if !fact_fits(graph, bytes)? {
+        return Ok(None);
+    }
+    let values = values();
+    let mut texts = Vec::with_capacity(values.len());
+    for value in values {
+        texts.push(value.text().into_owned());
+    }
+    Ok(Some(texts))
+}
+
+fn fact_strings<'a, I: ExactSizeIterator<Item = Option<std::borrow::Cow<'a, str>>>>(
     graph: &mut Graph<'_>,
     texts: impl Fn() -> I,
 ) -> Result<Option<Vec<String>>, NoVerdict> {
@@ -974,7 +995,7 @@ fn fact_strings<'a, I: ExactSizeIterator<Item = Option<&'a str>>>(
     let texts = texts();
     let mut values = Vec::with_capacity(texts.len());
     for text in texts {
-        values.push(text.expect("preflight checked exact strings").to_owned());
+        values.push(text.expect("preflight checked exact strings").into_owned());
     }
     Ok(Some(values))
 }

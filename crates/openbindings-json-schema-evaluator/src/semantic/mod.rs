@@ -728,7 +728,7 @@ struct Run<'a> {
 }
 impl Run<'_> {
     fn units(&mut self, value: JsonRef<'_>) -> Result<Vec<u16>, NoVerdict> {
-        let bound = value.text().len();
+        let bound = value.encoded_len();
         self.graph
             .work(bound.saturating_mul(16).saturating_add(1))?;
         self.graph
@@ -1106,7 +1106,7 @@ impl Run<'_> {
                 || self.space().query_inventory(original.resource).is_err()
                 || schema.get("$id").is_some_and(|id| {
                     id.as_str()
-                        .is_none_or(|id| !openbindings_internal_schema::uri::valid(id))
+                        .is_none_or(|id| !openbindings_internal_schema::uri::valid(&id))
                 })
             {
                 return Ok((node, context, false));
@@ -1118,16 +1118,15 @@ impl Run<'_> {
             };
             for field in fields {
                 if field.name.as_str().is_some_and(|key| {
-                    !profile.active(key)
+                    !profile.active(&key)
                         || (profile.reference_object(schema.view()) && key != "$ref")
                 }) {
                     continue;
                 }
-                match field.name.as_str() {
+                match field.name.as_str().as_deref() {
                     Some(
-                        keyword @ ("$ref" | "$dynamicRef" | "$recursiveRef" | "allOf" | "anyOf"
-                        | "oneOf"),
-                    ) if alias.is_none() => alias = Some((keyword, field.value)),
+                        "$ref" | "$dynamicRef" | "$recursiveRef" | "allOf" | "anyOf" | "oneOf",
+                    ) if alias.is_none() => alias = Some((field.name, field.value)),
                     Some(
                         "$schema" | "$id" | "$anchor" | "$dynamicAnchor" | "$recursiveAnchor"
                         | "$defs" | "definitions" | "$comment" | "title" | "description"
@@ -1141,6 +1140,8 @@ impl Run<'_> {
             let Some((keyword, operand)) = alias else {
                 return Ok((node, context, false));
             };
+            let keyword = keyword.as_str().expect("matched alias keyword");
+            let keyword = &*keyword;
             let (selected, dynamic) = if matches!(keyword, "allOf" | "anyOf" | "oneOf") {
                 let Some(mut children) = operand.elements() else {
                     return Ok((node, context, false));
@@ -1410,7 +1411,7 @@ impl Run<'_> {
             index
         };
         match self.patterns.value_mut(index).evaluate(
-            value.as_str(),
+            value.as_str().as_deref(),
             self.plan.limits.pattern_search_work_units,
             &mut self.graph,
         )? {
@@ -1445,7 +1446,7 @@ impl Run<'_> {
         name: JsonRef<'_>,
     ) -> Result<Option<JsonRef<'v>>, NoVerdict> {
         if let Some(name) = name.as_str() {
-            return Ok(object.get(name));
+            return Ok(object.get(&name));
         }
         let exact = name.as_string().expect("member name");
         for member in object.members().into_iter().flatten() {

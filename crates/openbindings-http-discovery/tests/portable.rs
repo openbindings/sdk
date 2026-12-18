@@ -1612,7 +1612,7 @@ async fn discovery_and_requests_admit_repeated_aliases_but_refuse_native_transfe
         .to_json()
         .unwrap();
     assert_eq!(
-        OperationRequest::from_json(&frame)
+        &*OperationRequest::from_json(&frame)
             .unwrap()
             .interface
             .as_bytes(),
@@ -1620,7 +1620,7 @@ async fn discovery_and_requests_admit_repeated_aliases_but_refuse_native_transfe
     );
     let frame = BindingRequest::new(document, "b").to_json().unwrap();
     assert_eq!(
-        BindingRequest::from_json(&frame)
+        &*BindingRequest::from_json(&frame)
             .unwrap()
             .interface
             .as_bytes(),

@@ -3,7 +3,7 @@ use crate::Pointer;
 use crate::decimal::Decimal;
 use crate::raw::{Arena, Id, Kind, Limits, Problem};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{borrow::Cow, collections::BTreeMap, fmt, sync::Arc};
 
 /// Finite input limits. Nesting counts arrays and objects, including the root.
 /// Start from `Default` and set the fields to change; later versions may add limits.
@@ -256,7 +256,7 @@ impl std::fmt::Debug for JsonRef<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("JsonRef")
             .field("kind", &self.kind())
-            .field("bytes", &self.text().len())
+            .field("bytes", &self.encoded_len())
             .finish_non_exhaustive()
     }
 }
@@ -273,17 +273,17 @@ impl fmt::Debug for JsonStringRef<'_> {
     }
 }
 impl<'a> JsonStringRef<'a> {
-    /// Borrow Unicode scalar text, or None when the string contains an unpaired unit.
-    pub fn as_str(self) -> Option<&'a str> {
+    /// Unicode scalar text, or None when the string contains an unpaired unit.
+    /// Parsed and ordinary strings are borrowed; a string backed by native bytes
+    /// yields its canonical Base64, allocated on each call. Use
+    /// [`JsonRef::native_octets`] for the bytes without copying.
+    pub fn as_str(self) -> Option<Cow<'a, str>> {
         self.json.as_str()
     }
-    /// Iterate decoded UTF-16 units without allocating, preserving unpaired units.
+    /// Iterate decoded UTF-16 units without allocating, preserving unpaired
+    /// units; a string backed by native bytes streams its canonical Base64.
     pub fn utf16_units(self) -> impl Iterator<Item = u16> + 'a {
-        let unpaired = self.json.owner.unpaired_units(self.json.id);
-        self.as_str()
-            .into_iter()
-            .flat_map(str::encode_utf16)
-            .chain(unpaired.into_iter().flatten())
+        Logical::of(self.json).into_iter().flat_map(Logical::units)
     }
     /// Borrow the exact authored token and its original source location.
     pub fn json(self) -> JsonRef<'a> {
@@ -291,12 +291,12 @@ impl<'a> JsonStringRef<'a> {
     }
     /// Compare decoded units with Unicode scalar text, independent of escape spelling.
     pub fn eq_str(self, scalar: &str) -> bool {
-        self.utf16_units().eq(scalar.encode_utf16())
+        Logical::of(self.json) == Some(Logical::Scalar(scalar))
     }
 }
 impl PartialEq for JsonStringRef<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.utf16_units().eq(other.utf16_units())
+        Logical::of(self.json) == Logical::of(other.json)
     }
 }
 impl Eq for JsonStringRef<'_> {}
@@ -315,7 +315,7 @@ impl PartialEq<&str> for JsonStringRef<'_> {
 /// use openbindings::{JsonMember, JsonValue};
 /// let object = JsonValue::parse(r#"{"id":7}"#).unwrap();
 /// for JsonMember { name, value } in object.view().members().unwrap() {
-///     assert_eq!((name.text(), value.text()), (r#""id""#, "7"));
+///     assert_eq!((&*name.text(), &*value.text()), (r#""id""#, "7"));
 /// }
 /// ```
 #[derive(Clone, Copy, Debug)]
@@ -405,7 +405,7 @@ impl JsonValue {
     /// let value = JsonValue::parse_with_limits(b"12", JsonLimits::default())?;
     /// assert_eq!(value.text(), "12");
     /// let (value, end) = JsonValue::parse_prefix(b" \n{}[]\xff").unwrap();
-    /// assert_eq!((value.text(), end), ("{}", 4));
+    /// assert_eq!((&*value.text(), end), ("{}", 4));
     /// # Ok::<(), openbindings::InputError>(())
     /// ```
     pub fn parse_prefix_with_limits(
@@ -442,23 +442,51 @@ impl JsonValue {
             id: self.id,
         }
     }
-    /// Borrow this value's exact original token text, excluding surrounding whitespace; use [`Self::original_source`] for the complete source.
-    pub fn text(&self) -> &str {
-        self.owner.raw(self.id)
+    /// This value's exact JSON text, as [`Self::export_json`]: a parsed value
+    /// borrows its original token, excluding surrounding whitespace; use
+    /// [`Self::original_source`] for the complete source. A native value's
+    /// text is owned, so keep the result rather than asking again.
+    pub fn text(&self) -> Cow<'_, str> {
+        self.export_json()
     }
-    /// The original snapshot cannot be mutated through a borrowed byte slice.
+    /// This value's JSON text as bytes, as [`Self::text`]: borrowed for a
+    /// parsed value, owned for a native one.
+    ///
+    /// The original snapshot cannot be mutated through the returned bytes.
     /// ```compile_fail,E0594
     /// # use openbindings_internal_json as openbindings;
     /// let value = openbindings::JsonValue::parse("7").unwrap();
     /// value.bytes()[0] = b'8';
     /// ```
-    pub fn bytes(&self) -> &[u8] {
-        self.text().as_bytes()
+    pub fn bytes(&self) -> Cow<'_, [u8]> {
+        cow_bytes(self.export_json())
     }
     /// Entire source backing the view, including whitespace and any containing value.
     /// Source locations refer to these bytes; `bytes` returns only this value's token.
-    pub fn original_source(&self) -> &[u8] {
-        self.owner.source().as_bytes()
+    ///
+    /// A parsed value borrows the admitted source exactly. A native value has
+    /// no source: this is its whole root's [`JsonRef::export_json`], even when
+    /// this value is a retained subtree.
+    /// ```
+    /// # use openbindings_internal_json as openbindings;
+    /// use std::borrow::Cow;
+    /// let value = openbindings::JsonValue::parse(" [1, 2]\n").unwrap();
+    /// assert!(matches!(value.original_source(), Cow::Borrowed(b" [1, 2]\n")));
+    /// let child = value.at("/1").unwrap().to_owned();
+    /// assert_eq!(&*child.original_source(), b" [1, 2]\n");
+    /// ```
+    pub fn original_source(&self) -> Cow<'_, [u8]> {
+        if self.owner.is_native() {
+            cow_bytes(
+                JsonRef {
+                    owner: &self.owner,
+                    id: 0,
+                }
+                .export_json(),
+            )
+        } else {
+            Cow::Borrowed(self.owner.source().as_bytes())
+        }
     }
     /// Return the exact token category without conversion.
     pub fn kind(&self) -> JsonKind {
@@ -568,24 +596,36 @@ impl<'a> JsonRef<'a> {
             id: self.id,
         }
     }
-    /// Borrow the exact token spelling, excluding surrounding whitespace.
-    pub fn text(self) -> &'a str {
-        self.owner.raw(self.id)
+    /// This selection's exact JSON text, as [`Self::export_json`]: a parsed
+    /// value borrows exactly its token from the source, excluding surrounding
+    /// whitespace but keeping any within it; a native value's text is owned.
+    /// ```
+    /// # use openbindings_internal_json as openbindings;
+    /// use std::borrow::Cow;
+    /// let value = openbindings::JsonValue::parse(r#" {"a": [1.50, "A"]} "#).unwrap();
+    /// let a = value.at("/a").unwrap();
+    /// assert!(matches!(a.text(), Cow::Borrowed(r#"[1.50, "A"]"#)));
+    /// ```
+    pub fn text(self) -> Cow<'a, str> {
+        self.export_json()
     }
     /// Return the JSON token category without conversion.
     pub fn kind(self) -> JsonKind {
         match self.owner.nodes[self.id].kind {
             Kind::Null => JsonKind::Null,
             Kind::Bool(_) => JsonKind::Boolean,
-            Kind::Number => JsonKind::Number,
+            Kind::Number(_) => JsonKind::Number,
             Kind::String { .. } => JsonKind::String,
             Kind::Array { .. } => JsonKind::Array,
             Kind::Object { .. } => JsonKind::Object,
         }
     }
-    /// Borrow decoded Unicode scalar text for a string; returns `None` for non-strings or unpaired UTF-16 units. Use [`Self::utf16_units`] for the latter.
-    pub fn as_str(self) -> Option<&'a str> {
-        self.owner.string(self.id)
+    /// Decoded Unicode scalar text for a string; returns `None` for non-strings or unpaired UTF-16 units. Use [`Self::utf16_units`] for the latter.
+    /// Parsed and ordinary strings are borrowed; a string backed by native bytes
+    /// yields its canonical Base64, allocated on each call. Use
+    /// [`Self::native_octets`] for the bytes without copying.
+    pub fn as_str(self) -> Option<Cow<'a, str>> {
+        self.owner.logical_string(self.id)
     }
     /// Borrow an exact string, including unpaired UTF-16; None means a non-string.
     pub fn as_string(self) -> Option<JsonStringRef<'a>> {
@@ -604,8 +644,9 @@ impl<'a> JsonRef<'a> {
         }
     }
     /// Borrow the exact numeric token without rounding; returns `None` for non-numbers.
+    /// Parsed and native numbers alike borrow their stored spelling.
     pub fn number_text(self) -> Option<&'a str> {
-        (self.kind() == JsonKind::Number).then(|| self.text())
+        (self.kind() == JsonKind::Number).then(|| self.owner.raw(self.id))
     }
     /// Borrow an exact number to compare or read without rounding; None means a non-number.
     pub fn as_number(self) -> Option<crate::JsonNumberRef<'a>> {
@@ -736,6 +777,13 @@ impl<'a> JsonRef<'a> {
         }
     }
 }
+// JSON text as bytes, moving rather than copying owned text.
+fn cow_bytes(text: Cow<'_, str>) -> Cow<'_, [u8]> {
+    match text {
+        Cow::Borrowed(text) => Cow::Borrowed(text.as_bytes()),
+        Cow::Owned(text) => Cow::Owned(text.into_bytes()),
+    }
+}
 /// A string's exact text: its scalar text, or, for one holding an unpaired
 /// unit, its UTF-16 units read from its token, compared as read.
 enum Key<'a> {
@@ -768,8 +816,10 @@ impl PartialOrd for Key<'_> {
         Some(self.cmp(other))
     }
 }
+// Member names are never backed by native bytes, so a name's scalar text is
+// always borrowed.
 fn key(value: JsonRef<'_>) -> Key<'_> {
-    if let Some(s) = value.as_str() {
+    if let Some(s) = value.owner.string(value.id) {
         Key::Scalar(s)
     } else {
         Key::Units(
@@ -778,6 +828,55 @@ fn key(value: JsonRef<'_>) -> Key<'_> {
                 .unpaired_units(value.id)
                 .expect("member name is a string"),
         )
+    }
+}
+/// A string's logical text, read without allocating: native octets, whose
+/// text is their canonical Base64; borrowed scalar text; or the units of one
+/// holding an unpaired unit.
+#[derive(Clone)]
+enum Logical<'a> {
+    Octets(&'a [u8]),
+    Scalar(&'a str),
+    Units(crate::raw::Utf16<'a>),
+}
+impl<'a> Logical<'a> {
+    /// `None` for a non-string.
+    fn of(value: JsonRef<'a>) -> Option<Self> {
+        if let Some(octets) = value.native_octets() {
+            Some(Self::Octets(octets))
+        } else if let Some(s) = value.owner.string(value.id) {
+            Some(Self::Scalar(s))
+        } else {
+            value.owner.unpaired_units(value.id).map(Self::Units)
+        }
+    }
+    fn units(self) -> impl Iterator<Item = u16> + 'a {
+        let (octets, scalar, units) = match self {
+            Self::Octets(octets) => (Some(octets), None, None),
+            Self::Scalar(s) => (None, Some(s), None),
+            Self::Units(units) => (None, None, Some(units)),
+        };
+        octets
+            .into_iter()
+            .flat_map(|octets| crate::backend::base64_bytes(octets).map(u16::from))
+            .chain(scalar.into_iter().flat_map(str::encode_utf16))
+            .chain(units.into_iter().flatten())
+    }
+}
+impl PartialEq for Logical<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            // Canonical Base64 is injective: equal text means equal octets.
+            (Self::Octets(a), Self::Octets(b)) => a == b,
+            (Self::Scalar(a), Self::Scalar(b)) => a == b,
+            // Base64 is ASCII, so its bytes compare as the scalar's UTF-8.
+            (Self::Octets(octets), Self::Scalar(s)) | (Self::Scalar(s), Self::Octets(octets)) => {
+                crate::backend::base64_bytes(octets).eq(s.bytes())
+            }
+            (Self::Units(a), Self::Units(b)) => a.clone().eq(b.clone()),
+            // An unpaired unit is a surrogate, which scalar text and Base64 never hold.
+            _ => false,
+        }
     }
 }
 pub(crate) fn equal(left: JsonRef<'_>, right: JsonRef<'_>) -> bool {
@@ -794,12 +893,13 @@ pub(crate) fn equal(left: JsonRef<'_>, right: JsonRef<'_>) -> bool {
                 }
             }
             JsonKind::String => {
-                if key(left) != key(right) {
+                if Logical::of(left) != Logical::of(right) {
                     return false;
                 }
             }
             JsonKind::Number => {
-                if Decimal::parse(left.text()) != Decimal::parse(right.text()) {
+                let left = left.number_text().expect("a number");
+                if Decimal::parse(left) != Decimal::parse(right.number_text().expect("a number")) {
                     return false;
                 }
             }
@@ -833,13 +933,13 @@ impl fmt::Debug for JsonValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("JsonValue")
             .field("kind", &self.kind())
-            .field("bytes", &self.bytes().len())
+            .field("bytes", &self.encoded_len())
             .finish()
     }
 }
 impl Serialize for JsonValue {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let payload = crate::conversion::ExactText(self.text());
+        let payload = crate::conversion::ExactText(self);
         // Inside a checked conversion on this thread, offer this value so the
         // conversion can admit it from its arena instead of parsing its text
         // again. Outside one this costs one thread-local read: nothing is
@@ -935,7 +1035,10 @@ mod tests {
                     expected.as_ref().map(JsonValue::text)
                 );
                 if let Ok(actual) = actual {
-                    assert_eq!(actual.view().as_str(), Some(value));
+                    assert!(matches!(
+                        actual.view().as_str(),
+                        Some(Cow::Borrowed(text)) if text == value
+                    ));
                 }
             }
         }
@@ -1124,5 +1227,57 @@ mod tests {
         let a = JsonValue::parse(r#"{"a":1,"b":[0e99,"\u0061"]}"#).unwrap();
         let b = JsonValue::parse(r#"{"b":[-0.0,"a"],"a":10e-1}"#).unwrap();
         assert_eq!(a.semantic_eq(&b), Some(true));
+    }
+    #[test]
+    fn parsed_strings_borrow_scalar_text() {
+        let value = JsonValue::parse(r#"["plain","a\n","\ud800",1,"+/8="]"#).unwrap();
+        let at = |index| value.view().element(index).unwrap();
+        for (index, expected) in [(0, "plain"), (1, "a\n"), (4, "+/8=")] {
+            assert!(matches!(at(index).as_str(), Some(Cow::Borrowed(s)) if s == expected));
+            let string = at(index).as_string().unwrap();
+            assert!(matches!(string.as_str(), Some(Cow::Borrowed(s)) if s == expected));
+            assert!(string.eq_str(expected));
+            assert!(string.utf16_units().eq(expected.encode_utf16()));
+            assert_eq!(at(index).native_octets(), None);
+        }
+        // Unpaired units stay exact and have no scalar text.
+        assert_eq!(at(2).as_str(), None);
+        let unpaired = at(2).as_string().unwrap();
+        assert_eq!(unpaired.as_str(), None);
+        assert_eq!(unpaired.utf16_units().collect::<Vec<_>>(), [0xd800u16]);
+        assert!(!unpaired.eq_str("\u{fffd}"));
+        assert_eq!(at(3).as_str(), None);
+        let built = JsonValue::string("built").unwrap();
+        assert!(matches!(
+            built.view().as_str(),
+            Some(Cow::Borrowed("built"))
+        ));
+    }
+    #[test]
+    fn native_octets_compare_as_canonical_base64_without_materializing() {
+        let value = JsonValue::parse(r#"["aGk=","+/8=","-_8=","+/8","\ud800",""]"#).unwrap();
+        let logical = |index| Logical::of(value.view().element(index).unwrap()).unwrap();
+        let (hi, octets) = (Logical::Octets(b"hi"), Logical::Octets(&[0xfb, 0xff]));
+        assert!(hi.clone().units().eq("aGk=".encode_utf16()));
+        assert!(octets.clone().units().eq("+/8=".encode_utf16()));
+        assert!(hi == logical(0) && logical(0) == hi);
+        assert!(octets == logical(1) && logical(1) == octets);
+        // Canonical alphabet and padding only; no prefix matches.
+        assert!(octets != logical(2) && octets != logical(3));
+        assert!(octets != logical(4) && logical(4) != octets);
+        assert!(Logical::Octets(&[]) == logical(5));
+        assert!(octets == Logical::Octets(&[0xfb, 0xff]));
+        assert!(octets != hi && octets != Logical::Octets(&[0xfb]));
+    }
+    #[test]
+    fn nested_strings_compare_by_logical_text() {
+        let a = JsonValue::parse(r#"{"s":"a","n":[{"t":"\ud800"},"é"],"b":"+/8="}"#).unwrap();
+        let b = JsonValue::parse(r#"{"b":"+/8=","n":[{"t":"\uD800"},"é"],"s":"a"}"#).unwrap();
+        assert_eq!(a.semantic_eq(&b), Some(true));
+        let c = JsonValue::parse(r#"{"s":"a","n":[{"t":"\udc00"},"é"],"b":"+/8="}"#).unwrap();
+        assert_eq!(a.semantic_eq(&c), Some(false));
+        let (left, right) = (a.get("s").unwrap(), b.get("s").unwrap());
+        assert_eq!(left.as_string(), right.as_string());
+        assert!(equal(left, right));
     }
 }

@@ -86,9 +86,9 @@ impl ContextChallenge {
         let mut message = false;
         let mut schema = false;
         for member in value.value().view().members().expect("object view") {
-            let present = if member.name.as_str() == Some("message") {
+            let present = if member.name.as_str().as_deref() == Some("message") {
                 &mut message
-            } else if member.name.as_str() == Some("schema") {
+            } else if member.name.as_str().as_deref() == Some("schema") {
                 &mut schema
             } else {
                 return Err(at(CarrierErrorKind::UnexpectedMember, ""));
@@ -171,11 +171,11 @@ impl ContextChallengeResult {
     /// Wrap a challenge as `{challenge}` within the default JSON admission limits.
     pub fn new(challenge: ContextChallenge) -> Result<Self, CarrierError> {
         let limits = openbindings::JsonLimits::default();
-        let text = challenge.value().value().text();
-        if text.len().saturating_add(14) > limits.max_bytes {
+        let exact = challenge.value().value();
+        if exact.encoded_len().saturating_add(14) > limits.max_bytes {
             return Err(CarrierErrorKind::InputLimit.into());
         }
-        let value = JsonValue::parse(format!(r#"{{"challenge":{text}}}"#))
+        let value = JsonValue::parse(format!(r#"{{"challenge":{}}}"#, exact.text()))
             .map_err(|_| CarrierError::from(CarrierErrorKind::InputLimit))?;
         Self::from_json(value)
     }

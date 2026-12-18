@@ -130,7 +130,7 @@ fn value(index: usize) -> &'static ProjectedResource {
         let entry = &ENTRIES[index];
         let document = JsonValue::parse(entry.text).expect("pinned meta-schema JSON");
         assert_eq!(
-            document.get("$id").and_then(|v| v.as_str()),
+            document.get("$id").and_then(|v| v.as_str()).as_deref(),
             Some(entry.uri)
         );
         ProjectedResource {
@@ -372,7 +372,7 @@ mod tests {
             builder = builder
                 .add(
                     &resource.uri,
-                    serde_json::from_str::<serde_json::Value>(resource.document.text()).unwrap(),
+                    serde_json::from_str::<serde_json::Value>(&resource.document.text()).unwrap(),
                 )
                 .unwrap();
         }

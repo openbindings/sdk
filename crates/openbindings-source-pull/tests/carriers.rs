@@ -15,8 +15,8 @@ fn all_pinned_pull_report_cases_keep_shape_and_complete_answers() {
     let mut mismatches = Vec::new();
     for case in pack.get("tests").unwrap().elements().unwrap() {
         let value = result(
-            case.get("additions").unwrap().text(),
-            case.get("report").unwrap().text(),
+            &case.get("additions").unwrap().text(),
+            &case.get("report").unwrap().text(),
         );
         let admitted = PullResult::from_json(value.clone());
         let expected = case.get("schemaValid").unwrap().as_bool().unwrap();
@@ -268,9 +268,9 @@ fn source_facts_round_trip_on_each_existing_status() {
         let mut read = entry.notices().unwrap();
         assert_eq!(read.len(), 2);
         let first = read.next().unwrap();
-        assert_eq!(first.code().as_str(), Some("kind.deprecated"));
+        assert_eq!(first.code().as_str().as_deref(), Some("kind.deprecated"));
         assert_eq!(
-            first.message().as_str(),
+            first.message().as_str().as_deref(),
             Some("The source marks the target deprecated.")
         );
         assert_eq!(
@@ -283,7 +283,7 @@ fn source_facts_round_trip_on_each_existing_status() {
             Some("9007199254740993")
         );
         let second = read.next().unwrap();
-        assert_eq!(second.code().as_str(), Some("kind.successor"));
+        assert_eq!(second.code().as_str().as_deref(), Some("kind.successor"));
         assert!(second.details().is_none());
 
         if status != ExistingStatus::Unassessed {
@@ -312,16 +312,22 @@ fn added_bindings_expose_source_facts_in_report_order() {
     let mut notices = entry.notices().unwrap();
     assert_eq!(notices.len(), 2);
     let first = notices.next().unwrap();
-    assert_eq!(first.code().as_str(), Some("kind.deprecated"));
+    assert_eq!(first.code().as_str().as_deref(), Some("kind.deprecated"));
     assert_eq!(
-        first.message().as_str(),
+        first.message().as_str().as_deref(),
         Some("The source marks the target deprecated.")
     );
     assert!(first.details().is_none());
     let second = notices.next().unwrap();
-    assert_eq!(second.code().as_str(), Some("kind.successor"));
+    assert_eq!(second.code().as_str().as_deref(), Some("kind.successor"));
     assert_eq!(
-        second.details().unwrap().get("target").unwrap().as_str(),
+        second
+            .details()
+            .unwrap()
+            .get("target")
+            .unwrap()
+            .as_str()
+            .as_deref(),
         Some("new")
     );
 }
@@ -457,7 +463,13 @@ fn removal_lists_and_schema_proposals_keep_absence_distinct_from_null() {
     let proposal = SourceProposal::from_json(json(r#"{"remove":["data"]}"#)).unwrap();
     assert!(proposal.data().is_none());
     assert_eq!(
-        proposal.remove().unwrap().next().unwrap().as_str(),
+        proposal
+            .remove()
+            .unwrap()
+            .next()
+            .unwrap()
+            .as_str()
+            .as_deref(),
         Some("data")
     );
     let proposal =
@@ -650,8 +662,14 @@ fn omitted_entry_borrows_all_contract_fields_without_losing_exact_data() {
     }"#,
     ))
     .unwrap();
-    assert_eq!(entry.item().unwrap().as_str(), Some("operations/offered"));
-    assert_eq!(entry.existing().unwrap().as_str(), Some("operations/first"));
+    assert_eq!(
+        entry.item().unwrap().as_str().as_deref(),
+        Some("operations/offered")
+    );
+    assert_eq!(
+        entry.existing().unwrap().as_str().as_deref(),
+        Some("operations/first")
+    );
     assert_eq!(
         entry
             .also_identifies()
@@ -668,7 +686,10 @@ fn omitted_entry_borrows_all_contract_fields_without_losing_exact_data() {
             .collect::<Vec<_>>(),
         ["schemas/S", "operations/other/output"]
     );
-    assert_eq!(entry.identifier().unwrap().as_str(), Some("urn:example:S"));
+    assert_eq!(
+        entry.identifier().unwrap().as_str().as_deref(),
+        Some("urn:example:S")
+    );
     let offered = entry.offered().unwrap();
     assert_eq!(
         offered
@@ -690,16 +711,9 @@ fn omitted_entry_borrows_all_contract_fields_without_losing_exact_data() {
         [0xd800]
     );
     // The borrowed view points at the original carrier's bytes, not a copy.
-    assert_eq!(
-        offered.text().as_ptr(),
-        entry
-            .value()
-            .value()
-            .get("offered")
-            .unwrap()
-            .text()
-            .as_ptr()
-    );
+    let offered_text = offered.text();
+    let carrier_text = entry.value().value().get("offered").unwrap().text();
+    assert_eq!(offered_text.as_ptr(), carrier_text.as_ptr());
     let minimal = OmittedEntry::from_json(json(
         r#"{"status":"invalid","reasonCode":"r","message":""}"#,
     ))

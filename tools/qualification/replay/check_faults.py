@@ -95,7 +95,7 @@ def inject(root):
         edit(CHECKS, marker, marker + f' if {active(name)} {{ continue; }}')
     marker = 'if node.resource == 0\n                && let Some(anchor)'
     edit(CHECKS, marker, f'if !({active("OBI-14")}) && node.resource == 0 && let Some(anchor)')
-    marker = 'VersionRefusal::new(declared)'
+    marker = 'VersionRefusal::new(&declared)'
     edit(CHECKS, marker, f'if {active("all-lines")} {{ return None; }}\n    ' + marker)
     marker = "checks.version(consumer);"
     edit(WALK, marker, marker + """
@@ -135,7 +135,9 @@ def inject(root):
         if {active("default-zero")} && self.value().get("preference").is_none() {{ return Some(0); }}
         if {active("suppress-deprecated")} && self.deprecated() == Some(true) {{ return None; }}
 """)
-    replace("fold-kind", "name == kind", "name.eq_ignore_ascii_case(kind)", MODEL)
+    # Kinds compare as exact JSON strings; fold their decoded text instead.
+    replace("fold-kind", 'name.as_string().expect("conformant kind").eq_str(kind)',
+            'name.as_str().expect("conformant kind").eq_ignore_ascii_case(kind)', MODEL)
     marker = "if detail == Detail::Explain {"
     edit(EVALUATOR, marker, f'if {active("always-satisfies")} {{ return ValueOutcome::Satisfies; }}\n        ' + marker)
     marker = "patterns::ResultKind::Invalid(message) => {"
@@ -146,7 +148,7 @@ def inject(root):
         edit(MODEL, marker, marker + f"""
         if {active("source-" + position)} {{
             let member = self.document().value().get("sources").unwrap().members().unwrap().{"next" if position == "first" else "last"}().unwrap();
-            return self.document().source(member.name.as_str().unwrap()).unwrap();
+            return self.document().source(&member.name.as_str().unwrap()).unwrap();
         }}
 """)
     semantic = "crates/openbindings-json-schema-evaluator/src/semantic/mod.rs"

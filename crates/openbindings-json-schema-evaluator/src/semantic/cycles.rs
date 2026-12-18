@@ -34,7 +34,7 @@ impl Run<'_> {
         let schema = original.value.clone();
         if schema.get("$id").is_some_and(|id| {
             id.as_str()
-                .is_none_or(|text| !openbindings_internal_schema::uri::valid(text))
+                .is_none_or(|text| !openbindings_internal_schema::uri::valid(&text))
         }) {
             return Ok(None);
         }
@@ -43,8 +43,9 @@ impl Run<'_> {
         };
         let mut shape = None;
         for field in fields {
-            self.graph.work(field.name.text().len().saturating_add(1))?;
-            let operator = match field.name.as_str() {
+            self.graph
+                .work(field.name.encoded_len().saturating_add(1))?;
+            let operator = match field.name.as_str().as_deref() {
                 Some("$ref") => Operator::Reference,
                 Some("allOf") => Operator::All,
                 Some("anyOf") => Operator::Any,

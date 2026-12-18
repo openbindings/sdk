@@ -291,7 +291,7 @@ impl KindDescriptor for Memory {
         request: DescribeKindRequest,
         _: CancellationToken,
     ) -> Self::Describe<'_> {
-        if request.kind().as_str() != Some(KIND) {
+        if request.kind().as_str().as_deref() != Some(KIND) {
             return ready(Err(AdapterError("unsupported kind")));
         }
         let description = "Echo exact JSON through a local channel.";
@@ -324,15 +324,19 @@ async fn routing_agrees_with_published_invocation_support() {
     use openbindings_invocation::INVOKE_BINDING as INVOKE;
     let adapter = Memory; // One configuration for all three queries.
     let kinds = adapter.list_kinds(CancellationToken::new()).await.unwrap();
-    // Include the implementation's known routing kind even if a broken listing omits it,
-    // and a negative case outside its inventory.
-    for kind in kinds
+    let names: Vec<_> = kinds
         .iter()
         .map(|summary| summary.kind().as_str().unwrap())
+        .collect();
+    // Include the implementation's known routing kind even if a broken listing omits it,
+    // and a negative case outside its inventory.
+    for kind in names
+        .iter()
+        .map(|name| name.as_ref())
         .chain([KIND, "example.unknown@1"])
     {
         let listed = kinds.iter().any(|summary| {
-            summary.kind().as_str() == Some(kind)
+            summary.kind().as_str().as_deref() == Some(kind)
                 && summary.supports().any(|operation| operation == INVOKE)
         });
         let description = adapter
@@ -343,7 +347,7 @@ async fn routing_agrees_with_published_invocation_support() {
             .await;
         let described = match description {
             Ok(description) => {
-                assert_eq!(description.kind().as_str(), Some(kind));
+                assert_eq!(description.kind().as_str().as_deref(), Some(kind));
                 description.supports().any(|operation| operation == INVOKE)
             }
             Err(_) => {
@@ -643,7 +647,7 @@ otherwise reject them with fixed diagnostics. Member names follow the same rule.
 
 `JsonRef::to_owned()` retains a `JsonValue` without reparsing, keeping the whole
 source arena alive even for a small subtree. It does not detach that subtree's
-storage. For a scalar `String`, use `as_str().map(str::to_owned)` after deciding
+storage. For a scalar `String`, use `as_str().map(Cow::into_owned)` after deciding
 how the protocol treats unpaired units. The
 [navigation example](../examples/kind-adapter/tests/exact_data.rs) compiles these
 calls, including a wide number and an unpaired string.
@@ -1202,9 +1206,9 @@ fn proposal_writes(
     };
     match (entry.target(), entry.proposal()) {
         (ExistingTarget::Binding(key), Some(Proposal::Binding(proposal))) => {
-            let key = key.as_str().unwrap();
+            let key: &str = &key.as_str().unwrap();
             let binding = request.interface().binding(key).unwrap();
-            let operation = binding.operation_key();
+            let operation: &str = &binding.operation_key();
             if let Some(data) = proposal.data() {
                 write(&["bindings", key, "data"], Some(data));
             }
@@ -1215,17 +1219,18 @@ fn proposal_writes(
                 write(&["operations", operation, "output"], Some(output));
             }
             for field in proposal.remove().into_iter().flatten() {
-                match field.as_str().unwrap() {
+                match field.as_str().as_deref().unwrap() {
                     "data" => write(&["bindings", key, "data"], None),
                     field => write(&["operations", operation, field], None),
                 }
             }
         }
         (ExistingTarget::Schema(key), Some(Proposal::Schema(proposal))) => {
-            write(&["schemas", key.as_str().unwrap()], Some(proposal.schema()));
+            let key: &str = &key.as_str().unwrap();
+            write(&["schemas", key], Some(proposal.schema()));
         }
         (ExistingTarget::Source(key), Some(Proposal::Source(proposal))) => {
-            let key = key.as_str().unwrap();
+            let key: &str = &key.as_str().unwrap();
             write(&["sources", key, "data"], proposal.data());
         }
         _ => {}

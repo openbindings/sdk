@@ -106,7 +106,7 @@ impl Run<'_> {
             }
             if schema.get("$id").is_some_and(|id| {
                 id.as_str()
-                    .is_none_or(|id| !openbindings_internal_schema::uri::valid(id))
+                    .is_none_or(|id| !openbindings_internal_schema::uri::valid(&id))
             }) || schema.get("$dynamicRef").is_some()
                 || schema.get("$recursiveRef").is_some()
             {

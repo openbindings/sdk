@@ -41,9 +41,8 @@ fn strings_equal(
     graph: &mut Graph<'_>,
 ) -> Result<bool, NoVerdict> {
     graph.work(
-        left.text()
-            .len()
-            .saturating_add(right.text().len())
+        left.encoded_len()
+            .saturating_add(right.encoded_len())
             .saturating_mul(16)
             .saturating_add(1),
     )?;
@@ -157,7 +156,7 @@ fn string_hash(
     state: &mut DefaultHasher,
     graph: &mut Graph<'_>,
 ) -> Result<(), NoVerdict> {
-    graph.work(value.text().len().saturating_mul(16).saturating_add(1))?;
+    graph.work(value.encoded_len().saturating_mul(16).saturating_add(1))?;
     let mut units = value.as_string().expect("string").utf16_units();
     loop {
         graph.tick()?;

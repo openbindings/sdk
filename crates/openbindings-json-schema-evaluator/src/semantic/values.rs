@@ -82,7 +82,7 @@ impl Values {
                     Value::Number(Number(Decimal::parse(text)))
                 }
                 JsonKind::String => {
-                    let bound = current.text().len();
+                    let bound = current.encoded_len();
                     graph.work(bound.saturating_mul(16).saturating_add(1))?;
                     graph.charge(bound.saturating_mul(2))?;
                     // The raw JSON token bounds the decoded UTF-16 length.

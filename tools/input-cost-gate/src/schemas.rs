@@ -95,7 +95,7 @@ fn register(n: usize) -> Value {
         .collect();
     let extent = inputs
         .iter()
-        .map(|r| r.uri.len() + r.document.bytes().len())
+        .map(|r| r.uri.len() + r.document.encoded_len())
         .sum();
     let polls = Polls::default();
     measured(
@@ -136,7 +136,7 @@ fn environment(id: &str, n: usize) -> Value {
     let root = contained(
         &json!({"$id":"urn:example:anchors","properties":object(n, |i| json!({"$dynamicAnchor":named(i),"type":"string"}))}),
     );
-    let bytes = root.json().bytes().len();
+    let bytes = root.json().encoded_len();
     let external = ExternalSchemas::default();
     let limits = PreparationLimits::default();
     let polls = Polls::default();
@@ -270,7 +270,7 @@ fn prepare(id: &str, n: usize) -> Value {
         let mut properties = object(n, |_| json!({"type":"integer"}));
         properties["next"] = json!({"$ref":"#"});
         let root = exact(&json!({"type":"object","properties":properties}));
-        let size = root.bytes().len();
+        let size = root.encoded_len();
         let uri = "urn:example:record";
         let resources = ExternalSchemas::new([ExternalSchema {
             uri: uri.to_owned(),
@@ -282,7 +282,7 @@ fn prepare(id: &str, n: usize) -> Value {
     if id == "prepare-chain" {
         let root =
             exact(&json!({"$ref":"#/$defs/field000000","$defs":links(n, "#/$defs/", false)}));
-        let size = root.bytes().len();
+        let size = root.encoded_len();
         let uri = "urn:example:root";
         let resources = ExternalSchemas::new([ExternalSchema {
             uri: uri.into(),
@@ -302,7 +302,7 @@ fn prepare(id: &str, n: usize) -> Value {
     opts.max_sdk_work_units = (id == "prepare-work-limit").then_some(128);
     let empty = ExternalSchemas::default();
     measured(
-        root.json().bytes().len(),
+        root.json().encoded_len(),
         Some(&polls),
         || root.prepare_with_control(&evaluator, &empty, &opts, &polls),
         prepared,
@@ -437,7 +437,7 @@ fn evaluate(id: &str, n: usize) -> Value {
         .expect("fixture must prepare");
     let polls = Polls::default();
     let mut row = measured(
-        input.bytes().len(),
+        input.encoded_len(),
         Some(&polls),
         || {
             if id.starts_with("explain-") {
@@ -448,7 +448,7 @@ fn evaluate(id: &str, n: usize) -> Value {
         },
         verdict,
     );
-    row["schema_bytes"] = json!(root.json().bytes().len());
+    row["schema_bytes"] = json!(root.json().encoded_len());
     row
 }
 
@@ -522,7 +522,7 @@ fn compare(id: &str, n: usize) -> Value {
     };
     let left = schema_input(&a);
     let right = schema_input(&b);
-    let size = left.schema().bytes().len() + right.schema().bytes().len();
+    let size = left.schema().encoded_len() + right.schema().encoded_len();
     if id == "compare-enum" {
         return measured(
             size,
@@ -625,7 +625,7 @@ fn qualified_heap(id: &str, n: usize) -> Value {
         .unwrap();
     let value = JsonValue::parse(format!("[{}0]", "0,".repeat(n - 1))).unwrap();
     let mut row = measured(
-        value.bytes().len(),
+        value.encoded_len(),
         None,
         || owner.evaluate(&value),
         verdict,
@@ -749,7 +749,7 @@ fn external_locate(n: usize) -> Value {
     let external = ExternalSchemas::new(inputs).unwrap();
     let at = openbindings::SchemaOrigin::new(Some(uri(n - 1)), "/type".parse().unwrap());
     measured(
-        n * (uri(0).len() + resource.bytes().len()),
+        n * (uri(0).len() + resource.encoded_len()),
         None,
         || external.locate(&at),
         |r| Outcome::new("located").count(r.unwrap().byte_offset),
@@ -770,7 +770,7 @@ fn compare_external(n: usize) -> Value {
     let a = make();
     let b = make();
     measured(
-        2 * (a.schema().bytes().len() + serde_json::to_vec(&record).unwrap().len()),
+        2 * (a.schema().encoded_len() + serde_json::to_vec(&record).unwrap().len()),
         None,
         || comparison::compare(comparison::Direction::Output, &a, &b, &Default::default()),
         |r| match r {

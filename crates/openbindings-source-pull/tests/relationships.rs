@@ -108,7 +108,7 @@ fn independent_74_design_controls_match_the_current_rules() {
         }
         let request = request.unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let result = PullResult::from_json(case.get("result").unwrap().to_owned());
-        if matches!(expected, "reject-carrier" | "reject-proposal-authority") {
+        if matches!(&*expected, "reject-carrier" | "reject-proposal-authority") {
             assert!(result.is_err(), "{name}");
             continue;
         }
@@ -124,7 +124,7 @@ fn independent_74_design_controls_match_the_current_rules() {
         let result = result.unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let checked =
             result.validate_for(&request, &PullLimits::default(), &AtomicBool::new(false));
-        match expected {
+        match &*expected {
             "accept" | "kind-evidence-required" => assert!(checked.is_ok(), "{name}: {checked:?}"),
             "reject-before-provider" => assert!(
                 matches!(checked, Err(PullValidationError::MissingSource)),
@@ -464,7 +464,7 @@ fn published_valid_reports_pass_relationship_and_prospective_checks() {
             continue;
         }
         let mut request = PullRequest::new(
-            checked(case.get("interface").unwrap().text()),
+            checked(&case.get("interface").unwrap().text()),
             case.get("source").unwrap().as_str().unwrap(),
         );
         if let Some(prefix) = case.get("keyPrefix").and_then(|v| v.as_str()) {

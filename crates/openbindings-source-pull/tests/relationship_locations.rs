@@ -139,7 +139,7 @@ fn every_relationship_category_preserves_its_report_row_through_checked_calls_an
         }
         let request = request(&document);
         let provider = Provider(result(&value));
-        let exact_report = provider.0.value().value().text().to_owned();
+        let exact_report = provider.0.value().value().text().into_owned();
         let error = provider
             .0
             .validate_for(&request, &PullLimits::default(), &AtomicBool::new(false))
@@ -154,7 +154,7 @@ fn every_relationship_category_preserves_its_report_row_through_checked_calls_an
         assert_location(error, kind, pointer);
         assert_eq!(provider.0.value().value().text(), exact_report);
         assert_eq!(
-            std::str::from_utf8(request.interface().document().as_bytes()).unwrap(),
+            std::str::from_utf8(&request.interface().document().as_bytes()).unwrap(),
             document.to_string()
         );
     }

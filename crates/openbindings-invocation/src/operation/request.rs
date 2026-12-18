@@ -7,6 +7,7 @@ use crate::{
 use openbindings::{ConformantDocument, JsonLimits, JsonRef, JsonValue};
 use openbindings_context::Context;
 use serde::{Serialize, Serializer, ser::SerializeMap};
+use std::borrow::Cow;
 
 /// One operation address. Binding selection is caller policy, never context.
 #[derive(Clone)]
@@ -118,21 +119,21 @@ impl OperationRequest {
             value.get("selection"),
         ) {
             (Some(name), None, selection) => {
-                let name = string(name, "/operation")?.to_owned();
+                let name = string(name, "/operation")?.into_owned();
                 let selection = selection
                     .map(|keys| {
                         keys.elements()
                             .ok_or_else(|| {
                                 shape(CarrierErrorKind::FieldType("selection"), "/selection")
                             })?
-                            .map(|key| string(key, "/selection").map(str::to_owned))
+                            .map(|key| string(key, "/selection").map(Cow::into_owned))
                             .collect::<Result<Vec<_>, _>>()
                     })
                     .transpose()?;
                 OperationAddress::Operation { name, selection }
             }
             (None, Some(key), None) => {
-                OperationAddress::Binding(string(key, "/binding")?.to_owned())
+                OperationAddress::Binding(string(key, "/binding")?.into_owned())
             }
             _ => return Err(shape(CarrierErrorKind::InvalidAddress, "")),
         };

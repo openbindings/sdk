@@ -68,7 +68,8 @@ fn explained_problems_locate_the_failing_node_and_the_documents_keyword() {
     assert_eq!(problem.schema.retrieval_uri, None);
     assert_eq!(problem.schema.pointer, keyword);
     let located = document.locate(&problem.schema).unwrap();
-    let source = std::str::from_utf8(document.as_bytes()).unwrap();
+    let bytes = document.as_bytes();
+    let source = std::str::from_utf8(&bytes).unwrap();
     let offset = source.find("\"integer\"").unwrap();
     assert_eq!(located.pointer.as_ref().unwrap(), keyword);
     assert_eq!(located.byte_offset, offset);
@@ -210,7 +211,7 @@ fn a_subtree_value_is_named_from_itself_and_located_in_its_text() {
     let problems = problems(contract.explain(&request));
     // The instance's root is the value passed, as for a value parsed alone.
     assert_eq!(problems[0].instance, "/n");
-    let alone = JsonValue::parse(request.text()).unwrap();
+    let alone = JsonValue::parse(request.text().as_bytes()).unwrap();
     assert_eq!(
         serde_json::to_string(&contract.explain(&alone)).unwrap(),
         serde_json::to_string(&contract.explain(&request)).unwrap()

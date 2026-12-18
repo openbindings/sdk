@@ -50,7 +50,8 @@ fn atomic_failure_keeps_bytes_caches_views_and_proof() {
         doc.value()
             .at("/operations/go/description")
             .unwrap()
-            .as_str(),
+            .as_str()
+            .as_deref(),
         Some("new\nline")
     );
     assert_eq!(proof.document().as_bytes(), bytes);
@@ -60,7 +61,7 @@ fn atomic_failure_keeps_bytes_caches_views_and_proof() {
         .set("/name", &JsonValue::string("editable again").unwrap())
         .unwrap();
     assert_eq!(
-        doc.value().get("name").unwrap().as_str(),
+        doc.value().get("name").unwrap().as_str().as_deref(),
         Some("editable again")
     );
 }
@@ -90,7 +91,7 @@ fn sibling_insertions_coalesce_in_batch_order_and_escape_keys() {
             Edit::set_at("/-", (exact("2")).clone()),
         ])
         .unwrap();
-    assert_eq!(doc.as_bytes(), b"[ 1,2]");
+    assert_eq!(doc.as_bytes(), &b"[ 1,2]"[..]);
     let mut doc = Document::new();
     let pointers: Vec<_> = (0..1000).map(|i| format!("/operations/op{i}")).collect();
     let value = exact("{}");
@@ -137,7 +138,7 @@ fn duplicates_remain_inspectable_but_cannot_be_edited_or_proven() {
 #[test]
 fn positions_follow_current_bytes_and_untouched_extensions_stay_exact() {
     let mut doc = Document::parse("{\n\"openbindings\":\"0.2.0\",\"description\":\"old\",\n\"operations\":{}, \"x\" : [ -0, 1e+002, 9007199254740993, \"\\ud800\" ]\n}").unwrap();
-    let extension = doc.value().get("x").unwrap().text().to_owned();
+    let extension = doc.value().get("x").unwrap().text().into_owned();
     doc = doc
         .set(
             "/description",
@@ -218,25 +219,25 @@ fn reference(text: &str, pointer: &str, value: Option<&str>) -> (String, Range<u
     let (range, replacement) = if let Some(target) = target {
         let start = target.location().byte_offset;
         if let Some(value) = value {
-            (start..start + target.text().len(), value.to_owned())
+            (start..start + target.encoded_len(), value.to_owned())
         } else {
             let children: Vec<_> = if let Some(members) = parent.members() {
                 members
                     .map(|m| {
                         m.name.location().byte_offset
-                            ..m.value.location().byte_offset + m.value.text().len()
+                            ..m.value.location().byte_offset + m.value.encoded_len()
                     })
                     .collect()
             } else {
                 parent
                     .elements()
                     .unwrap()
-                    .map(|v| v.location().byte_offset..v.location().byte_offset + v.text().len())
+                    .map(|v| v.location().byte_offset..v.location().byte_offset + v.encoded_len())
                     .collect()
             };
             let index = children
                 .iter()
-                .position(|r| r.end == start + target.text().len())
+                .position(|r| r.end == start + target.encoded_len())
                 .unwrap();
             let range = if index + 1 < children.len() {
                 children[index].start..children[index + 1].start
@@ -259,7 +260,7 @@ fn reference(text: &str, pointer: &str, value: Option<&str>) -> (String, Range<u
             insert.push(':');
         }
         insert.push_str(value.unwrap());
-        let end = parent.location().byte_offset + parent.text().len() - 1;
+        let end = parent.location().byte_offset + parent.encoded_len() - 1;
         (end..end, insert)
     };
     let mut expected = text.to_owned();
@@ -274,7 +275,7 @@ fn paths(value: JsonRef<'_>, path: String, out: &mut Vec<String>) {
     if let Some(members) = value.members() {
         for member in members {
             if let Some(name) = member.name.as_str() {
-                paths(member.value, format!("{path}/{}", escape(name)), out);
+                paths(member.value, format!("{path}/{}", escape(&name)), out);
             }
         }
     } else if let Some(items) = value.elements() {
@@ -313,9 +314,9 @@ fn corpus_documents(directory: &Path, out: &mut Vec<Vec<u8>>) {
             out.push(if let Some(value) = given.get("document") {
                 value.text().as_bytes().to_vec()
             } else if let Some(value) = given.get("documentText") {
-                value.as_str().unwrap().as_bytes().to_vec()
+                value.as_str().unwrap().into_owned().into_bytes()
             } else {
-                base64(given.get("documentBase64").unwrap().as_str().unwrap())
+                base64(&given.get("documentBase64").unwrap().as_str().unwrap())
             });
         }
     }
@@ -463,7 +464,7 @@ fn removing_any_set_of_siblings_in_one_batch_matches_removing_them_one_at_a_time
                     let mut document = Document::parse(source).unwrap();
                     document = document.edit(&edits).unwrap();
                     assert_eq!(
-                        String::from_utf8_lossy(document.as_bytes()),
+                        String::from_utf8_lossy(&document.as_bytes()),
                         expected,
                         "{source} without {removed:?}, append {insert}"
                     );
@@ -475,7 +476,7 @@ fn removing_any_set_of_siblings_in_one_batch_matches_removing_them_one_at_a_time
     document = document
         .edit(&[Edit::remove_at("/b"), Edit::remove_at("/c")])
         .unwrap();
-    assert_eq!(document.as_bytes(), br#"{"a":1}"#);
+    assert_eq!(document.as_bytes(), &br#"{"a":1}"#[..]);
 }
 
 #[test]
@@ -610,7 +611,7 @@ fn a_finding_pointer_through_an_unpaired_name_edits_the_member_it_reports() {
     removed = removed.remove(&pointer).unwrap();
     assert_eq!(
         removed.as_bytes(),
-        br#"{"openbindings":"0.2.0","operations":{},"x-a":{"k":2}}"#
+        &br#"{"openbindings":"0.2.0","operations":{},"x-a":{"k":2}}"#[..]
     );
     assert_eq!(conclusion(&removed), Conformance::Conformant);
 
@@ -618,7 +619,7 @@ fn a_finding_pointer_through_an_unpaired_name_edits_the_member_it_reports() {
     replaced = replaced.set(&pointer, &exact("[3]")).unwrap();
     assert_eq!(
         replaced.as_bytes(),
-        br#"{"openbindings":"0.2.0","operations":{},"x-a":{"\ud800":[3],"k":2}}"#
+        &br#"{"openbindings":"0.2.0","operations":{},"x-a":{"\ud800":[3],"k":2}}"#[..]
     );
     let inside = Pointer::from_utf16(
         &pointer
@@ -640,7 +641,7 @@ fn a_finding_pointer_through_an_unpaired_name_edits_the_member_it_reports() {
         .unwrap();
     assert_eq!(
         renamed.as_bytes(),
-        br#"{"openbindings":"0.2.0","operations":{},"x-a":{"k":2,"fixed":1}}"#
+        &br#"{"openbindings":"0.2.0","operations":{},"x-a":{"k":2,"fixed":1}}"#[..]
     );
     assert_eq!(conclusion(&renamed), Conformance::Conformant);
     assert_eq!(document.as_bytes(), text.as_bytes());
@@ -660,7 +661,7 @@ fn an_exact_pointer_inserts_and_appends_like_its_text() {
     doc = doc.set(&appended, &exact("5")).unwrap();
     assert_eq!(
         doc.as_bytes(),
-        br#"{"x":{"\ud800":{"list":[5]},"\ud800~/y":true}}"#
+        &br#"{"x":{"\ud800":{"list":[5]},"\ud800~/y":true}}"#[..]
     );
     assert_eq!(doc.value().at_pointer(&inserted).unwrap().text(), "true");
     // An exact pointer whose units all pair is the same as its text.
@@ -751,12 +752,12 @@ fn edit_batches_accept_the_node_limit_and_refuse_larger_requests() {
         .map(|i| Edit::remove_at(format!("/{i}").as_str()))
         .collect();
     edits.push(Edit::set_at("/-", exact("1")));
-    assert_eq!(document.edit(&edits).unwrap().as_bytes(), b"[1]");
+    assert_eq!(document.edit(&edits).unwrap().as_bytes(), &b"[1]"[..]);
     for _ in 0..2 {
         edits.push(Edit::set_at("/-", exact("1")));
         assert_eq!(document.edit(&edits).unwrap_err().code(), "node-limit");
     }
-    assert_eq!(document.as_bytes(), b"[0,0,0,0]");
+    assert_eq!(document.as_bytes(), &b"[0,0,0,0]"[..]);
 }
 
 #[test]
@@ -813,7 +814,7 @@ fn inserted_names_and_replacements_obey_the_final_byte_limit() {
             } else {
                 assert_eq!(result.unwrap_err().code(), "byte-limit");
             }
-            assert_eq!(document.as_bytes(), b"{}");
+            assert_eq!(document.as_bytes(), &b"{}"[..]);
         }
     }
     let document = Document::parse_with_limits(r#"{"a":0}"#, {
@@ -825,7 +826,7 @@ fn inserted_names_and_replacements_obey_the_final_byte_limit() {
     let edits = [Edit::remove_at("/a"), Edit::set_at("/long", exact("1e+03"))];
     assert_eq!(
         document.edit(&edits).unwrap().as_bytes(),
-        br#"{"long":1e+03}"#
+        &br#"{"long":1e+03}"#[..]
     );
     let oversized = [
         Edit::remove_at("/a"),
@@ -871,6 +872,6 @@ fn duplicate_replacements_keep_their_refusal_under_tight_byte_limits() {
             document.set("/x", &replacement).unwrap_err().code(),
             "duplicate-members"
         );
-        assert_eq!(document.as_bytes(), b"{}");
+        assert_eq!(document.as_bytes(), &b"{}"[..]);
     }
 }

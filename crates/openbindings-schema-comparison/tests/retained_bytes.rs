@@ -71,10 +71,10 @@ fn estimate_includes_the_configured_base_and_supplied_uris() {
     let external = JsonValue::parse(format!(r#"{{"const":{}1}}"#, " ".repeat(16_384))).unwrap();
     let base = format!("https://schema.test/root/{}", "r".repeat(8_192));
     let with_base = ComparisonContext::new(root.clone()).with_base(base.clone());
-    assert!(with_base.retained_bytes() >= root.bytes().len() + base.len());
+    assert!(with_base.retained_bytes() >= root.encoded_len() + base.len());
 
     let uri = format!("https://schema.test/supplied/{}", "s".repeat(8_192));
-    let minimum = root.bytes().len() + external.bytes().len() + base.len() + uri.len();
+    let minimum = root.encoded_len() + external.encoded_len() + base.len() + uri.len();
     let context = with_base.with_resource(uri, external);
     assert!(context.retained_bytes() >= minimum);
 }
@@ -83,7 +83,7 @@ fn estimate_includes_the_configured_base_and_supplied_uris() {
 fn estimate_includes_every_registered_uri_over_one_shared_source() {
     let root = JsonValue::parse("{}").unwrap();
     let mut context = ComparisonContext::new(root.clone());
-    let mut minimum = root.bytes().len();
+    let mut minimum = root.encoded_len();
     for i in 0..1024 {
         let uri = format!("urn:example:schema:{i}");
         minimum += uri.len();

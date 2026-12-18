@@ -13,13 +13,29 @@ const RAW_TOKEN: &str = "$serde_json::private::RawValue";
 /// The newtype name `JsonValue`'s `Serialize` writes its exact text under.
 pub(crate) const EXACT_TOKEN: &str = "$openbindings::exact";
 /// The payload `JsonValue`'s `Serialize` hands its serializer under the
-/// exact newtype name: the value's exact text, written through serde_json's
-/// RawValue protocol so serde_json serializers copy it verbatim.
-pub(crate) struct ExactText<'a>(pub(crate) &'a str);
+/// exact newtype name: the value, exported as JSON only when a serializer
+/// serializes this payload, and written through serde_json's RawValue
+/// protocol so serde_json serializers copy it verbatim. The export borrows
+/// parsed text and is owned by this call for a native value; nothing is
+/// retained on the value.
+pub(crate) struct ExactText<'a>(pub(crate) &'a JsonValue);
 impl Serialize for ExactText<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let text = self.0.export_json();
+        // A serializer that did not take this payload's own offer gets the
+        // RawValue protocol written from the export, as serde_json's RawValue
+        // writes it. The export is already exact JSON; serde_json's reparse
+        // refuses some of it, such as an object whose member spells the private
+        // name, which would end a dropped wrapper as the serializer's own error
+        // before the conversion's map key can refuse it.
+        if own_offer_pending(self) {
+            use ser::SerializeStruct;
+            let mut raw = serializer.serialize_struct(RAW_TOKEN, 1)?;
+            raw.serialize_field(RAW_TOKEN, &*text)?;
+            return raw.end();
+        }
         let raw: &serde_json::value::RawValue =
-            serde_json::from_str(self.0).map_err(ser::Error::custom)?;
+            serde_json::from_str(&text).map_err(ser::Error::custom)?;
         raw.serialize(serializer)
     }
 }
@@ -30,9 +46,10 @@ thread_local! {
     static CONVERTING: Cell<usize> = const { Cell::new(0) };
     // The value whose `Serialize` call is running inside a checked conversion
     // on this thread, with the address of the `ExactText` it hands its
-    // serializer. This slot has a destructor; it is only reached through
-    // `try_with`, and an inaccessible slot means no offer.
-    static OFFERED: Cell<Option<(usize, JsonValue)>> = const { Cell::new(None) };
+    // serializer and the conversion depth it was offered at. This slot has a
+    // destructor; it is only reached through `try_with`, and an inaccessible
+    // slot means no offer.
+    static OFFERED: Cell<Option<(usize, usize, JsonValue)>> = const { Cell::new(None) };
 }
 /// Marks a checked conversion as running on this thread until dropped.
 struct Converting(bool);
@@ -51,16 +68,17 @@ impl Drop for Converting {
 /// Offers a value to a checked conversion until dropped. Outside a checked
 /// conversion on this thread it does nothing: no clone and no access to the
 /// offer slot, so other serializers see `JsonValue` serialize as before.
-pub(crate) struct Offer(Option<Option<(usize, JsonValue)>>);
+pub(crate) struct Offer(Option<Option<(usize, usize, JsonValue)>>);
 impl Offer {
     pub(crate) fn new(value: &JsonValue, payload: &ExactText<'_>) -> Self {
-        if CONVERTING.try_with(Cell::get).unwrap_or(0) == 0 {
+        let depth = CONVERTING.try_with(Cell::get).unwrap_or(0);
+        if depth == 0 {
             return Self(None);
         }
         let address = std::ptr::from_ref(payload).addr();
         Self(
             OFFERED
-                .try_with(|slot| slot.replace(Some((address, value.clone()))))
+                .try_with(|slot| slot.replace(Some((address, depth, value.clone()))))
                 .ok(),
         )
     }
@@ -83,7 +101,7 @@ fn take_offer<T: ?Sized>(payload: &T) -> Option<JsonValue> {
     let address = std::ptr::from_ref(payload).cast::<()>().addr();
     OFFERED
         .try_with(|slot| match slot.take() {
-            Some((offered, value)) if offered == address => Some(value),
+            Some((offered, _, value)) if offered == address => Some(value),
             other => {
                 slot.set(other);
                 None
@@ -91,6 +109,36 @@ fn take_offer<T: ?Sized>(payload: &T) -> Option<JsonValue> {
         })
         .ok()
         .flatten()
+}
+/// Whether a value offered by the conversion running at this depth is still
+/// waiting for its payload. A serializer that drops the exact newtype wrapper,
+/// as Serde's flatten does, passes the payload's RawValue protocol on as an
+/// ordinary map entry, so the private name reaches a map key while the offer
+/// is pending. An offer left by an enclosing conversion has a lower depth and
+/// does not count.
+fn offer_pending() -> bool {
+    pending_at(None)
+}
+/// Whether `payload`'s own offer is still waiting at this depth: the
+/// serializer handed the payload did not take it. Outside a checked conversion
+/// this reads no offer slot.
+fn own_offer_pending(payload: &ExactText<'_>) -> bool {
+    pending_at(Some(std::ptr::from_ref(payload).addr()))
+}
+fn pending_at(address: Option<usize>) -> bool {
+    let depth = CONVERTING.try_with(Cell::get).unwrap_or(0);
+    if depth == 0 {
+        return false;
+    }
+    OFFERED
+        .try_with(|slot| {
+            let offered = slot.take();
+            let pending = matches!(&offered, Some((offered, at, _))
+                if *at == depth && address.is_none_or(|a| a == *offered));
+            slot.set(offered);
+            pending
+        })
+        .unwrap_or(false)
 }
 
 /// Stable reasons why a Serde value could not enter the JSON value model.
@@ -240,6 +288,7 @@ impl ser::Error for ValueConversionError {
     }
 }
 struct State {
+    native: Option<Box<crate::raw::native::Builder>>,
     bytes: Vec<u8>,
     limits: JsonLimits,
     nodes: usize,
@@ -276,12 +325,19 @@ impl State {
         );
         self.fail(ValueConversionErrorKind::Limit, &message)
     }
+    fn size(&self) -> usize {
+        self.native.as_ref().map_or(self.bytes.len(), |n| n.offset)
+    }
     fn write(&mut self, bytes: &[u8]) -> Result<(), ValueConversionError> {
         self.guard()?;
-        if bytes.len() > self.limits.max_bytes.saturating_sub(self.bytes.len()) {
+        if bytes.len() > self.limits.max_bytes.saturating_sub(self.size()) {
             return Err(self.byte_limit());
         }
-        self.bytes.extend_from_slice(bytes);
+        if let Some(n) = self.native.as_mut() {
+            n.token(bytes)
+        } else {
+            self.bytes.extend_from_slice(bytes);
+        }
         Ok(())
     }
     fn node(&mut self) -> Result<(), ValueConversionError> {
@@ -304,10 +360,17 @@ impl State {
             > self
                 .limits
                 .max_bytes
-                .saturating_sub(self.bytes.len())
+                .saturating_sub(self.size())
                 .saturating_sub(2)
         {
             return Err(self.byte_limit());
+        }
+        if let Some(n) = self.native.as_mut() {
+            if n.string(value, self.limits.max_bytes) {
+                return Ok(());
+            } else {
+                return Err(self.byte_limit());
+            }
         }
         self.write(b"\"")?;
         let bytes = value.as_bytes();
@@ -396,7 +459,7 @@ impl State {
     /// What remains of each limit for a value written at the current position.
     fn remaining(&self) -> JsonLimits {
         JsonLimits {
-            max_bytes: self.limits.max_bytes.saturating_sub(self.bytes.len()),
+            max_bytes: self.limits.max_bytes.saturating_sub(self.size()),
             max_nodes: self.limits.max_nodes.saturating_sub(self.nodes),
             max_depth: self.limits.max_depth.saturating_sub(self.depth),
         }
@@ -404,6 +467,12 @@ impl State {
     /// Admit one complete JSON text from the private RawValue protocol. The
     /// text is untrusted: parse it under the remaining allowance, then copy it.
     fn raw_text(&mut self, text: &str) -> Result<(), ValueConversionError> {
+        if self.native.is_some() {
+            return Err(self.fail(
+                ValueConversionErrorKind::UnsupportedRepresentation,
+                "use existing exact-value conversion for RawValue",
+            ));
+        }
         let parsed = JsonValue::parse_with_limits(text, self.remaining()).map_err(|e| {
             self.fail(
                 if e.kind() == crate::InputErrorKind::Limit {
@@ -419,19 +488,24 @@ impl State {
     /// Admit a nested `JsonValue` from its arena. Its text parses to exactly
     /// its own nodes, so when they fit the remaining node and depth allowances
     /// parsing the text again could only reproduce them. When they do not, the
-    /// parse decides which limit refuses, as it does for any raw text.
+    /// parse decides which limit refuses, as it does for any raw text. The
+    /// byte limit is checked against the encoded length before the value is
+    /// exported, so a refused value is never exported.
     fn exact(&mut self, value: &JsonValue) -> Result<(), ValueConversionError> {
-        let text = value.text();
+        if self.native.is_some() {
+            return NativeBuilder::append(self, value);
+        }
         let remaining = self.remaining();
-        if text.len() > remaining.max_bytes {
+        if value.encoded_len() > remaining.max_bytes {
             return Err(self.byte_limit());
         }
+        let text = value.export_json();
         if crate::backend::node_count(value.view()) <= remaining.max_nodes
             && crate::backend::depth_at_most(value, remaining.max_depth)
         {
-            self.admit_parsed(value, text)
+            self.admit_parsed(value, &text)
         } else {
-            self.raw_text(text)
+            self.raw_text(&text)
         }
     }
     fn admit_parsed(&mut self, parsed: &JsonValue, text: &str) -> Result<(), ValueConversionError> {
@@ -474,6 +548,15 @@ impl JsonValue {
     /// This recursive Serde profile has a ceiling of 128 containers, independent
     /// of the larger iterative exact-parser depth limit.
     ///
+    /// Under `#[serde(flatten)]` Serde drops an exact value's wrapper. A flattened
+    /// `JsonValue`, directly or through a transparent wrapper or `Option`, is
+    /// refused as [`ValueConversionErrorKind::UnsupportedRepresentation`] rather
+    /// than kept under the private RawValue name. A third-party RawValue such as
+    /// `Box<serde_json::value::RawValue>` makes no offer this conversion can
+    /// recognize: flattened, it is kept as serde_json emits it, a literal
+    /// `$serde_json::private::RawValue` member holding the raw text as a string,
+    /// the same as a flattened ordinary map with that key.
+    ///
     /// # Errors
     /// Returns a conversion error if serialization fails, a value cannot be represented as JSON (including non-finite numbers or unsupported map keys), or an admission limit is exceeded.
     pub fn from_serializable<T: Serialize + ?Sized>(
@@ -493,20 +576,14 @@ impl JsonValue {
     ) -> Result<Self, ValueConversionError> {
         limits.max_depth = limits.max_depth.min(SERDE_MAX_DEPTH);
         let _converting = Converting::enter();
-        let mut state = State {
-            bytes: Vec::new(),
-            limits,
-            nodes: 0,
-            depth: 0,
-            path: String::new(),
-            path_omitted: false,
-            first: None,
-        };
+        let mut state = State::empty(limits);
         let result = value.serialize(&mut state).map_err(|e| state.locate(e));
         if let Some(error) = state.first {
             return Err(error);
         }
         result?;
+        #[cfg(test)]
+        crate::probe::bridge();
         let bytes = std::mem::take(&mut state.bytes);
         Self::parse_owned_with_limits(bytes, limits).map_err(|e| {
             state.locate(ValueConversionError::new(
@@ -555,13 +632,22 @@ impl Compound<'_> {
                     .state
                     .limits
                     .max_bytes
-                    .saturating_sub(self.state.bytes.len()),
+                    .saturating_sub(self.state.size()),
             })
             .map_err(|e| {
                 let e = self.state.locate(e);
                 self.state.first.get_or_insert_with(|| e.clone());
                 e
             })?;
+        // The private name as a map key while this conversion's own offer is
+        // pending is an exact value whose wrapper a serializer dropped; its
+        // text would otherwise be kept as a string under that name.
+        if key == RAW_TOKEN && offer_pending() {
+            return Err(self.state.fail(
+                ValueConversionErrorKind::UnsupportedRepresentation,
+                "an exact JSON value lost its wrapper, as with #[serde(flatten)], and cannot be spliced",
+            ));
+        }
         self.admit_key(Cow::Owned(key))
     }
     // Serde supplies struct field names with a static lifetime. Borrow those
@@ -578,7 +664,7 @@ impl Compound<'_> {
                 .state
                 .limits
                 .max_bytes
-                .saturating_sub(self.state.bytes.len())
+                .saturating_sub(self.state.size())
         {
             return Err(self.state.fail(
                 ValueConversionErrorKind::Limit,
@@ -628,7 +714,7 @@ impl Compound<'_> {
             .state
             .limits
             .max_bytes
-            .saturating_sub(self.state.bytes.len());
+            .saturating_sub(self.state.size());
         let token = value
             .serialize(KeySerializer {
                 limit: remaining,
@@ -741,7 +827,13 @@ fn compound(state: &mut State, object: bool) -> Result<Compound<'_>, ValueConver
 }
 // The already-pinned JSON integer formatter uses bounded stack storage for all
 // primitive integer widths; it also avoids general Display machinery for paths.
-macro_rules! integer { ($($name:ident:$ty:ty),*)=>{$(fn $name(self,v:$ty)->Result<(),Self::Error>{self.node()?;let mut buffer=itoa::Buffer::new();self.write(buffer.format(v).as_bytes())})*}; }
+macro_rules! integer { ($($name:ident:$ty:ty),*)=>{$(fn $name(self,v:$ty)->Result<(),Self::Error>{self.node()?;
+        if let Some(n)=self.native.as_mut(){
+            let negative=<$ty>::MIN != 0 && (v as i128)<0;
+            let mag=if negative{(v as u128).wrapping_neg()}else{v as u128};
+            if n.integer(negative,mag,self.limits.max_bytes){return Ok(())}else{return Err(self.byte_limit())}
+        }
+        let mut buffer=itoa::Buffer::new();self.write(buffer.format(v).as_bytes())})*}; }
 impl<'a> Serializer for &'a mut State {
     type Ok = ();
     type Error = ValueConversionError;
@@ -765,7 +857,7 @@ impl<'a> Serializer for &'a mut State {
             ));
         }
         self.node()?;
-        self.write(serde_json::to_string(&v).expect("finite float").as_bytes())
+        self.write(zmij::Buffer::new().format_finite(v).as_bytes())
     }
     fn serialize_f64(self, v: f64) -> Result<(), Self::Error> {
         if !v.is_finite() {
@@ -775,7 +867,7 @@ impl<'a> Serializer for &'a mut State {
             ));
         }
         self.node()?;
-        self.write(serde_json::to_string(&v).expect("finite float").as_bytes())
+        self.write(zmij::Buffer::new().format_finite(v).as_bytes())
     }
     fn serialize_char(self, v: char) -> Result<(), Self::Error> {
         self.serialize_str(v.encode_utf8(&mut [0; 4]))
@@ -785,6 +877,18 @@ impl<'a> Serializer for &'a mut State {
         self.string(v)
     }
     fn serialize_bytes(self, v: &[u8]) -> Result<(), Self::Error> {
+        if self.native.is_some() {
+            self.node()?;
+            if !self
+                .native
+                .as_mut()
+                .unwrap()
+                .bytes(v, self.limits.max_bytes)
+            {
+                return Err(self.byte_limit());
+            }
+            return Ok(());
+        }
         let mut seq = self.serialize_seq(Some(v.len()))?;
         for n in v {
             seq.serialize_element(n)?;
@@ -903,7 +1007,7 @@ impl<'a> Serializer for &'a mut State {
     }
     fn collect_str<T: fmt::Display + ?Sized>(self, v: &T) -> Result<(), Self::Error> {
         self.guard()?;
-        let text = capture(v, self.limits.max_bytes.saturating_sub(self.bytes.len()))
+        let text = capture(v, self.limits.max_bytes.saturating_sub(self.size()))
             .map_err(|e| self.latch(e))?;
         self.serialize_str(&text)
     }
@@ -1120,6 +1224,7 @@ mod tests {
     #[test]
     fn refused_map_never_accumulates_new_keys_or_output() {
         let mut state = State {
+            native: None,
             bytes: Vec::new(),
             limits: JsonLimits {
                 max_bytes: 2,
@@ -1145,6 +1250,7 @@ mod tests {
     ) -> Result<JsonValue, ValueConversionError> {
         let _converting = Converting::enter();
         let mut state = State {
+            native: None,
             bytes: Vec::new(),
             limits: JsonLimits {
                 max_depth: SERDE_MAX_DEPTH,
@@ -1165,10 +1271,11 @@ mod tests {
         // Another exact payload at another address holds repeated members; it
         // must be checked for what it holds, not admitted as the offered value.
         let offered = JsonValue::parse(r#"{"offered":true}"#).unwrap();
+        let repeated = JsonValue::parse(r#"{"a":1,"a":2}"#).unwrap();
         let error = inside(|state| {
-            let payload = ExactText(offered.text());
+            let payload = ExactText(&offered);
             let _offer = Offer::new(&offered, &payload);
-            let other = ExactText(r#"{"a":1,"a":2}"#);
+            let other = ExactText(&repeated);
             state.serialize_newtype_struct(EXACT_TOKEN, &other)
         })
         .unwrap_err();
@@ -1191,7 +1298,7 @@ mod tests {
         let offered = JsonValue::parse(r#"{"offered":true}"#).unwrap();
         let value = inside(|state| {
             let adapter = Adapter {
-                payload: ExactText(offered.text()),
+                payload: ExactText(&offered),
                 adapted: "adapted",
             };
             let _offer = Offer::new(&offered, &adapter.payload);
@@ -1214,7 +1321,7 @@ mod tests {
                 let text = serde_json::to_string(&self.value).unwrap_or_default();
                 let converted =
                     JsonValue::from_serializable(&BTreeMap::from([("v", self.value.clone())]))
-                        .map(|v| v.text().to_owned())
+                        .map(|v| v.text().into_owned())
                         .unwrap_or_default();
                 let _ = self.report.send((text, converted));
             }
@@ -1241,5 +1348,294 @@ mod tests {
             reports.recv().unwrap(),
             ("[1]".to_owned(), r#"{"v":[1]}"#.to_owned())
         );
+    }
+    #[derive(serde::Serialize)]
+    struct Flat<E> {
+        id: u32,
+        #[serde(flatten)]
+        extra: E,
+    }
+    #[derive(serde::Serialize)]
+    #[serde(transparent)]
+    struct Transparent(JsonValue);
+    fn both<T: Serialize + ?Sized>(value: &T) -> [Result<JsonValue, ValueConversionError>; 2] {
+        [
+            JsonValue::from_serializable(value),
+            JsonValue::from_native(value),
+        ]
+    }
+    fn same(value: &JsonValue, expected: &str) -> bool {
+        value.semantic_eq(&JsonValue::parse(expected).unwrap()) == Some(true)
+    }
+    #[test]
+    fn a_flattened_exact_value_is_refused_rather_than_kept_under_the_private_name() {
+        use std::collections::BTreeMap;
+        // Every subcase and route is checked before asserting. A failure
+        // reports where its error came from: an SDK message, or text a
+        // serializer supplied through `ser::Error::custom`, which is always
+        // `Serialization`. It also isolates the two serde_json steps on this
+        // path: ExactText's reparse of the export, and what serde_json itself
+        // emits for the same flattened value outside a checked conversion.
+        fn check<T: Serialize>(
+            failures: &mut Vec<String>,
+            case: &str,
+            value: &T,
+            exact: &JsonValue,
+            pointer: &str,
+        ) {
+            for (route, result) in ["from_serializable", "from_native"]
+                .into_iter()
+                .zip(both(value))
+            {
+                let observed = match result {
+                    Err(e)
+                        if e.kind() == ValueConversionErrorKind::UnsupportedRepresentation
+                            && e.pointer() == Some(pointer) =>
+                    {
+                        continue;
+                    }
+                    Err(e) => format!(
+                        "{:?} at {:?} (path omitted: {}), {} message {:?} (truncated: {})",
+                        e.kind(),
+                        e.pointer(),
+                        e.path_omitted_for_limit(),
+                        if e.own_message { "SDK" } else { "serializer" },
+                        e.message(),
+                        e.message_truncated(),
+                    ),
+                    Ok(v) => format!("accepted as {}", v.text()),
+                };
+                let export = exact.export_json();
+                let reparse = serde_json::from_str::<&serde_json::value::RawValue>(&export)
+                    .err()
+                    .map(|e| e.to_string());
+                let emitted = serde_json::to_string(value).map_err(|e| e.to_string());
+                failures.push(format!(
+                    "{case} via {route}: {observed}, expected UnsupportedRepresentation at {pointer:?}; \
+                     ExactText reparse error: {reparse:?}; serde_json emits: {emitted:?}"
+                ));
+            }
+        }
+        let object = JsonValue::parse(r#"{"a":1}"#).unwrap();
+        let literal = JsonValue::parse(format!(r#"{{"{RAW_TOKEN}":"[1]"}}"#)).unwrap();
+        let array = JsonValue::parse("[1,2]").unwrap();
+        let mut failures = Vec::new();
+        let f = &mut failures;
+        check(
+            f,
+            "object",
+            &Flat {
+                id: 1,
+                extra: object.clone(),
+            },
+            &object,
+            "",
+        );
+        let transparent = Flat {
+            id: 1,
+            extra: Transparent(object.clone()),
+        };
+        check(f, "transparent object", &transparent, &object, "");
+        check(
+            f,
+            "Some(object)",
+            &Flat {
+                id: 1,
+                extra: Some(object.clone()),
+            },
+            &object,
+            "",
+        );
+        check(
+            f,
+            "literal private member",
+            &Flat {
+                id: 1,
+                extra: literal.clone(),
+            },
+            &literal,
+            "",
+        );
+        check(
+            f,
+            "array",
+            &Flat {
+                id: 1,
+                extra: array.clone(),
+            },
+            &array,
+            "",
+        );
+        let nested = vec![BTreeMap::from([(
+            "k",
+            Flat {
+                id: 1,
+                extra: object.clone(),
+            },
+        )])];
+        check(f, "nested in map in sequence", &nested, &object, "/0/k");
+        assert!(
+            failures.is_empty(),
+            "{} failing subcase(s):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+    #[test]
+    fn the_private_name_stays_a_literal_member_without_a_pending_offer() {
+        use std::collections::BTreeMap;
+        // serde_json never takes the offer this value makes; it is withdrawn
+        // before the key that follows.
+        struct ViaSerdeJson(JsonValue);
+        impl Serialize for ViaSerdeJson {
+            fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                let text = serde_json::to_string(&self.0).map_err(ser::Error::custom)?;
+                let mut map = s.serialize_map(Some(1))?;
+                map.serialize_entry(RAW_TOKEN, &text)?;
+                map.end()
+            }
+        }
+        let flattened = Flat {
+            id: 1,
+            extra: BTreeMap::from([
+                (RAW_TOKEN, JsonValue::parse(r#""[1]""#).unwrap()),
+                ("a", JsonValue::parse("[1]").unwrap()),
+            ]),
+        };
+        for result in both(&flattened) {
+            assert!(same(
+                &result.unwrap(),
+                &format!(r#"{{"id":1,"{RAW_TOKEN}":"[1]","a":[1]}}"#)
+            ));
+        }
+        for result in both(&ViaSerdeJson(JsonValue::parse("[1]").unwrap())) {
+            assert!(same(
+                &result.unwrap(),
+                &format!(r#"{{"{RAW_TOKEN}":"[1]"}}"#)
+            ));
+        }
+    }
+    #[test]
+    fn a_payload_whose_offer_is_not_taken_is_written_as_serde_json_writes_raw_values() {
+        // serde_json inside a conversion does not take the offer. It still
+        // copies the export verbatim, including a member spelling the private
+        // name, and writes what serde_json's own RawValue writes.
+        let object = JsonValue::parse(r#"{"a":[1,2.50]}"#).unwrap();
+        let literal = JsonValue::parse(format!(r#"{{"{RAW_TOKEN}":"[1]"}}"#)).unwrap();
+        let raw = serde_json::value::RawValue::from_string(object.export_json().into_owned());
+        let outside = serde_json::to_string(&raw.unwrap()).unwrap();
+        let _converting = Converting::enter();
+        for value in [&object, &literal] {
+            assert_eq!(serde_json::to_string(value).unwrap(), value.export_json());
+        }
+        assert_eq!(serde_json::to_string(&object).unwrap(), outside);
+    }
+    #[test]
+    fn an_enclosing_conversions_pending_offer_does_not_refuse_a_nested_conversion() {
+        use std::collections::BTreeMap;
+        let offered = JsonValue::parse(r#"{"offered":true}"#).unwrap();
+        let _converting = Converting::enter();
+        let payload = ExactText(&offered);
+        let _offer = Offer::new(&offered, &payload);
+        assert!(offer_pending());
+        for result in both(&BTreeMap::from([(RAW_TOKEN, "[1]")])) {
+            assert!(same(
+                &result.unwrap(),
+                &format!(r#"{{"{RAW_TOKEN}":"[1]"}}"#)
+            ));
+        }
+        assert!(offer_pending());
+    }
+    #[test]
+    fn exact_embeds_and_duplicate_refusals_are_unchanged() {
+        use std::collections::BTreeMap;
+        let literal = format!(r#"{{"{RAW_TOKEN}":"[1]"}}"#);
+        let embedded = BTreeMap::from([("k", JsonValue::parse(&literal).unwrap())]);
+        for result in both(&embedded) {
+            assert!(same(&result.unwrap(), &format!(r#"{{"k":{literal}}}"#)));
+        }
+        let repeated = BTreeMap::from([("k", JsonValue::parse(r#"{"a":1,"a":2}"#).unwrap())]);
+        for result in both(&repeated) {
+            assert_eq!(
+                result.unwrap_err().kind(),
+                ValueConversionErrorKind::DuplicateKey
+            );
+        }
+        let sibling = Flat {
+            id: 1,
+            extra: BTreeMap::from([("id", 2)]),
+        };
+        for result in both(&sibling) {
+            assert_eq!(
+                result.unwrap_err().kind(),
+                ValueConversionErrorKind::DuplicateKey
+            );
+        }
+    }
+}
+
+impl JsonValue {
+    /// Experimental opt-in conversion. In this profile, serialize_bytes explicitly
+    /// requests a Base64 string. Standard `Vec<u8>` serializes as a JSON array.
+    ///
+    /// Flattening follows [`from_serializable`](Self::from_serializable): a
+    /// flattened `JsonValue` is refused, while a flattened third-party RawValue
+    /// is the literal `$serde_json::private::RawValue` member serde_json emits.
+    pub fn from_native<T: Serialize + ?Sized>(value: &T) -> Result<Self, ValueConversionError> {
+        Self::from_native_with_limits(value, JsonLimits::default())
+    }
+    /// Checked capture into an owned value with a virtual compact source.
+    pub fn from_native_with_limits<T: Serialize + ?Sized>(
+        value: &T,
+        limits: JsonLimits,
+    ) -> Result<Self, ValueConversionError> {
+        let _converting = Converting::enter();
+        let mut state = State::native(limits);
+        let result = value.serialize(&mut state).map_err(|e| state.locate(e));
+        if let Some(error) = state.first {
+            return Err(error);
+        }
+        result?;
+        state.finish_native()
+    }
+}
+
+mod builder;
+pub use builder::NativeBuilder;
+
+impl State {
+    fn native(mut limits: JsonLimits) -> Self {
+        limits.max_depth = limits.max_depth.min(SERDE_MAX_DEPTH);
+        Self::native_events(limits)
+    }
+    fn native_events(mut limits: JsonLimits) -> Self {
+        #[cfg(test)]
+        crate::probe::capture();
+        limits.max_depth = limits.max_depth.min(JsonLimits::default().max_depth);
+        limits.max_nodes = limits.max_nodes.min(u32::MAX as usize);
+        Self {
+            native: Some(Box::new(crate::raw::native::Builder::new())),
+            ..Self::empty(limits)
+        }
+    }
+    fn empty(limits: JsonLimits) -> Self {
+        Self {
+            native: None,
+            bytes: Vec::new(),
+            limits,
+            nodes: 0,
+            depth: 0,
+            path: String::new(),
+            path_omitted: false,
+            first: None,
+        }
+    }
+    fn finish_native(mut self) -> Result<JsonValue, ValueConversionError> {
+        self.guard()?;
+        self.native
+            .take()
+            .unwrap()
+            .finish(self.nodes)
+            .ok_or_else(|| self.fail(ValueConversionErrorKind::Serialization, "malformed value"))
     }
 }

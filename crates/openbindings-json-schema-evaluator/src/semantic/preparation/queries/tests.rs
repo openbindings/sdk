@@ -161,13 +161,13 @@ fn hit_growth_and_cap_fallback_observe_exact_budgets_and_cancellation() {
             let mut queries = Queries::new(environment.space());
             for reference in &references[..initial] {
                 queries
-                    .query(environment.entry(), reference, &|| false)
+                    .query(environment.entry(), reference.into(), &|| false)
                     .unwrap();
             }
             Attempt::run(work, bytes, stop, |a| {
                 let result = (|| {
-                    queries.query(environment.entry(), &references[0], a)?;
-                    queries.query(environment.entry(), &references[initial + 1], a)?;
+                    queries.query(environment.entry(), (&references[0]).into(), a)?;
+                    queries.query(environment.entry(), (&references[initial + 1]).into(), a)?;
                     Ok::<_, PreparationFailure>(())
                 })();
                 (result, a.allocated())

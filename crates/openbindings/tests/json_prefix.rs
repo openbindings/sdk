@@ -49,8 +49,8 @@ fn final_input_uses_whole_text_admission_after_incomplete() {
         let evidence = |result: Result<(JsonValue, usize), JsonPrefixError>| {
             result.map(|(value, end)| {
                 (
-                    value.text().to_owned(),
-                    value.original_source().to_vec(),
+                    value.text().into_owned(),
+                    value.original_source().into_owned(),
                     end,
                 )
             })
@@ -119,7 +119,7 @@ fn numeric_lookahead_and_whole_text_eof_fallback() {
         );
         let input = format!("{number} x");
         let (value, end) = JsonValue::parse_prefix(input).unwrap();
-        assert_eq!((value.text(), end), (number, number.len()));
+        assert_eq!((&*value.text(), end), (number, number.len()));
         assert_eq!(
             final_prefix(number, JsonLimits::default()).unwrap().1,
             number.len()
@@ -302,7 +302,7 @@ fn invalid_utf8_after_a_complete_value_is_deferred() {
             let mut input = text.as_bytes().to_vec();
             input.extend_from_slice(suffix);
             let (value, end) = JsonValue::parse_prefix(&input).unwrap();
-            assert_eq!((value.text(), end), (text, text.len()));
+            assert_eq!((&*value.text(), end), (text, text.len()));
             assert_eq!(
                 JsonValue::parse(&input[end..]).unwrap_err().kind(),
                 InputErrorKind::InvalidUtf8
@@ -368,7 +368,7 @@ fn limits_match_exact_admission_and_apply_to_the_first_prefix() {
         limits.max_bytes = text.len();
         let input = format!("{text} {}", " ".repeat(1024));
         let (value, end) = JsonValue::parse_prefix_with_limits(input, limits).unwrap();
-        assert_eq!((value.text(), end), (text, text.len()));
+        assert_eq!((&*value.text(), end), (text, text.len()));
     }
     let mut limits = defaults;
     limits.max_bytes = 4;

@@ -104,7 +104,7 @@ async fn describe_and_preflight_agree_with_implemented_facets() {
         .describe_kind(request, CancellationToken::new())
         .await
         .unwrap();
-    assert_eq!(description.kind().as_str(), Some(KIND));
+    assert_eq!(description.kind().as_str().as_deref(), Some(KIND));
     assert_eq!(
         listed[0]
             .supports()
@@ -182,7 +182,13 @@ async fn repeat_pull_is_current_and_schema_drift_is_a_removal_proposal() {
         panic!("binding proposal")
     };
     assert_eq!(
-        proposal.remove().unwrap().next().unwrap().as_str(),
+        proposal
+            .remove()
+            .unwrap()
+            .next()
+            .unwrap()
+            .as_str()
+            .as_deref(),
         Some("output")
     );
 }
@@ -213,7 +219,7 @@ async fn reuse_resolves_aliases_and_conflicts_are_not_reuse() {
         if reused {
             let entry = result.report().added().next().unwrap();
             assert!(entry.reused());
-            assert_eq!(entry.operation().as_str(), Some("canonical"));
+            assert_eq!(entry.operation().as_str().as_deref(), Some("canonical"));
         } else {
             assert_eq!(result.report().added().len(), 0);
             assert_eq!(
@@ -487,15 +493,19 @@ async fn routing_agrees_with_published_invocation_support() {
     use openbindings_invocation::INVOKE_BINDING as INVOKE;
     let adapter = Memory; // One configuration for all three queries.
     let kinds = adapter.list_kinds(CancellationToken::new()).await.unwrap();
-    // Include the implementation's known routing kind even if a broken listing omits it,
-    // and a negative case outside its inventory.
-    for kind in kinds
+    let names: Vec<_> = kinds
         .iter()
         .map(|summary| summary.kind().as_str().unwrap())
+        .collect();
+    // Include the implementation's known routing kind even if a broken listing omits it,
+    // and a negative case outside its inventory.
+    for kind in names
+        .iter()
+        .map(|name| name.as_ref())
         .chain([KIND, "example.unknown@1"])
     {
         let listed = kinds.iter().any(|summary| {
-            summary.kind().as_str() == Some(kind)
+            summary.kind().as_str().as_deref() == Some(kind)
                 && summary.supports().any(|operation| operation == INVOKE)
         });
         let description = adapter
@@ -506,7 +516,7 @@ async fn routing_agrees_with_published_invocation_support() {
             .await;
         let described = match description {
             Ok(description) => {
-                assert_eq!(description.kind().as_str(), Some(kind));
+                assert_eq!(description.kind().as_str().as_deref(), Some(kind));
                 description.supports().any(|operation| operation == INVOKE)
             }
             Err(_) => {

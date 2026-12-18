@@ -230,9 +230,10 @@ impl Findings {
             value: at.value.get("$ref").unwrap_or(at.value),
             ..at
         };
+        let reference = site.value.as_str();
         let address = || {
-            site.value
-                .as_str()
+            reference
+                .as_deref()
                 .expect("checked native address")
                 .split('#')
                 .next()

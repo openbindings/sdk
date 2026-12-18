@@ -303,10 +303,11 @@ pub fn check_interface_with_control(
         .expect("operation map");
     let mut pending = attempt.vector(members.len())?;
     let mut comparisons = attempt.vector(members.len())?;
-    let height = provided_root.text().len().saturating_add(1).ilog2() as usize + 1;
+    let height = provided_root.encoded_len().saturating_add(1).ilog2() as usize + 1;
     let mut name_bytes = 0usize;
     for member in members {
         let key = member.name.as_str().expect("conformant key");
+        let key = &*key;
         attempt.work(key.len().saturating_add(1))?;
         let operation = required.operation(key).expect("required operation");
         if !in_scope(&operation) {
@@ -314,7 +315,7 @@ pub fn check_interface_with_control(
         }
         let mut matches = std::collections::BTreeMap::new();
         let mut match_bytes = 0usize;
-        for name in std::iter::once(key).chain(
+        for name in std::iter::once(std::borrow::Cow::Borrowed(key)).chain(
             member
                 .value
                 .get("aliases")
@@ -328,7 +329,7 @@ pub fn check_interface_with_control(
                     .saturating_mul(height)
                     .saturating_mul(12),
             )?;
-            if let Some(operation) = provided.operation_identified_by(name) {
+            if let Some(operation) = provided.operation_identified_by(&name) {
                 let bytes = operation.key().len().saturating_add(512);
                 attempt.allocate(bytes)?;
                 match_bytes += bytes;

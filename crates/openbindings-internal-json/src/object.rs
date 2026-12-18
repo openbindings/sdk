@@ -70,7 +70,7 @@ impl JsonObject {
         }
         let mut found = None;
         for member in self.0.view().members().expect("checked object") {
-            if member.name.as_str() == Some(name) {
+            if member.name.as_str().as_deref() == Some(name) {
                 if found.is_some() {
                     return Err(JsonAccessError::DuplicateMember);
                 }
@@ -81,7 +81,7 @@ impl JsonObject {
     }
     /// Serialize exact object text without converting through native numbers.
     pub fn to_json(&self) -> String {
-        self.0.text().to_owned()
+        self.0.text().into_owned()
     }
 }
 

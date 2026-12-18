@@ -263,7 +263,7 @@ fn lookup(id: &str, n: usize) -> Value {
             let a = JsonValue::parse(keyed(n, true)).unwrap();
             let b = JsonValue::parse(keyed(n, false)).unwrap();
             measured(
-                a.bytes().len() + b.bytes().len(),
+                a.encoded_len() + b.encoded_len(),
                 None,
                 || a.semantic_eq(&b),
                 |r| {
@@ -414,7 +414,7 @@ pub fn sample(id: &str, n: usize) -> Value {
         "json-to-document" => {
             let value = exact(&document(object(n, |_| json!({}))));
             measured(
-                value.bytes().len(),
+                value.encoded_len(),
                 None,
                 || Document::from_json(value),
                 |doc| Outcome::new("document").count(doc.as_bytes().len()),

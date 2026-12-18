@@ -75,6 +75,24 @@
       ]
     },
     {
+      "name": "base64",
+      "version": "0.23.1",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/marshallpierce/rust-base64",
+      "notices": [
+        {
+          "path": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "retrieved_from": null
+        },
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "ab499c75a0f0da8e0fe83bf9ba3a27e5c39705310f07107c6c66b69958d2401c",
+          "retrieved_from": null
+        }
+      ]
+    },
+    {
       "name": "bit-set",
       "version": "0.8.0",
       "declared_license": "Apache-2.0 OR MIT",

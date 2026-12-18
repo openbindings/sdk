@@ -82,7 +82,7 @@ fn checked_fields_use_decoded_names_and_reject_ambiguous_carriers() {
     }
     let challenge =
         ContextChallenge::try_from(json(r#"{"\u006dessage":"why","\u0073chema":{}}"#)).unwrap();
-    assert_eq!(challenge.message().as_str(), Some("why"));
+    assert_eq!(challenge.message().as_str().as_deref(), Some("why"));
 }
 
 #[test]

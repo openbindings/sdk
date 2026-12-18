@@ -128,7 +128,7 @@ impl KindDescriptor for Memory {
         request: DescribeKindRequest,
         _: CancellationToken,
     ) -> Self::Describe<'_> {
-        if request.kind().as_str() != Some(KIND) {
+        if request.kind().as_str().as_deref() != Some(KIND) {
             return ready(Err(AdapterError("unsupported kind")));
         }
         let description = "Echo exact JSON through a local channel.";

@@ -162,7 +162,7 @@ async fn caller_can_omit_correct_and_forward_mismatches_within_one_exchange() {
                         ValueOutcome::Fails { .. } => false,
                         other => panic!("expected a definitive verdict, got {other:?}"),
                     };
-                    events.push((value.text().to_owned(), accepted));
+                    events.push((value.text().into_owned(), accepted));
                 }
                 OutputEvent::Complete => return events,
                 other => panic!("unexpected event {other:?}"),

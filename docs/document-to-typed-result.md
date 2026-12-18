@@ -170,7 +170,7 @@ async fn call(text: &str, input_text: &str) -> Result<Reply, Box<dyn Error>> {
                     return Err("echo did not deliver one reply for the accepted input".into());
                 }
                 // Decode only after success. Schema satisfaction does not prove a u16 fits.
-                return serde_json::from_str(values[0].text())
+                return serde_json::from_str(&values[0].text())
                     .map_err(|e| format!("typed output decoding: {e}").into());
             }
             OutputEvent::Error(error) => {

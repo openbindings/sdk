@@ -141,7 +141,10 @@ fn original_owner_context_and_native_local_errors_are_preserved_without_retry() 
     let seen = provider.seen.borrow();
     let seen = seen.as_ref().unwrap();
     assert_eq!(seen.interface().as_bytes(), original);
-    assert_eq!(seen.key_prefix().unwrap().as_str(), Some("billing_"));
+    assert_eq!(
+        seen.key_prefix().unwrap().as_str().as_deref(),
+        Some("billing_")
+    );
     assert_eq!(
         seen.context().unwrap().value().value().text(),
         context.value().value().text()

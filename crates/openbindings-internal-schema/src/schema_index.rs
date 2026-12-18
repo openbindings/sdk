@@ -4,6 +4,7 @@ use crate::preparation::{Scratch, reserve};
 use crate::{JsonKind, JsonRef, JsonValue, identifiers::Identifiers};
 use openbindings_internal_json::backend::{node, ref_id};
 mod references;
+use std::borrow::Cow;
 use std::sync::{
     Arc, OnceLock,
     atomic::{AtomicBool, Ordering},
@@ -139,18 +140,19 @@ impl<'a> Interpretation<'a> {
                 reference_object: false,
             };
         }
+        let candidate_text = candidate_id.and_then(JsonRef::as_str);
         let mut profile = if root
             || (!ignored_identifiers
                 && candidate_id.is_some()
                 && !inherited.is_some_and(|d| d.reference_object(value))
                 && !(inherited == Some(Profile::standard(Dialect::Draft7))
-                    && candidate_id
-                        .and_then(|v| v.as_str())
+                    && candidate_text
+                        .as_deref()
                         .is_some_and(|id| id.starts_with('#'))))
         {
-            value
-                .get("$schema")
-                .map_or(inherited, |v| v.as_str().and_then(resolve_profile))
+            value.get("$schema").map_or(inherited, |v| {
+                v.as_str().as_deref().and_then(resolve_profile)
+            })
         } else {
             inherited
         };
@@ -166,9 +168,7 @@ impl<'a> Interpretation<'a> {
         let declaring_profile = if root { profile } else { inherited };
         let fragment =
             if declaring_profile == Some(Profile::standard(Dialect::Draft7)) && !id_suppressed {
-                candidate_id
-                    .and_then(|v| v.as_str())
-                    .and_then(|s| s.strip_prefix('#'))
+                candidate_text.as_deref().and_then(|s| s.strip_prefix('#'))
             } else {
                 None
             };
@@ -176,8 +176,8 @@ impl<'a> Interpretation<'a> {
         // plain name. Other nonempty-fragment forms stay uninterpreted.
         let unsupported_identifier = profile == Some(Profile::standard(Dialect::Draft7))
             && !id_suppressed
-            && candidate_id
-                .and_then(|v| v.as_str())
+            && candidate_text
+                .as_deref()
                 .is_some_and(|id| unsupported_draft7_identifier(id, fragment, declaring_profile));
         if unsupported_identifier {
             profile = None;
@@ -255,7 +255,7 @@ pub fn each_schema_child<'a>(value: JsonRef<'a>, mut visit: impl FnMut(JsonRef<'
         for member in members {
             let Some((_, selector)) = SCHEMA_SELECTORS
                 .iter()
-                .find(|(name, _)| Some(*name) == member.name.as_str())
+                .find(|(name, _)| Some(*name) == member.name.as_str().as_deref())
             else {
                 continue;
             };
@@ -481,7 +481,6 @@ impl SchemaIndex {
                     parent_resource
                 };
                 if let Some(declared) = declared {
-                    let text = declared.as_str();
                     match &mut bases {
                         Bases::None => {}
                         Bases::Ordinary(of, initial) => {
@@ -489,7 +488,7 @@ impl SchemaIndex {
                                 of,
                                 initial,
                                 (index, parent_resource),
-                                text,
+                                declared.as_str().as_deref(),
                                 &scratch,
                                 control,
                             )?;
@@ -502,7 +501,10 @@ impl SchemaIndex {
                                 .checked_sub(1)
                                 .and_then(|index| compared.binary_search(&index).ok())
                                 .map(|h| h as u32);
-                            if text.and_then(|s| ids.compared(parent_base, s)).is_some() {
+                            if source_text(declared)
+                                .and_then(|s| ids.compared(parent_base, s))
+                                .is_some()
+                            {
                                 compared.push(index);
                             }
                         }
@@ -544,7 +546,7 @@ impl SchemaIndex {
         anchors.sort_by(|a, b| {
             a.resource
                 .cmp(&b.resource)
-                .then_with(|| out.anchor_name(a).cmp(out.anchor_name(b)))
+                .then_with(|| out.anchor_name(a).cmp(&out.anchor_name(b)))
         });
         out.anchors = anchors;
         // Only an identified contained resource can contribute a duplicate or a missing target.
@@ -653,7 +655,10 @@ impl SchemaIndex {
         for (keyword, dynamic) in [("$anchor", false), ("$dynamicAnchor", true)] {
             if profile.active(keyword)
                 && let Some(name) = value.get(keyword)
-                && name.as_str().is_some_and(|name| profile.anchor_name(name))
+                && name
+                    .as_str()
+                    .as_deref()
+                    .is_some_and(|name| profile.anchor_name(name))
             {
                 if ACCOUNT {
                     reserve(&mut self.anchors, control)?;
@@ -745,8 +750,9 @@ impl SchemaIndex {
             .ok()
             .map(|at| positions[at] as usize)
     }
-    /// A plain name's text.
-    pub fn anchor_name(&self, anchor: &Anchor) -> &str {
+    /// A plain name's text. An anchor is a keyword value, not a member name,
+    /// so a byte-backed value yields owned text.
+    pub fn anchor_name(&self, anchor: &Anchor) -> Cow<'_, str> {
         self.anchor_token(anchor).as_str().expect("an indexed name")
     }
     /// The declaration token of a plain name.
@@ -769,8 +775,9 @@ impl SchemaIndex {
     }
     fn named(&self, resource: u32, name: &str) -> &[Anchor] {
         let key = |a: &Anchor| (a.resource, self.anchor_name(a));
-        let start = self.anchors.partition_point(|a| key(a) < (resource, name));
-        let end = start + self.anchors[start..].partition_point(|a| key(a) <= (resource, name));
+        let target = (resource, Cow::Borrowed(name));
+        let start = self.anchors.partition_point(|a| key(a) < target);
+        let end = start + self.anchors[start..].partition_point(|a| key(a) <= target);
         &self.anchors[start..end]
     }
     pub fn same_document(&self, document: &JsonValue, reference: &str) -> SameDocument {
@@ -842,6 +849,16 @@ impl<'a> MetaChecks<'a> {
         }
     }
 }
+/// Decoded text of a compared identifier or reference. The identifier table
+/// retains these texts by borrowing the document, and is sized by its source,
+/// so they must be texts of it. A byte-backed value's owned text cannot be
+/// retained, and is refused rather than silently left uncompared.
+fn source_text(value: JsonRef<'_>) -> Option<&str> {
+    match value.as_str()? {
+        Cow::Borrowed(text) => Some(text),
+        Cow::Owned(_) => panic!("a compared identifier must borrow its document's source"),
+    }
+}
 fn node_of(source: Option<&JsonValue>, id: u32) -> JsonRef<'_> {
     node(source.expect("an index of a source"), id as usize).expect("a node of the source")
 }
@@ -877,7 +894,7 @@ mod tests {
             let target = document.at(&reference[1..]).unwrap().to_owned();
             for node in &index.nodes {
                 assert_eq!(
-                    index.value(node).get("$ref").unwrap().as_str(),
+                    index.value(node).get("$ref").unwrap().as_str().as_deref(),
                     Some(reference.as_str())
                 );
                 let SameDocument::Found(found) = index.same_document(&document, &reference) else {

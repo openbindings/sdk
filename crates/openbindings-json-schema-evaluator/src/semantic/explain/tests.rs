@@ -19,7 +19,7 @@ fn prepare(schema: JsonValue, extras: Option<JsonRef<'_>>) -> (Plan, ExternalSch
         for member in extras.members().unwrap() {
             schemas.push(ExternalSchema {
                 uri: member.name.as_str().unwrap().into(),
-                document: JsonValue::parse(member.value.text()).unwrap(),
+                document: JsonValue::parse(member.value.text().as_bytes()).unwrap(),
             });
         }
     }
@@ -407,15 +407,17 @@ fn independent_original_explanation_controls_preserve_proof_and_exact_locations(
         let id = case.get("id").unwrap().as_str().unwrap();
         let schema = case
             .get("schema_text")
-            .map(|v| JsonValue::parse(v.as_str().unwrap()).unwrap())
-            .unwrap_or_else(|| JsonValue::parse(case.get("schema").unwrap().text()).unwrap());
+            .map(|v| JsonValue::parse(v.as_str().unwrap().as_bytes()).unwrap())
+            .unwrap_or_else(|| {
+                JsonValue::parse(case.get("schema").unwrap().text().as_bytes()).unwrap()
+            });
         let (plan, resources) = prepare(schema, case.get("resources"));
         let mut value = case
             .get("value_text")
-            .map(|v| JsonValue::parse(v.as_str().unwrap()).unwrap())
+            .map(|v| JsonValue::parse(v.as_str().unwrap().as_bytes()).unwrap())
             .unwrap_or_else(|| case.get("value").unwrap().to_owned());
         if let Some(pointer) = case.get("evaluate_subtree") {
-            value = value.at(pointer.as_str().unwrap()).unwrap().to_owned();
+            value = value.at(&pointer.as_str().unwrap()).unwrap().to_owned();
         }
         let control = AtomicBool::new(false);
         let ordinary = plan.evaluate(&value, Detail::Outcome, &control);
@@ -468,7 +470,7 @@ fn independent_original_explanation_controls_preserve_proof_and_exact_locations(
                         if keyword == "$false" {
                             "falseSchema"
                         } else {
-                            keyword
+                            &*keyword
                         },
                         "{id}"
                     );
@@ -494,8 +496,8 @@ fn independent_original_explanation_controls_preserve_proof_and_exact_locations(
                 }
                 let retrieval_uri = case
                     .get("schema_retrieval_uri")
-                    .map(|v| v.as_str().unwrap())
-                    .unwrap_or(ROOT);
+                    .map(|v| v.as_str().unwrap());
+                let retrieval_uri = retrieval_uri.as_deref().unwrap_or(ROOT);
                 assert_eq!(
                     problem.schema.retrieval_uri.as_deref(),
                     Some(retrieval_uri),

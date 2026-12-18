@@ -12,7 +12,7 @@ fn navigate_exact_json_and_retain_a_subtree() {
     let items = root.get("items").unwrap();
     let item = items.elements().unwrap().next().unwrap();
     let JsonMember { name, value } = item.members().unwrap().next().unwrap();
-    assert_eq!(name.as_str(), Some("n"));
+    assert_eq!(name.as_str().as_deref(), Some("n"));
     assert_eq!(value.number_text(), Some("123456789012345678901234567890"));
     assert_eq!(root.at("/items/0/n").unwrap().text(), value.text());
     assert!(root.get("text").unwrap().as_str().is_none());
@@ -27,10 +27,8 @@ fn navigate_exact_json_and_retain_a_subtree() {
     );
 
     let owned = item.to_owned(); // Retains the entire arena, not just this object.
-    assert!(std::ptr::eq(
-        owned.text().as_bytes(),
-        item.text().as_bytes()
-    ));
+    let (owned_text, item_text) = (owned.text(), item.text());
+    assert!(std::ptr::eq(owned_text.as_bytes(), item_text.as_bytes()));
     drop(data);
     assert_eq!(
         owned.get("n").unwrap().number_text(),
@@ -91,10 +89,8 @@ fn source_data_handles_share_the_retained_text() {
     let source = proof.source("s").unwrap();
     let retained = source.data().unwrap();
     let next = source.data().unwrap();
-    assert!(std::ptr::eq(
-        retained.text().as_bytes(),
-        next.text().as_bytes()
-    ));
+    let (retained_text, next_text) = (retained.text(), next.text());
+    assert!(std::ptr::eq(retained_text.as_bytes(), next_text.as_bytes()));
     // A cache can retain the handle and compare its text without a String copy.
     assert_eq!(retained.text(), next.text());
 }

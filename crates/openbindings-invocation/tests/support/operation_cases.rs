@@ -690,7 +690,13 @@ async fn empty_operation_addresses_resolve_as_absent_names() {
             code
         );
         assert_eq!(
-            request.to_json().unwrap().get(field).unwrap().as_str(),
+            request
+                .to_json()
+                .unwrap()
+                .get(field)
+                .unwrap()
+                .as_str()
+                .as_deref(),
             Some("")
         );
         let (_, mut output) = client.invoke(request.clone(), control()).unwrap().split();

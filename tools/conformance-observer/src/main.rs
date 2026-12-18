@@ -130,7 +130,7 @@ fn observe(request: &Value) -> String {
             let dependency = proof
                 .dependency(given["dependency"].as_str().unwrap())
                 .unwrap();
-            out["outcome"] = json!(if dependency.accepts_kind(binding.source().kind()) {
+            out["outcome"] = json!(if dependency.accepts_kind(&binding.source().kind()) {
                 "meets"
             } else {
                 "does-not-meet"

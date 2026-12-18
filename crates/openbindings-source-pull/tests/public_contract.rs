@@ -5,7 +5,7 @@ use openbindings_source_pull::*;
 fn interface_version_and_operation_keys_match_the_pinned_contract() {
     let document = JsonValue::parse(include_str!("fixtures/source-puller.json")).unwrap();
     assert_eq!(
-        document.get("version").unwrap().as_str(),
+        document.get("version").unwrap().as_str().as_deref(),
         Some(INTERFACE_VERSION)
     );
     let operations = document.get("operations").unwrap();

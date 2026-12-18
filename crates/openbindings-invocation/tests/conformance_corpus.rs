@@ -74,7 +74,7 @@ async fn outcome<F: Future<Output = Result<(), InvocationError>>>(
     let frame = output.next_frame().await.unwrap();
     assert_eq!(frame.binding.as_deref(), expected["binding"].as_str());
     let result = match frame.event {
-        OutputEvent::Output(value) => Ok(value.view().as_str().unwrap().to_owned()),
+        OutputEvent::Output(value) => Ok(value.view().as_str().unwrap().into_owned()),
         OutputEvent::Error(error) => Err(selection_failure(error, expected)),
         other => panic!("{other:?}"),
     };
@@ -88,7 +88,7 @@ async fn outcome<F: Future<Output = Result<(), InvocationError>>>(
 }
 fn selection_failure(error: InvocationError, expected: &Value) -> String {
     if let Some(candidates) = expected.get("candidates") {
-        let actual: Value = serde_json::from_str(error.data().unwrap().text()).unwrap();
+        let actual: Value = serde_json::from_str(&error.data().unwrap().text()).unwrap();
         let actual = strings(&actual["candidates"]);
         let want = strings(candidates);
         assert_eq!(actual.len(), want.len());

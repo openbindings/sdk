@@ -88,6 +88,14 @@ impl Bound {
             Keyword::MultipleOf => return value.multiple_of(limit),
         })
     }
+    /// Reuse the exact signed minimum already read by the numeric parser.
+    /// Other keywords and non-integer spellings still require their normal path.
+    pub fn integer_minimum(&self) -> Option<i64> {
+        match self.keyword {
+            Keyword::Minimum => self.limit.integer,
+            _ => None,
+        }
+    }
     /// Check an exact signed integer without allocating, when the bound has
     /// that same representation. `None` requires the general decimal path;
     /// it does not mean that the value fails the bound.

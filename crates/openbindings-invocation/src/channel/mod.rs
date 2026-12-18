@@ -473,7 +473,7 @@ impl InvocationInput {
             .shared
             .limits
             .max_value_bytes
-            .is_some_and(|maximum| value.bytes().len() > maximum)
+            .is_some_and(|maximum| value.encoded_len() > maximum)
         {
             return Err(WriteError::ValueTooLarge);
         }
@@ -800,7 +800,7 @@ impl ProviderOutput {
             .shared
             .limits
             .max_value_bytes
-            .is_some_and(|maximum| value.bytes().len() > maximum);
+            .is_some_and(|maximum| value.encoded_len() > maximum);
         let mut value = Some(value);
         let mut waiter = Waiter::new(self.shared.provider_write.clone());
         poll_fn(|cx| {

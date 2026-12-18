@@ -152,13 +152,13 @@ impl<'a> Attempt<'a> {
             .checked_add(request.interface().as_bytes().len())
             .and_then(|n| n.checked_add(quoted))
             .and_then(|n| match request.key_prefix() {
-                Some(prefix) => n.checked_add(13)?.checked_add(prefix.json().text().len()),
+                Some(prefix) => n.checked_add(13)?.checked_add(prefix.json().encoded_len()),
                 None => Some(n),
             })
             .and_then(|n| match request.context() {
                 Some(context) => n
                     .checked_add(11)?
-                    .checked_add(context.value().value().text().len()),
+                    .checked_add(context.value().value().encoded_len()),
                 None => Some(n),
             })
             .ok_or_else(|| self.refuse("request-bytes"))?;

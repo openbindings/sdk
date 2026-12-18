@@ -24,7 +24,7 @@ impl SchemaIndex {
             }
             for keyword in ["$ref", "$dynamicRef"] {
                 if let Some(reference) = node_of(Some(source), node.id).get(keyword)
-                    && let Some(text) = reference.as_str()
+                    && let Some(text) = source_text(reference)
                     && crate::uri::valid(text)
                     && let Some(handle) = ids.compared(base, text.split('#').next().unwrap())
                 {
@@ -57,7 +57,7 @@ impl SchemaIndex {
                     // Do not invent a first/last-writer winner or search every
                     // duplicated resource for each reference.
                     if declared.len() != 1
-                        || !self.fragment_identifies_schema(declared[0] as usize, reference)
+                        || !self.fragment_identifies_schema(declared[0] as usize, &reference)
                     {
                         self.missing_targets.push(token);
                     }

@@ -51,7 +51,7 @@ impl KindDescriptor for KindCatalog {
         request: DescribeKindRequest,
         _: CancellationToken,
     ) -> Self::Describe<'_> {
-        let Some(kind) = request.kind().as_str().filter(|kind| KINDS.contains(kind)) else {
+        let Some(kind) = KINDS.into_iter().find(|kind| request.kind() == *kind) else {
             return ready(Err(CatalogError::Source));
         };
         let mut value = serde_json::json!({
@@ -96,7 +96,7 @@ impl SourceChecker for KindCatalog {
             fields.insert("data".into(), data);
         }
         let source = object(fields);
-        let accepted = match request.kind().as_str() {
+        let accepted = match request.kind().as_str().as_deref() {
             Some("example.fixed@1") => fixed(source.view()),
             Some("example.embedded@1") => embedded(source.view()),
             _ => return ready(Err(CheckFailure::Operational(CatalogError::Source))),

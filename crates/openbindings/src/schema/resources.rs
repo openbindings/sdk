@@ -539,11 +539,15 @@ fn retained_resource(
     owner_storage: &dyn openbindings_internal_schema::Control,
 ) -> Result<JsonValue, ExternalSchemaError> {
     use openbindings_internal_json::backend;
+    if backend::native_selection(value.view()) {
+        return detached_resource(value.view(), owners, control, owner_storage);
+    }
     let scratch = if backend::node_id(&value) == 0 {
         0
     } else {
+        // Work is the selected token's span, read from its node alone.
         control
-            .charge_work(value.bytes().len())
+            .charge_work(backend::byte_range(value.view()).len())
             .map_err(registration_failure)?;
         let bytes = backend::retained_reservation(&value);
         control
@@ -557,6 +561,71 @@ fn retained_resource(
     if !owners.contains(&owner) {
         control
             .charge_allocation(backend::retained_bytes(&value))
+            .map_err(registration_failure)?;
+        owner_storage
+            .charge_allocation(
+                tree(owners.len() + 1, size_of::<usize>(), 0)
+                    - tree(owners.len(), size_of::<usize>(), 0),
+            )
+            .map_err(registration_failure)?;
+        owners.insert(owner);
+    }
+    Ok(value)
+}
+
+// A native selection is copied by the native builder into an owner of its
+// own, reading neither its parent nor any JSON text. Its work is its selected
+// byte range, and its checked reservation is made before it is walked or
+// built. That reservation bounds the build's peak and the new owner. Once
+// built, only the owner's retained reservation stays charged: reading the
+// owner stores nothing more, and JSON or Base64 a caller asks for is the
+// caller's own. The snapshot has checked that it lies within what was
+// reserved, so the rest is released rather than charged again.
+fn detached_resource(
+    value: openbindings_internal_json::JsonRef<'_>,
+    owners: &mut BTreeSet<usize>,
+    control: &dyn openbindings_internal_schema::Control,
+    owner_storage: &dyn openbindings_internal_schema::Control,
+) -> Result<JsonValue, ExternalSchemaError> {
+    use openbindings_internal_json::backend::{self, SnapshotError};
+    control
+        .charge_work(backend::byte_range(value).len())
+        .map_err(registration_failure)?;
+    // An overflowing measure is refused as an unaffordable reservation.
+    let reserved = backend::operation_reservation(value).unwrap_or(usize::MAX);
+    control
+        .charge_allocation(reserved)
+        .map_err(registration_failure)?;
+    // The selection was admitted with its parent; only storage bounds the copy.
+    let mut admitted = openbindings_internal_json::JsonLimits::default();
+    admitted.max_bytes = usize::MAX;
+    admitted.max_depth = usize::MAX;
+    admitted.max_nodes = u32::MAX as usize;
+    let value = match backend::operation_snapshot(value, admitted, reserved) {
+        Ok(value) => value,
+        Err(error) => {
+            control.release_allocation(reserved);
+            return Err(ExternalSchemaError {
+                kind: ExternalSchemaErrorKind::Limit {
+                    resource: match error {
+                        SnapshotError::Storage => "preparation-sdk-reservation-bytes",
+                        _ => "schema-resource-detachment",
+                    }
+                    .into(),
+                },
+                uri: String::new(),
+                message: "external schema registration could not detach the selected resource"
+                    .into(),
+            });
+        }
+    };
+    let kept = backend::retained_reservation(&value);
+    control.release_allocation(reserved.saturating_sub(kept));
+    // The new owner is unique; it is charged only beyond what stays charged.
+    let owner = backend::occurrence(value.view()).0;
+    if !owners.contains(&owner) {
+        control
+            .charge_allocation(backend::retained_bytes(&value).saturating_sub(kept))
             .map_err(registration_failure)?;
         owner_storage
             .charge_allocation(

@@ -39,7 +39,7 @@ impl Catalog {
             .as_ref()
             .and_then(|c| c.value().value().get("permit"))
             .and_then(|v| v.as_str());
-        (self.require_context && supplied != Some("approved")).then(|| ContextChallenge::try_from(JsonValue::parse(r#"{"message":"Supply the caller-approved permit.","schema":{"type":"object","required":["permit"],"properties":{"permit":{"const":"approved"}}}}"#).unwrap()).unwrap())
+        (self.require_context && supplied.as_deref() != Some("approved")).then(|| ContextChallenge::try_from(JsonValue::parse(r#"{"message":"Supply the caller-approved permit.","schema":{"type":"object","required":["permit"],"properties":{"permit":{"const":"approved"}}}}"#).unwrap()).unwrap())
     }
 }
 fn error(code: &str) -> InvocationError {
@@ -58,7 +58,7 @@ fn selected(request: &BindingRequest) -> Result<Source, InvocationError> {
         .get("item")
         .and_then(|v| v.as_str())
         .ok_or_else(|| error("example.invalid-selector"))?;
-    match source.kind() {
+    match &*source.kind() {
         "example.fixed@1" if item == "echo" && source.data().is_none() => {}
         "example.embedded@1" => {
             let catalog = source
@@ -70,7 +70,7 @@ fn selected(request: &BindingRequest) -> Result<Source, InvocationError> {
                 .ok_or_else(|| error("example.invalid-source"))?;
             if !items
                 .into_iter()
-                .any(|entry| entry.get("key").and_then(|v| v.as_str()) == Some(item))
+                .any(|entry| entry.get("key").and_then(|v| v.as_str()).as_deref() == Some(&*item))
             {
                 return Err(error("example.missing-item"));
             }

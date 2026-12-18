@@ -29,6 +29,14 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+/// Decoded text of a member name. Names never have byte backing, so their
+/// text always borrows the value's source; `None` means an unpaired unit.
+pub(crate) fn member_name(name: JsonRef<'_>) -> Option<&str> {
+    match name.as_str()? {
+        std::borrow::Cow::Borrowed(name) => Some(name),
+        std::borrow::Cow::Owned(_) => unreachable!("a member name has no byte backing"),
+    }
+}
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Location {
     pub resource: Option<String>,

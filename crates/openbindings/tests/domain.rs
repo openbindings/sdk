@@ -23,9 +23,9 @@ fn populated() -> ConformantDocument {
 fn all_32_declared_fields_have_canonical_access() {
     let doc = populated();
     assert_eq!(doc.openbindings(), "0.2.0");
-    assert_eq!(doc.name(), Some("interface"));
-    assert_eq!(doc.version(), Some("release-label"));
-    assert_eq!(doc.description(), Some("document"));
+    assert_eq!(doc.name().as_deref(), Some("interface"));
+    assert_eq!(doc.version().as_deref(), Some("release-label"));
+    assert_eq!(doc.description().as_deref(), Some("document"));
     assert_eq!(
         doc.operations()
             .iter()
@@ -34,7 +34,7 @@ fn all_32_declared_fields_have_canonical_access() {
         ["a", "z"]
     );
     let op = doc.operation("z").unwrap();
-    assert_eq!(op.description(), Some("operation"));
+    assert_eq!(op.description().as_deref(), Some("operation"));
     assert_eq!(op.deprecated(), Some(false));
     assert_eq!(op.tags().unwrap().collect::<Vec<_>>(), ["second", "first"]);
     assert_eq!(op.aliases().unwrap().collect::<Vec<_>>(), ["alias"]);
@@ -49,17 +49,17 @@ fn all_32_declared_fields_have_canonical_access() {
         ["null", "sample"]
     );
     let example = op.example("sample").unwrap();
-    assert_eq!(example.description(), Some("example"));
+    assert_eq!(example.description().as_deref(), Some("example"));
     assert_eq!(example.input().unwrap().text(), "9007199254740993");
     assert_eq!(example.output().unwrap().text(), "0.29000000000000001");
     let source = doc.source("s").unwrap();
     assert_eq!(source.kind(), "example.Kind@1");
-    assert_eq!(source.description(), Some("source"));
+    assert_eq!(source.description().as_deref(), Some("source"));
     assert_eq!(source.data().unwrap().text(), "null");
     let binding = doc.binding("z").unwrap();
     assert_eq!(binding.operation_key(), "z");
     assert_eq!(binding.source_key(), "s");
-    assert_eq!(binding.description(), Some("binding"));
+    assert_eq!(binding.description().as_deref(), Some("binding"));
     assert_eq!(binding.preference(), Some(-1));
     assert_eq!(binding.idempotent(), Some(false));
     assert_eq!(binding.deprecated(), Some(true));
@@ -69,7 +69,7 @@ fn all_32_declared_fields_have_canonical_access() {
     );
     let dependency = doc.dependency("d").unwrap();
     assert_eq!(dependency.operation_key(), "z");
-    assert_eq!(dependency.description(), Some("dependency"));
+    assert_eq!(dependency.description().as_deref(), Some("dependency"));
     assert_eq!(
         dependency.kinds().unwrap().collect::<Vec<_>>(),
         ["example.Kind@1", "other"]
@@ -108,7 +108,11 @@ fn absent_empty_false_and_null_remain_distinct() {
         r#", "name":"","version":"label","description":"","bindings":{},"sources":{},"dependencies":{},"schemas":{}"#,
     );
     assert_eq!(
-        (empty.name(), empty.version(), empty.description()),
+        (
+            empty.name().as_deref(),
+            empty.version().as_deref(),
+            empty.description().as_deref()
+        ),
         (Some(""), Some("label"), Some(""))
     );
     assert!(empty.bindings().unwrap().is_empty());
@@ -219,7 +223,10 @@ fn owners_keep_original_entries_and_relations_across_drop_and_edits() {
     assert_eq!(changed.binding("z").unwrap().source().kind(), "changed");
     drop((doc, changed, operation));
     assert_eq!(binding.source().kind(), "example.Kind@1");
-    assert_eq!(dependency.operation().description(), Some("operation"));
+    assert_eq!(
+        dependency.operation().description().as_deref(),
+        Some("operation")
+    );
     assert_eq!(
         sample.value().location().pointer.unwrap().as_str(),
         Some("/operations/z/examples/sample")
@@ -237,7 +244,7 @@ fn owners_keep_original_entries_and_relations_across_drop_and_edits() {
     assert_eq!(output.text(), "0.29000000000000001");
     assert_eq!(source_json.get("x-exact").unwrap().text(), "1e2");
     assert_eq!(schema.json().text(), r#"{"type":"string"}"#);
-    assert_eq!(schema.document().name(), Some("interface"));
+    assert_eq!(schema.document().name().as_deref(), Some("interface"));
 }
 #[test]
 fn preference_reads_proved_mathematical_integers_not_token_syntax() {
@@ -286,8 +293,11 @@ fn paired_escapes_and_noncharacters_are_scalar_text_without_normalization() {
     );
     let operation = doc.operation_identified_by("alias").unwrap();
     assert_eq!(operation.key(), "op");
-    assert_eq!(operation.description(), Some("😀"));
-    assert_eq!(operation.tags().unwrap().next(), Some("\u{ffff}"));
+    assert_eq!(operation.description().as_deref(), Some("😀"));
+    assert_eq!(
+        operation.tags().unwrap().next().as_deref(),
+        Some("\u{ffff}")
+    );
     assert_eq!(doc.source("s").unwrap().kind(), "\u{fffe}");
     assert_eq!(
         operation.value().get("description").unwrap().text(),

@@ -102,7 +102,13 @@ fn schema_annotations_remain_the_authors_under_profile_identity() {
                 panic!("binding proposal")
             };
             assert_eq!(
-                proposal.input().unwrap().get("title").unwrap().as_str(),
+                proposal
+                    .input()
+                    .unwrap()
+                    .get("title")
+                    .unwrap()
+                    .as_str()
+                    .as_deref(),
                 Some("new")
             );
         }
@@ -184,7 +190,7 @@ fn no_data_kind_projects_before_destination_identity_and_does_not_adapt_to_confl
                 let added = result.report().added().next().unwrap();
                 assert!(added.reused());
                 let operation = original.operation_identified_by("echo").unwrap();
-                assert_eq!(added.operation().as_str(), Some(operation.key()));
+                assert_eq!(added.operation().as_str().as_deref(), Some(operation.key()));
                 assert_eq!(
                     result
                         .additions()
@@ -195,7 +201,8 @@ fn no_data_kind_projects_before_destination_identity_and_does_not_adapt_to_confl
                         .unwrap()
                         .get("operation")
                         .unwrap()
-                        .as_str(),
+                        .as_str()
+                        .as_deref(),
                     Some(operation.key())
                 );
                 result
@@ -259,21 +266,21 @@ fn offered_aliases_reuse_one_operation_and_report_multiple_matches_as_conflicts(
             let omitted = result.report().omitted().unwrap().next().unwrap();
             assert_eq!(omitted.status(), OmittedStatus::Conflict);
             assert_eq!(
-                omitted.existing().unwrap().as_str(),
+                omitted.existing().unwrap().as_str().as_deref(),
                 Some(format!("operations/{expected}").as_str())
             );
             assert_eq!(
                 omitted
                     .also_identifies()
                     .unwrap()
-                    .map(|label| label.as_str().unwrap().to_owned())
+                    .map(|label| label.as_str().unwrap().into_owned())
                     .collect::<Vec<_>>(),
                 [format!("operations/{also}")]
             );
         } else {
             let added = result.report().added().next().unwrap();
             assert!(added.reused());
-            assert_eq!(added.operation().as_str(), Some(expected));
+            assert_eq!(added.operation().as_str().as_deref(), Some(expected));
             assert_eq!(
                 result
                     .additions()
@@ -284,7 +291,8 @@ fn offered_aliases_reuse_one_operation_and_report_multiple_matches_as_conflicts(
                     .unwrap()
                     .get("operation")
                     .unwrap()
-                    .as_str(),
+                    .as_str()
+                    .as_deref(),
                 Some(expected)
             );
         }
@@ -364,7 +372,8 @@ fn embedded_kind_reports_stale_current_unmatched_and_partial_without_overwriting
             .unwrap()
             .get("type")
             .unwrap()
-            .as_str(),
+            .as_str()
+            .as_deref(),
         Some("integer")
     );
     result
@@ -401,7 +410,8 @@ fn a_caller_can_keep_part_of_a_pull_by_following_schema_references() {
             .unwrap()
             .get("$ref")
             .unwrap()
-            .as_str(),
+            .as_str()
+            .as_deref(),
         Some("#/schemas/S")
     );
     let selected = keep_part(
@@ -506,7 +516,7 @@ fn unchanged_reference_with_unaccounted_target_drift_is_unassessed() {
     let entry = result.report().existing().unwrap().next().unwrap();
     assert_eq!(entry.status(), ExistingStatus::Unassessed);
     assert_eq!(
-        entry.reason_code().unwrap().as_str(),
+        entry.reason_code().unwrap().as_str().as_deref(),
         Some("unaccounted-reference-change")
     );
     assert!(entry.proposal().is_none());

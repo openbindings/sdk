@@ -4,6 +4,8 @@ use super::*;
 use crate::document::index::{Bindings, Namespace, NamespaceCache, Operations};
 use crate::native::{self, Budget, Origin, Role, SchemaScope, Snapshot, Stop, Violation};
 use fixed_schema::native::Shape;
+use std::borrow::Cow;
+use std::hash::{Hash, Hasher};
 use std::sync::OnceLock;
 
 const NAME_MESSAGE: &str = "A name must be a nonempty string.";
@@ -240,11 +242,33 @@ struct Walk<'a> {
     used: bool,
     path: Vec<Origin<'a>>,
     snapshot: &'a Snapshot,
-    aliases: HashMap<&'a str, usize>,
+    // Keys borrow their owners' strings, as compact as a borrowed &str.
+    aliases: HashMap<Alias<'a>, usize>,
     unknown: HashMap<(Option<&'a str>, Pointer), Role>,
     environments: HashMap<(Option<&'a str>, Option<usize>), Document>,
     adopted: HashMap<(Option<&'a str>, usize, SchemaScope), Arc<AdoptedOperation>>,
     findings: Findings,
+}
+// An alias is any scalar string, and a native owner's byte-backed string reads
+// as Base64 allocated per call. Key the exact string itself, which compares by
+// logical text, rather than retaining that text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Alias<'a>(JsonStringRef<'a>);
+impl Hash for Alias<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // Equal texts must write equal chunks, whatever their backing. Base64
+        // of 48 octets is 64 bytes, so octet chunks end where text chunks do.
+        let mut chunk = [0; 64];
+        if let Some(mut octets) = self.0.json().native_octets() {
+            while !octets.is_empty() {
+                let n = backend::base64_prefix(octets, &mut chunk);
+                state.write(&chunk[..n]);
+                octets = &octets[octets.len().min(48)..];
+            }
+        } else if let Some(text) = self.0.as_str() {
+            text.as_bytes().chunks(64).for_each(|c| state.write(c));
+        }
+    }
 }
 impl Snapshot {
     #[cfg(test)]
@@ -476,7 +500,8 @@ impl<'a> Walk<'a> {
                 .into_iter()
                 .flatten()
             {
-                if !alias.as_str().is_some_and(is_valid_name) {
+                let name = alias.as_str();
+                if !name.as_deref().is_some_and(is_valid_name) {
                     self.findings.violation(
                         "OBI-04",
                         Origin {
@@ -485,17 +510,19 @@ impl<'a> Walk<'a> {
                         },
                     );
                 }
-                if let Some(name) = alias.as_str()
-                    && (self
-                        .aliases
-                        .insert(name, owner)
-                        .is_some_and(|first| first != owner)
-                        || name != entry.key
-                            && self
-                                .consumer
-                                .get("operations")
-                                .and_then(|ops| ops.get(name))
-                                .is_some())
+                let Some(name) = name else { continue };
+                let shadows = name != entry.key
+                    && self
+                        .consumer
+                        .get("operations")
+                        .and_then(|ops| ops.get(&name))
+                        .is_some();
+                let key = Alias(alias.as_string().expect("scalar text is a string"));
+                if self
+                    .aliases
+                    .insert(key, owner)
+                    .is_some_and(|first| first != owner)
+                    || shadows
                 {
                     self.findings.violation(
                         "OBI-05",
@@ -512,7 +539,7 @@ impl<'a> Walk<'a> {
                 .into_iter()
                 .flatten()
             {
-                if !example.name.as_str().is_some_and(is_valid_name) {
+                if !example.name.as_str().as_deref().is_some_and(is_valid_name) {
                     self.findings.violation(
                         "OBI-04",
                         Origin {
@@ -527,7 +554,7 @@ impl<'a> Walk<'a> {
             if let Some(reference) = value.get(field)
                 && reference
                     .as_str()
-                    .and_then(|name| self.consumer.get(map)?.get(name))
+                    .and_then(|name| self.consumer.get(map)?.get(&name))
                     .is_none()
             {
                 self.findings.violation(
@@ -573,14 +600,20 @@ impl<'a> Walk<'a> {
                 self.findings.impossible(code, message, last);
             }
         }
-        let reference = last.value.get("$ref").unwrap().as_str().unwrap();
+        // A lookup was attempted, so the reference is a fragment or an absolute
+        // URI. Byte-backed text is Base64, which has neither '#' nor ':', so
+        // this reference is always borrowed text.
+        let Some(Cow::Borrowed(reference)) = last.value.get("$ref").unwrap().as_str() else {
+            unreachable!("a looked-up reference has no byte backing")
+        };
         let (key, pointer) = native::address(reference).expect("syntax precedes lookup");
         let uri = if key.is_empty() {
             last.address()
         } else {
             Some(key)
         };
-        if let Some(&other) = self.unknown.get(&(uri, pointer.clone())) {
+        let unknown = (uri, pointer);
+        if let Some(&other) = self.unknown.get(&unknown) {
             if other != role
                 && !matches!(
                     (other, role),
@@ -594,7 +627,7 @@ impl<'a> Walk<'a> {
                 );
             }
         } else {
-            self.unknown.insert((uri, pointer), role);
+            self.unknown.insert(unknown, role);
         }
     }
 }
