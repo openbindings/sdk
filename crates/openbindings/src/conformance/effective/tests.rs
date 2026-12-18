@@ -469,6 +469,74 @@ fn repeated_owner_cannot_hide_a_different_owner() {
     }
 }
 
+// A native consumer whose operations each have one alias: Ok for byte-backed
+// octets, Err for scalar text.
+fn byte_backed(aliases: [(&str, Result<&[u8], &str>); 2]) -> Assessment {
+    use openbindings_internal_json::{JsonLimits, NativeBuilder};
+    let mut b = NativeBuilder::for_iterative_events(JsonLimits::default());
+    b.begin_object().unwrap();
+    b.key("openbindings").unwrap();
+    b.string("0.2.0").unwrap();
+    b.key("operations").unwrap();
+    b.begin_object().unwrap();
+    for (key, alias) in aliases {
+        b.key(key).unwrap();
+        b.begin_object().unwrap();
+        b.key("aliases").unwrap();
+        b.begin_array().unwrap();
+        match alias {
+            Ok(octets) => b.bytes(octets).unwrap(),
+            Err(text) => b.string(text).unwrap(),
+        }
+        b.end().unwrap();
+        b.end().unwrap();
+    }
+    b.end().unwrap();
+    b.end().unwrap();
+    assess(&Document::from_json(b.finish().unwrap()), None)
+}
+
+#[test]
+fn byte_backed_aliases_are_unique_by_their_base64_text() {
+    // 50 octets span two 48-octet hash chunks.
+    let octets: Vec<u8> = (0..50).collect();
+    let text = String::from_utf8(backend::base64_bytes(&octets).collect()).unwrap();
+    for (aliases, expected) in [
+        (
+            [("one", Ok(&octets[..])), ("two", Err(&text[..]))],
+            Evidence::Violated,
+        ),
+        (
+            [("one", Err(&text[..])), ("two", Ok(&octets[..]))],
+            Evidence::Violated,
+        ),
+        (
+            [("one", Ok(&octets[..])), ("two", Ok(&octets[..]))],
+            Evidence::Violated,
+        ),
+        (
+            [("aGk=", Err("x")), ("two", Ok(&b"hi"[..]))],
+            Evidence::Violated,
+        ),
+        (
+            [("one", Ok(&octets[..])), ("two", Ok(&octets[..49]))],
+            Evidence::Met,
+        ),
+        // The Base64 of the first 48 octets ends exactly at a chunk.
+        (
+            [("one", Ok(&octets[..])), ("two", Err(&text[..64]))],
+            Evidence::Met,
+        ),
+        (
+            [("one", Ok(&octets[..48])), ("two", Err(&text[..64]))],
+            Evidence::Violated,
+        ),
+    ] {
+        let result = byte_backed(aliases);
+        assert_eq!(result.findings.evidence["OBI-05"], expected, "{aliases:?}");
+    }
+}
+
 #[test]
 fn consumer_shape_covers_only_direct_entries() {
     let doc = Document::parse(

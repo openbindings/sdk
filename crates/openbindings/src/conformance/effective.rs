@@ -5,6 +5,7 @@ use crate::document::index::{Bindings, Namespace, NamespaceCache, Operations};
 use crate::native::{self, Budget, Origin, Role, SchemaScope, Snapshot, Stop, Violation};
 use fixed_schema::native::Shape;
 use std::borrow::Cow;
+use std::hash::{Hash, Hasher};
 use std::sync::OnceLock;
 
 const NAME_MESSAGE: &str = "A name must be a nonempty string.";
@@ -241,13 +242,33 @@ struct Walk<'a> {
     used: bool,
     path: Vec<Origin<'a>>,
     snapshot: &'a Snapshot,
-    // Alias and reference texts are arbitrary strings: parsed text stays
-    // borrowed, but other backings may yield owned text.
-    aliases: HashMap<Cow<'a, str>, usize>,
-    unknown: HashMap<(Option<Cow<'a, str>>, Pointer), Role>,
+    // Keys borrow their owners' strings, as compact as a borrowed &str.
+    aliases: HashMap<Alias<'a>, usize>,
+    unknown: HashMap<(Option<&'a str>, Pointer), Role>,
     environments: HashMap<(Option<&'a str>, Option<usize>), Document>,
     adopted: HashMap<(Option<&'a str>, usize, SchemaScope), Arc<AdoptedOperation>>,
     findings: Findings,
+}
+// An alias is any scalar string, and a native owner's byte-backed string reads
+// as Base64 allocated per call. Key the exact string itself, which compares by
+// logical text, rather than retaining that text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Alias<'a>(JsonStringRef<'a>);
+impl Hash for Alias<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // Equal texts must write equal chunks, whatever their backing. Base64
+        // of 48 octets is 64 bytes, so octet chunks end where text chunks do.
+        let mut chunk = [0; 64];
+        if let Some(mut octets) = self.0.json().native_octets() {
+            while !octets.is_empty() {
+                let n = backend::base64_prefix(octets, &mut chunk);
+                state.write(&chunk[..n]);
+                octets = &octets[octets.len().min(48)..];
+            }
+        } else if let Some(text) = self.0.as_str() {
+            text.as_bytes().chunks(64).for_each(|c| state.write(c));
+        }
+    }
 }
 impl Snapshot {
     #[cfg(test)]
@@ -490,16 +511,16 @@ impl<'a> Walk<'a> {
                     );
                 }
                 let Some(name) = name else { continue };
-                // The map takes the name, so test the consumer's operations first.
                 let shadows = name != entry.key
                     && self
                         .consumer
                         .get("operations")
                         .and_then(|ops| ops.get(&name))
                         .is_some();
+                let key = Alias(alias.as_string().expect("scalar text is a string"));
                 if self
                     .aliases
-                    .insert(name, owner)
+                    .insert(key, owner)
                     .is_some_and(|first| first != owner)
                     || shadows
                 {
@@ -579,20 +600,17 @@ impl<'a> Walk<'a> {
                 self.findings.impossible(code, message, last);
             }
         }
-        let reference = last.value.get("$ref").unwrap().as_str().unwrap();
-        let (key, pointer) = native::address(&reference).expect("syntax precedes lookup");
-        // The address key is a prefix of the reference; keep its backing.
-        let key = key.len();
-        let uri = if key == 0 {
-            last.address().map(Cow::Borrowed)
+        // A lookup was attempted, so the reference is a fragment or an absolute
+        // URI. Byte-backed text is Base64, which has neither '#' nor ':', so
+        // this reference is always borrowed text.
+        let Some(Cow::Borrowed(reference)) = last.value.get("$ref").unwrap().as_str() else {
+            unreachable!("a looked-up reference has no byte backing")
+        };
+        let (key, pointer) = native::address(reference).expect("syntax precedes lookup");
+        let uri = if key.is_empty() {
+            last.address()
         } else {
-            Some(match reference {
-                Cow::Borrowed(text) => Cow::Borrowed(&text[..key]),
-                Cow::Owned(mut text) => {
-                    text.truncate(key);
-                    Cow::Owned(text)
-                }
-            })
+            Some(key)
         };
         let unknown = (uri, pointer);
         if let Some(&other) = self.unknown.get(&unknown) {
