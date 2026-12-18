@@ -289,7 +289,7 @@ fn accounting_receives_the_original_resource_context_without_disclosing_it() {
         assert_eq!(context.spelling(), "#/$defs/S");
         assert!(context.resource().get("$defs").is_some());
         assert_eq!(
-            context.schema().get("$ref").unwrap().as_str(),
+            context.schema().get("$ref").unwrap().as_str().as_deref(),
             Some(context.spelling())
         );
         assert!(context.target().unwrap().get("type").is_some());

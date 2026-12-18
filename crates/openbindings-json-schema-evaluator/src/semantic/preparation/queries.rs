@@ -1,8 +1,10 @@
 //! Static resolution shared only within one immutable original environment.
 //! This lookup borrows source text; only query-result Arcs enter the plan.
+//! A byte-backed reference is keyed by its owned canonical Base64 text.
 use super::*;
 use crate::semantic::storage::{Entries, Ledger};
 use openbindings_internal_schema::Control;
+use std::borrow::Cow;
 
 const MAX_KEYS: usize = 1024;
 
@@ -10,7 +12,7 @@ const MAX_KEYS: usize = 1024;
 struct Key<'s> {
     resource: usize,
     profile_known: bool,
-    reference: &'s str,
+    reference: Cow<'s, str>,
 }
 
 struct Preparation<'a>(&'a dyn Control, usize);
@@ -51,7 +53,7 @@ impl<'s> Queries<'s> {
     pub(super) fn query(
         &mut self,
         node: usize,
-        reference: &'s str,
+        reference: Cow<'s, str>,
         control: &dyn Control,
     ) -> Result<ReferenceQuery, PreparationFailure> {
         let mut ledger = Preparation(control, 0);
@@ -64,7 +66,8 @@ impl<'s> Queries<'s> {
             profile_known: original.profile.is_some(),
             reference,
         };
-        let work = reference
+        let work = key
+            .reference
             .len()
             .checked_add(size_of::<usize>() + 2)
             .ok_or_else(|| ledger.allocation_limit())?;
@@ -73,7 +76,10 @@ impl<'s> Queries<'s> {
         }
         // The original resolver reserves its compact input, then reserves an
         // expanded name only if the query result will own that missing URI.
-        let query = Arc::new(self.resolver.query_controlled(node, reference, control)?);
+        let query = Arc::new(
+            self.resolver
+                .query_controlled(node, &key.reference, control)?,
+        );
         // Saturating this optimization does not refuse otherwise admissible
         // schemas. Existing hits remain useful; new keys use the ordinary path.
         if self.entries.len() < MAX_KEYS {

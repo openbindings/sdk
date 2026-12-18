@@ -44,9 +44,13 @@ pub fn measure(
         if node.resource as usize == at + 1
             && let Some(id) = value.get("$id")
         {
-            control.charge_work(id.text().len().saturating_add(1))?;
+            control.charge_work(
+                openbindings_internal_json::backend::byte_range(id)
+                    .len()
+                    .saturating_add(1),
+            )?;
             let parent = bases.get(&index.parent_resource(at)).copied().flatten();
-            let length = match id.as_str().filter(|id| uri::valid(id)) {
+            let length = match id.as_str().as_deref().filter(|id| uri::valid(id)) {
                 Some(id) if uri::absolute(id) => Some(id.len()),
                 Some(id) => match parent {
                     Some(base) => Some(
@@ -69,10 +73,8 @@ pub fn measure(
                 crate::dialect::Dialect::Draft7,
             ))
             && !profile.unwrap().reference_object(value)
-            && let Some(name) = value
-                .get("$id")
-                .and_then(|v| v.as_str())
-                .and_then(|id| id.strip_prefix('#'))
+            && let Some(id) = value.get("$id").and_then(|v| v.as_str())
+            && let Some(name) = id.strip_prefix('#')
             && crate::dialect::draft7_name(name)
         {
             charge(name.len())?;

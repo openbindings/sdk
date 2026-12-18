@@ -244,8 +244,7 @@ impl BindingInvoker for Fixture {
                     .source()
                     .data()
                     .unwrap()
-                    .bytes()
-                    .len(),
+                    .encoded_len(),
             );
             match self.mode {
                 Mode::Empty => {}
@@ -520,8 +519,8 @@ fn main() {
     let subtree = parent.get("selected").unwrap().to_owned();
     let small = JsonValue::parse("0").unwrap();
     let large = JsonValue::parse(format!("\"{}\"", "x".repeat(64 * 1024 - 2))).unwrap();
-    assert_eq!(parent.bytes().len(), 1024 * 1024);
-    assert_eq!(large.bytes().len(), 64 * 1024);
+    assert_eq!(parent.encoded_len(), 1024 * 1024);
+    assert_eq!(large.encoded_len(), 64 * 1024);
     let proof = document(&parent);
     let request = BindingRequest::new(proof.clone(), "b");
     let empty = Fixture::new(Mode::Empty);
@@ -682,8 +681,8 @@ fn main() {
         counting: "successful System allocation/reallocation calls; realloc counts full new reservation and frees old reservation; allocator atomics and fixture guard atomics are included in timings; setup/receipt encoding excluded",
         input_capacity: defaults.input_capacity,
         output_capacity: defaults.output_capacity,
-        source_logical_bytes: parent.bytes().len(),
-        subtree_logical_bytes: subtree.bytes().len(),
+        source_logical_bytes: parent.encoded_len(),
+        subtree_logical_bytes: subtree.encoded_len(),
         subtree_backing_bytes: subtree.original_source().len(),
         stream_values_per_call: 64,
         measurements,

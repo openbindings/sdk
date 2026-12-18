@@ -50,8 +50,8 @@ impl KindDescriptor for Kinds {
         _: CancellationToken,
     ) -> Self::Describe<'_> {
         self.queries.set(self.queries.get() + 1);
-        let kind = if self.mismatch {
-            "wrong"
+        let kind: std::borrow::Cow<'_, str> = if self.mismatch {
+            "wrong".into()
         } else {
             request.kind().as_str().unwrap()
         };
@@ -74,8 +74,8 @@ impl SourceChecker for Kinds {
         _: CancellationToken,
     ) -> Self::Check<'_> {
         self.checks.set(self.checks.get() + 1);
-        let kind = if self.mismatch {
-            "wrong"
+        let kind: std::borrow::Cow<'_, str> = if self.mismatch {
+            "wrong".into()
         } else {
             request.kind().as_str().unwrap()
         };
@@ -346,7 +346,7 @@ fn listed_kind_limit_includes_its_boundary_and_response_limit_bounds_the_json_ar
     let items = listing
         .0
         .iter()
-        .map(|entry| entry.value().value().bytes().len())
+        .map(|entry| entry.value().value().encoded_len())
         .sum::<usize>();
     let minimum_array_bytes = items + (count - 1) + 2;
     assert!(matches!(

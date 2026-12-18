@@ -85,7 +85,7 @@ impl Bindings {
                     .get("operation")
                     .and_then(JsonRef::as_str)
                     .expect("conformant operation key");
-                if let Some(keys) = operations.get_mut(operation) {
+                if let Some(keys) = operations.get_mut(&*operation) {
                     keys.push(key.clone());
                 } else {
                     operations.insert(Arc::from(operation), vec![key.clone()]);

@@ -39,7 +39,7 @@ impl CertificateDialect {
                     field
                         .name
                         .as_str()
-                        .is_some_and(|name| self.known_keyword(name))
+                        .is_some_and(|name| self.known_keyword(&name))
                 })
             })
     }

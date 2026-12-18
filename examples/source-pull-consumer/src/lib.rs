@@ -449,7 +449,7 @@ pub async fn pull_catalog(text: String) -> Result<String, wasm_bindgen::JsValue>
         PullOutcome::Challenge(challenge) => challenge.value(),
         _ => return Err(wasm_bindgen::JsValue::from_str("unsupported pull answer")),
     };
-    Ok(value.value().text().to_owned())
+    Ok(value.value().text().into_owned())
 }
 
 /// Each error layer prints only itself, so the message for JavaScript joins the chain.

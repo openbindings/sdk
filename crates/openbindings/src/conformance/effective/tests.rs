@@ -173,7 +173,7 @@ fn adoption_preserves_nested_origins_claims_and_consumer_keys() {
     assert_eq!(binding.operation().key(), dependency.operation().key());
     assert_eq!(binding.idempotent(), Some(false));
     assert_eq!(binding.preference(), Some(2));
-    assert!(dependency.accepts_kind(binding.source().kind()));
+    assert!(dependency.accepts_kind(&binding.source().kind()));
     assert_eq!(binding.source().data().unwrap().kind(), JsonKind::Null);
     let example = op.example("ex").unwrap();
     assert_eq!(example.input().unwrap().text(), r##"{"$ref":"#/literal"}"##);
@@ -201,11 +201,20 @@ fn adoption_preserves_nested_origins_claims_and_consumer_keys() {
     assert_eq!(item.value.location().pointer.unwrap(), "/item");
     assert_eq!(item.value.original_source(), catalog.as_bytes());
     assert_eq!(
-        op.value().at("/examples/ex/$ref").unwrap().as_str(),
+        op.value()
+            .at("/examples/ex/$ref")
+            .unwrap()
+            .as_str()
+            .as_deref(),
         Some("#/item")
     );
     assert_eq!(
-        proof.value().at("/operations/local/$ref").unwrap().as_str(),
+        proof
+            .value()
+            .at("/operations/local/$ref")
+            .unwrap()
+            .as_str()
+            .as_deref(),
         Some("urn:src#/alias")
     );
     let bad = assess(&doc, Some(given(&catalog.replace("\"local\"", "\"old\""))));
@@ -263,7 +272,10 @@ fn schema_environments_and_names_never_cross_snapshots() {
     assert!(after.resolve(&before.root(), "#anchor").is_err());
     for (env, kind) in [(&after, "integer"), (&before, "string")] {
         let target = env.resolve(&env.root(), "#anchor").unwrap().schema;
-        assert_eq!(target.value().get("type").unwrap().as_str(), Some(kind));
+        assert_eq!(
+            target.value().get("type").unwrap().as_str().as_deref(),
+            Some(kind)
+        );
     }
     for version in ["0.3.0", "0.2.0-rc.1"] {
         let invalid = assess(&doc, Some(given(&catalog.replace("0.2.7+build", version))));
@@ -400,7 +412,10 @@ fn observer_can_inspect_partial_and_retained_chains_without_substitution() {
         partial.stop(),
         Some(&Stop::Incomplete(native::Gap::Unavailable))
     );
-    assert_eq!(partial.sites().next().unwrap().1.original_source(), raw);
+    assert_eq!(
+        partial.sites().next().unwrap().1.original_source(),
+        &raw[..]
+    );
     let catalog = br##" {"examples":{"t":{"$ref":"#/x-t"}},"x-t":{"input":null}} "##;
     let proof = qualification::assess(raw, [("urn:src", Some(catalog.to_vec()))])
         .unwrap()
@@ -409,9 +424,9 @@ fn observer_can_inspect_partial_and_retained_chains_without_substitution() {
     let chain = qualification::chain(&proof, Entry::Example("a", "t")).unwrap();
     let (uri, terminal) = chain.sites().last().unwrap();
     assert_eq!(uri, Some("urn:src"));
-    assert_eq!(terminal.original_source(), catalog);
+    assert_eq!(terminal.original_source(), &catalog[..]);
     assert_eq!(terminal.location().pointer.unwrap(), "/x-t");
-    assert_eq!(proof.as_bytes(), raw);
+    assert_eq!(proof.as_bytes(), &raw[..]);
 }
 
 #[test]

@@ -46,7 +46,7 @@ impl ScalarLiterals {
             self.needs_allocation = true;
             return false;
         }
-        self.bytes = self.bytes.saturating_add(literal.text().len());
+        self.bytes = self.bytes.saturating_add(literal.encoded_len());
         self.nodes = self.nodes.saturating_add(1);
         true
     }
@@ -64,10 +64,10 @@ impl ScalarLiterals {
     ) -> Result<usize, &'static str> {
         let mut weight = 0usize;
         if let Some(types) = profile.get(value, "type") {
-            let integer = types.as_str() == Some("integer")
-                || types
-                    .elements()
-                    .is_some_and(|mut names| names.any(|n| n.as_str() == Some("integer")));
+            let integer = types.as_str().as_deref() == Some("integer")
+                || types.elements().is_some_and(|mut names| {
+                    names.any(|n| n.as_str().as_deref() == Some("integer"))
+                });
             features.scratch |= integer;
             features.integer |= integer;
             weight += usize::from(integer);
@@ -151,7 +151,7 @@ impl Features {
     fn literal(&mut self, literal: JsonRef<'_>) {
         self.scratch = true;
         self.literals = true;
-        self.literal_bytes = self.literal_bytes.saturating_add(literal.text().len());
+        self.literal_bytes = self.literal_bytes.saturating_add(literal.encoded_len());
         self.literal_nodes = self
             .literal_nodes
             .saturating_add(backend::node_count(literal));
@@ -462,7 +462,7 @@ fn add_children(
 #[derive(Default)]
 struct PatternBudget<'a> {
     forms: BTreeSet<Arc<str>>,
-    accounted_sources: BTreeSet<&'a str>,
+    accounted_sources: BTreeSet<std::borrow::Cow<'a, str>>,
     pattern_bytes: usize,
     compiled_patterns: usize,
     matched_bytes: usize,
@@ -479,11 +479,11 @@ impl<'a> PatternBudget<'a> {
     ) -> Result<Option<&'static str>, PreparationFailure> {
         let readings = &mut features.readings;
         if let Some(pattern) = profile.get(value, "pattern").and_then(|v| v.as_str()) {
-            if !read_pattern(pattern, attempt, readings, reading, false)? {
+            if !read_pattern(&pattern, attempt, readings, reading, false)? {
                 return Ok(Some("pattern-reader-capability"));
             }
+            let linear = &readings[&*pattern];
             if self.accounted_sources.insert(pattern) {
-                let linear = &readings[pattern];
                 attempt
                     .charge_work(linear.form.len().saturating_mul(2).saturating_add(1))
                     .map_err(PreparationFailure::from)?;
@@ -515,6 +515,7 @@ impl<'a> PatternBudget<'a> {
                 let Some(pattern) = pattern.name.as_str() else {
                     return Ok(Some("exact-pattern-name"));
                 };
+                let pattern = &*pattern;
                 if !read_pattern(pattern, attempt, readings, reading, true)? {
                     return Ok(Some("pattern-name-reader-capability"));
                 }

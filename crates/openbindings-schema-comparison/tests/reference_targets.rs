@@ -359,7 +359,7 @@ fn detached_duplicate_declarations_are_ambiguous_even_with_equal_content() {
     // A detached root's own ID establishes its private resource before lookup.
     let root = json(r#"{"$id":"https://other.test/root","type":"integer","maximum":5}"#);
     let context = ComparisonContext::new(root.clone());
-    let detached = context.schema(json(root.text()));
+    let detached = context.schema(json(&root.text()));
     assert_eq!(
         compare(Direction::Input, &detached, &plain, &limits)
             .unwrap()

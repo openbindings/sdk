@@ -26,8 +26,9 @@ let operation = conformant.operation_identified_by("find").ok_or("operation is m
 assert_eq!(operation.key(), "lookup");
 for operation in conformant.operations() {
     // Each view is one operation, in key order; aliases are None when absent.
-    let aliases: Vec<&str> = operation.aliases().into_iter().flatten().collect();
-    assert_eq!((operation.key(), aliases), ("lookup", vec!["find"]));
+    let aliases: Vec<_> = operation.aliases().into_iter().flatten().collect();
+    assert_eq!(operation.key(), "lookup");
+    assert_eq!(aliases, ["find"]);
 }
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```

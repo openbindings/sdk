@@ -112,6 +112,52 @@ when composition is unnecessary. Preparation errors identify their category in
 Rust's `Result`-returning `main` prints structural `Debug`. The first example
 converts the preparation failure to fixed display text before returning it.
 
+### Native values and owned reads (upcoming)
+
+A future release adds `JsonValue::from_native(&v)` and `from_native_with_limits(&v, limits)`.
+Each creates an owned logical value without an obligatory JSON text step, and
+`value.construct_native::<T>()` recovers Rust data. `from_serializable` and exact
+parsing remain. Invocation does not assess operation values automatically.
+
+```rust,edition2024
+use openbindings::JsonValue;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let ids: Vec<u64> = vec![1, 9007199254740993];
+    let value = JsonValue::from_native(&ids)?;
+    assert_eq!(value.at("/1").unwrap().text(), "9007199254740993");
+    assert_eq!(value.construct_native::<Vec<u64>>()?, ids);
+    Ok(())
+}
+```
+
+`construct_native` accepts up to 128 container levels and values without
+duplicate object members. Numbers convert into directly typed fields such as
+`u64` or `f64`. Numbers requested through `deserialize_any` fall outside that
+support, and a custom visitor owns its conversions.
+
+A `Serialize` impl that calls `serialize_bytes` yields a canonical Base64 string
+with native octet backing. `Vec<u8>` serializes as a sequence and stays an array
+of numbers. `view().native_octets()` exposes raw backing only. Parsed strings
+never gain inferred binary backing.
+
+`JsonValue::text()` returns `Cow<str>`, `bytes()` and `original_source()` return
+`Cow<[u8]>`, and `view().as_str()` returns `Option<Cow<str>>`. Parsed source is
+borrowed. The caller owns generated representations, including Base64, and may
+keep them for reuse. Code migrating from borrowed signatures binds each `Cow` or
+view before borrowing from it, so no reference outlives a temporary.
+
+```rust,edition2024
+use openbindings::JsonValue;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let name = JsonValue::string("Ada")?;
+    let stored: String = name.text().into_owned();
+    assert_eq!(stored, r#""Ada""#);
+    let view = name.view();
+    assert_eq!(view.as_str().as_deref(), Some("Ada"));
+    Ok(())
+}
+```
+
 ## Reading errors
 
 An SDK error's or diagnostic's `Display` and `Debug` hold fixed SDK text plus

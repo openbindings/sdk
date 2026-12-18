@@ -91,7 +91,12 @@ fn main() -> Result<()> {
         "3.00"
     );
     assert_eq!(
-        revised.value().at("/x-editor/annotation").unwrap().as_str(),
+        revised
+            .value()
+            .at("/x-editor/annotation")
+            .unwrap()
+            .as_str()
+            .as_deref(),
         Some("Reviewed")
     );
     Ok(())

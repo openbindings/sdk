@@ -146,7 +146,7 @@ fn pull_material(n: usize) -> (pull::PullRequest, pull::PullResult, usize) {
         },
         "report":{"exhaustive":true,"added":claims}
     }));
-    let bytes = doc.len() + val.bytes().len();
+    let bytes = doc.len() + val.encoded_len();
     (request, pull::PullResult::from_json(val).unwrap(), bytes)
 }
 
@@ -183,7 +183,7 @@ fn pull(id: &str, n: usize) -> Value {
                 "added":added,"existing":existing,"omitted":omitted}),
             );
             measured(
-                value.bytes().len(),
+                value.encoded_len(),
                 None,
                 || pull::PullReport::from_json(value),
                 |r| {
@@ -200,7 +200,7 @@ fn pull(id: &str, n: usize) -> Value {
             let value =
                 exact(&json!({"interface":source_document(object(n, |_| json!({}))),"source":"s"}));
             measured(
-                value.bytes().len(),
+                value.encoded_len(),
                 None,
                 || pull::PullRequest::from_json(&value),
                 admitted,
@@ -211,7 +211,7 @@ fn pull(id: &str, n: usize) -> Value {
                 &json!({"additions":{"schemas":object(n, |_| json!(true))},"report":{"exhaustive":true,"added":[]}}),
             );
             measured(
-                value.bytes().len(),
+                value.encoded_len(),
                 None,
                 || pull::PullResult::from_json(value),
                 admitted,
@@ -366,7 +366,7 @@ fn kind_list(n: usize) -> Value {
     };
     let token = kind::CancellationToken::new();
     measured(
-        values.bytes().len(),
+        values.encoded_len(),
         None,
         || completed(provider.list_kinds(token)),
         |r| match r {
@@ -399,7 +399,7 @@ fn checked_kind(id: &str, n: usize) -> Value {
     let token = kind::CancellationToken::new();
     if id == "kind-check" {
         let value = exact(&json!({"kind":"example","data":object(n, |_| json!(true))}));
-        let size = value.bytes().len();
+        let size = value.encoded_len();
         let request = kind::CheckSourceRequest::from_json(value.clone()).unwrap();
         let checker = LocalCheck(kind::SourceEntry::from_json(value).unwrap());
         return measured(
@@ -412,7 +412,7 @@ fn checked_kind(id: &str, n: usize) -> Value {
     let name = "k".repeat(n);
     let request = kind::DescribeKindRequest::new(name.clone()).unwrap();
     let response = exact(&json!({"kind":name,"description":"An example","supports":[]}));
-    let size = request.value().value().bytes().len() + response.bytes().len();
+    let size = request.value().value().encoded_len() + response.encoded_len();
     let descriptor = LocalKinds {
         list: RefCell::default(),
         description: Some(kind::KindDescription::from_json(response).unwrap()),
@@ -430,7 +430,7 @@ fn kind_carriers(id: &str, n: usize) -> Value {
         let value =
             exact(&json!({"rejection":{"code":"example","message":"x".repeat(n),"data":true}}));
         return measured(
-            value.bytes().len(),
+            value.encoded_len(),
             None,
             || kind::CheckRejection::from_json(value),
             admitted,
@@ -442,7 +442,7 @@ fn kind_carriers(id: &str, n: usize) -> Value {
             "supports":[kind::CHECK_SOURCE, pull::PULL_SOURCE, inv::INVOKE_BINDING],
             "check":info,"pull":info,"invoke":info}));
         return measured(
-            value.bytes().len(),
+            value.encoded_len(),
             None,
             || kind::KindDescription::from_json(value),
             admitted,
@@ -453,7 +453,7 @@ fn kind_carriers(id: &str, n: usize) -> Value {
         claims[n - 1] = named(0);
     }
     let value = exact(&json!({"kind":"example","description":"A kind","supports":claims}));
-    let extent = value.bytes().len();
+    let extent = value.encoded_len();
     if id == "kind-description" {
         measured(
             extent,
@@ -491,7 +491,7 @@ fn context(id: &str, n: usize) -> Value {
         "invocation-error" => json!({"code":"application-error","data":contents}),
         _ => unreachable!(),
     });
-    let size = value.bytes().len();
+    let size = value.encoded_len();
     match id {
         "context" => measured(size, None, || kind::Context::try_from(value), admitted),
         "challenge" => measured(
@@ -600,10 +600,10 @@ fn invocation(id: &str, n: usize) -> Value {
         let error =
             inv::InvocationError::new("example-error", Some(JsonValue::string("").unwrap()))
                 .unwrap();
-        let envelope_bytes = error.to_json().unwrap().bytes().len();
+        let envelope_bytes = error.to_json().unwrap().encoded_len();
         let text = JsonValue::string(&"a".repeat(n - envelope_bytes)).unwrap();
         let error = inv::InvocationError::new("example-error", Some(text)).unwrap();
-        assert_eq!(error.to_json().unwrap().bytes().len(), n);
+        assert_eq!(error.to_json().unwrap().encoded_len(), n);
         let attempt =
             inv::Invocation::new(Default::default(), token, |_, _| ready(Err(error))).unwrap();
         let (mut input, mut output) = attempt.split();
@@ -622,7 +622,7 @@ fn invocation(id: &str, n: usize) -> Value {
                 })
             },
             |error| {
-                let len = error.to_json().unwrap().bytes().len();
+                let len = error.to_json().unwrap().encoded_len();
                 Outcome::new(error.code()).count(len).bound(
                     "terminal-bytes",
                     len,
@@ -670,7 +670,7 @@ fn invocation(id: &str, n: usize) -> Value {
     let request = inv::OperationRequest::operation(doc, "run");
     let value = JsonValue::string(&"a".repeat(n)).unwrap();
     measured(
-        value.bytes().len(),
+        value.encoded_len(),
         None,
         || {
             let (mut input, mut output) = invoker.invoke(request, token).unwrap().split();
@@ -680,7 +680,7 @@ fn invocation(id: &str, n: usize) -> Value {
                 let mut received = 0;
                 while let Some(event) = output.next().await {
                     match event {
-                        inv::OutputEvent::Output(value) => received += value.bytes().len(),
+                        inv::OutputEvent::Output(value) => received += value.encoded_len(),
                         inv::OutputEvent::InputClosed => {}
                         inv::OutputEvent::Complete => return Ok(received),
                         inv::OutputEvent::Error(e) => return Err(e),
@@ -699,11 +699,11 @@ fn invocation(id: &str, n: usize) -> Value {
 
 fn encode(id: &str, n: usize) -> Value {
     let text = |r: Result<JsonValue, inv::BoundaryFailure>| {
-        Outcome::new("encoded").count(r.unwrap().bytes().len())
+        Outcome::new("encoded").count(r.unwrap().encoded_len())
     };
     if id == "terminal-encode" {
         let data = exact(&json!((0..n).map(named).collect::<Vec<_>>()));
-        let size = data.bytes().len();
+        let size = data.encoded_len();
         let error = inv::InvocationError::new("example-error", Some(data)).unwrap();
         return measured(
             size,
@@ -726,7 +726,7 @@ fn encode(id: &str, n: usize) -> Value {
         );
     }
     let value = exact(&object(n, |_| json!({"a":1})));
-    let size = bytes.len() + value.bytes().len();
+    let size = bytes.len() + value.encoded_len();
     let request =
         inv::BindingRequest::new(doc, "b").with_context(inv::Context::try_from(value).unwrap());
     measured(size, None, || request.to_json(), text)

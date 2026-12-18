@@ -31,7 +31,7 @@ async fn echo<P: BindingInvoker>(invoker: &P, binding: &str) -> Vec<String> {
     let mut seen = Vec::new();
     while let Some(event) = output.next().await {
         match event {
-            OutputEvent::Output(value) => seen.push(value.text().to_owned()),
+            OutputEvent::Output(value) => seen.push(value.text().into_owned()),
             OutputEvent::Complete => seen.push("complete".into()),
             OutputEvent::Error(error) => panic!("{error}"),
             _ => (),

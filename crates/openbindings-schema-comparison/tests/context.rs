@@ -345,7 +345,7 @@ fn carrier_selections_resolve_private_declarations_and_document_pointers() {
                 let context = ComparisonContext::new(json(root));
                 let selected = at(&context, "/components/P");
                 let detached =
-                    ComparisonContext::new(json("{}")).schema(json(selected.schema().text()));
+                    ComparisonContext::new(json("{}")).schema(json(&selected.schema().text()));
                 if warmed {
                     assert_eq!(
                         identical(

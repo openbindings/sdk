@@ -170,7 +170,7 @@ fn registration_version_absence_and_malformed_inputs_are_distinct() {
     ));
     let bad = assess(b"\xff", vec![], Limits::default()).unwrap();
     assert!(bad.document().is_none());
-    assert_eq!(bad.as_bytes(), b"\xff");
+    assert_eq!(bad.as_bytes(), &b"\xff"[..]);
     assert_eq!(bad.report().evidence["OBI-01"], Evidence::Violated);
     let absent = assess(RAW, vec![absent()], Limits::default()).unwrap();
     assert_eq!(

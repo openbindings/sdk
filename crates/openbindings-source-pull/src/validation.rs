@@ -30,7 +30,7 @@ pub(crate) fn validate(
     request: &PullRequest,
     attempt: &mut Attempt<'_>,
 ) -> Result<ConformantDocument, Failure> {
-    attempt.response(result.value().value().text().len())?;
+    attempt.response(result.value().value().encoded_len())?;
     attempt.scratch(|attempt| relationships::check(request, result, attempt))?;
     attempt.scratch(|attempt| prospective(result, request, attempt))
 }
@@ -75,7 +75,7 @@ fn prospective(
                     // the required bytes; cumulative allocations approach twice
                     // that capacity. Each name byte can need two escaped bytes.
                     attempt.allocate(name.len().saturating_mul(8).saturating_add(128))?;
-                    edits.push(Edit::set(&[section, name], entry.value.to_owned()));
+                    edits.push(Edit::set(&[section, &*name], entry.value.to_owned()));
                 }
             }
         }

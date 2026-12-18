@@ -192,7 +192,7 @@ fn decisions_carry_the_reasons_path_keyword_and_exact_values() {
         .unwrap();
         let decision = result.decision().unwrap();
         let operand = |operand: Option<&Operand>| {
-            operand.map(|operand| (operand.keyword(), operand.value().text().to_owned()))
+            operand.map(|operand| (operand.keyword(), operand.value().text().into_owned()))
         };
         let expected = |side: Side| side.map(|(keyword, json)| (keyword, json.to_owned()));
         assert_eq!(
@@ -254,7 +254,10 @@ fn decisions_carry_the_reasons_path_keyword_and_exact_values() {
     assert_eq!(
         (
             decision.keyword(),
-            decision.target().map(|operand| operand.value().text())
+            decision
+                .target()
+                .map(|operand| operand.value().text())
+                .as_deref()
         ),
         ("type", Some(r#""integer""#))
     );

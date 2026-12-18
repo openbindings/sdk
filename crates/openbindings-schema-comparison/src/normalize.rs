@@ -592,7 +592,11 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
         let name = uri::decode_fragment(fragment).ok_or(FailureKind::InvalidReference)?;
         if name.is_empty()
             || name.starts_with('/')
-            || initial.get("$dynamicAnchor").and_then(|v| v.as_str()) != Some(name.as_str())
+            || initial
+                .get("$dynamicAnchor")
+                .and_then(|v| v.as_str())
+                .as_deref()
+                != Some(name.as_str())
         {
             return Ok((initial, initial_scope));
         }

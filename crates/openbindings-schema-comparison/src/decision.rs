@@ -26,7 +26,7 @@ use std::fmt;
 /// assert_eq!(decision.path().as_str(), Some("/properties/count"));
 /// assert_eq!(decision.keyword(), "type");
 /// let allowed = decision.target().unwrap();
-/// assert_eq!((allowed.keyword(), allowed.value().view().as_str()), ("type", Some("number")));
+/// assert_eq!((allowed.keyword(), allowed.value().view().as_str().as_deref()), ("type", Some("number")));
 /// assert!(decision.candidate().is_none());
 /// ```
 #[derive(Clone, PartialEq, Eq)]
@@ -82,7 +82,7 @@ impl Decision {
         let operands = [&self.target, &self.candidate]
             .into_iter()
             .flatten()
-            .map(|operand| operand.value.text().len().saturating_mul(2))
+            .map(|operand| operand.value.encoded_len().saturating_mul(2))
             .fold(0, usize::saturating_add);
         size_of::<Self>()
             .saturating_add(self.path.len().saturating_mul(2))

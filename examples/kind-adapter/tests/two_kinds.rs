@@ -111,7 +111,7 @@ async fn two_kinds_describe_check_pull_preflight_and_invoke() -> Result<(), Box<
         let mut complete = false;
         while let Some(event) = output.next().await {
             match event {
-                OutputEvent::Output(value) => values.push(value.text().to_owned()),
+                OutputEvent::Output(value) => values.push(value.text().into_owned()),
                 OutputEvent::Complete => complete = true,
                 OutputEvent::Error(error) => return Err(error.into()),
                 _ => (),

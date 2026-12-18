@@ -70,3 +70,57 @@ fn selected_subtree_is_detached_and_charged_as_its_new_owner() {
             .unwrap_err(),
     );
 }
+#[test]
+fn native_selection_after_a_large_sibling_is_built_into_its_own_owner() {
+    // Either map order puts the 1 MB sibling before the tiny selection.
+    let parent = JsonValue::from_native(&serde_json::json!({
+        "large": "x".repeat(1_000_000),
+        "schema": {},
+    }))
+    .unwrap_or_else(|_| panic!("a native value"));
+    let mut limits = PreparationLimits::default();
+    limits.max_sdk_reservation_bytes = 32_768;
+    let root = |limits: &PreparationLimits| {
+        ExternalSchemas::new_with_limits(
+            [resource(0, parent.clone())],
+            limits,
+            &AtomicBool::new(false),
+        )
+        .err()
+        .map(|error| error.kind)
+    };
+    let before = (
+        root(&limits),
+        root(&PreparationLimits::default()),
+        backend::retained_bytes(&parent),
+    );
+    assert!(
+        matches!(&before.0, Some(ExternalSchemaErrorKind::Limit { resource })
+        if resource == "preparation-sdk-reservation-bytes")
+    );
+    assert_eq!(before.1, None);
+
+    let selected = parent.get("schema").unwrap().to_owned();
+    assert!(backend::native_selection(selected.view()));
+    let set =
+        ExternalSchemas::new_with_limits([resource(0, selected)], &limits, &AtomicBool::new(false))
+            .unwrap();
+    let kept = &set.iter().next().unwrap().document;
+    assert_ne!(
+        backend::occurrence(kept.view()).0,
+        backend::occurrence(parent.view()).0
+    );
+    assert_eq!(backend::node_id(kept), 0);
+    assert_eq!(kept.view().len(), Some(0));
+    assert!(backend::retained_bytes(kept) <= limits.max_sdk_reservation_bytes);
+
+    // The parent root is admitted, and refused, exactly as before.
+    let after = (
+        root(&limits),
+        root(&PreparationLimits::default()),
+        backend::retained_bytes(&parent),
+    );
+    assert_eq!(after, before);
+    drop(parent);
+    assert_eq!(kept.view().len(), Some(0));
+}

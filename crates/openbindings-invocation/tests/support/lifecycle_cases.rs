@@ -197,7 +197,7 @@ async fn collect<F: Future<Output = Result<(), InvocationError>>>(
     let mut values = Vec::new();
     while let Some(event) = output.next().await {
         match event {
-            OutputEvent::Output(value) => values.push(value.text().to_owned()),
+            OutputEvent::Output(value) => values.push(value.text().into_owned()),
             OutputEvent::InputClosed => (),
             OutputEvent::Complete => return Ok(values),
             OutputEvent::Error(error) => return Err(error),
@@ -403,7 +403,12 @@ async fn challenge_boundary_is_checked_without_inventing_retry_or_effect_guarant
         match mode {
             Mode::Challenge => {
                 assert_eq!(
-                    error.context_required().unwrap().message().as_str(),
+                    error
+                        .context_required()
+                        .unwrap()
+                        .message()
+                        .as_str()
+                        .as_deref(),
                     Some("Supply a token")
                 );
                 assert_eq!(provider.effects.load(Ordering::SeqCst), 0);
@@ -582,7 +587,7 @@ fn independently_committed_output_wakes_a_waiting_reader() {
     let Poll::Ready(Some(OutputEvent::Output(value))) = reader.as_mut().poll(&mut cx) else {
         panic!("a successful emission must be available to the reader");
     };
-    assert_eq!(value.bytes(), b"42");
+    assert_eq!(&*value.bytes(), b"42");
 }
 #[test]
 fn waking_the_provider_future_resumes_the_waiting_invocation() {

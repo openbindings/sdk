@@ -189,6 +189,7 @@ fn visit_child_sites<'v>(
                 let Some(name) = member.name.as_str() else {
                     return Ok(false);
                 };
+                let name = &*name;
                 let (kind, text) = if keyword == "properties" {
                     (Kind::Exact, name)
                 } else if let Some(prefix) = name.strip_prefix('^').filter(|p| {

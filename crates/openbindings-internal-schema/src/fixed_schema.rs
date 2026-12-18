@@ -495,7 +495,7 @@ fn locate_meta<'a>(
         let Some((key, message)) = member
             .name
             .as_str()
-            .and_then(|name| meta.keywords.get(name))
+            .and_then(|name| meta.keywords.get(&*name))
         else {
             continue;
         };
@@ -518,16 +518,18 @@ fn locate_meta<'a>(
     }
     offered
 }
-// A token's source address identifies its original occurrence while the borrowed
-// arenas are live. Equal text/pointers at distinct spans remain distinct. No
-// pointer is dereferenced or exposed, and no source coordinates are materialized.
-pub fn occurrence(value: JsonRef<'_>) -> usize {
-    value.text().as_ptr() as usize
+// A value's owning arena and node identify its original occurrence while the
+// borrowed arenas are live, for parsed and native values alike; an exported
+// text's address would not, since a native export is a fresh short-lived copy.
+// Equal text/pointers at distinct nodes remain distinct. No pointer is
+// dereferenced or exposed, and no text or source coordinates are materialized.
+pub fn occurrence(value: JsonRef<'_>) -> (usize, usize) {
+    backend::occurrence(value)
 }
 
 struct ProblemCollector<'a> {
     entries: Vec<Problem<'a>>,
-    retained: HashMap<usize, Vec<usize>>,
+    retained: HashMap<(usize, usize), Vec<usize>>,
     max_problems: usize,
     violated: bool,
     truncated: bool,
@@ -1005,6 +1007,99 @@ mod tests {
         }
         assert_eq!(collector.entries.len(), 3);
         assert!(!collector.truncated);
+    }
+
+    #[test]
+    fn distinct_same_size_native_siblings_keep_distinct_occurrences() {
+        // A native value's text is a fresh export on each call, so successive
+        // exports of equal-length siblings may reuse one address. Identity comes
+        // from the arena and node instead, and both findings are retained.
+        let typed = serde_json::json!([{"maxLength":1},{"maxLength":2},{"maxLength":1}]);
+        let value = JsonValue::from_native(&typed).unwrap();
+        let siblings: Vec<_> = (0..3).map(|i| value.view().element(i).unwrap()).collect();
+        assert_eq!(siblings[0].encoded_len(), siblings[1].encoded_len());
+        assert_eq!(siblings[0].text(), siblings[2].text());
+        let identities: HashSet<_> = siblings.iter().map(|&at| occurrence(at)).collect();
+        assert_eq!(identities.len(), 3);
+        let mut collector = ProblemCollector::new(3);
+        for &at in siblings.iter().chain(&siblings) {
+            assert!(collector.offer(at, "same".into(), false, &|_, _| false));
+        }
+        assert_eq!(collector.entries.len(), 3);
+        assert!(!collector.truncated);
+
+        // The same findings as the parsed document, at each sibling.
+        let typed = serde_json::json!({"openbindings":"0.2.0","operations":{},"z":0,"a":0});
+        let native = JsonValue::from_native(&typed).unwrap();
+        let parsed =
+            JsonValue::parse(r#"{"openbindings":"0.2.0","operations":{},"z":0,"a":0}"#).unwrap();
+        let pointers = |value: &JsonValue| {
+            let problems = check(value, false, 100).unwrap();
+            assert!(problems.violated && !problems.truncated);
+            let mut pointers: Vec<_> = problems
+                .entries
+                .iter()
+                .map(|p| p.at.location().pointer.unwrap())
+                .collect();
+            pointers.sort_by_key(|pointer| pointer.as_str().map(str::to_owned));
+            pointers
+        };
+        assert_eq!(pointers(&native), pointers(&parsed));
+        assert_eq!(pointers(&native).len(), 2);
+    }
+
+    #[test]
+    fn clones_and_owned_views_preserve_occurrence() {
+        let typed = serde_json::json!({"a":{"type":"string"},"b":{"type":"number"}});
+        let native = JsonValue::from_native(&typed).unwrap();
+        let parsed = JsonValue::parse(r#"{"a":{"type":"string"},"b":{"type":"number"}}"#).unwrap();
+        for value in [&native, &parsed] {
+            let clone = value.clone();
+            assert_eq!(occurrence(clone.view()), occurrence(value.view()));
+            let a = value.get("a").unwrap();
+            let owned = a.to_owned();
+            assert_eq!(occurrence(owned.view()), occurrence(a));
+            assert_eq!(
+                occurrence(clone.get("a").unwrap()),
+                occurrence(value.get("a").unwrap())
+            );
+            assert_ne!(occurrence(a), occurrence(value.get("b").unwrap()));
+            // A finding retained at the original is recognized at the clone.
+            let mut collector = ProblemCollector::new(0);
+            assert!(collector.offer(
+                clone.get("a").unwrap(),
+                "existing".into(),
+                true,
+                &|at, _| { occurrence(at) == occurrence(a) }
+            ));
+            assert!(collector.entries.is_empty() && !collector.truncated);
+        }
+        // Separate arenas stay distinct, even from equal native input.
+        let again = JsonValue::from_native(&typed).unwrap();
+        assert_ne!(occurrence(again.view()), occurrence(native.view()));
+        assert_ne!(occurrence(native.view()), occurrence(parsed.view()));
+    }
+
+    #[test]
+    fn parsed_text_and_occurrence_remain_borrowed_from_the_source() {
+        let raw = r#"[null,null]"#;
+        let value = JsonValue::parse(raw).unwrap();
+        let a = value.view().element(0).unwrap();
+        let b = value.view().element(1).unwrap();
+        let (Cow::Borrowed(a_text), Cow::Borrowed(b_text)) = (a.text(), b.text()) else {
+            panic!("parsed text is borrowed");
+        };
+        let Cow::Borrowed(source) = value.original_source() else {
+            panic!("parsed source is borrowed");
+        };
+        assert_eq!(source, raw.as_bytes());
+        let start = source.as_ptr() as usize;
+        assert_eq!(a_text.as_ptr() as usize, start + 1);
+        assert_eq!(b_text.as_ptr() as usize, start + 6);
+        assert_eq!(occurrence(a), backend::occurrence(a));
+        assert_eq!(occurrence(a).0, occurrence(b).0);
+        assert_ne!(occurrence(a), occurrence(b));
+        assert_eq!(a.encoded_len(), a_text.len());
     }
 
     #[test]

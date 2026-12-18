@@ -391,8 +391,7 @@ impl Prepared {
             // exponent scratch is larger than the inspected scalar.
             let operand_visits = if features.advancing { value_nodes } else { 1 };
             let bytes = value
-                .bytes()
-                .len()
+                .encoded_len()
                 .saturating_add(features.literal_bytes.saturating_mul(operand_visits));
             let nodes =
                 value_nodes.saturating_add(features.literal_nodes.saturating_mul(operand_visits));
@@ -490,7 +489,7 @@ impl Prepared {
                 }
                 .units(len)
             };
-            if search(value.bytes().len()) > ceiling as u64
+            if search(value.encoded_len()) > ceiling as u64
                 && search(backend::longest_string(value)) > ceiling as u64
             {
                 return false;
@@ -502,7 +501,7 @@ impl Prepared {
         // Each application reads its value node once and at most its
         // string's bytes; each name of an object it applies to is matched
         // against that schema's name patterns.
-        let reach = backend::node_count(value.view()).saturating_add(value.bytes().len());
+        let reach = backend::node_count(value.view()).saturating_add(value.encoded_len());
         features
             .applications
             .saturating_mul(reach)

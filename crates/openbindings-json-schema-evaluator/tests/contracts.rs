@@ -611,7 +611,11 @@ fn preparation_separates_setup_from_value_and_keeps_ready_healthy() {
     assert!(validation.conformant().is_none());
     assert_eq!(validation.report().evidence["OBI-05"], Evidence::Violated);
     assert_eq!(
-        d.value().at("/operations/yes/aliases/0").unwrap().as_str(),
+        d.value()
+            .at("/operations/yes/aliases/0")
+            .unwrap()
+            .as_str()
+            .as_deref(),
         Some("shared")
     );
     let d = Document::parse(r#"{"openbindings":"0.2.0","operations":{"absent":{},"yes":{"input":true},"no":{"input":false}}}"#).unwrap();

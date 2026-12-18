@@ -536,7 +536,7 @@ impl LocationMap {
                         let property = member
                             .name
                             .as_str()
-                            .and_then(|name| shape.properties.get(name));
+                            .and_then(|name| shape.properties.get(&*name));
                         let mut matched = property.is_some();
                         if let Some(&property) = property {
                             candidates.push(property);

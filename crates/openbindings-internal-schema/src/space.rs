@@ -452,7 +452,7 @@ impl Layer {
                     // Preserve the resolved spelling for contained-resource
                     // comparison, including references originating externally.
                     // Input associations retain their separate alias policy.
-                    uri::compared_id(self.resource(parent).base.as_deref(), id)
+                    uri::compared_id(self.resource(parent).base.as_deref(), &id)
                 });
                 self.resources.push(Resource {
                     root: Some(self.base + self.nodes.len()),
@@ -493,10 +493,9 @@ impl Layer {
                 ))
                 && !index.ignored_identifiers(at)
                 && !profile.unwrap().reference_object(value)
-                && let Some(name) = value
-                    .get("$id")
-                    .and_then(|v| v.as_str())
-                    .and_then(|s| s.strip_prefix('#'))
+                && let Some(declared) = value.get("$id").and_then(|v| v.as_str())
+                && let Some(name) = declared
+                    .strip_prefix('#')
                     .filter(|name| crate::dialect::draft7_name(name))
             {
                 self.resource_mut(resource)
@@ -1149,7 +1148,7 @@ impl SchemaSpace {
                         let remaining = (|| {
                             let mut remaining = report_bytes
                                 .checked_sub(keyword.len())?
-                                .checked_sub(spelling.map_or(0, str::len))?
+                                .checked_sub(spelling.as_deref().map_or(0, str::len))?
                                 .checked_sub(missing_bytes)?;
                             let source = self.source(node.source);
                             remaining = remaining
@@ -1182,7 +1181,7 @@ impl SchemaSpace {
                         report_bytes = remaining;
                         Ok(())
                     };
-                    let target = if let Some(spelling) = spelling {
+                    let target = if let Some(spelling) = spelling.as_deref() {
                         resolver
                             .query_for_report(id, spelling, &mut |query, missing_bytes| {
                                 let retained_uri_bytes = match query {
@@ -1267,7 +1266,7 @@ impl SchemaSpace {
                         location,
                         resource_root: root_origin,
                         keyword: keyword.into(),
-                        spelling: spelling.map(str::to_owned),
+                        spelling: spelling.map(std::borrow::Cow::into_owned),
                         resolution,
                     });
                 }
@@ -1373,7 +1372,7 @@ impl SchemaSpace {
             control.check()?;
             let node = self.node(id);
             let transformed = if node.value.kind() == JsonKind::Boolean {
-                node.value.text().to_owned()
+                node.value.text().into_owned()
             } else {
                 let fields = self.fields(
                     id,
@@ -1403,7 +1402,7 @@ impl SchemaSpace {
                                 .join(",")
                         ),
                         Field::Literal(index) => index.to_string(),
-                        Field::Copied(value) => value.text().to_owned(),
+                        Field::Copied(value) => value.text().into_owned(),
                     };
                     text.insert(keyword.to_owned(), value);
                 }
@@ -1510,7 +1509,7 @@ impl SchemaSpace {
         let members = node.value.view().members().expect("checked schema object");
         let mut fields = Vec::with_capacity(members.len());
         for member in members {
-            let keyword = member.name.as_str().expect("checked schema member");
+            let keyword = crate::member_name(member.name).expect("checked schema member");
             if matches!(
                 keyword,
                 "$id"
@@ -1527,7 +1526,7 @@ impl SchemaSpace {
                 && !member
                     .value
                     .as_str()
-                    .is_some_and(|name| reach.dynamic.contains_key(name))
+                    .is_some_and(|name| reach.dynamic.contains_key(&*name))
             {
                 continue;
             }
@@ -1573,7 +1572,7 @@ impl SchemaSpace {
                     let entries = member.value.members().expect("checked schema map");
                     let mut children = Vec::with_capacity(entries.len());
                     for m in entries {
-                        children.push((m.name.as_str().unwrap(), child(m.value)?));
+                        children.push((crate::member_name(m.name).unwrap(), child(m.value)?));
                     }
                     Field::Map(children)
                 }
@@ -1587,7 +1586,9 @@ impl SchemaSpace {
                 ),
                 Some(ChildShape::Single) => Field::Single(child(member.value)?),
                 None if separating && matches!(keyword, "const" | "enum") => {
-                    *separated = separated.saturating_add(member.value.text().len());
+                    *separated = separated.saturating_add(
+                        openbindings_internal_json::backend::byte_range(member.value).len(),
+                    );
                     values.push(member.value);
                     Field::Literal(values.len() - 1)
                 }
@@ -1669,7 +1670,11 @@ impl SchemaSpace {
             // member its name and three), a list of them (one, and three
             // each), a literal's index or the nodes of the copied value.
             let (schema, bound, count) = match node.value.view().as_bool() {
-                Some(value) => (Schema::Boolean(value), node.value.text().len(), 1usize),
+                Some(value) => (
+                    Schema::Boolean(value),
+                    openbindings_internal_json::backend::byte_range(node.value.view()).len(),
+                    1usize,
+                ),
                 None => {
                     let fields =
                         self.fields(id, reach, namespace, true, &mut values, &mut separated)?;
@@ -1697,7 +1702,8 @@ impl SchemaSpace {
                             ),
                             Field::Literal(_) => (20, 1),
                             Field::Copied(value) => {
-                                let length = value.text().len();
+                                let length =
+                                    openbindings_internal_json::backend::byte_range(*value).len();
                                 if !written
                                     && length >= 2 * DEEP
                                     && !openbindings_internal_json::backend::depth_at_most(
@@ -1844,7 +1850,7 @@ impl SchemaSpace {
         // by this node. Children receive their own reached-node checks.
         let interprets_unpaired = node.value.view().members().is_some_and(|mut members| {
             members.any(|member| {
-                let Some(keyword) = member.name.as_str() else {
+                let Some(keyword) = crate::member_name(member.name) else {
                     return true;
                 };
                 match keyword {
@@ -1932,7 +1938,7 @@ impl SchemaSpace {
             let has_if = node.value.get("if").is_some();
             if let Some(members) = node.value.view().members() {
                 for member in members {
-                    let keyword = member.name.as_str().unwrap_or("");
+                    let keyword = crate::member_name(member.name).unwrap_or("");
                     if matches!(keyword, "$ref" | "$dynamicRef") {
                         let reference = member.value.as_str().ok_or_else(|| {
                             self.failure(
@@ -1942,7 +1948,7 @@ impl SchemaSpace {
                                 "reference is not a string",
                             )
                         })?;
-                        let target = resolver.resolve_with_missing(id, reference, &mut |_| {})?;
+                        let target = resolver.resolve_with_missing(id, &reference, &mut |_| {})?;
                         out.targets
                             .insert((id, keyword == "$dynamicRef"), target.clone());
                         out.edges.entry(id).or_default().push(target.node);
@@ -2077,7 +2083,7 @@ pub fn object(fields: impl IntoIterator<Item = (String, String)>) -> String {
 }
 fn declared_dialect(value: JsonRef<'_>, inherited: Option<&str>) -> Option<String> {
     match value.get("$schema") {
-        Some(v) => v.as_str().map(str::to_owned),
+        Some(v) => v.as_str().map(std::borrow::Cow::into_owned),
         None => inherited.map(str::to_owned),
     }
 }
@@ -2250,7 +2256,7 @@ mod projection_tests {
         let mut registry = jsonschema::Registry::new();
         let mut root = None;
         for resource in &program.resources {
-            let v: serde_json::Value = serde_json::from_str(resource.document.text()).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&resource.document.text()).unwrap();
             if resource.uri == program.entry_uri {
                 root = Some(v.clone());
             }

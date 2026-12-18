@@ -71,7 +71,7 @@ async fn pull_adopt_then_explicit_binding_echo_preserves_exact_values_and_queue_
     values.extend((0..64).map(|n| json(&n.to_string())));
     let expected = values
         .iter()
-        .map(|v| v.text().to_owned())
+        .map(|v| v.text().into_owned())
         .collect::<Vec<_>>();
     let call = client
         .invoke(

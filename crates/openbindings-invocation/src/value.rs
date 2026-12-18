@@ -58,7 +58,7 @@ impl BindingRequest {
     fn from_json_ref(value: JsonRef<'_>) -> Result<Self, BoundaryFailure> {
         object(value, &["interface", "binding", "context"], "")?;
         let interface = interface(value)?;
-        let binding = string(required(value, "binding", "/binding")?, "/binding")?.to_owned();
+        let binding = string(required(value, "binding", "/binding")?, "/binding")?.into_owned();
         let context = context(value)?;
         let request = Self {
             interface,

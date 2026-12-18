@@ -41,7 +41,7 @@ fn authored_bytes_alone_do_not_identify_the_request_snapshot() {
         one.source("s").unwrap().data().unwrap().text(),
         two.source("s").unwrap().data().unwrap().text()
     );
-    let missing = nd::assess(one.as_bytes(), vec![], nd::Limits::default()).unwrap();
+    let missing = nd::assess(&one.as_bytes(), vec![], nd::Limits::default()).unwrap();
     assert!(missing.conformant().is_none());
     assert_eq!(
         missing.report().conclusion,

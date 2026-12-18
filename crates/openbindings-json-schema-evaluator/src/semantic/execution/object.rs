@@ -152,7 +152,7 @@ fn advance_member<'v>(
                 .and_then(|p| backend::member_at(p, index))
             {
                 run.graph
-                    .charge(pattern.name.text().len().saturating_add(32))?;
+                    .charge(pattern.name.encoded_len().saturating_add(32))?;
                 let keyword = format!("patternProperties/{}", pattern.name.text());
                 let matched = run.pattern(
                     frame.visit.schema,

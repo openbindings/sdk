@@ -129,20 +129,22 @@ fn typed_kind_requests_escape_names_and_share_json_admission() {
     for kind in ["plain", "quote\" slash\\ newline\n", "東京"] {
         let described = DescribeKindRequest::new(kind).unwrap();
         let checked = CheckSourceRequest::new(kind, None, None).unwrap();
-        assert_eq!(described.kind().as_str(), Some(kind));
-        assert_eq!(checked.kind().as_str(), Some(kind));
+        assert_eq!(described.kind().as_str().as_deref(), Some(kind));
+        assert_eq!(checked.kind().as_str().as_deref(), Some(kind));
         assert_eq!(
             DescribeKindRequest::from_json(described.value().value().clone())
                 .unwrap()
                 .kind()
-                .as_str(),
+                .as_str()
+                .as_deref(),
             Some(kind)
         );
         assert_eq!(
             CheckSourceRequest::from_json(checked.value().value().clone())
                 .unwrap()
                 .kind()
-                .as_str(),
+                .as_str()
+                .as_deref(),
             Some(kind)
         );
     }
@@ -234,7 +236,10 @@ fn check_disclosure_is_owned_and_is_not_permission() {
     let check = description.check().unwrap();
     drop(description);
     assert!(check.executes());
-    assert_eq!(check.description().as_str(), Some("starts a named program"));
+    assert_eq!(
+        check.description().as_str().as_deref(),
+        Some("starts a named program")
+    );
     assert_eq!(
         check.value().value().get("future").unwrap().kind(),
         JsonKind::Null
@@ -263,7 +268,7 @@ fn check_rejection_preserves_exact_message_data_and_kind_code() {
     let text = r#"{"rejection":{"code":"SOURCE_INVALID","message":"bad \ud800","data":{"n":9007199254740993}}}"#;
     let rejection = CheckRejection::from_json(exact(text)).unwrap();
     assert_eq!(rejection.value().value().text(), text);
-    assert_eq!(rejection.code().as_str(), Some("SOURCE_INVALID"));
+    assert_eq!(rejection.code().as_str().as_deref(), Some("SOURCE_INVALID"));
     assert_eq!(rejection.message().utf16_units().last(), Some(0xd800));
     assert_eq!(
         rejection.data().unwrap().get("n").unwrap().number_text(),
@@ -276,7 +281,8 @@ fn check_rejection_preserves_exact_message_data_and_kind_code() {
         ))
         .unwrap()
         .code()
-        .as_str(),
+        .as_str()
+        .as_deref(),
         Some("CONTEXT_REQUIRED")
     );
     let omitted =
@@ -434,14 +440,16 @@ fn optional_kind_and_source_descriptions_keep_the_published_string_shape() {
         KindSummary::from_json(kind(r#","description":"""#))
             .unwrap()
             .description()
-            .and_then(|text| text.as_str()),
+            .and_then(|text| text.as_str())
+            .as_deref(),
         Some("")
     );
     assert_eq!(
         SourceEntry::from_json(source(r#","description":"Reads entries.""#))
             .unwrap()
             .description()
-            .and_then(|text| text.as_str()),
+            .and_then(|text| text.as_str())
+            .as_deref(),
         Some("Reads entries.")
     );
     for field in [r#","description":null"#, r#","description":false"#] {

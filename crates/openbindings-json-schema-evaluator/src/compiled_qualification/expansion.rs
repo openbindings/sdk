@@ -303,7 +303,7 @@ fn product_default_large_diamonds_finish_without_backend_entry() {
                     ] {
                         let small = array_value(item, 2);
                         compare(&selected, &original, &small);
-                        assert_verdict(&selected, small.text(), valid);
+                        assert_verdict(&selected, &small.text(), valid);
                     }
                 },
                 Duration::from_secs(90),
@@ -337,6 +337,6 @@ fn product_real_source_puller_keeps_its_verdict_up_to_parser_node_limit() {
             1_000_000
         );
         compiled::entries::take();
-        assert_verdict(&selected, value.text(), true);
+        assert_verdict(&selected, &value.text(), true);
     });
 }

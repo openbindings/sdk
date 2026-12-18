@@ -9,7 +9,7 @@ fn interface_version_matches_both_pinned_contracts() {
     ] {
         let contract = JsonValue::parse(contract).unwrap();
         assert_eq!(
-            contract.get("version").unwrap().as_str(),
+            contract.get("version").unwrap().as_str().as_deref(),
             Some(INTERFACE_VERSION)
         );
     }

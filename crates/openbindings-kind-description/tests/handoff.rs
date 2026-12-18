@@ -194,8 +194,11 @@ fn check_answers_keep_exact_payloads_and_are_subject_to_carrier_handoff_bounds()
         assert!(!format!("{answer:?}").contains("NO_ENTRY"));
         match answer {
             CheckResult::Rejected(value) => {
-                assert_eq!(value.code().as_str(), Some("NO_ENTRY"));
-                assert_eq!(value.message().as_str(), Some("Entry is unavailable"));
+                assert_eq!(value.code().as_str().as_deref(), Some("NO_ENTRY"));
+                assert_eq!(
+                    value.message().as_str().as_deref(),
+                    Some("Entry is unavailable")
+                );
                 assert_eq!(value.data().unwrap().text(), "9007199254740993")
             }
             CheckResult::Challenge(value) => {

@@ -94,7 +94,7 @@ impl Text {
 pub enum Kind {
     Null,
     Bool(bool),
-    Number,
+    Number(Numeral),
     /// `name` marks an object member-name token.
     String {
         text: Text,
@@ -110,6 +110,16 @@ pub enum Kind {
         first: u32,
         len: u32,
     },
+}
+#[derive(Debug, Clone, Copy)]
+pub enum Numeral {
+    /// Plain digits, including zero with either sign.
+    Whole { negative: bool },
+    /// Mantissa ends in a nonzero digit and its decimal point lies
+    /// strictly left of that digit after applying the exponent.
+    Fraction { negative: bool },
+    /// Neither cheap certificate was available. Preserve the exact token.
+    Other,
 }
 #[derive(Debug, Clone, Copy)]
 pub enum Edge {
@@ -218,6 +228,7 @@ impl PositionIndex {
 
 #[derive(Debug)]
 pub struct Arena {
+    native: Option<Box<native::Storage>>,
     _lifetime: Lifetime,
     source: Box<str>,
     positions: Mutex<PositionIndex>,
@@ -257,7 +268,7 @@ impl Arena {
             // This query initializes the position mutex. On the pinned Apple
             // std implementation its pthread backing is a separate 64-byte box.
             + if cfg!(target_vendor = "apple") { 64 } else { 0 }
-            + self.source.len()
+            + self.source.len() + self.native.as_ref().map_or(0,|n| n.retained())
             + vec_bytes(&self.nodes)
             + vec_bytes(&self.items)
             + self.decoded.capacity()
@@ -297,6 +308,7 @@ impl Arena {
     }
     fn new(source: Box<str>) -> Self {
         Self {
+            native: None,
             _lifetime: Lifetime::new(),
             source,
             positions: Mutex::default(),
@@ -322,6 +334,8 @@ impl Arena {
     }
     // Parse `source` into a new owner; a refusal hands the source back.
     fn parse_source(source: Box<str>, limits: Limits) -> Result<Arc<Self>, (Problem, Box<str>)> {
+        #[cfg(test)]
+        crate::probe::parsed();
         let mut owner = Self::new(Box::default());
         let parsed = Parser {
             out: &mut owner,
@@ -344,6 +358,8 @@ impl Arena {
     }
     /// Parse once over borrowed input, copying only the completed source.
     pub fn parse_prefix(source: &[u8], limits: Limits) -> Result<(Arc<Self>, usize), Problem> {
+        #[cfg(test)]
+        crate::probe::parsed();
         if source.starts_with(&[0xef, 0xbb, 0xbf]) {
             return Err(bom());
         }
@@ -359,7 +375,7 @@ impl Arena {
             limits,
         };
         parser.value_end()?;
-        if parser.pos == source.len() && matches!(parser.out.nodes[0].kind, Kind::Number) {
+        if parser.pos == source.len() && matches!(parser.out.nodes[0].kind, Kind::Number(_)) {
             return Err(parser.error("number"));
         }
         let end = parser.pos;
@@ -396,10 +412,15 @@ impl Arena {
             _ => false,
         }
     }
+    /// The admitted source text. A native owner has none, so it is empty.
     pub fn source(&self) -> &str {
         &self.source
     }
     pub fn raw(&self, id: Id) -> &str {
+        if let Some(native) = self.native.as_ref() {
+            // Every native number keeps its spelling; nothing else has a token.
+            return native.number(id).unwrap_or_default();
+        }
         &self.source[self.nodes[id].span.clone()]
     }
     /// An array's elements, or `None` for any other node.
@@ -491,6 +512,9 @@ impl Arena {
     /// unpaired unit.
     #[inline]
     pub fn string(&self, id: Id) -> Option<&str> {
+        if self.octets(id).is_some() {
+            return None;
+        }
         self.string_in(&Source::trusted(&self.source), id)
     }
     #[inline]
@@ -555,10 +579,13 @@ impl Arena {
         }
     }
     pub fn units(&self, id: Id) -> Option<Vec<u16>> {
-        match self.unpaired_units(id) {
-            Some(units) => Some(units.collect()),
-            None => self.string(id).map(|s| s.encode_utf16().collect()),
+        if let Some(units) = self.unpaired_units(id) {
+            return Some(units.collect());
         }
+        if let Some(bytes) = self.octets(id) {
+            return Some(crate::backend::base64_bytes(bytes).map(u16::from).collect());
+        }
+        self.string(id).map(|s| s.encode_utf16().collect())
     }
     // Whether the member name token `name` spells `key`: `string(name) ==
     // Some(key)`, deciding an unescaped name by its length and first byte
@@ -941,6 +968,9 @@ impl Arena {
     /// One-based line and byte column of a node's offset, found by one pass
     /// over the bytes before it; nothing is indexed or retained.
     pub fn line_and_column(&self, offset: usize) -> (usize, usize) {
+        if self.native.is_some() {
+            return (1, offset + 1);
+        }
         let before = &self.source.as_bytes()[..offset];
         // Counting compares every byte, which the compiler vectorizes.
         let lines = before.iter().filter(|&&byte| byte == b'\n').count();
@@ -951,6 +981,18 @@ impl Arena {
         (1 + lines, offset - line_start + 1)
     }
     pub fn position(&self, offset: usize) -> Option<(usize, usize)> {
+        if self.native.is_some()
+            && self
+                .nodes
+                .binary_search_by_key(&offset, |n| n.span.start)
+                .is_ok()
+        {
+            return Some((1, offset + 1));
+        }
+        if self.native.is_some() {
+            let boundary = crate::export::root_boundary(self, offset)?;
+            return boundary.then_some((1, offset + 1));
+        }
         if offset > self.source.len() || !self.source.is_char_boundary(offset) {
             return None;
         }
@@ -1382,35 +1424,8 @@ impl Parser<'_> {
             Some(b't') => self.literal("true", Kind::Bool(true), parent)?,
             Some(b'f') => self.literal("false", Kind::Bool(false), parent)?,
             Some(first @ (b'-' | b'0'..=b'9')) => {
-                let leading = if first == b'-' {
-                    self.pos += 1;
-                    self.peek()
-                } else {
-                    Some(first)
-                };
-                match leading {
-                    Some(b'0') => self.pos += 1,
-                    Some(b'1'..=b'9') => self.digits(),
-                    _ => return Err(self.error("number")),
-                }
-                if self.peek() == Some(b'.') {
-                    self.pos += 1;
-                    if !self.peek().is_some_and(|c| c.is_ascii_digit()) {
-                        return Err(self.error("fraction"));
-                    }
-                    self.digits();
-                }
-                if self.peek().is_some_and(|c| c == b'e' || c == b'E') {
-                    self.pos += 1;
-                    if self.peek().is_some_and(|c| c == b'+' || c == b'-') {
-                        self.pos += 1;
-                    }
-                    if !self.peek().is_some_and(|c| c.is_ascii_digit()) {
-                        return Err(self.error("exponent"));
-                    }
-                    self.digits();
-                }
-                self.push(Kind::Number, start, parent)?
+                let shape = self.scan_number(first)?;
+                self.push(Kind::Number(shape), start, parent)?
             }
             _ => return Err(self.error("value")),
         };
@@ -1418,6 +1433,57 @@ impl Parser<'_> {
             self.pending.push(id);
         }
         Ok(())
+    }
+    fn scan_number(&mut self, first: u8) -> Result<Numeral, Problem> {
+        let leading = if first == b'-' {
+            self.pos += 1;
+            self.peek()
+        } else {
+            Some(first)
+        };
+        match leading {
+            Some(b'0') => self.pos += 1,
+            Some(b'1'..=b'9') => self.digits(),
+            _ => return Err(self.error("number")),
+        }
+        let negative = first == b'-';
+        let point = self.peek() == Some(b'.');
+        if point {
+            self.pos += 1;
+            if !self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                return Err(self.error("fraction"));
+            }
+            self.digits();
+        }
+        let tail = self.source.bytes()[self.pos - 1] != b'0';
+        if self.peek().is_some_and(|c| c == b'e' || c == b'E') {
+            self.pos += 1;
+            let minus = self.peek() == Some(b'-');
+            if self.peek().is_some_and(|c| c == b'+' || c == b'-') {
+                self.pos += 1;
+            }
+            if !self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                return Err(self.error("exponent"));
+            }
+            // A leading nonzero exponent digit proves a nonzero
+            // shift. Ambiguous leading zeroes require the full predicate.
+            let shifts_left = minus && self.peek() != Some(b'0');
+            self.digits();
+            return Ok(if shifts_left && tail {
+                Numeral::Fraction { negative }
+            } else {
+                Numeral::Other
+            });
+        }
+        Ok(if !point {
+            Numeral::Whole {
+                negative: negative && leading != Some(b'0'),
+            }
+        } else if tail {
+            Numeral::Fraction { negative }
+        } else {
+            Numeral::Other
+        })
     }
     fn digits(&mut self) {
         let bytes = self.source.bytes();
@@ -1948,7 +2014,7 @@ mod tests {
                     if first != i {
                         duplicates.push((0, member.name.id as u32));
                     }
-                    if let Some(scalar) = member.name.as_str() {
+                    if let Some(scalar) = member.name.as_str().as_deref() {
                         assert_eq!(value.get(scalar).unwrap().text(), first.to_string());
                     }
                     let mut candidates =
@@ -2006,7 +2072,7 @@ mod tests {
                         .unwrap()
                         .any(|m| m.name.as_string() == member.name.as_string())
                     );
-                    if let Some(key) = member.name.as_str() {
+                    if let Some(key) = member.name.as_str().as_deref() {
                         assert!(value.get(key).is_some());
                         assert!(value.get(&format!("{key}~absent")).is_none());
                     }
@@ -2353,3 +2419,5 @@ mod tests {
         assert_eq!(a.pointer(0).as_deref(), Some(""));
     }
 }
+
+pub(crate) mod native;

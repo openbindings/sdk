@@ -25,12 +25,12 @@ fn document_identity(left: &JsonValue, right: &JsonValue) -> Result<bool, Compar
     for key in left_keys {
         for slot in ["input", "output"] {
             let a = left_operations
-                .get(key)
+                .get(&key)
                 .unwrap()
                 .get(slot)
                 .map(|schema| ComparisonContext::new(left.clone()).schema(schema.to_owned()));
             let b = right_operations
-                .get(key)
+                .get(&key)
                 .unwrap()
                 .get(slot)
                 .map(|schema| ComparisonContext::new(right.clone()).schema(schema.to_owned()));
@@ -253,17 +253,17 @@ fn document_directional(left: &JsonValue, right: &JsonValue) -> Result<Verdict, 
                 .into_iter()
                 .flat_map(|v| v.elements().unwrap())
                 .filter_map(|v| v.as_str())
-                .map(str::to_owned)
+                .map(std::borrow::Cow::into_owned)
                 .collect::<Vec<_>>()
         };
         let mut names = identifiers(member.value);
-        names.push(name.to_owned());
+        names.push(name.into_owned());
         let candidates: Vec<_> = operations
             .members()
             .unwrap()
             .filter(|m| {
                 names.iter().any(|name| {
-                    m.name.as_str() == Some(name.as_str())
+                    m.name.as_str().as_deref() == Some(name.as_str())
                         || identifiers(m.value).iter().any(|alias| alias == name)
                 })
             })

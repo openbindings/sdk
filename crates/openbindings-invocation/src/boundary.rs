@@ -2,7 +2,7 @@
 use crate::{CarrierError, CarrierErrorKind};
 use openbindings::{JsonKind, JsonLimits, JsonRef, JsonValue};
 use serde::Serialize;
-use std::{collections::BTreeSet, fmt};
+use std::{borrow::Cow, collections::BTreeSet, fmt};
 
 /// A local request, provider-result or resource-policy failure.
 /// This record never becomes portable invocation error data.
@@ -96,9 +96,10 @@ pub(crate) fn object(
     let mut seen = BTreeSet::new();
     for field in fields {
         let name = string(field.name, path)?;
-        if !allowed.contains(&name) {
+        // Retain the equal allowed name rather than the decoded text.
+        let Some(&name) = allowed.iter().find(|allowed| **allowed == name) else {
             return Err(shape(CarrierErrorKind::UnexpectedMember, path));
-        }
+        };
         if !seen.insert(name) {
             return Err(shape(CarrierErrorKind::DuplicateMember, path));
         }
@@ -117,7 +118,7 @@ pub(crate) fn required<'a>(
 pub(crate) fn string<'a>(
     value: JsonRef<'a>,
     path: &'static str,
-) -> Result<&'a str, BoundaryFailure> {
+) -> Result<Cow<'a, str>, BoundaryFailure> {
     value.as_str().ok_or_else(|| {
         shape(
             if value.kind() == JsonKind::String {

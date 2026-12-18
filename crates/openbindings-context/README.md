@@ -12,7 +12,7 @@ let context = Context::try_from(JsonValue::parse(r#"{"apiKey":"provided-for-this
 let challenge = ContextChallenge::try_from(JsonValue::parse(
     r#"{"message":"An API key is required.","schema":{"type":"object","properties":{"apiKey":{"type":"string","writeOnly":true}},"required":["apiKey"]}}"#,
 )?)?;
-assert_eq!(challenge.message().as_str(), Some("An API key is required."));
+assert_eq!(challenge.message().as_str().as_deref(), Some("An API key is required."));
 assert!(context.value().member("apiKey")?.is_some());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```

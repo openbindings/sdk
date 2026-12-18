@@ -14,6 +14,8 @@ workspace = true
 
 [dependencies]
 itoa.workspace = true
+base64 = "0.23.1"
+zmij = "1.0.23"
 serde.workspace = true
 serde_json.workspace = true
 jsonschema-value.workspace = true

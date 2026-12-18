@@ -127,7 +127,12 @@ fn owned_and_borrowed_parsing_agree() {
                 "{input:?} {limits:?}"
             );
             let value = |result: Result<JsonValue, InputError>| {
-                result.map(|value| (value.text().to_owned(), value.original_source().to_vec()))
+                result.map(|value| {
+                    (
+                        value.text().into_owned(),
+                        value.original_source().into_owned(),
+                    )
+                })
             };
             assert_eq!(
                 value(JsonValue::parse_owned_with_limits(input.clone(), limits)),

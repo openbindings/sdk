@@ -10,6 +10,7 @@ pub use edit::{Edit, EditError, PointerRef};
 use index::NamespaceCache;
 pub use model::{Binding, Dependency, Example, Operation, Source};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt,
     sync::{Arc, Mutex, OnceLock, PoisonError, Weak},
@@ -182,8 +183,9 @@ impl Document {
     pub fn limits(&self) -> JsonLimits {
         self.inner.limits
     }
-    /// Borrow the current revision's exact bytes, including surrounding whitespace.
-    pub fn as_bytes(&self) -> &[u8] {
+    /// The current revision's exact bytes, including surrounding whitespace.
+    /// Parsed input is borrowed; a native value produces a fresh owned export.
+    pub fn as_bytes(&self) -> Cow<'_, [u8]> {
         self.value().original_source()
     }
     /// Assess every document rule, retaining findings at original source locations.
@@ -310,8 +312,9 @@ impl ConformantDocument {
     pub fn into_inner(self) -> Document {
         self.document
     }
-    /// Borrow the exact bytes certified by this proof, including original formatting.
-    pub fn as_bytes(&self) -> &[u8] {
+    /// The exact bytes certified by this proof, including original formatting,
+    /// as [`Document::as_bytes`] provides them.
+    pub fn as_bytes(&self) -> Cow<'_, [u8]> {
         self.document.as_bytes()
     }
 }

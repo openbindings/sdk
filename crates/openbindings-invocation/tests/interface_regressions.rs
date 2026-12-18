@@ -243,7 +243,7 @@ async fn refusal_diagnostic_is_local_to_the_binding_or_operation_attempt() {
             panic!("expected refusal");
         };
         assert_eq!(
-            error.to_json().unwrap().bytes(),
+            &*error.to_json().unwrap().bytes(),
             br#"{"code":"ERR_REFUSED"}"#
         );
         assert!(output.next_frame().await.is_none());
@@ -329,7 +329,7 @@ async fn an_operation_invoker_relays_an_output_it_did_not_validate() {
     let mut seen = Vec::new();
     while let Some(event) = output.next().await {
         seen.push(match event {
-            OutputEvent::Output(value) => value.text().to_owned(),
+            OutputEvent::Output(value) => value.text().into_owned(),
             OutputEvent::Complete => "complete".into(),
             other => panic!("unexpected {other:?}"),
         });
@@ -377,8 +377,8 @@ async fn refused_reason_data_is_preserved_through_checked_invoke_and_preflight()
                     .to_json()
                     .unwrap()
                     .get("data")
-                    .map(|value| value.text().to_owned()),
-                data.as_ref().map(|value| value.text().to_owned())
+                    .map(|value| value.text()),
+                data.as_ref().map(JsonValue::text)
             );
         }
         assert!(binding_output.next().await.is_none());
@@ -486,7 +486,7 @@ fn invocation_writer_preserves_exact_values_and_byte_limits() {
         error
             .to_json_with_limits({
                 let mut limits = openbindings::JsonLimits::default();
-                limits.max_bytes = wire.bytes().len();
+                limits.max_bytes = wire.encoded_len();
                 limits
             })
             .is_ok()
@@ -495,7 +495,7 @@ fn invocation_writer_preserves_exact_values_and_byte_limits() {
         error
             .to_json_with_limits({
                 let mut limits = openbindings::JsonLimits::default();
-                limits.max_bytes = wire.bytes().len() - 1;
+                limits.max_bytes = wire.encoded_len() - 1;
                 limits
             })
             .is_err()

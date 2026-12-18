@@ -45,7 +45,13 @@ impl Assembly {
     /// A member whose value is already exact JSON.
     pub(crate) fn json(&mut self, name: &str, value: &JsonValue) {
         self.name(name);
-        self.push(value.text());
+        // Measure before exporting, so a value past the limit is never copied.
+        if self.text.len().saturating_add(value.encoded_len()) > self.limits.max_bytes {
+            self.over = true;
+        }
+        if !self.over {
+            self.push(&value.text());
+        }
     }
     pub(crate) fn string(&mut self, name: &str, value: &str) {
         match JsonValue::string_with_limits(value, self.limits) {
@@ -65,7 +71,7 @@ impl Assembly {
                 self.push(",");
             }
             match JsonValue::string(value) {
-                Ok(value) => self.push(value.text()),
+                Ok(value) => self.push(&value.text()),
                 Err(_) => self.over = true,
             }
         }
@@ -130,7 +136,7 @@ impl KindSummary {
     ///     .description("Values kept in memory.")
     ///     .supports([CHECK_SOURCE])
     ///     .build()?;
-    /// assert_eq!(summary.supports().next().unwrap().as_str(), Some(CHECK_SOURCE));
+    /// assert_eq!(summary.supports().next().unwrap().as_str().as_deref(), Some(CHECK_SOURCE));
     /// # Ok::<(), openbindings_kind_description::CarrierError>(())
     /// ```
     pub fn builder(kind: impl Into<String>) -> KindSummaryBuilder {

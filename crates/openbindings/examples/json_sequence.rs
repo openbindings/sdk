@@ -134,7 +134,7 @@ mod tests {
             &mut Chunked { input, size },
             JsonLimits::default(),
             |value| {
-                values.push(value.text().to_owned());
+                values.push(value.text().into_owned());
             },
         );
         (values, result.is_ok())

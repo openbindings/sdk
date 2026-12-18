@@ -63,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(format!("document conformance: {:?}", validation.report().conclusion).into());
     };
     for operation in proof.operations() {
-        let aliases: Vec<&str> = operation.aliases().into_iter().flatten().collect();
+        let aliases: Vec<_> = operation.aliases().into_iter().flatten().collect();
         println!("operation {} (aliases {aliases:?})", operation.key());
     }
     let operation = proof.operation_identified_by("lookup").ok_or("operation is missing")?;

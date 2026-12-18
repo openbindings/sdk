@@ -38,7 +38,10 @@ pub(crate) fn object(
             return Err(at_object(CarrierErrorKind::DuplicateMember));
         }
         if let Some((fields, extensions)) = allowed
-            && !(name.as_str().is_some_and(|name| fields.contains(&name))
+            && !(name
+                .as_str()
+                .as_deref()
+                .is_some_and(|name| fields.contains(&name))
                 || (extensions && name.utf16_units().take(2).eq([b'x' as u16, b'-' as u16])))
         {
             return Err(at_object(CarrierErrorKind::UnexpectedMember));
@@ -305,7 +308,7 @@ impl KindDescription {
         let declares_check = operations
             .elements()
             .expect("admitted supports")
-            .any(|value| value.as_str() == Some(crate::CHECK_SOURCE));
+            .any(|value| value.as_str().as_deref() == Some(crate::CHECK_SOURCE));
         let has_check = object.value().get("check").is_some();
         if declares_check != has_check {
             return Err(at_field(
@@ -329,7 +332,7 @@ impl KindDescription {
             let supported = operations
                 .elements()
                 .expect("admitted supports")
-                .any(|value| value.as_str() == Some(operation));
+                .any(|value| value.as_str().as_deref() == Some(operation));
             if supported != disclosure.is_some() {
                 return Err(at_field(error, name));
             }

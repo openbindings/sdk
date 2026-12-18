@@ -8,6 +8,7 @@ use crate::{
 };
 use openbindings_internal_json::backend;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, OnceLock},
 };
@@ -122,7 +123,7 @@ impl Snapshot {
             .map(move |member| Entry {
                 snapshot: self,
                 role,
-                key: member.name.as_str().expect("OBI-01 checked"),
+                key: member_name(member.name).expect("OBI-01 checked"),
                 origin: Origin {
                     value: member.value,
                     ..parent
@@ -178,6 +179,15 @@ impl Snapshot {
             document,
             value,
         })
+    }
+}
+
+/// Borrow a member name's scalar text for the parent's lifetime. Member names
+/// are always parsed text, never byte-backed, so the text is borrowed.
+pub(crate) fn member_name<'a>(name: JsonRef<'a>) -> Option<&'a str> {
+    match name.as_str()? {
+        Cow::Borrowed(text) => Some(text),
+        Cow::Owned(_) => unreachable!("member names have no byte backing"),
     }
 }
 
@@ -363,19 +373,19 @@ impl<'a> Entry<'a> {
             if !members.all(|m| {
                 m.name
                     .as_str()
+                    .as_deref()
                     .is_some_and(|s| s == "$ref" || s.starts_with("x-"))
             }) {
                 break Err(Stop::Invalid(Violation::ReferenceShape));
             }
-            match self.snapshot.select(current, text, budget) {
+            match self.snapshot.select(current, &text, budget) {
                 Ok(next) => {
                     // Charge repeated expansions before walking the selected
                     // object's fields. Leave the path at the referring site
                     // when its target cannot be inspected.
                     let cost = next
                         .value
-                        .text()
-                        .len()
+                        .encoded_len()
                         .saturating_add(next.address().map_or(0, str::len));
                     let Some(left) = work.checked_sub(cost) else {
                         break Err(Stop::Incomplete(Gap::WorkLimit));
@@ -442,7 +452,7 @@ impl<'a> Target<'a> {
             .document
             .get("openbindings")
             .and_then(JsonRef::as_str)
-            .is_some_and(|version| check_version(version) == VersionDecision::Supported);
+            .is_some_and(|version| check_version(&version) == VersionDecision::Supported);
         Some(if carrier {
             SchemaScope::Carrier
         } else {

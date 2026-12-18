@@ -332,7 +332,7 @@ fn contained_resource_wins_without_rewriting_the_supplied_catalog() {
             *self.0.lock().unwrap() = request
                 .external_schemas
                 .iter()
-                .map(|r| r.document.text().to_owned())
+                .map(|r| r.document.text().into_owned())
                 .collect();
             DefaultEvaluator::new()
                 .prepare(request, limits, control)

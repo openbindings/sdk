@@ -222,10 +222,11 @@ pub fn lanes(data: &[u8]) -> bool {
     let (Some(schema), Some(value)) = (input.view().element(0), input.view().element(1)) else {
         return false;
     };
-    let Some(prepared) = prepare(schema.text()) else {
+    let schema = schema.text();
+    let Some(prepared) = prepare(&schema) else {
         return false;
     };
-    compare(&prepared, &value.to_owned(), schema.text()).is_some()
+    compare(&prepared, &value.to_owned(), &schema).is_some()
 }
 
 /// Input is [ECMAScript pattern, string]. Raw UTF-8 also reaches the reader as a pattern.
@@ -309,7 +310,7 @@ pub fn comparison(data: &[u8]) -> bool {
                 ) && let Some(value) = root.at(pointer)
                 {
                     let value = if separate_resources {
-                        JsonValue::parse(value.text()).expect("parsed resource subtree")
+                        JsonValue::parse(value.text().as_bytes()).expect("parsed resource subtree")
                     } else {
                         value.to_owned()
                     };

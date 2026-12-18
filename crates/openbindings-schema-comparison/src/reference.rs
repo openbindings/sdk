@@ -9,6 +9,7 @@ use openbindings_internal_schema::{
     uri,
 };
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
@@ -281,7 +282,7 @@ impl Resources {
                         && id.is_some_and(|s| s.starts_with('#'))));
             if resource && let Some(declared) = node.get("$schema") {
                 dialect = Some(declared);
-                assigned = declared.as_str().and_then(Dialect::from_uri);
+                assigned = declared.as_str().as_deref().and_then(Dialect::from_uri);
             }
             if assigned.is_none_or(|d| d.reference_object(node)) {
                 break;
@@ -340,13 +341,13 @@ impl Resources {
         &self,
         scope: usize,
         schema: JsonRef<'a>,
-        spelling: &'a str,
+        spelling: Cow<'a, str>,
         attempt: &mut Attempt<'_>,
     ) -> Result<crate::ReferenceContext<'a>, Failure> {
         let mut index = self.index.lock().expect("comparison index");
         let token = schema
             .get("$ref")
-            .filter(|v| v.as_str() == Some(spelling))
+            .filter(|v| v.as_str().as_deref() == Some(&*spelling))
             .or_else(|| schema.get("$dynamicRef"))
             .expect("reference context");
         let target = index
@@ -422,7 +423,9 @@ pub(crate) fn configured_top(root: JsonRef<'_>, top: JsonRef<'_>, obi: bool) -> 
         return true;
     }
     matches!(
-        backend::member_name(top).and_then(|v| v.as_str()),
+        backend::member_name(top)
+            .and_then(|v| v.as_str())
+            .as_deref(),
         Some("input" | "output")
     ) && backend::parent(parent)
         .is_some_and(|operations| root.get("operations").is_some_and(|v| same(v, operations)))
@@ -636,6 +639,7 @@ impl Index {
         }
         if let Some(id) = schema.get("$id") {
             let text = id.as_str().ok_or(FailureKind::InvalidReference)?;
+            let text = &*text;
             attempt.work(text.len().saturating_mul(8).saturating_add(1))?;
             attempt.allocate(
                 text.len()
@@ -832,6 +836,7 @@ impl Index {
             }
             for key in ["$anchor", "$dynamicAnchor"] {
                 if let Some(name) = schema.get(key).and_then(|v| v.as_str()) {
+                    let name = &*name;
                     attempt.work(
                         name.len()
                             .saturating_add(1)
@@ -966,6 +971,7 @@ impl Index {
             return Ok((target, self.import(&parent, target_scope, attempt)?));
         }
         let text = reference.as_str().ok_or(FailureKind::InvalidReference)?;
+        let text = &*text;
         attempt.work(text.len().saturating_mul(8).saturating_add(1))?;
         if text.is_empty() {
             return self.target(scope, "", attempt);
@@ -1036,7 +1042,10 @@ impl Index {
             };
         }
         match self.target(scope, fragment, attempt) {
-            Ok((target, scope)) => Ok((target.get("$dynamicAnchor").and_then(|v| v.as_str())
+            Ok((target, scope)) => Ok((target
+                .get("$dynamicAnchor")
+                .and_then(|v| v.as_str())
+                .as_deref()
                 == Some(name))
             .then_some((target, scope))),
             Err(failure) if failure.kind() == FailureKind::MissingReference => Ok(None),
@@ -1058,7 +1067,7 @@ fn child_position(
             let name = backend::member_name(child).and_then(|n| n.as_str());
             SCHEMA_SELECTORS
                 .iter()
-                .find_map(|(key, selector)| (Some(*key) == name).then_some(*selector))
+                .find_map(|(key, selector)| (Some(*key) == name.as_deref()).then_some(*selector))
         }
         Some(SchemaSelector::Map | SchemaSelector::MapOrStringArray)
             if node.kind() == JsonKind::Object =>
@@ -1149,8 +1158,7 @@ fn fragment_target(
                     attempt.work(
                         member
                             .name
-                            .text()
-                            .len()
+                            .encoded_len()
                             .saturating_add(decoded.len())
                             .saturating_add(1),
                     )?;

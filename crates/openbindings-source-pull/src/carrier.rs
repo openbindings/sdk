@@ -191,8 +191,11 @@ pub(crate) fn removals(object: &JsonObject, allowed: &[&str]) -> Result<(), Carr
             let name = value
                 .as_str()
                 .ok_or(CarrierError::from(CarrierErrorKind::FieldType("remove")))?;
-            if !allowed.contains(&name) || !seen.insert(name) || object.value().get(name).is_some()
-            {
+            // Retain the equal allowed name; the decoded value may own its text.
+            let Some(&name) = allowed.iter().find(|allowed| **allowed == name) else {
+                return Err(CarrierError::from(CarrierErrorKind::FieldType("remove")));
+            };
+            if !seen.insert(name) || object.value().get(name).is_some() {
                 return Err(CarrierError::from(CarrierErrorKind::FieldType("remove")));
             }
         }

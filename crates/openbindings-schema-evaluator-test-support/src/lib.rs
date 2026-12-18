@@ -303,7 +303,7 @@ pub fn run<E: SchemaEvaluator + ?Sized>(evaluator: &E) -> Report {
                 continue;
             }
             let value = JsonValue::parse(&case.value).expect("packaged instance JSON");
-            let original = value.text().to_owned();
+            let original = value.text().into_owned();
             let contract = match &prepared {
                 Ok(contract) => contract,
                 Err(failure) => {

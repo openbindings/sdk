@@ -59,7 +59,7 @@ struct Router<'a> {
 }
 impl Router<'_> {
     fn route(&self, request: &BindingRequest) -> &Echo<'_> {
-        match request
+        match &*request
             .interface
             .binding(&request.binding)
             .unwrap()

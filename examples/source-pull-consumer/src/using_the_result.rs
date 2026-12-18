@@ -46,7 +46,7 @@ fn proposal_writes(
         (ExistingTarget::Binding(key), Some(Proposal::Binding(proposal))) => {
             let key = key.as_str().unwrap();
             let binding = request.interface().binding(key).unwrap();
-            let operation = binding.operation_key();
+            let operation: &str = &binding.operation_key();
             if let Some(data) = proposal.data() {
                 write(&["bindings", key, "data"], Some(data));
             }

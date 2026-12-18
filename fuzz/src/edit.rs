@@ -59,7 +59,7 @@ impl Node {
     }
     fn check_bytes(&self, actual: JsonRef<'_>) {
         if let Some(raw) = &self.raw {
-            assert_eq!(actual.text(), raw, "untouched value bytes changed");
+            assert_eq!(actual.text(), raw.as_str(), "untouched value bytes changed");
             return;
         }
         match &self.shape {
@@ -77,7 +77,7 @@ impl Node {
                                 .eq(name.iter().copied())
                         })
                         .unwrap();
-                    assert_eq!(member.name.text(), key, "member name bytes changed");
+                    assert_eq!(member.name.text(), key.as_str(), "member name bytes changed");
                     value.check_bytes(member.value);
                 }
             }
@@ -161,7 +161,7 @@ fn apply(
                     let key = JsonValue::string(&String::from_utf16(&name).unwrap())
                         .unwrap()
                         .text()
-                        .to_owned();
+                        .into_owned();
                     out.push((
                         name,
                         key,
@@ -234,7 +234,7 @@ pub fn edit(data: &[u8]) -> bool {
             }
         }
     }
-    let Ok(document) = Document::parse_with_limits(original.text(), limits) else {
+    let Ok(document) = Document::parse_with_limits(original.text().as_bytes(), limits) else {
         return false;
     };
     let before = document.as_bytes().to_vec();
@@ -250,7 +250,7 @@ pub fn edit(data: &[u8]) -> bool {
                     return false;
                 };
                 // Keep model recursion bounded independently of the outer parser.
-                let Ok(value) = JsonValue::parse_with_limits(value.text(), limits) else {
+                let Ok(value) = JsonValue::parse_with_limits(value.text().as_bytes(), limits) else {
                     return false;
                 };
                 edits.push(Edit::set_at(path, value.clone()));

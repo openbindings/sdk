@@ -251,10 +251,10 @@ struct Pattern {
 }
 impl<'i> Keyword<'i, FlatJson> for Pattern {
     fn is_valid(&self, instance: View<'i>) -> bool {
-        let Some(text) = instance.as_string() else {
+        let Some((len, text)) = search_text(instance) else {
             return true;
         };
-        let units = self.charge.units(text.len());
+        let units = self.charge.units(len);
         if units > self.ceiling {
             crate::compiled::pass::decline();
             return true;
@@ -267,6 +267,11 @@ impl<'i> Keyword<'i, FlatJson> for Pattern {
         {
             return true;
         }
+        // Only a search admitted and paid for generates a byte-backed string's
+        // Base64, which is always a string.
+        let Some(text) = text.or_else(|| instance.as_string()) else {
+            return true;
+        };
         match &self.search {
             Search::Simple(simple) => simple.is_match(&text),
             Search::Regex(patterns, index) => patterns.is_match(*index, &text),
@@ -281,6 +286,18 @@ impl<'i> Keyword<'i, FlatJson> for Pattern {
             ))
         }
     }
+}
+/// The byte length a search through a string reads, with its text when that
+/// is at hand; `None` for a non-string. A byte-backed string reads as its
+/// padded Base64, which is ASCII, so its bytes give that length and its text
+/// is left for the search to generate.
+#[inline]
+fn search_text(instance: View<'_>) -> Option<(usize, Option<Cow<'_, str>>)> {
+    if let Some(bytes) = instance.native_octets() {
+        return Some((bytes.len().div_ceil(3) * 4, None));
+    }
+    let text = instance.as_string()?;
+    Some((text.len(), Some(text)))
 }
 /// How the compiled validator receives one projected keyword.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -409,9 +426,9 @@ impl Operands {
             }
         };
         Ok(match (role, field) {
-            (Role::Number, Field::Copied(value)) => self.number(key, value.text()),
+            (Role::Number, Field::Copied(value)) => self.number(key, &value.text()),
             (Role::Size, Field::Copied(value)) => Value::from(
-                openbindings_internal_json::decimal::Decimal::parse(value.text())
+                openbindings_internal_json::decimal::Decimal::parse(&value.text())
                     .nonnegative_integer_u64_saturating()
                     .expect("admitted size operand"),
             ),
@@ -641,7 +658,7 @@ fn pattern_source<'a>(
     // A string holds no nesting for the depth limit to count, so `read` gives
     // exactly its decoded text.
     let source = match value.as_str() {
-        Some(source) => Cow::Borrowed(source),
+        Some(source) => source,
         None => match read(value, limits)? {
             Value::String(source) => Cow::Owned(source),
             other => return Ok((other, None)),
@@ -656,7 +673,8 @@ fn read(value: JsonRef<'_>, limits: &Limits) -> Result<Value, NoVerdict> {
     if let Some(value) = direct(value) {
         return Ok(value);
     }
-    let mut decoder = serde_json::Deserializer::from_slice(value.text().as_bytes());
+    let text = value.text();
+    let mut decoder = serde_json::Deserializer::from_slice(text.as_bytes());
     decoder.disable_recursion_limit();
     serde::Deserialize::deserialize(&mut decoder).map_err(|_| {
         no_verdict(
@@ -672,15 +690,56 @@ fn direct(value: JsonRef<'_>) -> Option<Value> {
     Some(match value.kind() {
         JsonKind::Null => Value::Null,
         JsonKind::Boolean => Value::Bool(value.as_bool()?),
-        JsonKind::String => Value::String(value.as_str()?.to_owned()),
+        JsonKind::String => Value::String(value.as_str()?.into_owned()),
         JsonKind::Number => return None,
         JsonKind::Array => Value::Array(value.elements()?.map(direct).collect::<Option<_>>()?),
         JsonKind::Object => {
             let mut object = Map::new();
             for member in value.members()? {
-                object.insert(member.name.as_str()?.to_owned(), direct(member.value)?);
+                object.insert(member.name.as_str()?.into_owned(), direct(member.value)?);
             }
             Value::Object(object)
         }
     })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openbindings_internal_json::NativeBuilder;
+    fn built(build: impl FnOnce(&mut NativeBuilder)) -> JsonValue {
+        let mut builder = NativeBuilder::new(Default::default());
+        build(&mut builder);
+        builder.finish().expect("a native value")
+    }
+    // A byte-backed string's search length is its Base64's, read before
+    // anything generates that Base64, so a declined or unpaid search never does.
+    #[test]
+    fn byte_backed_search_length_is_its_base64_length_without_its_text() {
+        for len in 0..=7u8 {
+            let bytes: Vec<u8> = (0..len).map(|byte| byte.wrapping_mul(97)).collect();
+            let value = built(|builder| builder.bytes(&bytes).expect("bytes"));
+            let view = backend::view(&value);
+            assert!(view.native_octets().is_some());
+            let (length, text) = search_text(view).expect("a string");
+            assert!(text.is_none(), "{len} bytes generated their Base64");
+            assert_eq!(
+                length,
+                view.as_string().expect("Base64").len(),
+                "{len} bytes"
+            );
+        }
+    }
+    // An ordinary string is read once, borrowed, and is the text searched.
+    #[test]
+    fn ordinary_string_search_reads_its_text_once() {
+        let (length, text) = search_text(View::Text("añb")).expect("a string");
+        assert_eq!(length, 4);
+        assert!(matches!(text, Some(Cow::Borrowed("añb"))));
+        let value = built(|builder| builder.string("añb").expect("string"));
+        let (length, text) = search_text(backend::view(&value)).expect("a string");
+        assert_eq!(length, 4);
+        assert!(matches!(text, Some(Cow::Borrowed("añb"))));
+        let value = built(|builder| builder.null().expect("null"));
+        assert!(search_text(backend::view(&value)).is_none());
+    }
 }

@@ -14,9 +14,10 @@ fn decoded_text_and_exact_tokens_survive_in_retained_domain_entries() {
     );
     assert_eq!(document.openbindings(), "0.2.0");
     let name = document.name().unwrap();
+    let name: &str = &name;
     assert_eq!(name, "𐀀");
-    assert_eq!(document.version(), Some("\u{ffff}"));
-    assert_eq!(Some(name), document.description());
+    assert_eq!(document.version().as_deref(), Some("\u{ffff}"));
+    assert_eq!(Some(name), document.description().as_deref());
     assert_ne!(name, "�");
     let exact_name = document.value().get("name").unwrap();
     assert_eq!(exact_name.text(), r#""\ud800\udc00""#);
@@ -46,7 +47,7 @@ fn decoded_text_and_exact_tokens_survive_in_retained_domain_entries() {
     let source = document.source("s").unwrap();
     let dependency = document.dependency("d").unwrap();
     let example = operation.example("e").unwrap();
-    assert!(dependency.accepts_kind(source.kind()));
+    assert!(dependency.accepts_kind(&source.kind()));
     assert_eq!(
         document
             .document()
@@ -63,7 +64,8 @@ fn decoded_text_and_exact_tokens_survive_in_retained_domain_entries() {
             .value()
             .at("/sources/s/kind")
             .unwrap()
-            .as_str(),
+            .as_str()
+            .as_deref(),
         Some(name)
     );
     let retained = exact_name.to_owned();
@@ -78,7 +80,7 @@ fn decoded_text_and_exact_tokens_survive_in_retained_domain_entries() {
         ["b"]
     );
     assert_eq!(operation.aliases().unwrap().collect::<Vec<_>>(), ["go"]);
-    assert_eq!(operation.tags().unwrap().collect::<Vec<&str>>(), ["𐀀", "𝄞"]);
+    assert_eq!(operation.tags().unwrap().collect::<Vec<_>>(), ["𐀀", "𝄞"]);
     assert_eq!(operation.deprecated(), Some(false));
     assert_eq!(
         operation.input().unwrap().json().view().as_bool(),
@@ -129,7 +131,7 @@ fn canonical_presence_and_invalid_draft_fields_remain_distinct() {
     let empty = proof(
         r#"{"openbindings":"0.2.0","name":"","schemas":{},"bindings":{},"sources":{},"dependencies":{},"operations":{"run":{"input":{},"tags":[],"aliases":[],"examples":{}}}}"#,
     );
-    assert_eq!(empty.name(), Some(""));
+    assert_eq!(empty.name().as_deref(), Some(""));
     assert!(empty.schemas().unwrap().is_empty());
     assert!(empty.bindings().unwrap().is_empty());
     assert!(empty.sources().unwrap().is_empty());
@@ -245,12 +247,12 @@ fn every_conformant_text_read_decodes_escapes_and_preserves_original_locations()
             dep.description(),
             example.description(),
         ] {
-            let read: Option<&str> = read;
+            let read: Option<&str> = read.as_deref();
             assert_eq!(read, Some(expected));
         }
-        assert_eq!(op.tags().unwrap().collect::<Vec<&str>>(), [expected]);
+        assert_eq!(op.tags().unwrap().collect::<Vec<_>>(), [expected]);
         assert_eq!(source.kind(), expected);
-        assert_eq!(dep.kinds().unwrap().collect::<Vec<&str>>(), [expected]);
+        assert_eq!(dep.kinds().unwrap().collect::<Vec<_>>(), [expected]);
         assert!(dep.accepts_kind(expected));
         // Exact token access still reports the authored spelling and byte coordinates.
         for (value, pointer) in [
@@ -282,14 +284,14 @@ fn conformant_kind_filters_compare_text_independent_of_escape_spelling() {
     );
     let source = doc.source("s").unwrap();
     for key in ["escaped", "literal", "all"] {
-        assert!(doc.dependency(key).unwrap().accepts_kind(source.kind()));
+        assert!(doc.dependency(key).unwrap().accepts_kind(&source.kind()));
         assert_eq!(
             doc.dependency(key)
                 .map(|dependency| dependency.accepts_kind("café𝄞")),
             Some(true)
         );
     }
-    assert!(!doc.dependency("none").unwrap().accepts_kind(source.kind()));
+    assert!(!doc.dependency("none").unwrap().accepts_kind(&source.kind()));
     assert_eq!(
         doc.dependency("none")
             .map(|dependency| dependency.accepts_kind("café𝄞")),

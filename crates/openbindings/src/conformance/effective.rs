@@ -4,6 +4,7 @@ use super::*;
 use crate::document::index::{Bindings, Namespace, NamespaceCache, Operations};
 use crate::native::{self, Budget, Origin, Role, SchemaScope, Snapshot, Stop, Violation};
 use fixed_schema::native::Shape;
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 const NAME_MESSAGE: &str = "A name must be a nonempty string.";
@@ -240,8 +241,10 @@ struct Walk<'a> {
     used: bool,
     path: Vec<Origin<'a>>,
     snapshot: &'a Snapshot,
-    aliases: HashMap<&'a str, usize>,
-    unknown: HashMap<(Option<&'a str>, Pointer), Role>,
+    // Alias and reference texts are arbitrary strings: parsed text stays
+    // borrowed, but other backings may yield owned text.
+    aliases: HashMap<Cow<'a, str>, usize>,
+    unknown: HashMap<(Option<Cow<'a, str>>, Pointer), Role>,
     environments: HashMap<(Option<&'a str>, Option<usize>), Document>,
     adopted: HashMap<(Option<&'a str>, usize, SchemaScope), Arc<AdoptedOperation>>,
     findings: Findings,
@@ -476,7 +479,8 @@ impl<'a> Walk<'a> {
                 .into_iter()
                 .flatten()
             {
-                if !alias.as_str().is_some_and(is_valid_name) {
+                let name = alias.as_str();
+                if !name.as_deref().is_some_and(is_valid_name) {
                     self.findings.violation(
                         "OBI-04",
                         Origin {
@@ -485,17 +489,19 @@ impl<'a> Walk<'a> {
                         },
                     );
                 }
-                if let Some(name) = alias.as_str()
-                    && (self
-                        .aliases
-                        .insert(name, owner)
-                        .is_some_and(|first| first != owner)
-                        || name != entry.key
-                            && self
-                                .consumer
-                                .get("operations")
-                                .and_then(|ops| ops.get(name))
-                                .is_some())
+                let Some(name) = name else { continue };
+                // The map takes the name, so test the consumer's operations first.
+                let shadows = name != entry.key
+                    && self
+                        .consumer
+                        .get("operations")
+                        .and_then(|ops| ops.get(&name))
+                        .is_some();
+                if self
+                    .aliases
+                    .insert(name, owner)
+                    .is_some_and(|first| first != owner)
+                    || shadows
                 {
                     self.findings.violation(
                         "OBI-05",
@@ -512,7 +518,7 @@ impl<'a> Walk<'a> {
                 .into_iter()
                 .flatten()
             {
-                if !example.name.as_str().is_some_and(is_valid_name) {
+                if !example.name.as_str().as_deref().is_some_and(is_valid_name) {
                     self.findings.violation(
                         "OBI-04",
                         Origin {
@@ -527,7 +533,7 @@ impl<'a> Walk<'a> {
             if let Some(reference) = value.get(field)
                 && reference
                     .as_str()
-                    .and_then(|name| self.consumer.get(map)?.get(name))
+                    .and_then(|name| self.consumer.get(map)?.get(&name))
                     .is_none()
             {
                 self.findings.violation(
@@ -574,13 +580,22 @@ impl<'a> Walk<'a> {
             }
         }
         let reference = last.value.get("$ref").unwrap().as_str().unwrap();
-        let (key, pointer) = native::address(reference).expect("syntax precedes lookup");
-        let uri = if key.is_empty() {
-            last.address()
+        let (key, pointer) = native::address(&reference).expect("syntax precedes lookup");
+        // The address key is a prefix of the reference; keep its backing.
+        let key = key.len();
+        let uri = if key == 0 {
+            last.address().map(Cow::Borrowed)
         } else {
-            Some(key)
+            Some(match reference {
+                Cow::Borrowed(text) => Cow::Borrowed(&text[..key]),
+                Cow::Owned(mut text) => {
+                    text.truncate(key);
+                    Cow::Owned(text)
+                }
+            })
         };
-        if let Some(&other) = self.unknown.get(&(uri, pointer.clone())) {
+        let unknown = (uri, pointer);
+        if let Some(&other) = self.unknown.get(&unknown) {
             if other != role
                 && !matches!(
                     (other, role),
@@ -594,7 +609,7 @@ impl<'a> Walk<'a> {
                 );
             }
         } else {
-            self.unknown.insert((uri, pointer), role);
+            self.unknown.insert(unknown, role);
         }
     }
 }

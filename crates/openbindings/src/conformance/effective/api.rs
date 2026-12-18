@@ -13,7 +13,7 @@
 //! let result = assess(input, resources, Limits::default()).unwrap();
 //! let proof = result.conformant().unwrap();
 //! assert_eq!(proof.operation_identified_by("run").unwrap().key(), "go");
-//! assert_eq!(proof.as_bytes(), input);
+//! assert_eq!(proof.as_bytes(), &input[..]);
 //! assert_eq!(proof.native_chain(Entry::Operation("go")).unwrap().sites().len(), 2);
 //! ```
 use super::*;
@@ -244,11 +244,12 @@ impl Assessment {
     pub fn report(&self) -> &Report {
         &self.inner.report
     }
-    /// Borrow the exact consumer bytes, even when parsing failed.
-    pub fn as_bytes(&self) -> &[u8] {
+    /// The exact consumer bytes, even when parsing failed, as
+    /// [`Document::as_bytes`] provides them.
+    pub fn as_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
         match &self.inner.input {
             Input::Admitted(m) => m.snapshot.consumer.as_bytes(),
-            Input::Rejected(raw) => raw,
+            Input::Rejected(raw) => std::borrow::Cow::Borrowed(raw),
         }
     }
     /// Consumer if admitted. Ordinary validation on it has no registrations.

@@ -178,7 +178,7 @@ pub(crate) fn copy(
 
 pub(crate) fn name(value: JsonRef<'_>, attempt: &mut Attempt<'_>) -> Result<Name, Failure> {
     let string = value.as_string().ok_or(FailureKind::InvalidSchema)?;
-    let bound = value.text().len();
+    let bound = value.encoded_len();
     attempt.work(bound.saturating_mul(4).saturating_add(1))?;
     let mut units = attempt.vector::<u16>(bound)?;
     units.extend(string.utf16_units());

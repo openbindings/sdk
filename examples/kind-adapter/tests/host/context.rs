@@ -1,7 +1,7 @@
 //! Context belongs to the exact source entry, not just its mutable document key.
 use openbindings::{JsonValue, Source};
 use openbindings_invocation::Context;
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::{borrow::Cow, cmp::Ordering, collections::BTreeMap};
 
 struct Entry {
     key: String,
@@ -16,7 +16,7 @@ impl Entry {
             data: source.data(), // Retain a handle, without copying the source text.
         }
     }
-    fn parts(&self) -> (&str, &str, Option<&str>) {
+    fn parts(&self) -> (&str, &str, Option<Cow<'_, str>>) {
         (
             &self.key,
             &self.kind,

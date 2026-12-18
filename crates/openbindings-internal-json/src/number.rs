@@ -40,10 +40,21 @@ impl<'a> JsonNumberRef<'a> {
     pub fn to_i64(self) -> Option<i64> {
         // An integer's canonical numeral is its plain digits, which fit 20 bytes for
         // every i64; anything longer or with a fraction is out of range.
+        if let Some((neg, n)) = self.json.integer_parts() {
+            return i64::try_from(if neg {
+                n.wrapping_neg() as i128
+            } else {
+                i128::try_from(n).ok()?
+            })
+            .ok();
+        }
         self.canonical_text(20)?.parse().ok()
     }
     /// The value as a `u64`, or `None` when it is not an integer or is outside that range.
     pub fn to_u64(self) -> Option<u64> {
+        if let Some((neg, n)) = self.json.integer_parts() {
+            return (!neg).then(|| u64::try_from(n).ok()).flatten();
+        }
         self.canonical_text(20)?.parse().ok()
     }
     /// The value's plain decimal numeral: an optional `-`, digits, and a fraction only
@@ -56,10 +67,14 @@ impl<'a> JsonNumberRef<'a> {
     /// cannot be reserved. Short tokens such as `1e1000000000` can represent very
     /// long numerals, so the length is computed before any text is built.
     pub fn canonical_text(self, max_len: usize) -> Option<Cow<'a, str>> {
-        canonical(self.json.text(), max_len)
+        canonical(self.token(), max_len)
     }
     fn value(self) -> Decimal {
-        Decimal::parse(self.json.text())
+        Decimal::parse(self.token())
+    }
+    // The exact token, borrowed for as long as the number is.
+    fn token(self) -> &'a str {
+        self.json.number_text().expect("a number")
     }
 }
 impl PartialEq for JsonNumberRef<'_> {

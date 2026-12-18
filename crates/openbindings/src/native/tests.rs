@@ -57,18 +57,29 @@ fn only_explicit_selection_gives_opaque_json_a_native_role() {
     assert_eq!(chain.path[1].pointer(), "/sources/api/data/use");
     assert_eq!(op.origin().pointer(), "/x-op");
     assert_eq!(
-        op.origin().value.get("x-note").unwrap().as_str(),
+        op.origin().value.get("x-note").unwrap().as_str().as_deref(),
         Some("terminal")
     );
     assert_eq!(
-        op.origin().value.at("/input/$ref").unwrap().as_str(),
+        op.origin()
+            .value
+            .at("/input/$ref")
+            .unwrap()
+            .as_str()
+            .as_deref(),
         Some("#anchor")
     );
 
     let source = resolve(entries.next().unwrap()).result.unwrap();
     assert_eq!(source.role(), Role::Source);
     assert_eq!(
-        source.origin().value.at("/data/$ref").unwrap().as_str(),
+        source
+            .origin()
+            .value
+            .at("/data/$ref")
+            .unwrap()
+            .as_str()
+            .as_deref(),
         Some("literal")
     );
     assert!(entries.next().is_none());

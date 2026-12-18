@@ -172,13 +172,13 @@ fn select<P: CanActOnKind>(
                     }
                     keys.iter()
                         .map(|key| interface.binding(key).expect("candidate key established"))
-                        .find(|binding| provider.can_act_on(binding.source().kind()))
+                        .find(|binding| provider.can_act_on(&binding.source().kind()))
                 }
                 None => {
                     let mut supported = operation
                         .bindings()
                         .into_iter()
-                        .filter(|binding| provider.can_act_on(binding.source().kind()));
+                        .filter(|binding| provider.can_act_on(&binding.source().kind()));
                     let first = supported.next();
                     if let Some(second) = supported.next() {
                         return Err(InvocationError::binding_selection_required(

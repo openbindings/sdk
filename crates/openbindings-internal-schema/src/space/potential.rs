@@ -254,10 +254,9 @@ impl Potential {
                 if !root
                     && !ignore_identifier
                     && matches!(inherited, Mode::Profile(p) if p.edition() != Dialect::Draft7)
-                    && identifier
-                        .and_then(|v| v.as_str())
-                        .and_then(|id| id.strip_prefix('#'))
-                        .is_some_and(schema_index::plain_name)
+                    && identifier.and_then(|v| v.as_str()).is_some_and(|id| {
+                        id.strip_prefix('#').is_some_and(schema_index::plain_name)
+                    })
                 {
                     // If the invalid identifier establishes no new resource,
                     // a sibling $schema cannot replace the enclosing profile.
@@ -296,11 +295,15 @@ impl Potential {
                     && let Some(fields) = value.members()
                 {
                     for field in fields {
-                        control.charge_work(field.name.text().len().saturating_add(1))?;
+                        control.charge_work(
+                            openbindings_internal_json::backend::byte_range(field.name)
+                                .len()
+                                .saturating_add(1),
+                        )?;
                         if !field
                             .name
                             .as_str()
-                            .is_some_and(|name| c.known_keyword(name))
+                            .is_some_and(|name| c.known_keyword(&name))
                         {
                             out.unknown_namespace = true;
                         }
@@ -350,8 +353,13 @@ impl Potential {
         maximum_bytes: usize,
         control: &dyn Control,
     ) -> Result<Mode, Failure> {
-        control.charge_work(schema.text().len().saturating_add(1))?;
-        if let Some(uri) = schema.as_str()
+        control.charge_work(
+            openbindings_internal_json::backend::byte_range(schema)
+                .len()
+                .saturating_add(1),
+        )?;
+        let text = schema.as_str();
+        if let Some(uri) = text.as_deref()
             && Profile::from_uri(uri).is_none()
             && CertificateDialect::from_uri(uri).is_none()
             && crate::uri::absolute(uri)
@@ -360,8 +368,8 @@ impl Potential {
             self.charge(uri.len().saturating_add(256), maximum_bytes, control)?;
             self.requests.insert(uri.into());
         }
-        Ok(schema
-            .as_str()
+        Ok(text
+            .as_deref()
             .map_or(Mode::Unknown, |uri| Mode::from_uri(uri, profiles)))
     }
 
@@ -393,7 +401,7 @@ impl Potential {
             self.name(&scope.base, original, maximum_bytes, control)?;
             scope.carrier = original;
         }
-        if !declaring.knows_identifier(id, bounded_fragment) {
+        if !declaring.knows_identifier(&id, bounded_fragment) {
             self.unknown_namespace = true;
             return Ok(false);
         }
@@ -413,7 +421,7 @@ impl Potential {
                 maximum_bytes,
                 control,
             )?;
-            let Some(base) = crate::input_policy::resolve_identifier(Some(&scope.base), id) else {
+            let Some(base) = crate::input_policy::resolve_identifier(Some(&scope.base), &id) else {
                 self.unknown_namespace = true;
                 return Ok(false);
             };
@@ -450,15 +458,15 @@ impl Potential {
             };
             control.charge_work(name.len().saturating_add(1))?;
             let known = match scope.mode {
-                Mode::Profile(p) => p.anchor_name(name),
-                Mode::Certificate(c) => c.anchor(name),
+                Mode::Profile(p) => p.anchor_name(&name),
+                Mode::Certificate(c) => c.anchor(&name),
                 Mode::Unknown => false,
             };
             if known {
                 // v1 dynamic anchors are not ordinary aliases. Treating
                 // them as possible collisions here only narrows a proof;
                 // this entry is never installed in the real registry.
-                self.anchor(name, scope.carrier, original, maximum_bytes, control)?;
+                self.anchor(&name, scope.carrier, original, maximum_bytes, control)?;
             } else {
                 self.unknown_namespace = true;
             }
@@ -476,11 +484,15 @@ impl Potential {
     ) -> Result<(), Failure> {
         if let Some(fields) = value.members() {
             for field in fields {
-                control.charge_work(field.name.text().len().saturating_add(1))?;
+                control.charge_work(
+                    openbindings_internal_json::backend::byte_range(field.name)
+                        .len()
+                        .saturating_add(1),
+                )?;
                 let Some(selector) = field
                     .name
                     .as_str()
-                    .and_then(|k| scope.mode.selector(k, field.value))
+                    .and_then(|k| scope.mode.selector(&k, field.value))
                 else {
                     continue;
                 };
