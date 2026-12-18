@@ -4,9 +4,11 @@ Parse, validate and author OpenBindings interface documents, inspect operations
 and validate their caller-facing values. This package includes the Rust engine as
 WebAssembly. Applications need no Rust toolchain.
 
-Kind description, source pulling and binding/operation invocation are Rust
-companion APIs. Their coverage claims and provider streams are not exported by
-this TypeScript facade for document reading, editing and validation, value evaluation and HTTP discovery.
+Kind description and source pulling are Rust companion APIs. Their coverage
+claims are not exported by this TypeScript facade for document reading, editing
+and validation, value evaluation and HTTP discovery. Binding and operation
+invocation is a candidate in the separate `./invocation` entry (see
+[Invocation candidate](#invocation-candidate)).
 
 **Untrusted input.** Document operations and default evaluator calls use synchronous WebAssembly: no timer fires and no `AbortSignal` is aborted while
 one runs, so nothing stops a call in progress. The SDK sets no default work limit, because no default can know your
@@ -350,6 +352,336 @@ See [HTTP policy](https://github.com/openbindings/sdk/blob/main/docs/http-discov
 [capabilities](https://github.com/openbindings/sdk/blob/main/CAPABILITIES.md),
 [migration](https://github.com/openbindings/sdk/blob/main/docs/migration.md) and
 [the API reference](https://github.com/openbindings/sdk/blob/main/docs/api-reference.md).
+
+## Invocation candidate
+
+`@openbindings/sdk/invocation` is a candidate entry of this unpublished package.
+It invokes bindings and operations locally and delegates operation calls to a
+remote operation invoker. The root entry does not re-export it. Its modules load
+no Wasm and use only Web primitives. Only `interfaceView` needs a
+`ConformantDocument`, which needs `initialize()`.
+
+An attempt ends in exactly one terminal, `complete` or a portable
+`InvocationError`. Local admission is separate from that terminal: `invoke` and
+`preflight` return `{ status: "refused", failure }` for a malformed request,
+options or limits, and never throw for them. `Json` holds exact JSON text in
+plain JavaScript and needs no disposal. It is not the Wasm-owned `ExactJson`.
+`Context` may hold secrets: it is carried by value and its `toString` is
+redacted.
+
+### Use
+
+1. Prove the document with the root entry: `validateDocument`, or
+   `assessNativeDraft` with registered resources. Bound admission as described
+   under "Untrusted input".
+2. Call `interfaceView(proof)`. It returns a detached, frozen routing view: the
+   exact text, the alias namespace, binding records with exact binding and
+   source data, and each operation's candidates in the core's order. It holds no
+   proof, needs no disposal and survives the proof, so the proof can be
+   disposed as soon as it returns.
+3. Implement a `BindingInvoker` with `canActOn(kind)` for the source kinds you
+   serve and wrap it in `DefaultOperationInvoker`. It resolves an alias, filters
+   candidates by `canActOn` and honors an ordered `selection`. With more than
+   one supported candidate and no selection it ends
+   `ERR_BINDING_SELECTION_REQUIRED` listing them, and chooses nothing.
+4. To delegate, construct `RemoteOperationInvoker({ connect })`. It sends the
+   view's text, the address and the context unchanged and selects nothing; the
+   remote names the binding. Your `connect` adapts a WebSocket, streamed
+   `fetch` body, `MessagePort` or pipe to `FrameCarrier`, one exchange per
+   attempt. A serving host adapts each connection to `FrameServerEnd` and calls
+   `serveOperationInvoker(invoker, end, { admit })`. `admit` is required and
+   has no default: it receives the peer's exact text and returns an
+   `InterfaceView`, or a `BoundaryFailure` to refuse the document.
+
+### Example
+
+This example proves a document, routes an alias locally, delegates the same
+call to a serving host, cancels a third attempt explicitly and keeps every
+value exact. It is `packages/typescript/test/invocation-example.test.mjs` in
+the SDK checkout, which runs it through the package entries and checks that
+this block matches it byte for byte. Its `pipe` is a synthetic in-memory
+carrier standing in for a transport adapter; it is not a transport.
+
+```js
+import { initialize, validateDocument } from "@openbindings/sdk";
+import {
+  COMPLETE,
+  DefaultOperationInvoker,
+  Json,
+  RemoteOperationInvoker,
+  interfaceView,
+  serveOperationInvoker,
+} from "@openbindings/sdk/invocation";
+
+const KIND = "example.echo@1";
+const DOCUMENT = `{
+  "openbindings": "0.2.0",
+  "operations": { "echo": { "aliases": ["repeat"] } },
+  "sources": {
+    "mine": { "kind": "${KIND}", "data": {"scale": 1.0e+2} },
+    "theirs": { "kind": "example.other@1" }
+  },
+  "bindings": {
+    "echo.mine": { "operation": "echo", "source": "mine", "data": {"id": 9007199254740993} },
+    "echo.theirs": { "operation": "echo", "source": "theirs" }
+  }
+}`;
+
+/** Prove `text` under admission limits and adapt the proof. The view is detached, so the proof is released at once. */
+function viewOf(text) {
+  const checked = validateDocument(text, {
+    limits: { maxBytes: 1 << 20, maxNodes: 100_000 },
+  });
+  if (checked.status !== "conformant") return undefined;
+  try {
+    return interfaceView(checked.document);
+  } finally {
+    checked.document.dispose();
+  }
+}
+
+/** Binding invoker for KIND: sends the binding's and its source's exact data, then echoes each input. */
+const echo = {
+  canActOn: (kind) => kind === KIND,
+  handlePreflight: async () => ({ kind: "answer", challenge: null }),
+  async handleInvoke(request, io) {
+    const record = request.interface.binding(request.binding);
+    await io.send(record.data);
+    await io.send(record.sourceData);
+    for (let value; (value = await io.receive()) !== undefined; )
+      await io.send(value);
+    return COMPLETE;
+  },
+};
+
+/** One direction of a synthetic in-memory exchange. A test double, not a transport. */
+function pipe() {
+  const items = [];
+  const waiters = [];
+  let closed = false;
+  return {
+    write: async (item) => {
+      if (closed) return "closed";
+      const waiter = waiters.shift();
+      if (waiter) waiter(item);
+      else items.push(item);
+      return "accepted";
+    },
+    read: async () =>
+      items.length > 0
+        ? items.shift()
+        : closed
+          ? undefined
+          : new Promise((resolve) => waiters.push(resolve)),
+    end: () => {
+      closed = true;
+      for (const waiter of waiters.splice(0)) waiter(undefined);
+    },
+  };
+}
+
+/** Each attempt gets its own serving host over two pipes; a real Connect adapts a WebSocket, stream or port. */
+function connectTo(invoker, exchanges) {
+  return () => {
+    const inbound = pipe();
+    const outbound = pipe();
+    const lost = new AbortController();
+    const end = {
+      read: inbound.read,
+      write: outbound.write,
+      end: outbound.end,
+      signal: lost.signal,
+    };
+    exchanges.push(
+      serveOperationInvoker(invoker, end, {
+        // The host proves the peer's text itself: the caller's proof never travels.
+        admit: (text) =>
+          viewOf(text) ?? { kind: "invalid-request", pointer: "/interface" },
+      }),
+    );
+    return {
+      write: inbound.write,
+      end: inbound.end,
+      read: outbound.read,
+      abort: () => {
+        lost.abort();
+        inbound.end();
+        outbound.end();
+      },
+    };
+  };
+}
+
+/** Run one attempt to its terminal. Reading output drives the provider. */
+async function call(invoker, view, address, value) {
+  const admission = invoker.invoke({
+    interface: view,
+    address,
+    context: undefined,
+  });
+  if (admission.status === "refused") throw new Error(admission.failure.kind);
+  const { input, output, control } = admission.value;
+  try {
+    // "accepted" is local acceptance, not delivery. One value fits the default inputCapacity before any read.
+    await input.send(value);
+    input.close();
+    let binding;
+    const values = [];
+    for (let frame; (frame = await output.next()) !== undefined; ) {
+      binding ??= frame.binding;
+      if (frame.event.kind === "output") values.push(frame.event.value.text);
+    }
+    const outcome = control.outcome();
+    return {
+      binding,
+      values,
+      status: outcome.kind === "complete" ? "complete" : outcome.error.code,
+      evidence: control.diagnostic(),
+    };
+  } finally {
+    output.abandon(); // After the terminal this only releases; before it, it cancels.
+  }
+}
+
+async function example() {
+  await initialize();
+  const view = viewOf(DOCUMENT);
+  if (view === undefined) throw new Error("not conformant");
+  // An alias, routed by kind: "echo.mine" is the only binding `echo` can act on.
+  const address = { kind: "operation", name: "repeat" };
+  const value = Json.of("[9007199254740993, -0, 1.00]");
+  const echoes = new DefaultOperationInvoker(echo);
+  const local = await call(echoes, view, address, value);
+
+  // A delegate sends `view.text` only: delegate when the text alone yields the same entries.
+  if (!view.references.selfContained) throw new Error("not self-contained");
+  const exchanges = [];
+  const remote = new RemoteOperationInvoker({
+    connect: connectTo(echoes, exchanges),
+  });
+  const delegated = await call(remote, view, address, value);
+
+  // Explicit cancellation before any read: nothing connects, and the accepted value is undelivered.
+  const admission = remote.invoke({
+    interface: view,
+    address,
+    context: undefined,
+  });
+  if (admission.status === "refused") throw new Error(admission.failure.kind);
+  const { input, output, control } = admission.value;
+  await input.send(value);
+  control.cancel();
+  const last = await output.next();
+  const cancelled = {
+    status: last.event.error.code,
+    undelivered: control.undeliveredInputs(),
+  };
+
+  await Promise.all(exchanges); // Every serving host has finished its exchange.
+  return { local, delegated, cancelled, connections: exchanges.length };
+}
+```
+
+To run it in a project with the locally built archive installed, save it as an
+`.mjs` module and add `console.log(await example())`.
+Both `local` and `delegated` select `echo.mine`, end `complete` and return
+`{"id": 9007199254740993}`, `{"scale": 1.0e+2}` and
+`[9007199254740993, -0, 1.00]` with every token as written; `JSON.parse` would
+change all three. `delegated.evidence` is
+`{ kind: "remote-input-evidence", written: 1, unwritten: 0 }`. `cancelled` is
+`{ status: "ERR_CANCELLED", undelivered: 1 }`, and `connections` is 1: the
+cancelled attempt never connected.
+
+### What the proof establishes and what the host owns
+
+The proof establishes that the text conforms; `interfaceView` reads only the
+proof's own entries and has no second document reader. Invocation adds no
+conformance check, validates no input or output value against operation
+schemas, never evaluates a challenge's schema and does not interpret binding
+data. Your binding invoker does that.
+
+`view.references` reports what the proof needed besides `text`. `draft` is the
+proof's `isNativeDraft`: it retains selection paths. An explicit native-draft
+assessment always does, and ordinary validation may too, for example after
+local references. `resources` lists the registered URIs a selection reached,
+and `selfContained` is true only when every entry was found within the text. A
+delegate sends the text alone, never resources, and the host proves it again in
+`admit`. A host holding other representations at those URIs proves other
+entries, and the delegate cannot tell. The view grants no authority to
+delegate; that is the caller's policy.
+
+The serving host owns admission limits on the peer's text, which is
+synchronous Wasm work; the open frame carries the whole interface and no
+invocation limit bounds it. It owns everything `admit` creates, authentication
+and credentials, which stay in carrier configuration while `Context` travels to
+the remote operation, and frame size: without `maxValueBytes`, only the carrier
+bounds an output frame. A refused document reaches the peer as
+`ERR_FRAME_PROTOCOL`. If `admit` throws or is missing, the host reports its own
+`ERR_EXECUTION_FAILED`. `servePreflight(invoker, { admit })` serves preflight as
+a unary `PreflightCarrier`.
+
+### Private frame scanner
+
+Frames, `Json`, `Context` and error texts are checked in plain JavaScript by a
+private exact-JSON scanner, not the Wasm engine. It checks syntax, nesting up to
+10,000 containers, raw lone surrogates and repeated member names where a frame,
+the interface's top level or a `Context` refuses them, and returns exact
+slices: no number is converted and no member reordered. It is not exported, it
+is not a document validator, and its acceptance proves nothing about
+conformance or schemas.
+
+### Delivery claims it avoids
+
+`input.send` resolving `"accepted"` means the local bounded queue took the
+value. A carrier's `"accepted"` means the carrier took a frame. Neither is
+delivery. A delegate's `control.diagnostic()` is `RemoteInputEvidence`:
+`written` counts input values the carrier accepted, and the frame contract cannot
+show what the remote provider received. `control.undeliveredInputs()` counts
+accepted values no local `receive` returned; for a delegate, the relay is that
+provider.
+
+Nothing is retried or replayed. `ERR_TRANSPORT_CLOSED` means the exchange ended
+before a terminal and the remote outcome is unknown. `ERR_CANCELLED` claims no
+rollback or external stop, and `ERR_EXECUTION_FAILED` may follow effects.
+Trying again is a new attempt and the caller's choice. A preflight answer is
+advisory: a later invocation selects again.
+
+### Cancellation and release
+
+JavaScript has no drop, and garbage collection releases nothing:
+
+- An attempt is lazy. Provider work, and a delegate's connection, start on the
+  first `output.next()`. Before that only `inputCapacity` values (default 1)
+  are accepted, and a further `send` waits for output to be read, so send
+  concurrently with reading. An attempt never read never connects.
+- Read output to its terminal, or end it with `output.abandon()`, which also
+  drops unread output, `control.cancel()` or the call's `signal`. Breaking out
+  of `for await (const event of call.output)` abandons.
+- Cancelling settles the terminal and aborts the provider's `signal`; it cannot
+  stop provider code already running. Providers should honor `signal`; their
+  later `io` calls reject with `SettledError`.
+- A delegate holds its exchange until the attempt settles, then calls
+  `carrier.abort()`, the only cancellation the remote sees: there is no cancel
+  frame. A preflight waits as long as its carrier unless its signal aborts.
+- A serving host must abort `end.signal` when its connection goes away.
+  `serveOperationInvoker` resolves once the exchange is over, with its attempt
+  settled and `end.end()` called; release what `admit` created by then.
+- Dispose SDK owners as elsewhere in this README. Views, records, `Json` and
+  errors need no disposal.
+
+### Evidence and limits
+
+The package ships no carrier and no transport adapter.
+`test/invocation-example.test.mjs` and `test/invocation-proven.test.mjs` in the
+SDK checkout run the real core through the built entries
+over synthetic in-memory carriers. The invocation suite runs at least 211
+cases against the built modules with a synthetic routing view, and a Node test
+runs frames over TCP on 127.0.0.1 with test-only framing. In-memory carriers
+never lose, reorder, delay or split frames, so they show the lifecycle and
+frame contract, not network behavior. WebSocket, `fetch`, `MessagePort` and
+pipe adapters are untested, and the browser, dedicated Worker and workerd
+harnesses have not been run. No invocation has a timeout; deadlines are
+carrier policy.
 
 ## Reference
 

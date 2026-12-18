@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   discoverySnippet,
@@ -50,6 +50,12 @@ try {
     !packed[0].files.some((file) => file.path.endsWith(".map")),
     "Package must not ship source maps",
   );
+  // Invocation ships through its entry only, never a staged trial index.
+  for (const name of ["dist/invocation/index.js", "dist/invocation/index.d.ts"])
+    assert(
+      !packed[0].files.some((file) => file.path === name),
+      `Package must not ship ${name}`,
+    );
   writeFileSync(
     join(temporary, "package.json"),
     JSON.stringify({ private: true, type: "module" }),
@@ -228,6 +234,44 @@ try {
     .map((name) => readFileSync(join(installed, "dist", name), "utf8"))
     .join("\n");
   assert(!readdirSync(join(installed, "dist")).includes("internal.js"));
+  // Pure forwarding must load neither the Wasm runtime nor any dependency:
+  // every static or dynamic import reachable from the entry is a package file.
+  const specifiers = /\b(?:from|import)\s*\(?\s*["']([^"']+)["']/g;
+  const invocationGraph = new Set();
+  const visit = (file) => {
+    if (invocationGraph.has(file)) return;
+    invocationGraph.add(file);
+    const text = readFileSync(file, "utf8");
+    for (const [, specifier] of text.matchAll(specifiers)) {
+      assert.match(
+        specifier,
+        /^\.\.?\//,
+        `${relative(installed, file)} imports ${specifier}`,
+      );
+      visit(join(dirname(file), specifier));
+    }
+  };
+  visit(join(installed, "dist/invocation.js"));
+  for (const file of invocationGraph) {
+    const path = relative(join(installed, "dist"), file).split(sep).join("/");
+    assert(
+      path !== "runtime.js" && !path.startsWith("wasm/"),
+      `The invocation entry must not reach the Wasm runtime (${path})`,
+    );
+  }
+  // Trial fixtures, scanner and frame codec stay out of the entry and its modules.
+  const unshipped =
+    /\b(?:loopback|Loopback\w*|admitInterface|admitAddress|admitRequest|checkJson|objectMembers|MAX_DEPTH|POLL_CREDITS|FRAME_SLACK|(?:de|en)code\w*Frame)\b/;
+  assert.doesNotMatch(
+    readFileSync(join(installed, "dist/invocation.d.ts"), "utf8"),
+    unshipped,
+  );
+  for (const name of readdirSync(join(installed, "dist/invocation")))
+    assert.doesNotMatch(
+      readFileSync(join(installed, "dist/invocation", name), "utf8"),
+      /\bloopback\b|admitInterface/,
+      `dist/invocation/${name} must not carry trial fixtures`,
+    );
   assert.doesNotMatch(declaration, /interpretationCode/);
   assert.match(declaration, /readonly inputPointer: string \| null/);
   for (const name of [
@@ -251,6 +295,7 @@ import { realpath } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import * as sdk from "@openbindings/sdk";
 import * as http from "@openbindings/sdk/http-discovery";
+import * as invocation from "@openbindings/sdk/invocation";
 import * as testing from "@openbindings/sdk/testing";
 import { apiQualityCases } from "./api-quality-cases.mjs";
 import { fixedDiagnosticCases } from "./fixed-diagnostic-cases.mjs";
@@ -264,6 +309,15 @@ for (const name of ["Operation", "Binding", "Source", "Dependency", "Example"])
 assert(!Object.hasOwn(sdk, "liveStorageOwners"));
 assert(!Object.hasOwn(http, "liveStorageOwners"));
 assert.deepEqual(Object.keys(testing), ["liveStorageOwners"]);
+assert.deepEqual(Object.keys(invocation), [
+  "COMPLETE", "Context", "ContextChallenge", "DefaultOperationInvoker", "Invocation",
+  "InvocationControl", "InvocationError", "InvocationInput", "InvocationOutput", "Json",
+  "ProviderIo", "RemoteOperationInvoker", "SettledError", "errorOutcome", "interfaceView",
+  "invocationLimits", "invokeBinding", "isBoundaryFailure", "preflightBinding",
+  "serveOperationInvoker", "servePreflight",
+]);
+for (const name of Object.keys(invocation))
+  assert(!Object.hasOwn(sdk, name), "The root entry must not re-export invocation's " + name);
 assert.throws(() => testing.liveStorageOwners(), { code: "not-initialized" });
 const { initialize, Document } = sdk;
 const resolved = fileURLToPath(import.meta.resolve("@openbindings/sdk"));
