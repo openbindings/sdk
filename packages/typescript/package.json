@@ -28,6 +28,10 @@
       "types": "./dist/wasm-module.d.ts",
       "default": "./dist/wasm/openbindings_wasm_bg.wasm"
     },
+    "./invocation": {
+      "types": "./dist/invocation.d.ts",
+      "import": "./dist/invocation.js"
+    },
     "./testing": {
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.js"
@@ -45,7 +49,7 @@
     "build": "node scripts/clean-dist.mjs && tsc -p tsconfig.json && node scripts/copy-wasm.mjs",
     "test": "node --test test/*.test.mjs",
     "test:types": "tsc -p tsconfig.types.json",
-    "format:check": "prettier --check src/*.ts test/* examples/* scripts/* *.json",
+    "format:check": "prettier --check src/*.ts src/invocation/*.ts test/* examples/* scripts/* *.json",
     "build:wasm": "node scripts/build-wasm.mjs",
     "test:package": "node scripts/test-package.mjs"
   },

@@ -520,7 +520,8 @@ the worker and are disposed there.
 
 The [service lifecycle example](../packages/typescript/examples/service-lifecycle.mjs) selects the active
 schema after request body I/O, including replacements installed while reading.
-Invocation, kind-description and source-pull providers are Rust companion APIs.
+Kind-description and source-pull providers are Rust companion APIs; invocation
+is a TypeScript candidate (see [Invocation candidate](#invocation-candidate)).
 The [Source Puller companion](../crates/openbindings-source-pull/README.md)
 reads `judgedPartsCurrent` on unassessed entries and `notices` on added or existing entries.
 
@@ -546,3 +547,134 @@ The TypeScript entry has no client object. The `cancelled` result carries its st
 External-schema registration errors have code `resource`. Their `details.kind`
 is `invalid-identity`, `repeated-identity`, `duplicate-members`, `limit` or
 `cancelled`. A limit also gives its name in `details.resource`.
+
+## Invocation candidate
+
+`@openbindings/sdk/invocation` is a candidate entry of this unpublished
+package; nothing here describes a released API. Its values are `Invocation`,
+`InvocationInput`, `InvocationOutput`, `InvocationControl`, `ProviderIo`,
+`invocationLimits`, `COMPLETE`, `errorOutcome`, `Json`, `Context`,
+`ContextChallenge`, `InvocationError`, `SettledError`, `isBoundaryFailure`,
+`interfaceView`, `DefaultOperationInvoker`, `invokeBinding`,
+`preflightBinding`, `RemoteOperationInvoker`, `serveOperationInvoker` and
+`servePreflight`. The [TypeScript guide](../packages/typescript/README.md#invocation-candidate)
+walks through real use with a tested example, which is
+[invocation-example.test.mjs](../packages/typescript/test/invocation-example.test.mjs).
+
+### Proof and view
+
+`interfaceView(proof)` takes a live `ConformantDocument` and returns a frozen
+`ProvenInterfaceView` built eagerly from the proof's own entries. It holds no
+proof or owner and needs no disposal; the caller keeps and disposes the proof,
+at any time after the call. It throws `TypeError` code `document-conformance`
+for anything but a proof-shaped value, passes SDK errors through (a released
+proof throws `disposed-handle`), throws code `proof-invariant` when the proof
+breaks an adapter assumption and `RangeError` code `depth-limit` when binding
+or source data nests deeper than 10,000 containers. Every owner it acquires is
+released before it returns or throws.
+
+`text` is the original text, decoded from the proof's bytes. Binding records
+carry `data` and `sourceData` as exact `Json`, `undefined` when absent and
+distinct from JSON `null`. `operationBindings(operation)` lists candidates in
+the core's UTF-8 byte order, as Rust selection sees them; that order carries no
+preference.
+
+`references` reports what the proof needed besides `text`:
+
+- `draft`: the proof's `isNativeDraft`, true when it retains selection paths.
+  An explicit native-draft assessment always does; ordinary validation may
+  too, for example after local references. It does not mean registered
+  resources were used.
+- `used`: `usesNativeReferences`, some entry was reached through a native
+  reference, local or external.
+- `resources`: each registered URI a selection chain reached, once, in no
+  meaningful order.
+- `selfContained`: true only when every entry was found within `text` and
+  every chain could be traced. It says nothing of JSON Schema references.
+
+A proof establishes that the text conforms, nothing more. Invocation adds no
+conformance check of its own, validates no input or output value against
+operation schemas, never evaluates a challenge's schema and leaves binding data
+to the binding invoker. A delegate sends `text` alone, never resources; the
+serving host proves it again in `ServeOptions.admit`, so when `selfContained`
+is false only a host holding the same representations at every listed URI
+reaches the same entries, and the delegate cannot detect a host that holds
+others. Whether to delegate is the caller's policy: the view grants no
+authority.
+
+### Attempts and terminals
+
+`invoke` returns `{ status: "admitted", value }` or
+`{ status: "refused", failure }`; a refusal is local, value-free and starts
+nothing. An admitted attempt is lazy: its provider, and a delegate's single
+`connect`, start on the first `output.next()`. It ends in exactly one
+terminal, read from `output` after every committed output and from
+`control.outcome()`:
+
+| Terminal                         | Meaning                                                                                                   |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `complete`                       | The provider completed. Every committed output precedes it.                                               |
+| `ERR_OPERATION_NOT_FOUND`        | No operation key or alias equals the name.                                                                |
+| `ERR_BINDING_NOT_FOUND`          | The binding is absent, outside the operation, or no accepted candidate is supported.                      |
+| `ERR_BINDING_SELECTION_REQUIRED` | More than one supported candidate and no `selection`; `data.candidates` lists them. Nothing chooses.       |
+| `CONTEXT_REQUIRED`               | The provider asks for context before any output or effect. Nothing retries with new context.              |
+| `ERR_REFUSED`                    | The provider declined before any effect.                                                                  |
+| `ERR_CANCELLED`                  | Cancelled or abandoned. No rollback or external stop is claimed.                                          |
+| `ERR_EXECUTION_FAILED`           | Provider, host or boundary failure; effects may have happened. Details stay in `control`.                 |
+| `ERR_TRANSPORT_CLOSED`           | The outer exchange ended before a terminal. The remote outcome is unknown.                                |
+| `ERR_FRAME_PROTOCOL`             | A hop could not accept a frame, document or admission. A host's refused `admit` reaches the peer as this. |
+
+Nothing is retried or replayed; trying again is a new attempt. Local evidence,
+never sent to a peer, is in `control.boundaryFailure()` and
+`control.diagnostic()`, which may hold private data.
+
+### Delivery claims avoided
+
+`InvocationInput.send` resolving `"accepted"` means the attempt's bounded
+queue took the value, and a carrier's `"accepted"` means the carrier took the
+frame; neither is delivery. A delegated attempt's diagnostic is
+`RemoteInputEvidence`, frozen at settlement: `written` counts input values the
+carrier accepted and `unwritten` the others this hop received, and the frame
+contract cannot show which reached the remote provider.
+`control.undeliveredInputs()` counts accepted values no local `receive`
+returned; for a delegate that provider is the relay. Preflight answers are
+advisory, and `null` is no prediction, not a promise.
+
+### Cancellation and release
+
+JavaScript has no drop and garbage collection releases nothing. Read output to
+its terminal, or end the attempt with `output.abandon()` (which also drops
+unread output), `control.cancel()` or the call's `signal`; breaking out of
+`for await` abandons. Until output is read, `send` accepts only
+`inputCapacity` values (default 1) and then waits, so send concurrently with
+reading. Cancellation settles the terminal and aborts the provider's signal; it
+cannot stop provider code already running, whose later `io` calls reject with
+`SettledError`. A delegate holds its exchange until settlement and then calls
+`carrier.abort()`, the only cancellation the remote sees. A preflight waits as
+long as its carrier unless its signal aborts. A serving host must abort
+`end.signal` when its connection goes away; `serveOperationInvoker` resolves
+once the exchange is over, with its attempt settled and `end.end()` called.
+
+### Frame scanner and limits
+
+Frames, `Json`, `Context` and error texts are checked by a private exact-JSON
+scanner in plain JavaScript. It checks syntax, nesting up to 10,000 containers,
+raw lone surrogates and repeated member names where refused, keeps exact
+slices and is not exported. It is not a document validator and proves nothing
+about conformance or schemas. `invocationLimits` defaults to one queued input,
+four queued outputs, no per-value cap and 64 KiB errors. Without
+`maxValueBytes`, only the carrier bounds an output frame, and the open frame,
+which carries the whole interface, is bounded by no invocation limit: the
+serving host bounds it, and bounds the synchronous Wasm work of proving it.
+
+### Evidence and limits
+
+The package ships no carrier or transport adapter. The proven-view and example
+tests run the real core through the built entries over synthetic in-memory
+carriers, the invocation suite runs against the built modules with a synthetic
+routing view, and a Node test carries frames over TCP on 127.0.0.1 with
+test-only framing. In-memory carriers never lose, reorder, delay or split
+frames, so they show the lifecycle and frame contract, not network behavior.
+WebSocket, `fetch`, `MessagePort` and pipe adapters are untested; browser,
+dedicated Worker and workerd harnesses exist and have not been run. No
+invocation has a timeout; deadlines are carrier policy.

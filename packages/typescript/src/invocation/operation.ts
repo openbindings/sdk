@@ -1,0 +1,675 @@
+/**
+ * Binding invocation, operation addressing and caller-owned binding selection,
+ * following crates/openbindings-invocation/src/{binding,operation}.rs.
+ */
+import {
+  errorOutcome,
+  Invocation,
+  invocationLimits,
+  limitOverrides,
+  snapshotOutcome,
+  type InvocationLimits,
+  type Outcome,
+  type ProviderIo,
+} from "./channel.js";
+import type { InterfaceView } from "./document.js";
+import {
+  Context,
+  ContextChallenge,
+  failure,
+  hasLoneSurrogate,
+  InvocationError,
+  isBoundaryFailure,
+  type BoundaryFailure,
+} from "./errors.js";
+import { utf8Exceeds } from "./json.js";
+
+/** One binding to invoke. Admitted by value: providers receive a frozen copy. */
+export interface BindingRequest {
+  /** The caller's view; see InterfaceView for its lifetime. */
+  readonly interface: InterfaceView;
+  /** Nonempty key of a binding in `interface`. */
+  readonly binding: string;
+  /** Opaque attempt context made by `Context.parse`, or undefined. */
+  readonly context: Context | undefined;
+}
+
+/**
+ * How an operation request names its target: one explicit binding, or an
+ * operation key or alias with an optional ordered, nonempty `selection` of
+ * binding keys the caller accepts.
+ */
+export type OperationAddress =
+  | {
+      /** Explicit addressing, which bypasses selection and routing knowledge. */
+      readonly kind: "binding";
+      /** Key of the one binding to invoke. An absent key ends the attempt ERR_BINDING_NOT_FOUND. */
+      readonly binding: string;
+    }
+  | {
+      /** Addressing by operation, with the binding chosen by the invoker. */
+      readonly kind: "operation";
+      /** Operation key or alias in the flat namespace. An unknown name ends the attempt ERR_OPERATION_NOT_FOUND. */
+      readonly name: string;
+      /**
+       * Binding keys of the operation the caller accepts, in preference order.
+       * The first supported key wins. Without it, more than one supported
+       * binding ends the attempt ERR_BINDING_SELECTION_REQUIRED.
+       */
+      readonly selection?: readonly string[];
+    };
+
+/** One operation call. Admitted by value: later mutation reaches neither selection nor frames. */
+export interface OperationRequest {
+  /** The caller's view; see InterfaceView for its lifetime. */
+  readonly interface: InterfaceView;
+  /** Explicit binding or operation address. */
+  readonly address: OperationAddress;
+  /** Opaque attempt context made by `Context.parse`, or undefined. */
+  readonly context: Context | undefined;
+}
+
+/** A binding preflight answer: a challenge, null for no prediction, or inability to answer. */
+export type PreflightAnswer =
+  | {
+      /** An advisory answer. It promises nothing about a later invocation. */
+      readonly kind: "answer";
+      /** The challenge an invocation is predicted to raise, or null for no prediction, which does not mean no context is needed. */
+      readonly challenge: ContextChallenge | null;
+    }
+  | {
+      /** No answer could be given. The preflight is over and nothing retries it. */
+      readonly kind: "error";
+      /** Why no answer was given. Never CONTEXT_REQUIRED, which the checked preflight turns into ERR_EXECUTION_FAILED. */
+      readonly error: InvocationError;
+    };
+
+/** An operation preflight answer naming the binding it concerns, or inability to answer. */
+export type OperationPreflight =
+  | {
+      /** An advisory answer for the selected binding. It promises nothing about a later invocation. */
+      readonly kind: "answer";
+      /** The binding the answer concerns. A later invocation selects again and may choose another. */
+      readonly binding: string;
+      /** The challenge an invocation is predicted to raise, or null for no prediction, which does not mean no context is needed. */
+      readonly challenge: ContextChallenge | null;
+    }
+  | {
+      /** No answer, including lookup and selection failures. Nothing retries it. */
+      readonly kind: "error";
+      /** Why no answer was given, for example ERR_BINDING_SELECTION_REQUIRED. Never CONTEXT_REQUIRED. */
+      readonly error: InvocationError;
+    };
+
+/** A kind implementation. Hooks are called only through the checked functions below. */
+export interface BindingInvoker {
+  /** CONTEXT_REQUIRED precedes every output and effect; ERR_REFUSED precedes effects. */
+  handleInvoke(
+    request: BindingRequest,
+    io: ProviderIo,
+    signal: AbortSignal,
+  ): Promise<Outcome>;
+  /** Advisory only: never consume input, emit output or dispatch the operation. */
+  handlePreflight(
+    request: BindingRequest,
+    signal: AbortSignal,
+  ): Promise<PreflightAnswer>;
+}
+
+/** Optional native routing knowledge; not a portable kind-description query. */
+export interface CanActOnKind {
+  /** Whether this provider can act on bindings whose source has `kind`. Must not throw or block. */
+  canActOn(kind: string): boolean;
+}
+
+/** Per-call options, read once at admission. */
+export interface InvokeOptions {
+  /** Cancels the attempt (ERR_CANCELLED) when aborted. Must be an AbortSignal of this realm. */
+  readonly signal?: AbortSignal;
+  /** Overrides layered over the invoker's own limits and the defaults. */
+  readonly limits?: Partial<InvocationLimits>;
+}
+
+/** Local admission, separate from every invocation terminal. */
+export type Admission<T> =
+  | {
+      /** Admitted locally. Lookup, selection and provider failures arrive later as the attempt's terminal. */
+      readonly status: "admitted";
+      /** The admitted Invocation or pending preflight. An Invocation does no work until its output is read. */
+      readonly value: T;
+    }
+  | {
+      /** Refused locally before any provider, carrier or network work. Nothing started and nothing retries it. */
+      readonly status: "refused";
+      /** Value-free evidence of the refusal. It is not an InvocationError and never reaches a peer. */
+      readonly failure: BoundaryFailure;
+    };
+
+/** Invokes operations by address. Local (DefaultOperationInvoker) or delegated (RemoteOperationInvoker). */
+export interface OperationInvoker {
+  /** Admit one lazy attempt, or refuse it locally. Lookup and selection failures are the attempt's terminal. */
+  invoke(
+    request: OperationRequest,
+    options?: InvokeOptions,
+  ): Admission<Invocation>;
+  /** Admit one advisory preflight. It never consumes input, emits output or dispatches the operation. */
+  preflight(
+    request: OperationRequest,
+    options?: InvokeOptions,
+  ): Admission<Promise<OperationPreflight>>;
+}
+
+const RESERVED_PROVIDER_CODES = new Set([
+  "ERR_OPERATION_NOT_FOUND",
+  "ERR_BINDING_SELECTION_REQUIRED",
+]);
+
+function admitted<T>(value: T): Admission<T> {
+  return { status: "admitted", value };
+}
+function refused<T>(reason: BoundaryFailure): Admission<T> {
+  return { status: "refused", failure: reason };
+}
+
+/**
+ * Address shape only (Rust `OperationRequest::admit`); missing names stay terminals.
+ * Names are Unicode scalar strings, so a lone surrogate (escaped or not) is refused.
+ */
+export function admitAddress(
+  address: OperationAddress,
+): BoundaryFailure | undefined {
+  if (address.kind === "binding") {
+    return hasLoneSurrogate(address.binding)
+      ? failure("unpaired-string", "/binding")
+      : undefined;
+  }
+  if (hasLoneSurrogate(address.name))
+    return failure("unpaired-string", "/operation");
+  if (address.selection !== undefined) {
+    if (
+      address.selection.length === 0 ||
+      address.selection.some((key) => key.length === 0)
+    ) {
+      return failure("invalid-request", "/selection");
+    }
+    const at = address.selection.findIndex((key) => hasLoneSurrogate(key));
+    if (at >= 0) return failure("unpaired-string", `/selection/${at}`);
+  }
+  return undefined;
+}
+
+/** Per-call options as admitted: limits combined and checked, and the caller's signal. */
+export interface AdmittedOptions {
+  readonly limits: InvocationLimits;
+  readonly signal: AbortSignal | undefined;
+}
+
+/**
+ * Admit per-call options by value, layered over an invoker's own overrides
+ * (already read by `limitOverrides`, possibly into a refusal). Each member is
+ * read once. Unreadable or invalid limits are `invalid-limits`; options that
+ * are not an object, or a signal that is not an AbortSignal of this realm whose
+ * `aborted` reads as a boolean, `invalid-request`. That one read is a brand
+ * check: an object made from `AbortSignal.prototype` or a throwing `aborted`
+ * accessor is refused here instead of throwing from invoke or preflight.
+ * Nothing here throws, so every entry point refuses instead.
+ */
+export function admitOptions(
+  options: unknown,
+  base: Partial<InvocationLimits> | BoundaryFailure = {},
+): AdmittedOptions | BoundaryFailure {
+  if (isBoundaryFailure(base)) return base;
+  let limits: unknown;
+  let signal: unknown;
+  if (options !== undefined) {
+    if (typeof options !== "object" || options === null)
+      return failure("invalid-request");
+    try {
+      limits = (options as { limits?: unknown }).limits;
+    } catch {
+      return failure("invalid-limits");
+    }
+    try {
+      signal = (options as { signal?: unknown }).signal;
+    } catch {
+      return failure("invalid-request");
+    }
+  }
+  const call = limitOverrides(limits);
+  if (isBoundaryFailure(call)) return call;
+  const combined = invocationLimits({ ...base, ...call });
+  if (isBoundaryFailure(combined)) return combined;
+  if (signal !== undefined) {
+    try {
+      if (
+        !(signal instanceof AbortSignal) ||
+        typeof signal.aborted !== "boolean"
+      )
+        return failure("invalid-request");
+    } catch {
+      // A throwing proxy trap or accessor is no signal.
+      return failure("invalid-request");
+    }
+  }
+  return Object.freeze({
+    limits: combined,
+    signal: signal as AbortSignal | undefined,
+  });
+}
+
+/** The one context rule for every entry point: absent, or made by `Context.parse`. */
+function admitContext(context: unknown): BoundaryFailure | undefined {
+  return context === undefined || Context.is(context)
+    ? undefined
+    : failure("invalid-request", "/context");
+}
+
+/** A frozen copy of an address, read once; undefined if it is not address-shaped. */
+function copyAddress(address: OperationAddress): OperationAddress | undefined {
+  try {
+    const { kind, binding, name, selection } = address as {
+      kind?: unknown;
+      binding?: unknown;
+      name?: unknown;
+      selection?: unknown;
+    };
+    if (kind === "binding")
+      return typeof binding === "string"
+        ? Object.freeze({ kind, binding })
+        : undefined;
+    if (kind !== "operation" || typeof name !== "string") return undefined;
+    if (selection === undefined) return Object.freeze({ kind, name });
+    if (!Array.isArray(selection)) return undefined;
+    const keys: unknown[] = Array.from(selection);
+    if (!keys.every((key) => typeof key === "string")) return undefined;
+    return Object.freeze({
+      kind,
+      name,
+      selection: Object.freeze(keys as string[]),
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Admit a request by value: the address and context are read once into a
+ * frozen request, so selection, identity checks and frame encoding all see
+ * the same request. The context must be one `Context.parse` made.
+ */
+export function admitRequest(
+  request: OperationRequest,
+): OperationRequest | BoundaryFailure {
+  let parts: OperationRequest;
+  try {
+    const { interface: view, address, context } = request;
+    parts = { interface: view, address, context };
+  } catch {
+    return failure("invalid-request");
+  }
+  const address = copyAddress(parts.address);
+  if (address === undefined) return failure("invalid-request");
+  const shape = admitAddress(address);
+  if (shape !== undefined) return shape;
+  const context = admitContext(parts.context);
+  if (context !== undefined) return context;
+  return Object.freeze({
+    interface: parts.interface,
+    address,
+    context: parts.context,
+  });
+}
+
+function admitBindingKey(key: unknown): BoundaryFailure | undefined {
+  if (typeof key !== "string" || key.length === 0)
+    return failure("invalid-request", "/binding");
+  return hasLoneSurrogate(key)
+    ? failure("unpaired-string", "/binding")
+    : undefined;
+}
+
+/**
+ * Admit a binding request by value, as `admitRequest` does for operations:
+ * each member is read once into the frozen request the provider receives,
+ * so later mutation or getter answers reach neither checks nor provider.
+ */
+function admitBindingRequest(
+  request: BindingRequest,
+): BindingRequest | BoundaryFailure {
+  let parts: { interface: unknown; binding: unknown; context: unknown };
+  try {
+    const { interface: view, binding, context } = request;
+    parts = { interface: view, binding, context };
+  } catch {
+    return failure("invalid-request");
+  }
+  const key = admitBindingKey(parts.binding);
+  if (key !== undefined) return key;
+  const context = admitContext(parts.context);
+  if (context !== undefined) return context;
+  return Object.freeze({
+    interface: parts.interface as InterfaceView,
+    binding: parts.binding as string,
+    context: parts.context as Context | undefined,
+  });
+}
+
+/** Read a binding preflight answer once into a frozen copy, or undefined if it is not one. */
+function snapshotAnswer(value: unknown): PreflightAnswer | undefined {
+  try {
+    if (typeof value !== "object" || value === null) return undefined;
+    const { kind } = value as { kind?: unknown };
+    if (kind === "error") {
+      const { error } = value as { error?: unknown };
+      return InvocationError.is(error)
+        ? Object.freeze({ kind, error })
+        : undefined;
+    }
+    if (kind !== "answer") return undefined;
+    const { challenge } = value as { challenge?: unknown };
+    return challenge === null || ContextChallenge.is(challenge)
+      ? Object.freeze({ kind, challenge })
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Read an operation preflight result once into a frozen copy, or undefined if it is not one. */
+export function snapshotPreflight(
+  value: unknown,
+): OperationPreflight | undefined {
+  try {
+    if (typeof value !== "object" || value === null) return undefined;
+    const { kind } = value as { kind?: unknown };
+    if (kind === "error") {
+      const { error } = value as { error?: unknown };
+      return InvocationError.is(error)
+        ? Object.freeze({ kind, error })
+        : undefined;
+    }
+    if (kind !== "answer") return undefined;
+    const { binding, challenge } = value as {
+      binding?: unknown;
+      challenge?: unknown;
+    };
+    if (
+      typeof binding !== "string" ||
+      isBoundaryFailure(admitBindingKey(binding))
+    )
+      return undefined;
+    return challenge === null || ContextChallenge.is(challenge)
+      ? Object.freeze({ kind, binding, challenge })
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Resolve an address using only the document and routing knowledge. */
+export function select(
+  view: InterfaceView,
+  address: OperationAddress,
+  router: CanActOnKind,
+): { readonly binding: string } | InvocationError {
+  if (address.kind === "binding") {
+    // Explicit addressing bypasses binding selection and routing knowledge.
+    return view.binding(address.binding) !== undefined
+      ? { binding: address.binding }
+      : InvocationError.bindingNotFound();
+  }
+  const operation = view.operationIdentifiedBy(address.name);
+  if (operation === undefined) return InvocationError.operationNotFound();
+  if (address.selection !== undefined) {
+    // Admit the entire list before any support query or prefix choice.
+    for (const key of address.selection) {
+      if (view.binding(key)?.operation !== operation)
+        return InvocationError.bindingNotFound();
+    }
+    const chosen = address.selection.find((key) =>
+      router.canActOn(view.binding(key)?.kind ?? ""),
+    );
+    return chosen !== undefined
+      ? { binding: chosen }
+      : InvocationError.bindingNotFound();
+  }
+  const supported = view
+    .operationBindings(operation)
+    .filter((binding) => router.canActOn(binding.kind));
+  if (supported.length > 1)
+    return InvocationError.selectionRequired(
+      supported.map((binding) => binding.key),
+    );
+  const sole = supported[0];
+  return sole !== undefined
+    ? { binding: sole.key }
+    : InvocationError.bindingNotFound();
+}
+
+function admitProviderOutcome(
+  value: unknown,
+  io: ProviderIo,
+  record: (finding: BoundaryFailure) => void,
+): Outcome {
+  // Read once. A value that is not an Outcome is refused here and never handed back:
+  // the lifecycle would read it again, and a getter could then answer a reserved code or success.
+  const outcome = snapshotOutcome(value);
+  if (outcome === undefined) {
+    io.reportDiagnostic(value);
+    record(failure("invalid-outcome"));
+    return errorOutcome(InvocationError.executionFailed());
+  }
+  if (
+    outcome.kind === "error" &&
+    RESERVED_PROVIDER_CODES.has(outcome.error.code)
+  ) {
+    record(failure("reserved-provider-code", "/error/code"));
+    return errorOutcome(InvocationError.executionFailed());
+  }
+  return outcome;
+}
+
+function attempt(
+  provider: BindingInvoker,
+  limits: InvocationLimits,
+  resolved: BindingRequest | InvocationError,
+  signal: AbortSignal | undefined,
+  selected?: string,
+): Invocation {
+  return Invocation.create(
+    limits,
+    signal,
+    async (io, local, scope) => {
+      // Selection failures belong to the invocation and are not provider codes.
+      if (resolved instanceof InvocationError) return errorOutcome(resolved);
+      if (resolved.interface.binding(resolved.binding) === undefined)
+        return errorOutcome(InvocationError.bindingNotFound());
+      const outcome: unknown = await provider.handleInvoke(resolved, io, local);
+      return admitProviderOutcome(outcome, io, (finding) =>
+        scope.recordFinding(finding),
+      );
+    },
+    selected,
+  );
+}
+
+/** Checked binding invocation (Rust `BindingInvokerExt::invoke_with_limits`). */
+export function invokeBinding(
+  provider: BindingInvoker,
+  request: BindingRequest,
+  options?: InvokeOptions,
+): Admission<Invocation> {
+  const call = admitOptions(options);
+  if (isBoundaryFailure(call)) return refused(call);
+  const admittedRequest = admitBindingRequest(request);
+  if (isBoundaryFailure(admittedRequest)) return refused(admittedRequest);
+  return admitted(attempt(provider, call.limits, admittedRequest, call.signal));
+}
+
+async function runPreflight(
+  provider: BindingInvoker,
+  limits: InvocationLimits,
+  request: BindingRequest | InvocationError,
+  external: AbortSignal | undefined,
+): Promise<PreflightAnswer> {
+  const cancelled: PreflightAnswer = {
+    kind: "error",
+    error: InvocationError.cancelled(),
+  };
+  if (request instanceof InvocationError)
+    return { kind: "error", error: request };
+  const local = new AbortController();
+  const onAbort = (): void => {
+    let reason: unknown;
+    try {
+      reason = external?.reason;
+    } catch {
+      // An unreadable reason still cancels, with the default reason.
+    }
+    local.abort(reason);
+  };
+  const failed: PreflightAnswer = {
+    kind: "error",
+    error: InvocationError.executionFailed(),
+  };
+  let answer: PreflightAnswer;
+  try {
+    // A signal that throws here, after admission, is ERR_EXECUTION_FAILED before any provider work.
+    if (external?.aborted) return cancelled;
+    if (request.interface.binding(request.binding) === undefined)
+      return { kind: "error", error: InvocationError.bindingNotFound() };
+    external?.addEventListener("abort", onAbort, { once: true });
+    const abandoned = new Promise<PreflightAnswer>((resolve) => {
+      local.signal.addEventListener("abort", () => resolve(cancelled), {
+        once: true,
+      });
+    });
+    // Read once: later checks never re-read a provider getter.
+    answer =
+      snapshotAnswer(
+        await Promise.race([
+          provider.handlePreflight(request, local.signal),
+          abandoned,
+        ]),
+      ) ?? failed;
+  } catch {
+    answer = failed;
+  } finally {
+    try {
+      external?.removeEventListener("abort", onAbort);
+    } catch {
+      // As at settlement: the caller's listener is not ours to keep, and the answer stands.
+    }
+    local.abort();
+  }
+  if (answer.kind === "error") {
+    // Requirements belong only to the successful advisory result.
+    if (
+      answer.error.code === "CONTEXT_REQUIRED" ||
+      RESERVED_PROVIDER_CODES.has(answer.error.code)
+    )
+      answer = failed;
+  }
+  const encoded =
+    answer.kind === "error"
+      ? answer.error.toText()
+      : (answer.challenge?.value.text ?? "null");
+  if (utf8Exceeds(encoded, limits.maxErrorBytes)) return failed;
+  return answer;
+}
+
+/** Checked binding preflight. `null` is no prediction, not a promise. */
+export function preflightBinding(
+  provider: BindingInvoker,
+  request: BindingRequest,
+  options?: InvokeOptions,
+): Admission<Promise<PreflightAnswer>> {
+  const call = admitOptions(options);
+  if (isBoundaryFailure(call)) return refused(call);
+  const admittedRequest = admitBindingRequest(request);
+  if (isBoundaryFailure(admittedRequest)) return refused(admittedRequest);
+  return admitted(
+    runPreflight(provider, call.limits, admittedRequest, call.signal),
+  );
+}
+
+/** Operation invoker over one binding invoker with routing knowledge. */
+export class DefaultOperationInvoker implements OperationInvoker {
+  readonly #provider: BindingInvoker & CanActOnKind;
+  /** Read once at construction; a refusal here refuses every call. */
+  readonly #limits: Partial<InvocationLimits> | BoundaryFailure;
+
+  /** Never throws: unreadable or invalid `limits` refuse every later call with `invalid-limits`. */
+  constructor(
+    provider: BindingInvoker & CanActOnKind,
+    limits?: Partial<InvocationLimits>,
+  ) {
+    this.#provider = provider;
+    this.#limits = limitOverrides(limits);
+  }
+
+  /**
+   * Select without context, schema work or provider work other than canActOn.
+   * The request is used as given: unlike invoke and preflight, this admits nothing.
+   */
+  select(request: OperationRequest):
+    | {
+        /** Key of the selected binding. It reserves nothing, since invoke and preflight select again. */
+        readonly binding: string;
+      }
+    | InvocationError {
+    return select(request.interface, request.address, this.#provider);
+  }
+
+  #resolve(request: OperationRequest): BindingRequest | InvocationError {
+    const selected = this.select(request);
+    if (selected instanceof InvocationError) return selected;
+    return Object.freeze({
+      interface: request.interface,
+      binding: selected.binding,
+      context: request.context,
+    });
+  }
+
+  invoke(
+    request: OperationRequest,
+    options?: InvokeOptions,
+  ): Admission<Invocation> {
+    const call = admitOptions(options, this.#limits);
+    if (isBoundaryFailure(call)) return refused(call);
+    const admittedRequest = admitRequest(request);
+    if (isBoundaryFailure(admittedRequest)) return refused(admittedRequest);
+    const resolved = this.#resolve(admittedRequest);
+    // The selection is fixed at construction, before an already-aborted signal settles the attempt.
+    const selected =
+      resolved instanceof InvocationError ? undefined : resolved.binding;
+    return admitted(
+      attempt(this.#provider, call.limits, resolved, call.signal, selected),
+    );
+  }
+
+  preflight(
+    request: OperationRequest,
+    options?: InvokeOptions,
+  ): Admission<Promise<OperationPreflight>> {
+    const call = admitOptions(options, this.#limits);
+    if (isBoundaryFailure(call)) return refused(call);
+    const admittedRequest = admitRequest(request);
+    if (isBoundaryFailure(admittedRequest)) return refused(admittedRequest);
+    const resolved = this.#resolve(admittedRequest);
+    return admitted(
+      runPreflight(this.#provider, call.limits, resolved, call.signal).then(
+        (answer): OperationPreflight => {
+          if (answer.kind === "error") return answer;
+          if (resolved instanceof InvocationError)
+            return { kind: "error", error: resolved };
+          return {
+            kind: "answer",
+            binding: resolved.binding,
+            challenge: answer.challenge,
+          };
+        },
+      ),
+    );
+  }
+}
