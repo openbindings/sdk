@@ -617,7 +617,7 @@ terminal, read from `output` after every committed output and from
 | `ERR_OPERATION_NOT_FOUND`        | No operation key or alias equals the name.                                                                |
 | `ERR_BINDING_NOT_FOUND`          | The binding is absent, outside the operation, or no accepted candidate is supported.                      |
 | `ERR_BINDING_SELECTION_REQUIRED` | More than one supported candidate and no `selection`; `data.candidates` lists them. Nothing chooses.       |
-| `CONTEXT_REQUIRED`               | The provider asks for context before any output or effect. Nothing retries with new context.              |
+| `CONTEXT_REQUIRED`               | The provider asks for binding context before any output or effect. Nothing retries with new context.      |
 | `ERR_REFUSED`                    | The provider declined before any effect.                                                                  |
 | `ERR_CANCELLED`                  | Cancelled or abandoned. No rollback or external stop is claimed.                                          |
 | `ERR_EXECUTION_FAILED`           | Provider, host or boundary failure; effects may have happened. Details stay in `control`.                 |

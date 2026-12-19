@@ -366,8 +366,12 @@ An attempt ends in exactly one terminal, `complete` or a portable
 `preflight` return `{ status: "refused", failure }` for a malformed request,
 options or limits, and never throw for them. `Json` holds exact JSON text in
 plain JavaScript and needs no disposal. It is not the Wasm-owned `ExactJson`.
-`Context` may hold secrets: it is carried by value and its `toString` is
-redacted.
+A request's `context` holds binding context, information for the selected
+binding beyond the document's declarations and the operation's input and output
+values. The binding's source kind gives it meaning. The field can be `undefined`,
+as in the example below. Some bindings need context to proceed, and others need
+none.
+`Context` may hold secrets: it is carried by value and its `toString` is redacted.
 
 ### Use
 

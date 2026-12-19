@@ -4,6 +4,16 @@ Start with [call an operation](first-call.md) for the shortest call, and
 [handle every outcome](document-to-typed-result.md) for a complete application
 with an in-process kind implementation.
 
+An invocation is an attempt to carry out an operation through a realization.
+The project's binding-invoker and operation-invoker interfaces are one voluntary
+pattern for making an invocation, and other patterns can invoke the same
+binding. An invocation can supply operation inputs, receive operation outputs
+and provide binding context for the selected binding. Binding context is
+information for that binding beyond the document's declarations and the
+operation's input and output values. The binding's source kind interprets it.
+A request can omit context. Some bindings need it to proceed, and others need
+none.
+
 `BindingInvoker` runs an explicitly named binding from an owned conformant
 interface. Import `BindingInvokerExt` to call its checked methods directly.
 `OperationInvoker` describes operation invocation; `DefaultOperationInvoker<P>`
@@ -32,9 +42,9 @@ prepares schemas, sends input, observes the terminal and decodes a typed output.
 Use `DefaultOperationInvoker::new(provider)` and `invoker.invoke(request, control)`
 for a lazy call. Schema assessment is an independent application choice.
 
-Requests own the original `ConformantDocument`, address and optional opaque
-`openbindings_context::Context`. No source/binding carrier is copied or sliced on
-the provider's behalf. A draft must establish conformance before becoming a request;
+Requests own the original `ConformantDocument`, address and optional binding
+context as an opaque `openbindings_context::Context`. No source/binding carrier
+is copied or sliced on the provider's behalf. A draft must establish conformance before becoming a request;
 opaque document data still obeys document admission. Wire decoding rejects malformed
 outer fields, and context in which any object repeats a decoded member name, through
 local `BoundaryFailure`, separately from invocation terminals.
