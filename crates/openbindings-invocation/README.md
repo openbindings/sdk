@@ -16,8 +16,12 @@ For a complete protocol implementation walkthrough, read
 `OperationInvoker` identifies operations, selects bindings and delegates the exchange.
 `DefaultOperationInvoker::new(provider)` supplies that implementation over a
 binding invoker. Neither invoker checks the operation's value schemas. A caller
-can evaluate them separately before sending or using each value. The SDK chooses
-no async runtime, registry, transport, credential store or retry policy.
+can evaluate them separately before sending or using each value. A request can
+also carry binding context, which gives the selected binding information beyond
+the document's declarations and the operation's input and output values. The
+binding's source kind interprets that context. A request can leave it out. Some
+bindings cannot proceed without it, and others need none. The SDK chooses no
+async runtime, registry, transport, credential store or retry policy.
 
 In-process requests retain the complete proof, including any draft native
 references. The current opening payload carries only the authored interface.
@@ -129,8 +133,9 @@ credits bound SDK-mediated progress.
 Arbitrary provider CPU remains the provider's cooperative responsibility.
 
 `BindingRequest` and `OperationRequest` own the original `ConformantDocument`,
-address and optional opaque `openbindings_context::Context`. Their JSON decoders
-admit closed opening payloads and require document conformance. Context follows
+address and optional binding context as an opaque
+`openbindings_context::Context`. Their JSON decoders admit closed opening
+payloads and require document conformance. Context follows
 the shared
 [SDK admission policy](https://github.com/openbindings/sdk/blob/main/crates/openbindings-context/README.md):
 an object anywhere in it that repeats a decoded member name is refused as
