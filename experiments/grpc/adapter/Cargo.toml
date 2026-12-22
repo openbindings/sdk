@@ -1,0 +1,41 @@
+[package]
+name = "grpc-kind-trial"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Isolated prototype of a descriptor-driven gRPC binding resolver and adapter for the OpenBindings 0.2 preview. Not a package."
+
+# Standalone: never part of an enclosing workspace.
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# The `Body` trait and `Frame` type tonic 0.14 already depends on, named directly by
+# the response-bound watch (`src/bound.rs`). No new crate enters the graph.
+http-body = "1"
+openbindings = { git = "https://github.com/openbindings/sdk", rev = "66da8938172255bffb37c5f169bd85c0f2575b9c" }
+prost = "0.14.6"
+prost-types = "0.14.6"
+prost-reflect = { version = "0.16.5", features = ["serde"] }
+serde = "1"
+tokio = { version = "1.54.1", features = ["rt", "sync", "time"] }
+tokio-stream = "0.1.19"
+tonic = "0.14.9"
+# Generated v1/v1alpha reflection clients only.
+tonic-reflection = { version = "0.14.9", default-features = false }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "net", "rt"] }
+tokio-stream = { version = "0.1.19", features = ["net"] }
+tonic-prost = "0.14.9"
+# Default `server` feature: the synthetic loopback reflection servers only.
+tonic-reflection = "0.14.9"
+
+[build-dependencies]
+tonic-prost-build = "0.14.9"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

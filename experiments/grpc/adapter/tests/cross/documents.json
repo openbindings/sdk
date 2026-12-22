@@ -1,0 +1,118 @@
+{
+  "$comment": "Cross-check document cases: base.obi.json plus an RFC 6902 patch (add, remove, replace, move, copy), applied in order through the SDK's Document::edit. The port token in locations is replaced by the harness port in the base and in patch values unless substitute_port is false. obi is 'valid' or {invalid:[rules]}; an invalid document never reaches the adapter. sources.rpc is 'accepted' | 'kind_unsupported' | {refused:class}. bindings.<key> is {shape,path} | 'deferred_reflection' | 'kind_unsupported' | {refused:class}; source_refused means the source's class. Unlisted bindings take base_bindings; '*' overrides every unlisted binding. pending cases accept any pre-dispatch refusal in place of the expectation.",
+  "base_bindings": {
+    "lookupStock.rpc": {"shape": "unary", "path": "/local.b1.Stock/Lookup"},
+    "watchStock.rpc": {"shape": "server_streaming", "path": "/local.b1.Stock/Watch"},
+    "collectNotes.rpc": {"shape": "client_streaming", "path": "/local.b1.Stock/Collect"},
+    "exchangeNotes.rpc": {"shape": "bidi_streaming", "path": "/local.b1.Stock/Exchange"}
+  },
+  "cases": [
+    {"id": "DOC-P-001", "patch": [], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-002", "patch": [{"op": "replace", "path": "/sources/rpc/data/location", "value": "grpc://[::1]:PORT"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-003", "patch": [{"op": "replace", "path": "/sources/rpc/data/location", "value": "127.0.0.1:PORT"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-004", "patch": [{"op": "replace", "path": "/sources/rpc/data/location", "value": "grpcs://127.0.0.1:PORT"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-005", "patch": [{"op": "remove", "path": "/sources/rpc/data/content"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"*": "deferred_reflection"}}},
+    {"id": "DOC-P-006", "patch": [{"op": "replace", "path": "/sources/rpc/data/content", "value": {}}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"*": {"refused": "selector_unresolved"}}}},
+    {"id": "DOC-P-007", "patch": [{"op": "add", "path": "/sources/rpc/data/content/file/-", "value": {
+      "name": "legacy.proto", "package": "local.b1.legacy",
+      "messageType": [{"name": "Old", "field": [{"name": "id", "number": 1, "label": "LABEL_REQUIRED", "type": "TYPE_INT32", "jsonName": "id"}]}],
+      "service": [{"name": "Legacy", "method": [{"name": "Get", "inputType": ".local.b1.legacy.Old", "outputType": ".local.b1.legacy.Old"}]}]
+    }}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-008", "patch": [
+      {"op": "add", "path": "/sources/rpc/data/content/file/-", "value": {
+        "name": "legacy.proto", "package": "local.b1.legacy",
+        "messageType": [{"name": "Old", "field": [{"name": "id", "number": 1, "label": "LABEL_REQUIRED", "type": "TYPE_INT32", "jsonName": "id"}]}],
+        "service": [{"name": "Legacy", "method": [{"name": "Get", "inputType": ".local.b1.legacy.Old", "outputType": ".local.b1.legacy.Old"}]}]
+      }},
+      {"op": "add", "path": "/operations/legacyGet", "value": {}},
+      {"op": "add", "path": "/bindings/legacyGet.rpc", "value": {"operation": "legacyGet", "source": "rpc", "data": {"selector": "local.b1.legacy.Legacy/Get"}}}
+    ], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"legacyGet.rpc": {"refused": "closure_out_of_range"}}}},
+    {"id": "DOC-P-009", "patch": [{"op": "add", "path": "/operations/watchStock/x-cardinality", "value": "unary"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-010", "patch": [
+      {"op": "add", "path": "/bindings/exchangeNotes.rpc/idempotent", "value": true},
+      {"op": "add", "path": "/bindings/lookupStock.rpc/preference", "value": 5}
+    ], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-011", "pending": true, "patch": [
+      {"op": "move", "from": "/sources/rpc/data/content/file/0/messageType", "path": "/sources/rpc/data/content/file/0/message_type"},
+      {"op": "move", "from": "/sources/rpc/data/content/file/0/service/0/method/0/inputType", "path": "/sources/rpc/data/content/file/0/service/0/method/0/input_type"},
+      {"op": "move", "from": "/sources/rpc/data/content/file/0/message_type/0/field/0/jsonName", "path": "/sources/rpc/data/content/file/0/message_type/0/field/0/json_name"}
+    ], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-012", "pending": true, "patch": [
+      {"op": "replace", "path": "/sources/rpc/data/content/file/0/messageType/0/field/0/label", "value": 1},
+      {"op": "replace", "path": "/sources/rpc/data/content/file/0/messageType/0/field/0/type", "value": 9}
+    ], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-013", "patch": [{"op": "replace", "path": "/sources/rpc/data/content", "value": "syntax = \"proto3\";\npackage local.b1;\nservice Stock {\n  rpc Lookup(Item) returns (StockLevel);\n  rpc Watch(Item) returns (stream StockLevel);\n  rpc Collect(stream Note) returns (StockLevel);\n  rpc Exchange(stream Note) returns (stream Note);\n}\nmessage Item { string sku = 1; }\nmessage StockLevel { int32 count = 1; }\nmessage Note { string text = 1; }\n"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-014", "patch": [
+      {"op": "add", "path": "/sources/rpc/description", "value": "synthetic loopback"},
+      {"op": "add", "path": "/sources/rpc/x-note", "value": "ignored by the kind"}
+    ], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-015", "patch": [{"op": "replace", "path": "/sources/rpc/data/location", "value": "grpc://localhost:PORT"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-016", "patch": [{"op": "replace", "path": "/sources/rpc/data/location", "value": "grpc://127.0.0.1:443"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-017", "patch": [{"op": "replace", "path": "/sources/rpc/data/location", "value": "grpc://127.0.0.2:PORT"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-018", "patch": [{"op": "replace", "path": "/sources/rpc/data/location", "value": "grpc://example.invalid:443"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-019", "patch": [
+      {"op": "add", "path": "/sources/rpc/data/content/file/0/service/0/method/-", "value": {"name": "Gone", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel"}},
+      {"op": "add", "path": "/operations/gone", "value": {}},
+      {"op": "add", "path": "/bindings/gone.rpc", "value": {"operation": "gone", "source": "rpc", "data": {"selector": "local.b1.Stock/Gone"}}}
+    ], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"gone.rpc": {"shape": "unary", "path": "/local.b1.Stock/Gone"}}}},
+    {"id": "DOC-P-020", "patch": [{"op": "add", "path": "/sources/rpc/data/content/file/0/service/0/method/0/serverStreaming", "value": true}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"lookupStock.rpc": {"shape": "server_streaming", "path": "/local.b1.Stock/Lookup"}}}},
+    {"id": "DOC-P-021", "patch": [{"op": "add", "path": "/schemas/StockLevel/required", "value": ["count"]}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-022", "patch": [{"op": "add", "path": "/sources/rpc/data/content/file/0/service/0/method/0/options", "value": {"deprecated": true, "idempotencyLevel": "NO_SIDE_EFFECTS"}}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-023", "patch": [{"op": "add", "path": "/sources/rpc/data/content/file/0/service/0/method/0/clientStreaming", "value": false}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-024", "patch": [{"op": "remove", "path": "/operations/lookupStock/input"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
+    {"id": "DOC-P-025", "patch": [{"op": "copy", "from": "/bindings/watchStock.rpc", "path": "/bindings/watchAgain.rpc"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"watchAgain.rpc": {"shape": "server_streaming", "path": "/local.b1.Stock/Watch"}}}},
+
+    {"id": "DOC-N-001", "patch": [
+      {"op": "move", "from": "/sources/rpc/data/location", "path": "/sources/rpc/location"},
+      {"op": "move", "from": "/sources/rpc/data/content", "path": "/sources/rpc/content"},
+      {"op": "remove", "path": "/sources/rpc/data"},
+      {"op": "remove", "path": "/sources/rpc/kind"},
+      {"op": "add", "path": "/sources/rpc/bindingSpec", "value": "openbindings.grpc@1"}
+    ], "expect": {"obi": {"invalid": ["OBI-02"]}}},
+    {"id": "DOC-N-002", "patch": [{"op": "move", "from": "/sources/rpc/data/location", "path": "/sources/rpc/location"}], "expect": {"obi": {"invalid": ["OBI-02"]}}},
+    {"id": "DOC-N-003", "patch": [
+      {"op": "move", "from": "/bindings/lookupStock.rpc/data/selector", "path": "/bindings/lookupStock.rpc/selector"},
+      {"op": "remove", "path": "/bindings/lookupStock.rpc/data"}
+    ], "expect": {"obi": {"invalid": ["OBI-02"]}}},
+    {"id": "DOC-N-004", "patch": [{"op": "add", "path": "/operations/watchStock/stream", "value": true}], "expect": {"obi": {"invalid": ["OBI-02"]}}},
+    {"id": "DOC-N-005", "patch": [{"op": "replace", "path": "/bindings/lookupStock.rpc/source", "value": "grpc"}], "expect": {"obi": {"invalid": ["OBI-07"]}}},
+    {"id": "DOC-N-006", "patch": [{"op": "replace", "path": "/sources/rpc/kind", "value": ""}], "expect": {"obi": {"invalid": ["OBI-02"]}}},
+    {"id": "DOC-N-007", "patch": [{"op": "add", "path": "/bindings/lookupStock.rpc/kind", "value": "local.grpc.ac13"}], "expect": {"obi": {"invalid": ["OBI-02"]}}},
+
+    {"id": "DOC-N-101", "patch": [{"op": "replace", "path": "/sources/rpc/kind", "value": "openbindings.grpc@1"}], "expect": {"obi": "valid", "sources": {"rpc": "kind_unsupported"}, "bindings": {"*": "kind_unsupported"}}},
+    {"id": "DOC-N-102", "patch": [{"op": "replace", "path": "/sources/rpc/kind", "value": "local.grpc.AC13"}], "expect": {"obi": "valid", "sources": {"rpc": "kind_unsupported"}, "bindings": {"*": "kind_unsupported"}}},
+    {"id": "DOC-N-103", "patch": [{"op": "replace", "path": "/sources/rpc/kind", "value": "local.grpc.ac13@1"}], "expect": {"obi": "valid", "sources": {"rpc": "kind_unsupported"}, "bindings": {"*": "kind_unsupported"}}},
+    {"id": "DOC-N-104", "patch": [{"op": "remove", "path": "/sources/rpc/data"}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "data_absent"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-105", "patch": [{"op": "replace", "path": "/sources/rpc/data", "value": null}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "data_not_object"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-106", "patch": [{"op": "replace", "path": "/sources/rpc/data", "value": "grpc://127.0.0.1:PORT"}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "data_not_object"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-107", "patch": [{"op": "remove", "path": "/sources/rpc/data/location"}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "location_missing"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-108", "patch": [{"op": "replace", "path": "/sources/rpc/data/location", "value": null}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "location_invalid"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-109", "patch": [{"op": "replace", "path": "/sources/rpc/data/location", "value": "grpc://127.0.0.1:PORT/"}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "location_invalid"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-110", "substitute_port": false, "patch": [], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "location_invalid"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-111", "patch": [{"op": "replace", "path": "/sources/rpc/data/content", "value": null}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "content_invalid_type"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-112", "patch": [{"op": "replace", "path": "/sources/rpc/data/content", "value": []}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "content_invalid_type"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-113", "patch": [{"op": "replace", "path": "/sources/rpc/data/content", "value": 42}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "content_invalid_type"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-114", "patch": [{"op": "add", "path": "/sources/rpc/data/content/x-note", "value": "hi"}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "content_unknown_member"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-115", "patch": [{"op": "add", "path": "/sources/rpc/data/content/file/0/messageType/0/field/0/fieldX", "value": 1}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "content_unknown_member"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-116", "patch": [{"op": "add", "path": "/sources/rpc/data/content/file/0/service/0/method/0/options", "value": {"[local.ext.audit]": true}}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "content_extension_member"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-117", "patch": [{"op": "replace", "path": "/sources/rpc/data/content/file/0/service/0/method/0/inputType", "value": ".local.b1.Missing"}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "content_unbuildable"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-118", "patch": [{"op": "add", "path": "/sources/rpc/data/tls", "value": true}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "data_unknown_member"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-119", "patch": [{"op": "add", "path": "/sources/rpc/data/selector", "value": "local.b1.Stock/Lookup"}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "data_unknown_member"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-120", "patch": [{"op": "remove", "path": "/bindings/lookupStock.rpc/data"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"lookupStock.rpc": {"refused": "binding_data_absent"}}}},
+    {"id": "DOC-N-121", "patch": [{"op": "replace", "path": "/bindings/lookupStock.rpc/data", "value": null}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"lookupStock.rpc": {"refused": "binding_data_not_object"}}}},
+    {"id": "DOC-N-122", "patch": [{"op": "replace", "path": "/bindings/lookupStock.rpc/data", "value": {}}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"lookupStock.rpc": {"refused": "selector_missing"}}}},
+    {"id": "DOC-N-123", "patch": [{"op": "replace", "path": "/bindings/lookupStock.rpc/data/selector", "value": "local.b1.stock/Lookup"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"lookupStock.rpc": {"refused": "selector_unresolved"}}}},
+    {"id": "DOC-N-124", "patch": [{"op": "replace", "path": "/bindings/lookupStock.rpc/data/selector", "value": "/local.b1.Stock/Lookup"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"lookupStock.rpc": {"refused": "selector_malformed"}}}},
+    {"id": "DOC-N-125", "patch": [{"op": "add", "path": "/bindings/watchStock.rpc/data/streaming", "value": false}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"watchStock.rpc": {"refused": "binding_data_unknown_member"}}}},
+    {"id": "DOC-N-126", "patch": [
+      {"op": "remove", "path": "/sources/rpc/data/content"},
+      {"op": "replace", "path": "/bindings/lookupStock.rpc/data/selector", "value": "local.b1.Stock.Lookup"}
+    ], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"*": "deferred_reflection", "lookupStock.rpc": {"refused": "selector_malformed"}}}},
+    {"id": "DOC-N-127", "patch": [{"op": "add", "path": "/sources/rpc/data/x-note", "value": "n"}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "data_unknown_member"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-128", "$comment": "Message and service share local.b1.legacy.Old: the pool refuses the duplicate symbol.", "patch": [{"op": "add", "path": "/sources/rpc/data/content/file/-", "value": {
+      "name": "legacy.proto", "package": "local.b1.legacy",
+      "messageType": [{"name": "Old", "field": [{"name": "id", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_INT32", "jsonName": "id"}]}],
+      "service": [{"name": "Old", "method": [{"name": "Get", "inputType": ".local.b1.legacy.Old", "outputType": ".local.b1.legacy.Old"}]}]
+    }}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "content_unbuildable"}}, "bindings": {"*": {"refused": "source_refused"}}}}
+  ]
+}

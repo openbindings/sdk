@@ -1,0 +1,345 @@
+//! Binding interpretation: what one binding of a conformant OBI denotes under the
+//! prototype kind. [`GrpcBinding::resolve`] depends on no host, runtime or invocation
+//! pattern. [`GrpcBinding::resolve_reflecting`] is the opt-in path that may dial,
+//! and only for a location-only source; it shares every step here except where the
+//! descriptor set comes from. [`GrpcBinding::attempt`] is that path and the bound
+//! call's authorization as one attempt under one deadline.
+use openbindings::{Binding, JsonKind, JsonMember, JsonRef, JsonValue};
+use prost_reflect::{DescriptorPool, MethodDescriptor};
+use tokio::time::Instant;
+use tonic::codegen::http::uri::PathAndQuery;
+
+use crate::{
+    PROTOTYPE_KIND,
+    address::DialAddress,
+    budget::Budget,
+    call::{self, Interaction},
+    descriptor,
+    error::{Refusal, ResolveError},
+    host::{self, LoopbackGrant},
+    reflect::Reflection,
+};
+
+const LOCATION_ONLY: &str = "a location-only source on the synchronous path; its schema comes from \
+     Server Reflection, which only GrpcBinding::resolve_reflecting opts into";
+
+/// The interaction shape the method descriptor declares (GRPC-P-04). The operation
+/// carries no cardinality; this is read from the schema alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// One request message, one response message.
+    Unary,
+    /// One request message, a stream of response messages.
+    ServerStreaming,
+    /// A stream of request messages closed by the caller, one response message.
+    ClientStreaming,
+    /// Full-duplex request and response streams.
+    Bidirectional,
+}
+
+impl Shape {
+    pub(crate) fn of(method: &MethodDescriptor) -> Self {
+        match (method.is_client_streaming(), method.is_server_streaming()) {
+            (false, false) => Self::Unary,
+            (false, true) => Self::ServerStreaming,
+            (true, false) => Self::ClientStreaming,
+            (true, true) => Self::Bidirectional,
+        }
+    }
+}
+
+/// One resolved binding: its dial address and the RPC method its selector names.
+#[derive(Clone, Debug)]
+pub struct GrpcBinding {
+    key: String,
+    location: DialAddress,
+    pub(crate) method: MethodDescriptor,
+    pub(crate) shape: Shape,
+    pub(crate) path: PathAndQuery,
+    /// For a reflected schema, the identity of the grant whose context fetched it.
+    reflected_under: Option<u64>,
+}
+
+impl GrpcBinding {
+    /// Interpret `binding` and its source. Every refusal here precedes any dispatch.
+    /// Nothing is dialed: a location-only source is not covered on this path.
+    pub fn resolve(binding: &Binding) -> Result<Self, ResolveError> {
+        let data = source_data(binding)?;
+        let (location, content) = source_parts(&data)?;
+        let content = content.ok_or(ResolveError::NotCovered(LOCATION_ONLY))?;
+        embedded(binding, location, content)
+    }
+
+    /// Opt-in resolution that may use Server Reflection (GRPC-P-01).
+    ///
+    /// With `content` present this is [`Self::resolve`]: reflection is never consulted
+    /// and `grant` is not read. With `content` absent, this call decides everything
+    /// before any stream is opened, and refuses without dialing: the selector grammar,
+    /// the grant's separate reflection consent ([`LoopbackGrant::authorize_reflection`])
+    /// and its coverage of the grant's metadata, no plaintext over `grpcs://`, and the
+    /// transport and destination decision [`Self::authorize`] makes for the call. The
+    /// returned future then reflects, within the grant's deadline counted from its
+    /// first poll, and binds the schema exactly as `resolve` binds embedded content.
+    /// Dropping the future cancels reflection.
+    ///
+    /// A reflected binding authorizes only under `grant` or a clone of it. The future
+    /// borrows neither argument, so it can be spawned.
+    pub fn resolve_reflecting(
+        binding: &Binding,
+        grant: &LoopbackGrant,
+    ) -> impl Future<Output = Result<Self, ResolveError>> + Send + use<> {
+        let prepared = prepare(binding, grant);
+        async move {
+            match prepared? {
+                Prepared::Resolved(resolved) => Ok(resolved),
+                Prepared::Reflect {
+                    key,
+                    location,
+                    selector,
+                    context,
+                    reflection,
+                } => {
+                    let pool = reflection.pool().await?;
+                    Self::bind(key, location, &pool, &selector, Some(context))
+                }
+            }
+        }
+    }
+
+    /// One explicit attempt: [`Self::resolve_reflecting`], then the bound call's
+    /// [`Self::authorize`], under one deadline.
+    ///
+    /// With `content` present, this is `resolve` followed by `authorize`, and the call
+    /// keeps the grant's deadline counted from its own dispatch. For a location-only
+    /// source, the grant's deadline becomes one absolute instant at the returned
+    /// future's first poll. That instant bounds reflection on both versions and then
+    /// the bound call. The call sends the time left as `grpc-timeout`. If the instant
+    /// has passed when the call would dispatch, the call is not dispatched: its
+    /// outputs end `Failed(Local(DeadlineElapsed))` and nothing is sent.
+    ///
+    /// Refusals are those of `resolve_reflecting`, and also the call's transport or
+    /// destination refusal as [`ResolveError::Refused`]. Dropping the future cancels
+    /// reflection.
+    ///
+    /// The [`Interaction`] is this attempt's one call. The binding is the one
+    /// `resolve_reflecting` yields. Authorizing it again is another, independent
+    /// invocation with its own deadline from dispatch, never charged with this
+    /// attempt's time.
+    pub fn attempt(
+        binding: &Binding,
+        grant: &LoopbackGrant,
+    ) -> impl Future<Output = Result<(Self, Interaction), ResolveError>> + Send + use<> {
+        let prepared = prepare(binding, grant);
+        let grant = grant.clone();
+        async move {
+            match prepared? {
+                Prepared::Resolved(resolved) => {
+                    let interaction = resolved.authorize(&grant).map_err(ResolveError::Refused)?;
+                    Ok((resolved, interaction))
+                }
+                Prepared::Reflect {
+                    key,
+                    location,
+                    selector,
+                    context,
+                    reflection,
+                } => {
+                    let deadline = Instant::now() + grant.deadline;
+                    let pool = reflection.pool_until(deadline).await?;
+                    let resolved = Self::bind(key, location, &pool, &selector, Some(context))?;
+                    let interaction = resolved
+                        .authorize_within(&grant, Budget::Until(deadline))
+                        .map_err(ResolveError::Refused)?;
+                    Ok((resolved, interaction))
+                }
+            }
+        }
+    }
+
+    /// Apply host-supplied binding context and obtain the handle the declared kind
+    /// selects. Refuses before dispatch on a transport or destination it cannot
+    /// authorize, or on a grant other than the one a reflected schema came under.
+    /// Builds a lazy channel, so it must run inside a Tokio runtime.
+    pub fn authorize(&self, grant: &LoopbackGrant) -> Result<Interaction, Refusal> {
+        self.authorize_within(grant, Budget::FromDispatch(grant.deadline))
+    }
+
+    /// [`Self::authorize`], with the bound call's deadline falling as `budget` says.
+    fn authorize_within(
+        &self,
+        grant: &LoopbackGrant,
+        budget: Budget,
+    ) -> Result<Interaction, Refusal> {
+        if self
+            .reflected_under
+            .is_some_and(|context| context != grant.context)
+        {
+            return Err(Refusal::ReflectedUnderAnotherGrant);
+        }
+        let destination = host::authorize(&self.location, grant)?;
+        Ok(call::interaction(self, destination, grant, budget))
+    }
+
+    /// The binding's key in the document.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+    /// The declared interaction shape.
+    pub fn shape(&self) -> Shape {
+        self.shape
+    }
+    /// The gRPC request path, `/<service>/<method>`.
+    pub fn path(&self) -> &str {
+        self.path.as_str()
+    }
+    /// The source's dial address.
+    pub fn location(&self) -> &DialAddress {
+        &self.location
+    }
+    /// The resolved method in the schema.
+    pub fn method(&self) -> &MethodDescriptor {
+        &self.method
+    }
+
+    /// The tail both paths share: the selector's method in `pool`, the range check,
+    /// the route from the resolved descriptor and the shape from the method alone.
+    fn bind(
+        key: String,
+        location: DialAddress,
+        pool: &DescriptorPool,
+        selector: &str,
+        reflected_under: Option<u64>,
+    ) -> Result<Self, ResolveError> {
+        let method = descriptor::method(pool, selector)?;
+        descriptor::check_range(&method)?;
+        // The gRPC route, from the resolved descriptor rather than the selector text.
+        let route = format!("/{}/{}", method.parent_service().full_name(), method.name());
+        let path = PathAndQuery::try_from(route.as_str())
+            .map_err(|_| ResolveError::Descriptor(format!("{route:?} is not a request path")))?;
+        Ok(Self {
+            key,
+            location,
+            shape: Shape::of(&method),
+            method,
+            path,
+            reflected_under,
+        })
+    }
+}
+
+/// Embedded `content`: the synchronous interpretation, in its original order.
+fn embedded(
+    binding: &Binding,
+    location: DialAddress,
+    content: JsonRef<'_>,
+) -> Result<GrpcBinding, ResolveError> {
+    let selector = selector(binding.data())?;
+    let pool = descriptor::pool(content)?;
+    GrpcBinding::bind(binding.key().to_owned(), location, &pool, &selector, None)
+}
+
+/// What the reflecting path decided before dialing.
+enum Prepared {
+    /// Supplied content: the synchronous resolution.
+    Resolved(GrpcBinding),
+    /// Location-only, with reflection authorized under the grant `context`.
+    Reflect {
+        key: String,
+        location: DialAddress,
+        selector: String,
+        context: u64,
+        reflection: Reflection,
+    },
+}
+
+fn prepare(binding: &Binding, grant: &LoopbackGrant) -> Result<Prepared, ResolveError> {
+    let data = source_data(binding)?;
+    let (location, content) = source_parts(&data)?;
+    if let Some(content) = content {
+        // Supplied content displaces reflection entirely (§6).
+        return embedded(binding, location, content).map(Prepared::Resolved);
+    }
+    let selector = selector(binding.data())?;
+    let reflection = Reflection::authorize(&location, &selector, grant)?;
+    Ok(Prepared::Reflect {
+        key: binding.key().to_owned(),
+        location,
+        selector,
+        context: grant.context,
+        reflection,
+    })
+}
+
+fn source_data(binding: &Binding) -> Result<JsonValue, ResolveError> {
+    let source = binding.source();
+    let kind = source.kind();
+    if kind != PROTOTYPE_KIND {
+        return Err(ResolveError::KindNotCovered(kind.into_owned()));
+    }
+    source
+        .data()
+        .ok_or_else(|| ResolveError::SourceData("data is required; it carries the location".into()))
+}
+
+/// The dial address and, when the member is present, object `content`. Absence of
+/// the member, never any value of it, selects reflection (§5).
+fn source_parts(data: &JsonValue) -> Result<(DialAddress, Option<JsonRef<'_>>), ResolveError> {
+    let members = data
+        .view()
+        .members()
+        .ok_or_else(|| ResolveError::SourceData("data must be an object".into()))?;
+    let (mut location, mut content) = (None, None);
+    for JsonMember { name, value } in members {
+        match name.as_str().as_deref() {
+            Some("location") => location = Some(value),
+            Some("content") => content = Some(value),
+            _ => {
+                return Err(ResolveError::SourceData(format!(
+                    "member {} is not defined by this reading",
+                    name.text()
+                )));
+            }
+        }
+    }
+    let location = location
+        .ok_or_else(|| ResolveError::SourceData("location is required".into()))?
+        .as_str()
+        .ok_or_else(|| ResolveError::SourceData("location must be a string".into()))?;
+    let location = DialAddress::parse(&location).map_err(ResolveError::Location)?;
+    let Some(content) = content else {
+        return Ok((location, None));
+    };
+    match content.kind() {
+        JsonKind::Object => Ok((location, Some(content))),
+        JsonKind::String => Err(ResolveError::NotCovered(
+            "string content, single-file .proto source text",
+        )),
+        _ => Err(ResolveError::SourceData(
+            "content must be a string or an object".into(),
+        )),
+    }
+}
+
+fn selector(data: Option<JsonValue>) -> Result<String, ResolveError> {
+    let data = data.ok_or_else(|| {
+        ResolveError::BindingData("data is required; it carries the selector".into())
+    })?;
+    let members = data
+        .view()
+        .members()
+        .ok_or_else(|| ResolveError::BindingData("data must be an object".into()))?;
+    let mut selector = None;
+    for JsonMember { name, value } in members {
+        if name.as_str().as_deref() != Some("selector") {
+            return Err(ResolveError::BindingData(format!(
+                "member {} is not defined by this reading",
+                name.text()
+            )));
+        }
+        let text = value
+            .as_str()
+            .ok_or_else(|| ResolveError::BindingData("selector must be a string".into()))?;
+        selector = Some(text.into_owned());
+    }
+    selector.ok_or_else(|| ResolveError::BindingData("selector is required".into()))
+}

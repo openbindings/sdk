@@ -1,0 +1,23 @@
+// Synthetic schema for the tests and the example only.
+syntax = "proto3";
+
+package local.shared;
+
+service Readings {
+  rpc Exchange(Reading) returns (Reading);
+  rpc Watch(Query) returns (stream Reading);
+}
+
+message Query {
+  string name = 1;
+}
+
+message Reading {
+  int64 signed = 1;
+  uint64 unsigned = 2;
+  bytes raw = 3;
+  optional int64 maybe_signed = 4;
+  optional bytes maybe_raw = 5;
+  Reading nested = 6;
+  map<string, Reading> by_name = 7;
+}

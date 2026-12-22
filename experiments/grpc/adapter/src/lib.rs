@@ -1,0 +1,51 @@
+//! Isolated prototype: a descriptor-driven gRPC binding resolver and adapter for the
+//! OpenBindings 0.2 preview, reading the unpublished `openbindings.grpc@1` candidate
+//! migrated to source `kind`/`data`. See `README.md` for scope, decisions and limits.
+//!
+//! Three entry points, kept apart, and one explicit composition of the last two:
+//!
+//! - [`GrpcBinding::resolve`] interprets one binding of a conformant OBI: source
+//!   `data.location` and `data.content`, binding `data.selector`. It needs no host,
+//!   runtime or network, and is independent of any invocation pattern.
+//! - [`GrpcBinding::resolve_reflecting`] is the one opt-in path that may dial. For a
+//!   location-only source it obtains the schema by Server Reflection under a grant
+//!   that separately authorizes it, then binds exactly as `resolve` does. With
+//!   `content` present it is `resolve`.
+//! - [`GrpcBinding::authorize`] applies host-supplied binding context
+//!   ([`LoopbackGrant`]) and returns the [`Interaction`] the method's declared kind
+//!   selects. Each handle runs one RPC.
+//! - [`GrpcBinding::attempt`] is `resolve_reflecting` then `authorize` as one
+//!   attempt: for a location-only source, reflection and the bound call share one
+//!   absolute deadline instead of a full grant deadline each.
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod address;
+mod bound;
+mod budget;
+mod call;
+mod descriptor;
+mod discover;
+mod error;
+mod host;
+mod protojson;
+mod reflect;
+mod resolve;
+
+pub use address::{DialAddress, Host, Scheme};
+pub use call::{
+    Bidirectional, ClientStreaming, Event, Inputs, Interaction, Outputs, ServerStreaming, Unary,
+};
+pub use discover::{Catalog, Change, Discovered, Drift, FieldChange, Names, Side, Verdict};
+pub use error::{
+    Failure, GrantError, LocalFailure, MessageBound, ReflectionFailure, ReflectionVersion, Refusal,
+    ResolveError, SendError, ValueError,
+};
+pub use host::LoopbackGrant;
+pub use resolve::{GrpcBinding, Shape};
+pub use tonic::Code;
+
+/// The only kind this prototype reads, compared exactly. It is a private test
+/// identifier. The unpublished candidate's proposed `openbindings.grpc@1` is
+/// deliberately not accepted: project tooling adopts an identifier only at publication.
+pub const PROTOTYPE_KIND: &str = "local.grpc.ac13";

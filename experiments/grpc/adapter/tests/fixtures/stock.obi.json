@@ -1,0 +1,67 @@
+{
+  "openbindings": "0.2.0",
+  "name": "Synthetic b1 stock service (loopback trial fixture)",
+  "description": "Local test fixture only. The tests substitute the loopback server's port into the location before validation.",
+  "operations": {
+    "lookup": {
+      "description": "Report the stock level of one item.",
+      "input": {"type": "object"},
+      "output": {"type": "object"}
+    },
+    "watch": {
+      "description": "Report successive stock levels of one item.",
+      "input": {"type": "object"},
+      "output": {"type": "object"}
+    },
+    "collect": {
+      "description": "Count the notes supplied.",
+      "input": {"type": "object"},
+      "output": {"type": "object"}
+    },
+    "exchange": {
+      "description": "Echo each note supplied.",
+      "input": {"type": "object"},
+      "output": {"type": "object"}
+    }
+  },
+  "sources": {
+    "rpc": {
+      "kind": "local.grpc.ac13",
+      "description": "Private test identifier, not openbindings.grpc@1.",
+      "data": {
+        "location": "grpc://127.0.0.1:PORT",
+        "content": {
+          "file": [
+            {
+              "name": "stock.proto",
+              "package": "local.b1",
+              "messageType": [
+                {"name": "Item", "field": [{"name": "sku", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "sku"}]},
+                {"name": "StockLevel", "field": [{"name": "count", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_INT32", "jsonName": "count"}]},
+                {"name": "Note", "field": [{"name": "text", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "text"}]}
+              ],
+              "service": [
+                {
+                  "name": "Stock",
+                  "method": [
+                    {"name": "Lookup", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel"},
+                    {"name": "Watch", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel", "serverStreaming": true},
+                    {"name": "Collect", "inputType": ".local.b1.Note", "outputType": ".local.b1.StockLevel", "clientStreaming": true},
+                    {"name": "Exchange", "inputType": ".local.b1.Note", "outputType": ".local.b1.Note", "clientStreaming": true, "serverStreaming": true}
+                  ]
+                }
+              ],
+              "syntax": "proto3"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "bindings": {
+    "lookup.rpc": {"operation": "lookup", "source": "rpc", "data": {"selector": "local.b1.Stock/Lookup"}},
+    "watch.rpc": {"operation": "watch", "source": "rpc", "data": {"selector": "local.b1.Stock/Watch"}},
+    "collect.rpc": {"operation": "collect", "source": "rpc", "data": {"selector": "local.b1.Stock/Collect"}},
+    "exchange.rpc": {"operation": "exchange", "source": "rpc", "data": {"selector": "local.b1.Stock/Exchange"}}
+  }
+}

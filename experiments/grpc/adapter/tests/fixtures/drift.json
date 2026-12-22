@@ -1,0 +1,109 @@
+{
+  "$comment": "Local candidate descriptor sets for drift maintenance, each a google.protobuf.FileDescriptorSet in canonical JSON (the GRPC-D-01 object carriage). 'pinned' equals the content of tests/cross/base.obi.json. Each other set changes one aspect of it. Synthetic; nothing is served or published.",
+  "sets": {
+    "pinned": {"file": [
+      {"name": "stock.proto", "package": "local.b1", "syntax": "proto3",
+       "messageType": [
+         {"name": "Item", "field": [{"name": "sku", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "sku"}]},
+         {"name": "StockLevel", "field": [{"name": "count", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_INT32", "jsonName": "count"}]},
+         {"name": "Note", "field": [{"name": "text", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "text"}]}],
+       "service": [{"name": "Stock", "method": [
+         {"name": "Lookup", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel"},
+         {"name": "Watch", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel", "serverStreaming": true},
+         {"name": "Collect", "inputType": ".local.b1.Note", "outputType": ".local.b1.StockLevel", "clientStreaming": true},
+         {"name": "Exchange", "inputType": ".local.b1.Note", "outputType": ".local.b1.Note", "clientStreaming": true, "serverStreaming": true}]}]}]},
+
+    "reordered": {"file": [
+      {"name": "stock.proto", "package": "local.b1", "syntax": "proto3",
+       "messageType": [
+         {"name": "Note", "field": [{"name": "text", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "text"}]},
+         {"name": "Item", "field": [{"name": "sku", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "sku"}]},
+         {"name": "StockLevel", "field": [{"name": "count", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_INT32", "jsonName": "count"}]}],
+       "service": [{"name": "Stock", "method": [
+         {"name": "Exchange", "inputType": ".local.b1.Note", "outputType": ".local.b1.Note", "clientStreaming": true, "serverStreaming": true},
+         {"name": "Restock", "inputType": ".local.b1.Note", "outputType": ".local.b1.StockLevel", "clientStreaming": true},
+         {"name": "Collect", "inputType": ".local.b1.Note", "outputType": ".local.b1.StockLevel", "clientStreaming": true},
+         {"name": "Watch", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel", "serverStreaming": true},
+         {"name": "Lookup", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel"}]}]},
+      {"name": "audit.proto", "package": "local.b1", "syntax": "proto3", "dependency": ["stock.proto"],
+       "service": [{"name": "Audit", "method": [
+         {"name": "Trail", "inputType": ".local.b1.Item", "outputType": ".local.b1.Note", "serverStreaming": true}]}]}]},
+
+    "renamed": {"file": [
+      {"name": "stock.proto", "package": "local.b1", "syntax": "proto3",
+       "messageType": [
+         {"name": "Item", "field": [{"name": "sku", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "sku"}]},
+         {"name": "StockLevel", "field": [{"name": "count", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_INT32", "jsonName": "count"}]},
+         {"name": "Note", "field": [{"name": "text", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "text"}]}],
+       "service": [{"name": "Stock", "method": [
+         {"name": "Peek", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel"},
+         {"name": "GetLevel", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel"},
+         {"name": "watch", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel", "serverStreaming": true},
+         {"name": "Collect", "inputType": ".local.b1.Note", "outputType": ".local.b1.StockLevel", "clientStreaming": true},
+         {"name": "Exchange", "inputType": ".local.b1.Note", "outputType": ".local.b1.Note", "clientStreaming": true, "serverStreaming": true}]}]}]},
+
+    "repackaged": {"file": [
+      {"name": "stock.proto", "package": "local.b2", "syntax": "proto3",
+       "messageType": [
+         {"name": "Item", "field": [{"name": "sku", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "sku"}]},
+         {"name": "StockLevel", "field": [{"name": "count", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_INT32", "jsonName": "count"}]},
+         {"name": "Note", "field": [{"name": "text", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "text"}]}],
+       "service": [{"name": "Stock", "method": [
+         {"name": "Lookup", "inputType": ".local.b2.Item", "outputType": ".local.b2.StockLevel"},
+         {"name": "Watch", "inputType": ".local.b2.Item", "outputType": ".local.b2.StockLevel", "serverStreaming": true},
+         {"name": "Collect", "inputType": ".local.b2.Note", "outputType": ".local.b2.StockLevel", "clientStreaming": true},
+         {"name": "Exchange", "inputType": ".local.b2.Note", "outputType": ".local.b2.Note", "clientStreaming": true, "serverStreaming": true}]}]}]},
+
+    "shapes": {"file": [
+      {"name": "stock.proto", "package": "local.b1", "syntax": "proto3",
+       "messageType": [
+         {"name": "Item", "field": [{"name": "sku", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "sku"}]},
+         {"name": "StockLevel", "field": [{"name": "count", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_INT32", "jsonName": "count"}]},
+         {"name": "Note", "field": [{"name": "text", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "text"}]}],
+       "service": [{"name": "Stock", "method": [
+         {"name": "Lookup", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel"},
+         {"name": "Watch", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel"},
+         {"name": "Collect", "inputType": ".local.b1.Note", "outputType": ".local.b1.StockLevel", "clientStreaming": true},
+         {"name": "Exchange", "inputType": ".local.b1.Note", "outputType": ".local.b1.Note", "serverStreaming": true}]}]}]},
+
+    "types": {"file": [
+      {"name": "stock.proto", "package": "local.b1", "syntax": "proto3",
+       "messageType": [
+         {"name": "Item", "field": [{"name": "sku", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "sku"}]},
+         {"name": "Level", "field": [{"name": "count", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_INT32", "jsonName": "count"}]},
+         {"name": "Note", "field": [{"name": "text", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "text"}]}],
+       "service": [{"name": "Stock", "method": [
+         {"name": "Lookup", "inputType": ".local.b1.Note", "outputType": ".local.b1.Level"},
+         {"name": "Watch", "inputType": ".local.b1.Item", "outputType": ".local.b1.Level", "serverStreaming": true},
+         {"name": "Collect", "inputType": ".local.b1.Note", "outputType": ".local.b1.Level", "clientStreaming": true},
+         {"name": "Exchange", "inputType": ".local.b1.Note", "outputType": ".local.b1.Note", "clientStreaming": true, "serverStreaming": true}]}]}]},
+
+    "fields": {"file": [
+      {"name": "stock.proto", "package": "local.b1", "syntax": "proto3",
+       "messageType": [
+         {"name": "Item", "field": [{"name": "code", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "code"}]},
+         {"name": "StockLevel", "field": [
+           {"name": "count", "number": 2, "label": "LABEL_OPTIONAL", "type": "TYPE_INT32", "jsonName": "count"},
+           {"name": "held", "number": 3, "label": "LABEL_OPTIONAL", "type": "TYPE_INT32", "jsonName": "held"}]},
+         {"name": "Note", "field": [{"name": "text", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_BYTES", "jsonName": "text"}]}],
+       "service": [{"name": "Stock", "method": [
+         {"name": "Lookup", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel"},
+         {"name": "Watch", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel", "serverStreaming": true},
+         {"name": "Collect", "inputType": ".local.b1.Note", "outputType": ".local.b1.StockLevel", "clientStreaming": true},
+         {"name": "Exchange", "inputType": ".local.b1.Note", "outputType": ".local.b1.Note", "clientStreaming": true, "serverStreaming": true}]}]}]},
+
+    "range": {"file": [
+      {"name": "item.proto", "package": "local.b1", "syntax": "proto2",
+       "messageType": [
+         {"name": "Item", "field": [{"name": "sku", "number": 1, "label": "LABEL_REQUIRED", "type": "TYPE_STRING", "jsonName": "sku"}]}]},
+      {"name": "stock.proto", "package": "local.b1", "syntax": "proto3", "dependency": ["item.proto"],
+       "messageType": [
+         {"name": "StockLevel"},
+         {"name": "Note", "field": [{"name": "text", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "text"}]}],
+       "service": [{"name": "Stock", "method": [
+         {"name": "Lookup", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel"},
+         {"name": "Watch", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel", "serverStreaming": true},
+         {"name": "Collect", "inputType": ".local.b1.Note", "outputType": ".local.b1.StockLevel", "clientStreaming": true},
+         {"name": "Exchange", "inputType": ".local.b1.Note", "outputType": ".local.b1.Note", "clientStreaming": true, "serverStreaming": true}]}]}]}
+  }
+}

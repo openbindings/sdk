@@ -1,0 +1,125 @@
+{
+  "openbindings": "0.2.0",
+  "name": "Cross-check variants: descriptor-driven resolution",
+  "description": "Synthetic services unrelated to the loopback test server: packages, service names, method names, shapes and message types differ from local.b1.Stock. One method name appears in three services with three shapes; one file has no package; message closures are self- and mutually recursive; types come from a dependency file.",
+  "operations": {
+    "post": {"description": "Ledger Post: bidirectional."},
+    "postX": {"description": "LedgerX Post: unary, same method name as Ledger Post."},
+    "get": {"description": "Ledger Get: unary."},
+    "tail": {"description": "Ledger Tail: server streaming."},
+    "walk": {"description": "Ledger Walk: unary over mutually recursive messages."},
+    "adminGet": {"description": "admin Ledger Get: server streaming, same simple service and method names in another package."},
+    "ping": {"description": "Packageless Echo Ping: client streaming."}
+  },
+  "sources": {
+    "rpc": {
+      "kind": "local.grpc.ac13",
+      "data": {
+        "location": "grpc://127.0.0.1:PORT",
+        "content": {
+          "file": [
+            {
+              "name": "cross/types.proto",
+              "package": "cross.ledger.v3",
+              "messageType": [
+                {
+                  "name": "Entry",
+                  "field": [
+                    {"name": "account", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "account"},
+                    {"name": "amount", "number": 2, "label": "LABEL_OPTIONAL", "type": "TYPE_INT64", "jsonName": "amount"},
+                    {"name": "parent", "number": 3, "label": "LABEL_OPTIONAL", "type": "TYPE_MESSAGE", "typeName": ".cross.ledger.v3.Entry", "jsonName": "parent"}
+                  ]
+                },
+                {
+                  "name": "Ack",
+                  "field": [
+                    {"name": "seq", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_UINT32", "jsonName": "seq"}
+                  ]
+                },
+                {
+                  "name": "Tree",
+                  "field": [
+                    {"name": "branches", "number": 1, "label": "LABEL_REPEATED", "type": "TYPE_MESSAGE", "typeName": ".cross.ledger.v3.Branch", "jsonName": "branches"}
+                  ]
+                },
+                {
+                  "name": "Branch",
+                  "field": [
+                    {"name": "subtree", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_MESSAGE", "typeName": ".cross.ledger.v3.Tree", "jsonName": "subtree"}
+                  ]
+                }
+              ],
+              "syntax": "proto3"
+            },
+            {
+              "name": "cross/ledger.proto",
+              "package": "cross.ledger.v3",
+              "dependency": ["cross/types.proto"],
+              "service": [
+                {
+                  "name": "Ledger",
+                  "method": [
+                    {"name": "Post", "inputType": ".cross.ledger.v3.Entry", "outputType": ".cross.ledger.v3.Ack", "clientStreaming": true, "serverStreaming": true},
+                    {"name": "Get", "inputType": ".cross.ledger.v3.Entry", "outputType": ".cross.ledger.v3.Entry"},
+                    {"name": "Tail", "inputType": ".cross.ledger.v3.Ack", "outputType": ".cross.ledger.v3.Entry", "serverStreaming": true},
+                    {"name": "Walk", "inputType": ".cross.ledger.v3.Tree", "outputType": ".cross.ledger.v3.Tree"}
+                  ]
+                },
+                {
+                  "name": "LedgerX",
+                  "method": [
+                    {"name": "Post", "inputType": ".cross.ledger.v3.Entry", "outputType": ".cross.ledger.v3.Ack"}
+                  ]
+                }
+              ],
+              "syntax": "proto3"
+            },
+            {
+              "name": "cross/admin.proto",
+              "package": "cross.ledger.v3.admin",
+              "dependency": ["cross/types.proto"],
+              "service": [
+                {
+                  "name": "Ledger",
+                  "method": [
+                    {"name": "Get", "inputType": ".cross.ledger.v3.Ack", "outputType": ".cross.ledger.v3.Entry", "serverStreaming": true}
+                  ]
+                }
+              ],
+              "syntax": "proto3"
+            },
+            {
+              "name": "echo.proto",
+              "messageType": [
+                {
+                  "name": "Ping",
+                  "field": [
+                    {"name": "note", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "note"}
+                  ]
+                }
+              ],
+              "service": [
+                {
+                  "name": "Echo",
+                  "method": [
+                    {"name": "Ping", "inputType": ".Ping", "outputType": ".Ping", "clientStreaming": true}
+                  ]
+                }
+              ],
+              "syntax": "proto3"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "bindings": {
+    "post.rpc": {"operation": "post", "source": "rpc", "data": {"selector": "cross.ledger.v3.Ledger/Post"}},
+    "postX.rpc": {"operation": "postX", "source": "rpc", "data": {"selector": "cross.ledger.v3.LedgerX/Post"}},
+    "get.rpc": {"operation": "get", "source": "rpc", "data": {"selector": "cross.ledger.v3.Ledger/Get"}},
+    "tail.rpc": {"operation": "tail", "source": "rpc", "data": {"selector": "cross.ledger.v3.Ledger/Tail"}},
+    "walk.rpc": {"operation": "walk", "source": "rpc", "data": {"selector": "cross.ledger.v3.Ledger/Walk"}},
+    "adminGet.rpc": {"operation": "adminGet", "source": "rpc", "data": {"selector": "cross.ledger.v3.admin.Ledger/Get"}},
+    "ping.rpc": {"operation": "ping", "source": "rpc", "data": {"selector": "Echo/Ping"}}
+  }
+}

@@ -1,0 +1,2223 @@
+//! The ProtoJSON correspondence (GRPC-P-03, GRPC-P-05) between the SDK's exact JSON
+//! values and dynamic protobuf messages, with no JSON text in either direction.
+//!
+//! Input reads the SDK value tree through a serde `Deserializer` into prost-reflect's
+//! ProtoJSON parser under its default options: unknown fields refused, no alternate
+//! coercions. Output feeds prost-reflect's ProtoJSON printer, under its default
+//! options, straight into the SDK's native value builder. The mapping's semantics
+//! (json_name, 64-bit integers as strings, enum names, omitted defaults) are the
+//! printer's and parser's, not properties of any text.
+//!
+//! Integral fields are the exception to "the parser's semantics": a value an integral
+//! field (or an enum number) would receive must be an exact integer within that
+//! field's range, and it reaches the parser only as that exact integer. The field type
+//! comes from the descriptor ([`Slot`]). Float and double fields (and their wrappers)
+//! are the other exception: a number token is read once at the field's own width,
+//! never through binary64 first; a string there (`"1.5"`, `"NaN"`) is the parser's.
+use std::{borrow::Cow, collections::HashSet, fmt, ops::RangeInclusive};
+
+use openbindings::{JsonKind, JsonLimits, JsonMember, JsonRef, JsonValue};
+use prost::bytes::Bytes;
+use prost_reflect::{
+    DeserializeOptions, DynamicMessage, Kind, MessageDescriptor, SerializeOptions,
+};
+use serde::{
+    Serialize, Serializer,
+    de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor},
+    forward_to_deserialize_any,
+};
+
+use crate::error::ValueError;
+
+// Implementation bound, matching protobuf's default parser recursion limit.
+const MAX_NESTING: usize = 100;
+
+/// Unmarshal one JSON value against `descriptor`.
+pub(crate) fn message_from_json(
+    descriptor: MessageDescriptor,
+    value: JsonRef<'_>,
+) -> Result<DynamicMessage, ValueError> {
+    let slot = Slot::single(Kind::Message(descriptor.clone()));
+    check_integers(slot.clone(), value).map_err(ValueError::new)?;
+    DynamicMessage::deserialize_with_options(
+        descriptor,
+        ValueDe {
+            value,
+            depth: 0,
+            slot,
+        },
+        &DeserializeOptions::new(),
+    )
+    .map_err(|error| ValueError::new(error.0))
+}
+
+/// Unmarshal one caller input value. Repeated member names are refused, as the
+/// mapping's parsers refuse duplicate keys, rather than letting one occurrence win.
+pub(crate) fn input_message(
+    descriptor: &MessageDescriptor,
+    value: &JsonValue,
+) -> Result<DynamicMessage, ValueError> {
+    if value.has_duplicate_names() {
+        return Err(ValueError::new("an object repeats a member name"));
+    }
+    message_from_json(descriptor.clone(), value.view())
+}
+
+/// Decode one response message and render it as a caller-facing value.
+pub(crate) fn json_from_message(
+    descriptor: &MessageDescriptor,
+    wire: Bytes,
+) -> Result<JsonValue, ValueError> {
+    let message = DynamicMessage::decode(descriptor.clone(), wire).map_err(|error| {
+        ValueError::new(format!(
+            "response does not decode as {}: {error}",
+            descriptor.full_name()
+        ))
+    })?;
+    JsonValue::from_native_with_limits(&ProtoJson(&message), JsonLimits::default())
+        .map_err(|error| ValueError::new(format!("response has no JSON value: {error}")))
+}
+
+struct ProtoJson<'m>(&'m DynamicMessage);
+
+impl Serialize for ProtoJson<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0
+            .serialize_with_options(serializer, &SerializeOptions::new())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Integral fields
+
+const ANY: &str = "google.protobuf.Any";
+
+/// The integral protobuf types, by the range of their values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Integral {
+    I32,
+    U32,
+    I64,
+    U64,
+}
+
+impl Integral {
+    fn of(kind: &Kind) -> Option<Self> {
+        Some(match kind {
+            Kind::Int32 | Kind::Sint32 | Kind::Sfixed32 => Self::I32,
+            Kind::Uint32 | Kind::Fixed32 => Self::U32,
+            Kind::Int64 | Kind::Sint64 | Kind::Sfixed64 => Self::I64,
+            Kind::Uint64 | Kind::Fixed64 => Self::U64,
+            _ => return None,
+        })
+    }
+    /// The integral wrappers, whose ProtoJSON form is the bare wrapped value.
+    fn wrapped_by(message: &MessageDescriptor) -> Option<Self> {
+        Some(match message.full_name() {
+            "google.protobuf.Int32Value" => Self::I32,
+            "google.protobuf.UInt32Value" => Self::U32,
+            "google.protobuf.Int64Value" => Self::I64,
+            "google.protobuf.UInt64Value" => Self::U64,
+            _ => return None,
+        })
+    }
+    fn range(self) -> RangeInclusive<i128> {
+        match self {
+            Self::I32 => i128::from(i32::MIN)..=i128::from(i32::MAX),
+            Self::U32 => 0..=i128::from(u32::MAX),
+            Self::I64 => i128::from(i64::MIN)..=i128::from(i64::MAX),
+            Self::U64 => 0..=i128::from(u64::MAX),
+        }
+    }
+    fn admits(self, n: i128) -> Result<i128, Inexact> {
+        if self.range().contains(&n) {
+            Ok(n)
+        } else {
+            Err(Inexact::Range)
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::I32 => "int32",
+            Self::U32 => "uint32",
+            Self::I64 => "int64",
+            Self::U64 => "uint64",
+        }
+    }
+}
+
+/// The floating-point protobuf types, by width: binary32 (`float`) and binary64
+/// (`double`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Width {
+    F32,
+    F64,
+}
+
+impl Width {
+    /// The floating-point wrappers, whose ProtoJSON form is the bare wrapped value.
+    fn wrapped_by(message: &MessageDescriptor) -> Option<Self> {
+        Some(match message.full_name() {
+            "google.protobuf.FloatValue" => Self::F32,
+            "google.protobuf.DoubleValue" => Self::F64,
+            _ => return None,
+        })
+    }
+}
+
+/// What the descriptor says a JSON value at one position is read as. Derived the way
+/// the parser resolves members (json_name, then proto name, then `[extension]`), so
+/// that both walks below agree with it. `Opaque` claims nothing and is always safe.
+#[derive(Clone)]
+enum Slot {
+    Opaque,
+    Integer(Integral),
+    /// An enum: a JSON number is its int32 number; a string is a name, not read here.
+    Enum,
+    /// A float or double: a JSON number is read at this width; a string is the
+    /// parser's.
+    Real(Width),
+    Message(MessageDescriptor),
+    List(Box<Slot>),
+    /// An integral key type, if any, and the value slot.
+    Map(Option<Integral>, Box<Slot>),
+    /// An object whose `value` member is read in the boxed slot (an `Any` carrying an
+    /// `Any`); its other members claim nothing.
+    Carrier(Box<Slot>),
+}
+
+impl Slot {
+    fn field(kind: Kind, list: bool, map: bool) -> Self {
+        if map && let Kind::Message(entry) = &kind {
+            let key = Integral::of(&entry.map_entry_key_field().kind());
+            let value = Self::single(entry.map_entry_value_field().kind());
+            return Self::Map(key, Box::new(value));
+        }
+        let single = Self::single(kind);
+        if list {
+            Self::List(Box::new(single))
+        } else {
+            single
+        }
+    }
+
+    fn single(kind: Kind) -> Self {
+        match kind {
+            // Free-form JSON: numbers there are doubles, and member names are data.
+            Kind::Message(message)
+                if matches!(
+                    message.full_name(),
+                    "google.protobuf.Struct"
+                        | "google.protobuf.Value"
+                        | "google.protobuf.ListValue"
+                ) =>
+            {
+                Self::Opaque
+            }
+            Kind::Message(message) => Self::Message(message),
+            Kind::Enum(_) => Self::Enum,
+            Kind::Float => Self::Real(Width::F32),
+            Kind::Double => Self::Real(Width::F64),
+            other => Integral::of(&other).map_or(Self::Opaque, Self::Integer),
+        }
+    }
+
+    /// The slot the members of `object`, an object read in this slot, resolve in. An
+    /// `Any` resolves in the message its `@type` names in the descriptor's own pool,
+    /// whatever the members' order: its fields inline, or a wrapper's `value`; an
+    /// embedded `Any` is carried in `value`. Unresolved, the parser refuses it.
+    fn object(&self, object: JsonRef<'_>) -> Self {
+        let Self::Message(message) = self else {
+            return self.clone();
+        };
+        if message.full_name() != ANY {
+            return self.clone();
+        }
+        let embedded = (object.get("@type").and_then(JsonRef::as_str)).and_then(|url| {
+            message
+                .parent_pool()
+                .get_message_by_name(url.rsplit_once('/')?.1)
+        });
+        match embedded {
+            Some(inner) if inner.full_name() == ANY => {
+                Self::Carrier(Box::new(Self::Message(inner)))
+            }
+            // `@type` is no field name.
+            Some(inner) => Self::single(Kind::Message(inner)),
+            None => Self::Opaque,
+        }
+    }
+
+    /// The slot of member `name` of an object whose members resolve in this slot.
+    fn member(&self, name: &str) -> Self {
+        match self {
+            Self::Message(message) => {
+                if let Some(field) = message
+                    .get_field_by_json_name(name)
+                    .or_else(|| message.get_field_by_name(name))
+                {
+                    Self::field(field.kind(), field.is_list(), field.is_map())
+                } else if let Some(extension) = message.get_extension_by_json_name(name) {
+                    Self::field(extension.kind(), extension.is_list(), extension.is_map())
+                } else {
+                    Self::Opaque
+                }
+            }
+            Self::Map(_, value) => (**value).clone(),
+            Self::Carrier(carried) if name == "value" => (**carried).clone(),
+            _ => Self::Opaque,
+        }
+    }
+
+    fn element(&self) -> Self {
+        match self {
+            Self::List(element) => (**element).clone(),
+            _ => Self::Opaque,
+        }
+    }
+
+    fn key(&self) -> Option<Integral> {
+        match self {
+            Self::Map(key, _) => *key,
+            _ => None,
+        }
+    }
+
+    /// The integral type a number or string in this slot is read as.
+    fn scalar(&self) -> Option<Integral> {
+        match self {
+            Self::Integer(integral) => Some(*integral),
+            Self::Message(message) => Integral::wrapped_by(message),
+            _ => None,
+        }
+    }
+
+    /// The width a number token in this slot is read at.
+    fn width(&self) -> Option<Width> {
+        match self {
+            Self::Real(width) => Some(*width),
+            Self::Message(message) => Width::wrapped_by(message),
+            _ => None,
+        }
+    }
+}
+
+/// Why a value has no exact image in an integral field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Inexact {
+    /// A string that is not a JSON number numeral.
+    Malformed,
+    Fraction,
+    Range,
+}
+
+fn refusal(subject: impl fmt::Display, why: Inexact) -> String {
+    let reason = match why {
+        Inexact::Malformed => "the string is not a JSON integer numeral",
+        Inexact::Fraction => "the value is not an integer",
+        Inexact::Range => "the value is outside its range",
+    };
+    format!("{subject}: {reason}")
+}
+
+/// The exact integer a number token or quoted numeral denotes; `None` for other
+/// values, which the parser reads (or refuses) on its own. Tokens use the SDK's
+/// exact decimal accessors, so `7.0`, `7e0` and `-0` are integers and `1e400` is
+/// out of range without being expanded.
+fn exact_value(value: JsonRef<'_>) -> Option<Result<i128, Inexact>> {
+    match value.kind() {
+        JsonKind::Number => {
+            let number = value.as_number().expect("number token");
+            Some(if number.is_integer() {
+                (number.to_u64().map(i128::from))
+                    .or_else(|| number.to_i64().map(i128::from))
+                    .ok_or(Inexact::Range)
+            } else {
+                Err(Inexact::Fraction)
+            })
+        }
+        // An unpaired surrogate is refused when the string is read.
+        JsonKind::String => value.as_str().map(|text| exact_numeral(&text)),
+        _ => None,
+    }
+}
+
+fn exact_in(integral: Integral, value: JsonRef<'_>) -> Option<Result<i128, Inexact>> {
+    exact_value(value).map(|exact| exact.and_then(|n| integral.admits(n)))
+}
+
+/// Past this, an exponent decides the same way however large it is: a nonzero value
+/// is out of range (positive) or fractional (negative) for any string length.
+const EXPONENT_CAP: i128 = 1 << 64;
+
+/// The exact integer a quoted numeral spells, under the JSON number grammar
+/// (`"7"`, `"-7"`, `"7.0"`, `"7e0"`, `"0.7E+1"`), in one bounded pass. Nothing is
+/// expanded: more than 20 integral places is outside every integral range.
+fn exact_numeral(text: &str) -> Result<i128, Inexact> {
+    let bytes = text.as_bytes();
+    let digits_from = |at: usize| {
+        at + bytes[at..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count()
+    };
+    let negative = bytes.first() == Some(&b'-');
+    let start = usize::from(negative);
+    let mut at = digits_from(start);
+    let whole = &bytes[start..at];
+    if whole.is_empty() || (whole.len() > 1 && whole[0] == b'0') {
+        return Err(Inexact::Malformed);
+    }
+    let mut fraction: &[u8] = &[];
+    if bytes.get(at) == Some(&b'.') {
+        let end = digits_from(at + 1);
+        fraction = &bytes[at + 1..end];
+        if fraction.is_empty() {
+            return Err(Inexact::Malformed);
+        }
+        at = end;
+    }
+    let mut exponent: i128 = 0;
+    if let Some(b'e' | b'E') = bytes.get(at) {
+        at += 1;
+        let negative_exponent = bytes.get(at) == Some(&b'-');
+        if let Some(b'-' | b'+') = bytes.get(at) {
+            at += 1;
+        }
+        let end = digits_from(at);
+        if end == at {
+            return Err(Inexact::Malformed);
+        }
+        for &digit in &bytes[at..end] {
+            exponent = (exponent * 10 + i128::from(digit - b'0')).min(EXPONENT_CAP);
+        }
+        if negative_exponent {
+            exponent = -exponent;
+        }
+        at = end;
+    }
+    if at != bytes.len() {
+        return Err(Inexact::Malformed);
+    }
+    let digits = || whole.iter().chain(fraction);
+    let total = whole.len() + fraction.len();
+    let leading = digits().take_while(|digit| **digit == b'0').count();
+    if leading == total {
+        return Ok(0);
+    }
+    let trailing = digits().rev().take_while(|digit| **digit == b'0').count();
+    let significant = total - leading - trailing;
+    // The value is the significant digits scaled by 10^scale; they end in nonzero.
+    let scale = exponent - fraction.len() as i128 + trailing as i128;
+    if scale < 0 {
+        return Err(Inexact::Fraction);
+    }
+    if significant as i128 + scale > 20 {
+        return Err(Inexact::Range);
+    }
+    let magnitude = (digits().skip(leading).take(significant))
+        .fold(0i128, |n, digit| n * 10 + i128::from(digit - b'0'))
+        * 10i128.pow(scale as u32);
+    Ok(if negative { -magnitude } else { magnitude })
+}
+
+/// Refuse, before anything is read into a message, every value an integral position
+/// would receive inexactly: fractional, out of range, or a malformed quoted numeral,
+/// in singular, repeated, map-value and map-key positions, integral wrappers, enum
+/// numbers, and messages embedded in `Any` ([`Slot::object`]). Integral map keys that
+/// name the same integer twice are refused as well, since one would silently replace
+/// the other. Iterative: input depth costs no stack.
+fn check_integers(root: Slot, value: JsonRef<'_>) -> Result<(), String> {
+    let mut pending = vec![(root, value)];
+    while let Some((slot, value)) = pending.pop() {
+        if let Some(integral) = slot.scalar()
+            && let Some(Err(why)) = exact_in(integral, value)
+        {
+            return Err(refusal(format_args!("{} field", integral.name()), why));
+        }
+        match (&slot, value.kind()) {
+            (Slot::Enum, JsonKind::Number) => {
+                if let Some(Err(why)) = exact_in(Integral::I32, value) {
+                    return Err(refusal("enum field", why));
+                }
+            }
+            (Slot::Message(_) | Slot::Map(..), JsonKind::Object) => {
+                let object = slot.object(value);
+                let mut keys = HashSet::new();
+                for JsonMember { name, value } in value.members().expect("object members") {
+                    let Some(name) = name.as_str() else { continue };
+                    if let Some(integral) = object.key() {
+                        let key = exact_numeral(&name)
+                            .and_then(|n| integral.admits(n))
+                            .map_err(|why| {
+                                refusal(format_args!("{} map key", integral.name()), why)
+                            })?;
+                        if !keys.insert(key) {
+                            return Err(format!("two {} map keys name {key}", integral.name()));
+                        }
+                    }
+                    match object.member(&name) {
+                        Slot::Opaque => {}
+                        member => pending.push((member, value)),
+                    }
+                }
+            }
+            (Slot::List(element), JsonKind::Array) if !matches!(**element, Slot::Opaque) => {
+                let elements = value.elements().expect("array elements");
+                pending.extend(elements.map(|value| ((**element).clone(), value)));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// The deserializer
+
+#[derive(Debug)]
+struct DeError(String);
+
+impl DeError {
+    fn unpaired() -> Self {
+        Self("a string contains an unpaired UTF-16 surrogate".into())
+    }
+}
+impl fmt::Display for DeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for DeError {}
+impl de::Error for DeError {
+    fn custom<T: fmt::Display>(message: T) -> Self {
+        Self(message.to_string())
+    }
+}
+
+#[derive(Clone)]
+struct ValueDe<'a> {
+    value: JsonRef<'a>,
+    depth: usize,
+    slot: Slot,
+}
+
+impl ValueDe<'_> {
+    fn nested(&self) -> Result<usize, DeError> {
+        let depth = self.depth + 1;
+        if depth > MAX_NESTING {
+            return Err(DeError(format!(
+                "value nests more than {MAX_NESTING} containers"
+            )));
+        }
+        Ok(depth)
+    }
+}
+
+impl<'de> de::Deserializer<'de> for ValueDe<'_> {
+    type Error = DeError;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> {
+        let value = self.value;
+        // In an integral position a number or quoted numeral crosses as its exact
+        // integer, never as binary64 or as text the parser would read again. So does
+        // an enum number (`-0` as 0); an enum string is a name.
+        let integral = match (&self.slot, value.kind()) {
+            (Slot::Enum, JsonKind::Number) => Some(Integral::I32),
+            _ => self.slot.scalar(),
+        };
+        if let Some(integral) = integral {
+            match exact_in(integral, value) {
+                Some(Ok(n)) => return visit_exact(n, visitor),
+                Some(Err(why)) => {
+                    return Err(DeError(refusal(
+                        format_args!("{} field", integral.name()),
+                        why,
+                    )));
+                }
+                None => {}
+            }
+        }
+        // In a float or double position a number token crosses at the field's width;
+        // a string (a quoted numeral, `NaN`, `Infinity`) is the parser's.
+        if let Some(width) = self.slot.width()
+            && value.kind() == JsonKind::Number
+        {
+            return visit_width(width, value, visitor);
+        }
+        match value.kind() {
+            JsonKind::Null => visitor.visit_unit(),
+            JsonKind::Boolean => visitor.visit_bool(value.as_bool().expect("boolean token")),
+            JsonKind::Number => visit_number(value, visitor),
+            JsonKind::String => {
+                let text = value.as_str().ok_or_else(DeError::unpaired)?;
+                visitor.visit_str(&text)
+            }
+            JsonKind::Array => visitor.visit_seq(Elements {
+                elements: value.elements().expect("array elements"),
+                depth: self.nested()?,
+                slot: self.slot.element(),
+            }),
+            JsonKind::Object => visitor.visit_map(Members {
+                members: value.members().expect("object members"),
+                value: None,
+                depth: self.nested()?,
+                slot: self.slot.object(value),
+            }),
+        }
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> {
+        if self.value.kind() == JsonKind::Null {
+            visitor.visit_none()
+        } else {
+            visitor.visit_some(self)
+        }
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, DeError> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes
+        byte_buf unit unit_struct seq tuple tuple_struct map struct enum identifier
+        ignored_any
+    }
+}
+
+fn visit_exact<'de, V: Visitor<'de>>(n: i128, visitor: V) -> Result<V::Value, DeError> {
+    match u64::try_from(n) {
+        Ok(n) => visitor.visit_u64(n),
+        Err(_) => visitor.visit_i64(
+            i64::try_from(n)
+                .map_err(|_| DeError(format!("{n} is outside every integral range")))?,
+        ),
+    }
+}
+
+/// In a float or double position (or its wrapper): the token, whether it spells an
+/// integer, a fraction or `-0`, rounded once to nearest at the field's width, ties to
+/// even. Rust's parser is correctly rounded and reads the token itself, so no binary64
+/// value stands in between for `float`. A token that rounds past the width's finite
+/// range is refused: `3.4028235e38` is `f32::MAX`, `3.4028236e38` is refused.
+fn visit_width<'de, V: Visitor<'de>>(
+    width: Width,
+    value: JsonRef<'_>,
+    visitor: V,
+) -> Result<V::Value, DeError> {
+    let token = value.number_text().expect("number token");
+    let outside = |name: &str| DeError(format!("{token} is outside the {name} range"));
+    match width {
+        Width::F32 => match token.parse::<f32>() {
+            Ok(x) if x.is_finite() => visitor.visit_f32(x),
+            _ => Err(outside("binary32")),
+        },
+        Width::F64 => match token.parse::<f64>() {
+            Ok(x) if x.is_finite() => visitor.visit_f64(x),
+            _ => Err(outside("binary64")),
+        },
+    }
+}
+
+/// Outside integral, enum, float and double positions (free-form `Struct` numbers, or
+/// a field the parser refuses a number for): integers within u64/i64 cross exactly
+/// through the SDK's decimal accessors, however spelled (`7`, `7.0`, `7e0`). Anything
+/// else, and `-0`, is the token read as binary64, which is how the mapping reads a
+/// free-form JSON number; a token beyond binary64 is refused.
+fn visit_number<'de, V: Visitor<'de>>(value: JsonRef<'_>, visitor: V) -> Result<V::Value, DeError> {
+    let number = value.as_number().expect("number token");
+    let token = value.number_text().expect("number token");
+    let negative_zero = token.starts_with('-') && number.to_i64() == Some(0);
+    if number.is_integer() && !negative_zero {
+        if let Some(n) = number.to_u64() {
+            return visitor.visit_u64(n);
+        }
+        if let Some(n) = number.to_i64() {
+            return visitor.visit_i64(n);
+        }
+    }
+    let float: f64 = token
+        .parse()
+        .map_err(|_| DeError(format!("{token} is not a binary64 literal")))?;
+    if !float.is_finite() {
+        return Err(DeError(format!("{token} is outside the binary64 range")));
+    }
+    visitor.visit_f64(float)
+}
+
+struct Elements<I> {
+    elements: I,
+    depth: usize,
+    slot: Slot,
+}
+
+impl<'de, 'a, I: ExactSizeIterator<Item = JsonRef<'a>>> SeqAccess<'de> for Elements<I> {
+    type Error = DeError;
+
+    fn next_element_seed<T: DeserializeSeed<'de>>(
+        &mut self,
+        seed: T,
+    ) -> Result<Option<T::Value>, DeError> {
+        let depth = self.depth;
+        self.elements
+            .next()
+            .map(|value| {
+                seed.deserialize(ValueDe {
+                    value,
+                    depth,
+                    slot: self.slot.clone(),
+                })
+            })
+            .transpose()
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        Some(self.elements.len())
+    }
+}
+
+struct Members<'a, I> {
+    members: I,
+    value: Option<(JsonRef<'a>, Slot)>,
+    depth: usize,
+    /// The slot members resolve in ([`Slot::object`]).
+    slot: Slot,
+}
+
+impl<'de, 'a, I: Iterator<Item = JsonMember<'a>>> MapAccess<'de> for Members<'a, I> {
+    type Error = DeError;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, DeError> {
+        let Some(JsonMember { name, value }) = self.members.next() else {
+            return Ok(None);
+        };
+        let name = name.as_str().ok_or_else(DeError::unpaired)?;
+        self.value = Some((value, self.slot.member(&name)));
+        // An integral map key crosses as its plain numeral (`1e2` as `100`).
+        let name = match self.slot.key() {
+            Some(integral) => Cow::Owned(
+                exact_numeral(&name)
+                    .and_then(|n| integral.admits(n))
+                    .map_err(|why| {
+                        DeError(refusal(format_args!("{} map key", integral.name()), why))
+                    })?
+                    .to_string(),
+            ),
+            None => name,
+        };
+        seed.deserialize(de::value::CowStrDeserializer::<DeError>::new(name))
+            .map(Some)
+    }
+
+    fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, DeError> {
+        let (value, slot) = self
+            .value
+            .take()
+            .ok_or_else(|| DeError("a member value was requested before its name".into()))?;
+        seed.deserialize(ValueDe {
+            value,
+            depth: self.depth,
+            slot,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use prost_reflect::{MapKey, Value};
+
+    use super::*;
+
+    /// Synthetic proto3 schema with local copies of the well-known types it uses.
+    const CONTENT: &str = r#"{"file":[
+      {"name":"google/protobuf/wrappers.proto","package":"google.protobuf","syntax":"proto3","messageType":[
+        {"name":"Int64Value","field":[{"name":"value","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT64","jsonName":"value"}]},
+        {"name":"UInt32Value","field":[{"name":"value","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_UINT32","jsonName":"value"}]}]},
+      {"name":"google/protobuf/any.proto","package":"google.protobuf","syntax":"proto3","messageType":[
+        {"name":"Any","field":[
+          {"name":"type_url","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","jsonName":"typeUrl"},
+          {"name":"value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_BYTES","jsonName":"value"}]}]},
+      {"name":"google/protobuf/struct.proto","package":"google.protobuf","syntax":"proto3",
+       "messageType":[
+        {"name":"Struct","field":[{"name":"fields","number":1,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".google.protobuf.Struct.FieldsEntry","jsonName":"fields"}],
+         "nestedType":[{"name":"FieldsEntry","field":[
+           {"name":"key","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","jsonName":"key"},
+           {"name":"value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Value","jsonName":"value"}],
+           "options":{"mapEntry":true}}]},
+        {"name":"Value","field":[
+          {"name":"null_value","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_ENUM","typeName":".google.protobuf.NullValue","oneofIndex":0,"jsonName":"nullValue"},
+          {"name":"number_value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_DOUBLE","oneofIndex":0,"jsonName":"numberValue"},
+          {"name":"string_value","number":3,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","oneofIndex":0,"jsonName":"stringValue"},
+          {"name":"bool_value","number":4,"label":"LABEL_OPTIONAL","type":"TYPE_BOOL","oneofIndex":0,"jsonName":"boolValue"},
+          {"name":"struct_value","number":5,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Struct","oneofIndex":0,"jsonName":"structValue"},
+          {"name":"list_value","number":6,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.ListValue","oneofIndex":0,"jsonName":"listValue"}],
+         "oneofDecl":[{"name":"kind"}]},
+        {"name":"ListValue","field":[{"name":"values","number":1,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".google.protobuf.Value","jsonName":"values"}]}],
+       "enumType":[{"name":"NullValue","value":[{"name":"NULL_VALUE","number":0}]}]},
+      {"name":"numbers.proto","package":"local.numbers","syntax":"proto3",
+       "dependency":["google/protobuf/wrappers.proto","google/protobuf/any.proto","google/protobuf/struct.proto"],
+       "messageType":[{"name":"Numbers","field":[
+          {"name":"small","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","jsonName":"small"},
+          {"name":"big","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_INT64","jsonName":"big"},
+          {"name":"wide","number":3,"label":"LABEL_OPTIONAL","type":"TYPE_UINT64","jsonName":"wide"},
+          {"name":"real","number":4,"label":"LABEL_OPTIONAL","type":"TYPE_DOUBLE","jsonName":"real"},
+          {"name":"narrow","number":5,"label":"LABEL_OPTIONAL","type":"TYPE_UINT32","jsonName":"narrow"},
+          {"name":"zig","number":6,"label":"LABEL_OPTIONAL","type":"TYPE_SINT32","jsonName":"zig"},
+          {"name":"fixed","number":7,"label":"LABEL_OPTIONAL","type":"TYPE_FIXED64","jsonName":"fixed"},
+          {"name":"sfixed","number":8,"label":"LABEL_OPTIONAL","type":"TYPE_SFIXED64","jsonName":"sfixed"},
+          {"name":"single","number":9,"label":"LABEL_OPTIONAL","type":"TYPE_FLOAT","jsonName":"single"},
+          {"name":"color","number":10,"label":"LABEL_OPTIONAL","type":"TYPE_ENUM","typeName":".local.numbers.Color","jsonName":"color"},
+          {"name":"list","number":11,"label":"LABEL_REPEATED","type":"TYPE_INT32","jsonName":"list"},
+          {"name":"table","number":12,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".local.numbers.Numbers.TableEntry","jsonName":"table"},
+          {"name":"child","number":13,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".local.numbers.Numbers","jsonName":"child"},
+          {"name":"children","number":14,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".local.numbers.Numbers","jsonName":"children"},
+          {"name":"boxed","number":15,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Int64Value","jsonName":"boxed"},
+          {"name":"any","number":16,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Any","jsonName":"any"},
+          {"name":"named","number":17,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".local.numbers.Numbers.NamedEntry","jsonName":"named"},
+          {"name":"reals","number":18,"label":"LABEL_REPEATED","type":"TYPE_DOUBLE","jsonName":"reals"},
+          {"name":"free","number":19,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Struct","jsonName":"free"},
+          {"name":"counts","number":20,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".google.protobuf.UInt32Value","jsonName":"counts"},
+          {"name":"snake_case","number":21,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","jsonName":"snakeCase"}],
+        "nestedType":[
+          {"name":"TableEntry","field":[
+            {"name":"key","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT64","jsonName":"key"},
+            {"name":"value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_UINT32","jsonName":"value"}],
+           "options":{"mapEntry":true}},
+          {"name":"NamedEntry","field":[
+            {"name":"key","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","jsonName":"key"},
+            {"name":"value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".local.numbers.Numbers","jsonName":"value"}],
+           "options":{"mapEntry":true}}]}],
+       "enumType":[{"name":"Color","value":[{"name":"COLOR_UNSPECIFIED","number":0},{"name":"RED","number":1}]}]}]}"#;
+
+    fn numbers() -> MessageDescriptor {
+        let content = JsonValue::parse(CONTENT).expect("test descriptor JSON");
+        crate::descriptor::pool(content.view())
+            .expect("test descriptor set")
+            .get_message_by_name("local.numbers.Numbers")
+            .expect("Numbers")
+    }
+    fn decode(input: &str) -> Result<DynamicMessage, ValueError> {
+        input_message(&numbers(), &JsonValue::parse(input).expect("test JSON"))
+    }
+    fn checked(input: &str) -> Result<(), String> {
+        let input = JsonValue::parse(input).expect("test JSON");
+        check_integers(Slot::single(Kind::Message(numbers())), input.view())
+    }
+    fn field(message: &DynamicMessage, name: &str) -> Value {
+        message
+            .get_field_by_name(name)
+            .expect("declared field")
+            .into_owned()
+    }
+    fn nested(value: &Value) -> &DynamicMessage {
+        value.as_message().expect("a message value")
+    }
+    /// The payload of the `Any` message `any`, decoded as `name`.
+    fn payload(any: &Value, name: &str) -> DynamicMessage {
+        let Value::Bytes(bytes) = field(nested(any), "value") else {
+            panic!("Any.value is bytes")
+        };
+        let descriptor = numbers()
+            .parent_pool()
+            .get_message_by_name(name)
+            .expect(name);
+        DynamicMessage::decode(descriptor, bytes).expect("payload decodes")
+    }
+
+    /// Five inexact or out-of-range tokens, the same values quoted, other integral kinds
+    /// and boundaries, and every position.
+    #[test]
+    fn inexact_numbers_never_reach_integer_fields() {
+        for input in [
+            r#"{"small": 1.0000000000000001}"#,
+            r#"{"small": 1e-400}"#,
+            r#"{"big": 9223372036854775807.5}"#,
+            r#"{"big": -9223372036854775809}"#,
+            r#"{"wide": 18446744073709551616}"#,
+            r#"{"small": "1.0000000000000001"}"#,
+            r#"{"small": "1e-400"}"#,
+            r#"{"big": "9223372036854775807.5"}"#,
+            r#"{"big": "-9223372036854775809"}"#,
+            r#"{"wide": "18446744073709551616"}"#,
+            r#"{"small": 2147483648}"#,
+            r#"{"small": -2147483649}"#,
+            r#"{"small": 1e-99999999999999999999999}"#,
+            r#"{"narrow": 4294967296}"#,
+            r#"{"narrow": -1}"#,
+            r#"{"wide": -1}"#,
+            r#"{"wide": "-1"}"#,
+            r#"{"zig": 0.5}"#,
+            r#"{"fixed": 1e20}"#,
+            r#"{"sfixed": -9.223372036854775809e18}"#,
+            r#"{"big": 1e400}"#,
+            r#"{"big": -1e400}"#,
+            r#"{"color": 1.5}"#,
+            r#"{"color": 2147483648}"#,
+            r#"{"snake_case": 1.5}"#,
+            r#"{"snakeCase": 1.5}"#,
+            r#"{"child": {"small": 1.0000000000000001}}"#,
+            r#"{"child": {"child": {"wide": 18446744073709551616}}}"#,
+            r#"{"children": [{}, {"big": 1e-400}]}"#,
+            r#"{"list": [1, 2.5]}"#,
+            r#"{"list": [1, "2147483648"]}"#,
+            r#"{"table": {"1": 1.5}}"#,
+            r#"{"table": {"1": 4294967296}}"#,
+            r#"{"table": {"1.5": 1}}"#,
+            r#"{"table": {"9223372036854775808": 1}}"#,
+            r#"{"table": {"1": 1, "1.0": 2}}"#,
+            r#"{"table": {"0": 1, "-0": 2}}"#,
+            r#"{"named": {"a": {"small": 1e-400}}}"#,
+            r#"{"boxed": 9223372036854775807.5}"#,
+            r#"{"boxed": "1e-400"}"#,
+            r#"{"counts": [1, 4294967296]}"#,
+            r#"{"any": {"@type": "type.googleapis.com/local.numbers.Numbers", "small": 1.5}}"#,
+            r#"{"any": {"@type": "type.googleapis.com/google.protobuf.Int64Value", "value": "1e-400"}}"#,
+            r#"{"any": {"@type": "type.googleapis.com/google.protobuf.Any", "value":
+                {"@type": "type.googleapis.com/local.numbers.Numbers", "big": -9223372036854775809}}}"#,
+        ] {
+            assert!(checked(input).is_err(), "{input}: passed the integer check");
+            assert!(decode(input).is_err(), "{input}: was read into the message");
+        }
+    }
+
+    #[test]
+    fn malformed_quoted_integers_are_refused() {
+        for text in [
+            "", " 1", "1 ", "+1", "01", "-01", "-", "1.", ".5", "1e", "1e+", "0x10", "1_000",
+            "--1", "Infinity", "NaN", "١",
+        ] {
+            assert_eq!(exact_numeral(text), Err(Inexact::Malformed), "{text:?}");
+            let input = format!(r#"{{"small": "{text}"}}"#);
+            assert!(
+                decode(&input).is_err(),
+                "{input}: was read into the message"
+            );
+            let input = format!(r#"{{"table": {{"{text}": 1}}}}"#);
+            assert!(
+                decode(&input).is_err(),
+                "{input}: was read into the message"
+            );
+        }
+    }
+
+    #[test]
+    fn quoted_numerals_read_exactly_and_bounded() {
+        use Inexact::{Fraction, Range};
+        for (text, expected) in [
+            ("0", Ok(0)),
+            ("-0", Ok(0)),
+            ("-0.0e-5", Ok(0)),
+            ("0e99999999999999999999999", Ok(0)),
+            ("7", Ok(7)),
+            ("-7", Ok(-7)),
+            ("7.0", Ok(7)),
+            ("7e0", Ok(7)),
+            ("70e-1", Ok(7)),
+            ("0.7E+1", Ok(7)),
+            ("100e-2", Ok(1)),
+            ("18446744073709551615", Ok(i128::from(u64::MAX))),
+            ("1.8446744073709551615e19", Ok(i128::from(u64::MAX))),
+            ("-9223372036854775808", Ok(i128::from(i64::MIN))),
+            ("99999999999999999999", Ok(99_999_999_999_999_999_999)),
+            ("1e20", Err(Range)),
+            ("100000000000000000000", Err(Range)),
+            ("1e99999999999999999999999", Err(Range)),
+            ("-1e400", Err(Range)),
+            ("1.5", Err(Fraction)),
+            ("1.0000000000000001", Err(Fraction)),
+            ("9223372036854775807.5", Err(Fraction)),
+            ("1e-400", Err(Fraction)),
+            ("1e-99999999999999999999999", Err(Fraction)),
+        ] {
+            assert_eq!(exact_numeral(text), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn exact_integer_forms_cross_unchanged() {
+        for (input, name, expected) in [
+            (r#"{"small": 7}"#, "small", Value::I32(7)),
+            (r#"{"small": 7.0}"#, "small", Value::I32(7)),
+            (r#"{"small": 70e-1}"#, "small", Value::I32(7)),
+            (r#"{"small": "7"}"#, "small", Value::I32(7)),
+            (r#"{"small": "7.0"}"#, "small", Value::I32(7)),
+            (r#"{"small": "7e0"}"#, "small", Value::I32(7)),
+            (r#"{"small": "-7"}"#, "small", Value::I32(-7)),
+            (r#"{"small": -0}"#, "small", Value::I32(0)),
+            (r#"{"small": 2147483647}"#, "small", Value::I32(i32::MAX)),
+            (
+                r#"{"small": -2.147483648e9}"#,
+                "small",
+                Value::I32(i32::MIN),
+            ),
+            (r#"{"small": "-2147483648"}"#, "small", Value::I32(i32::MIN)),
+            (r#"{"snake_case": 3}"#, "snake_case", Value::I32(3)),
+            (r#"{"snakeCase": "3"}"#, "snake_case", Value::I32(3)),
+            (r#"{"narrow": 4294967295}"#, "narrow", Value::U32(u32::MAX)),
+            (r#"{"narrow": "-0"}"#, "narrow", Value::U32(0)),
+            (r#"{"zig": -1}"#, "zig", Value::I32(-1)),
+            (
+                r#"{"big": 9007199254740993}"#,
+                "big",
+                Value::I64(9_007_199_254_740_993),
+            ),
+            (
+                r#"{"big": "9007199254740993e0"}"#,
+                "big",
+                Value::I64(9_007_199_254_740_993),
+            ),
+            (
+                r#"{"big": 9223372036854775807}"#,
+                "big",
+                Value::I64(i64::MAX),
+            ),
+            (
+                r#"{"big": -9.223372036854775808e18}"#,
+                "big",
+                Value::I64(i64::MIN),
+            ),
+            (
+                r#"{"big": "-9223372036854775808"}"#,
+                "big",
+                Value::I64(i64::MIN),
+            ),
+            (
+                r#"{"wide": 18446744073709551615}"#,
+                "wide",
+                Value::U64(u64::MAX),
+            ),
+            (
+                r#"{"wide": "1.8446744073709551615e19"}"#,
+                "wide",
+                Value::U64(u64::MAX),
+            ),
+            (
+                r#"{"fixed": 18446744073709551615}"#,
+                "fixed",
+                Value::U64(u64::MAX),
+            ),
+            (
+                r#"{"sfixed": "-9223372036854775808"}"#,
+                "sfixed",
+                Value::I64(i64::MIN),
+            ),
+            (r#"{"color": 1.0}"#, "color", Value::EnumNumber(1)),
+            (r#"{"color": "RED"}"#, "color", Value::EnumNumber(1)),
+            // Equal to 0, so read as 0, not as binary64 -0.0.
+            (r#"{"color": -0}"#, "color", Value::EnumNumber(0)),
+            (r#"{"color": -0.0}"#, "color", Value::EnumNumber(0)),
+        ] {
+            let message = decode(input).unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+            assert_eq!(field(&message, name), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn nested_repeated_map_and_wrapper_integers_cross_exactly() {
+        let message = decode(
+            r#"{"child": {"big": "9007199254740993e0", "children": [{"wide": 1.8446744073709551615e19}]},
+                "list": [1, "2", 3e0, "-4.0"],
+                "table": {"1": 2, "-3": "4e0", "1e2": 4294967295, "9223372036854775807": 0},
+                "named": {"a": {"small": 70e-1}},
+                "boxed": "9007199254740993.0",
+                "counts": [1, "2e0"]}"#,
+        )
+        .unwrap_or_else(|error| panic!("refused: {error}"));
+        let child = field(&message, "child");
+        assert_eq!(
+            field(nested(&child), "big"),
+            Value::I64(9_007_199_254_740_993)
+        );
+        let grandchild = field(nested(&child), "children");
+        let grandchild = nested(&grandchild.as_list().expect("list")[0]);
+        assert_eq!(field(grandchild, "wide"), Value::U64(u64::MAX));
+        assert_eq!(
+            field(&message, "list"),
+            Value::List(vec![
+                Value::I32(1),
+                Value::I32(2),
+                Value::I32(3),
+                Value::I32(-4)
+            ])
+        );
+        assert_eq!(
+            field(&message, "table"),
+            Value::Map(HashMap::from([
+                (MapKey::I64(1), Value::U32(2)),
+                (MapKey::I64(-3), Value::U32(4)),
+                (MapKey::I64(100), Value::U32(u32::MAX)),
+                (MapKey::I64(i64::MAX), Value::U32(0)),
+            ]))
+        );
+        let named = field(&message, "named");
+        let entry = &named.as_map().expect("map")[&MapKey::String("a".into())];
+        assert_eq!(field(nested(entry), "small"), Value::I32(7));
+        // prost-reflect's wrapper reading takes the exact u64/i64 it is given.
+        assert_eq!(
+            field(nested(&field(&message, "boxed")), "value"),
+            Value::I64(9_007_199_254_740_993)
+        );
+        let counts = field(&message, "counts");
+        let counts: Vec<_> = (counts.as_list().expect("list").iter())
+            .map(|count| field(nested(count), "value"))
+            .collect();
+        assert_eq!(counts, [Value::U32(1), Value::U32(2)]);
+    }
+
+    /// A resolved `Any` payload reads its integers as the same position outside `Any`
+    /// does, with `@type` first or last, and through an `Any` carried in an `Any`.
+    #[test]
+    fn any_payload_integers_cross_exactly() {
+        let exact = Value::I64(9_007_199_254_740_993);
+        for input in [
+            r#"{"any": {"@type": "type.googleapis.com/local.numbers.Numbers",
+                "big": "9007199254740993e0", "table": {"1e2": 1}, "color": -0}}"#,
+            r#"{"any": {"big": "9007199254740993e0", "table": {"1e2": 1}, "color": -0,
+                "@type": "type.googleapis.com/local.numbers.Numbers"}}"#,
+        ] {
+            let message = decode(input).unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+            let carried = payload(&field(&message, "any"), "local.numbers.Numbers");
+            assert_eq!(field(&carried, "big"), exact, "{input}");
+            assert_eq!(
+                field(&carried, "table"),
+                Value::Map(HashMap::from([(MapKey::I64(100), Value::U32(1))])),
+                "{input}"
+            );
+        }
+        let input = r#"{"any": {"@type": "type.googleapis.com/google.protobuf.Any", "value":
+            {"@type": "type.googleapis.com/google.protobuf.Int64Value", "value": "9007199254740993e0"}}}"#;
+        let message = decode(input).unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+        let inner = Value::Message(payload(&field(&message, "any"), "google.protobuf.Any"));
+        assert_eq!(
+            field(&payload(&inner, "google.protobuf.Int64Value"), "value"),
+            exact
+        );
+    }
+
+    /// Float and double fields round once to nearest at their own width, with only
+    /// non-finite results refused; on these rows that is also what the binary64
+    /// reading gave.
+    #[test]
+    fn float_and_double_rounding_is_unchanged() {
+        for (input, name, expected) in [
+            (r#"{"real": 0.1}"#, "real", Value::F64(0.1)),
+            (r#"{"real": 1.0000000000000001}"#, "real", Value::F64(1.0)),
+            (r#"{"real": 1e-400}"#, "real", Value::F64(0.0)),
+            (
+                r#"{"real": 9007199254740993}"#,
+                "real",
+                Value::F64(9_007_199_254_740_992.0),
+            ),
+            (
+                r#"{"real": 18446744073709551616}"#,
+                "real",
+                Value::F64(18_446_744_073_709_551_616.0),
+            ),
+            (r#"{"single": 0.1}"#, "single", Value::F32(0.1)),
+            (
+                r#"{"reals": [1.0000000000000001, 1e-400, 0.1]}"#,
+                "reals",
+                Value::List(vec![Value::F64(1.0), Value::F64(0.0), Value::F64(0.1)]),
+            ),
+        ] {
+            let message = decode(input).unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+            assert_eq!(field(&message, name), expected, "{input}");
+        }
+        assert!(decode(r#"{"real": 1e400}"#).is_err());
+    }
+
+    /// The check claims only integral positions; everything else is left to the parser.
+    #[test]
+    fn the_integer_check_restricts_nothing_else() {
+        for input in [
+            r#"{"free": {"fields": {"nullValue": 1.5}, "x": 1e-400}}"#,
+            r#"{"reals": [1.5, 1e-400]}"#,
+            r#"{"any": {"@type": "type.googleapis.com/local.numbers.Numbers", "small": "7e0", "real": 1.5}}"#,
+            r#"{"any": {"@type": "type.googleapis.com/google.protobuf.Int64Value", "value": "9223372036854775807"}}"#,
+            // Unresolved and non-numeric values: the parser decides.
+            r#"{"any": {"@type": "type.googleapis.com/local.numbers.Unknown", "small": 1.5}}"#,
+            r#"{"small": true}"#,
+            r#"{"small": null}"#,
+            r#"{"list": null}"#,
+            r#"{"color": "RED"}"#,
+            r#"{"table": {"1": null}}"#,
+        ] {
+            assert_eq!(checked(input), Ok(()), "{input}");
+        }
+    }
+}
+
+/// Supplementary cases over their own schema: `Any` payloads, enum zeros, one float
+/// rounding and proto2 extensions.
+#[cfg(test)]
+mod more {
+    use std::collections::HashMap;
+
+    use prost_reflect::{MapKey, Value};
+
+    use super::*;
+
+    const PROBE: &str = "local.probe.Probe";
+    const INT64: &str = "google.protobuf.Int64Value";
+    const HOST: &str = "local.host.Host";
+
+    /// Proto3 `Probe` (int64, float, enum, int64-keyed map, Any) and a proto2 `Host`
+    /// with two integral extensions.
+    const CONTENT: &str = r#"{"file":[
+      {"name":"google/protobuf/wrappers.proto","package":"google.protobuf","syntax":"proto3","messageType":[
+        {"name":"Int64Value","field":[{"name":"value","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT64","jsonName":"value"}]}]},
+      {"name":"google/protobuf/any.proto","package":"google.protobuf","syntax":"proto3","messageType":[
+        {"name":"Any","field":[
+          {"name":"type_url","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","jsonName":"typeUrl"},
+          {"name":"value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_BYTES","jsonName":"value"}]}]},
+      {"name":"probe.proto","package":"local.probe","syntax":"proto3",
+       "dependency":["google/protobuf/wrappers.proto","google/protobuf/any.proto"],
+       "messageType":[{"name":"Probe","field":[
+          {"name":"big","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT64","jsonName":"big"},
+          {"name":"single","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_FLOAT","jsonName":"single"},
+          {"name":"color","number":3,"label":"LABEL_OPTIONAL","type":"TYPE_ENUM","typeName":".local.probe.Color","jsonName":"color"},
+          {"name":"table","number":4,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".local.probe.Probe.TableEntry","jsonName":"table"},
+          {"name":"any","number":5,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Any","jsonName":"any"}],
+        "nestedType":[{"name":"TableEntry","field":[
+            {"name":"key","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT64","jsonName":"key"},
+            {"name":"value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_UINT32","jsonName":"value"}],
+           "options":{"mapEntry":true}}]}],
+       "enumType":[{"name":"Color","value":[{"name":"COLOR_UNSPECIFIED","number":0},{"name":"RED","number":1}]}]},
+      {"name":"host.proto","package":"local.host","syntax":"proto2",
+       "messageType":[{"name":"Host",
+         "field":[{"name":"plain","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","jsonName":"plain"}],
+         "extensionRange":[{"start":100,"end":200}]}],
+       "extension":[
+         {"name":"big","number":100,"label":"LABEL_OPTIONAL","type":"TYPE_INT64","extendee":".local.host.Host","jsonName":"big"},
+         {"name":"many","number":101,"label":"LABEL_REPEATED","type":"TYPE_UINT32","extendee":".local.host.Host","jsonName":"many"}]}]}"#;
+
+    fn descriptor(name: &str) -> MessageDescriptor {
+        let content = JsonValue::parse(CONTENT).expect("test descriptor JSON");
+        crate::descriptor::pool(content.view())
+            .expect("test descriptor set")
+            .get_message_by_name(name)
+            .expect(name)
+    }
+    fn decode(name: &str, input: &str) -> Result<DynamicMessage, ValueError> {
+        input_message(
+            &descriptor(name),
+            &JsonValue::parse(input).expect("test JSON"),
+        )
+    }
+    fn field(message: &DynamicMessage, name: &str) -> Value {
+        message
+            .get_field_by_name(name)
+            .expect("declared field")
+            .into_owned()
+    }
+    /// The payload of `message.any`, decoded as `name`.
+    fn carried(message: &DynamicMessage, name: &str) -> DynamicMessage {
+        let any = field(message, "any");
+        let any = any.as_message().expect("an Any");
+        let Value::Bytes(bytes) = field(any, "value") else {
+            panic!("Any.value is bytes")
+        };
+        DynamicMessage::decode(descriptor(name), bytes).expect("carried payload decodes")
+    }
+
+    /// The spellings `exact_integer_forms_cross_unchanged` accepts outside `Any` cross at
+    /// the same exact value inside it, with members after `@type` or before it. Read
+    /// through binary64, 2^53 + 1 would become 2^53.
+    #[test]
+    fn any_carried_integers_cross_exactly() {
+        let exact = Value::I64(9_007_199_254_740_993);
+        for (input, payload, name, expected) in [
+            // Control: outside Any.
+            (
+                r#"{"big": "9007199254740993e0"}"#,
+                None,
+                "big",
+                exact.clone(),
+            ),
+            (
+                r#"{"any": {"@type": "type.googleapis.com/local.probe.Probe", "big": "9007199254740993e0"}}"#,
+                Some(PROBE),
+                "big",
+                exact.clone(),
+            ),
+            (
+                r#"{"any": {"big": "9007199254740993e0", "@type": "type.googleapis.com/local.probe.Probe"}}"#,
+                Some(PROBE),
+                "big",
+                exact.clone(),
+            ),
+            (
+                r#"{"any": {"@type": "type.googleapis.com/google.protobuf.Int64Value", "value": "9007199254740993e0"}}"#,
+                Some(INT64),
+                "value",
+                exact.clone(),
+            ),
+            // The integral-key rewrite (`1e2` as `100`) applies inside Any as well.
+            (
+                r#"{"any": {"@type": "type.googleapis.com/local.probe.Probe", "table": {"1e2": 1}}}"#,
+                Some(PROBE),
+                "table",
+                Value::Map(HashMap::from([(MapKey::I64(100), Value::U32(1))])),
+            ),
+        ] {
+            let message =
+                decode(PROBE, input).unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+            let message = match payload {
+                Some(payload) => carried(&message, payload),
+                None => message,
+            };
+            assert_eq!(field(&message, name), expected, "{input}");
+        }
+    }
+
+    /// `-0` is the integer 0 at an enum position, never binary64 `-0.0`. Equal values must
+    /// have one outcome.
+    #[test]
+    fn enum_numbers_equal_by_value_have_one_outcome() {
+        for input in [
+            r#"{"color": 0}"#,
+            r#"{"color": -0}"#,
+            r#"{"color": -0.0}"#,
+            r#"{"color": -0e5}"#,
+        ] {
+            let message =
+                decode(PROBE, input).unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+            assert_eq!(field(&message, "color"), Value::EnumNumber(0), "{input}");
+        }
+    }
+
+    /// The token is just above the midpoint 1 + 2^-24, so its nearest binary32 is
+    /// 1 + 2^-23. Its nearest binary64 is the midpoint itself, which narrowed again would
+    /// tie to even at 1.0.
+    #[test]
+    fn float_fields_round_once_to_nearest() {
+        let input = r#"{"single": 1.000000059604644775390625001}"#;
+        let message =
+            decode(PROBE, input).unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+        assert_eq!(
+            field(&message, "single"),
+            Value::F32(1.0 + f32::EPSILON),
+            "{input}"
+        );
+        // Finite as binary64, not as binary32: refused, not stored as an infinity.
+        assert!(decode(PROBE, r#"{"single": 1e39}"#).is_err());
+    }
+
+    /// `Slot::member` resolves `[extension]` members via `get_extension_by_json_name`;
+    /// nothing in `mod tests` reaches that branch.
+    #[test]
+    fn extension_integers_are_checked_and_exact() {
+        for input in [
+            r#"{"[local.host.big]": 1.0000000000000001}"#,
+            r#"{"[local.host.big]": "1e-400"}"#,
+            r#"{"[local.host.many]": [1, 4294967296]}"#,
+        ] {
+            assert!(
+                decode(HOST, input).is_err(),
+                "{input}: was read into the message"
+            );
+        }
+        let input =
+            r#"{"[local.host.big]": "9007199254740993e0", "[local.host.many]": [1, "2e0"]}"#;
+        let message =
+            decode(HOST, input).unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+        let host = descriptor(HOST);
+        let extension = |name: &str| host.parent_pool().get_extension_by_name(name).expect(name);
+        assert_eq!(
+            message
+                .get_extension(&extension("local.host.big"))
+                .into_owned(),
+            Value::I64(9_007_199_254_740_993)
+        );
+        assert_eq!(
+            message
+                .get_extension(&extension("local.host.many"))
+                .into_owned(),
+            Value::List(vec![Value::U32(1), Value::U32(2)])
+        );
+    }
+}
+
+/// Field-width float and double readings, over their own schema. The tables set them
+/// beside the old reading, which rounded to binary64 and then narrowed. Expected bits are
+/// written out by hand: `hand_values_hold_by_exact_arithmetic` checks the hand decimals
+/// and bits by integer and power-of-two arithmetic, and
+/// `expected_bits_match_direct_parsing` checks them against Rust's correctly rounded
+/// parser. So no expected column is derived from the code under test.
+#[cfg(test)]
+mod width {
+    use std::collections::BTreeMap;
+
+    use prost::Message as _;
+    use prost_reflect::{MapKey, Value};
+
+    use super::*;
+
+    use Field::{Double, Float};
+    use Seen::{Bits, Nan, Refused};
+
+    const REALS: &str = "local.width.Reals";
+    const FLOAT: &str = "google.protobuf.FloatValue";
+    const DOUBLE: &str = "google.protobuf.DoubleValue";
+    /// Just above the binary32 midpoint 1 + 2^-24: binary32 nearest 1 + 2^-23, binary64
+    /// nearest the midpoint itself.
+    const ABOVE: &str = "1.000000059604644775390625001";
+    /// Just above the binary64 midpoint 1 + 2^-53: binary64 nearest 1 + 2^-52.
+    const ABOVE_64: &str = "1.000000000000000111022302462515654042363166809082031251";
+
+    /// Proto3 `Reals`: every float and double position (singular, both spellings,
+    /// repeated, map value, wrappers, `Any`, nested), plus a free-form `Struct`.
+    const CONTENT: &str = r#"{"file":[
+      {"name":"google/protobuf/wrappers.proto","package":"google.protobuf","syntax":"proto3","messageType":[
+        {"name":"FloatValue","field":[{"name":"value","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_FLOAT","jsonName":"value"}]},
+        {"name":"DoubleValue","field":[{"name":"value","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_DOUBLE","jsonName":"value"}]}]},
+      {"name":"google/protobuf/any.proto","package":"google.protobuf","syntax":"proto3","messageType":[
+        {"name":"Any","field":[
+          {"name":"type_url","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","jsonName":"typeUrl"},
+          {"name":"value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_BYTES","jsonName":"value"}]}]},
+      {"name":"google/protobuf/struct.proto","package":"google.protobuf","syntax":"proto3",
+       "messageType":[
+        {"name":"Struct","field":[{"name":"fields","number":1,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".google.protobuf.Struct.FieldsEntry","jsonName":"fields"}],
+         "nestedType":[{"name":"FieldsEntry","field":[
+           {"name":"key","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","jsonName":"key"},
+           {"name":"value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Value","jsonName":"value"}],
+           "options":{"mapEntry":true}}]},
+        {"name":"Value","field":[
+          {"name":"null_value","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_ENUM","typeName":".google.protobuf.NullValue","oneofIndex":0,"jsonName":"nullValue"},
+          {"name":"number_value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_DOUBLE","oneofIndex":0,"jsonName":"numberValue"},
+          {"name":"string_value","number":3,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","oneofIndex":0,"jsonName":"stringValue"},
+          {"name":"bool_value","number":4,"label":"LABEL_OPTIONAL","type":"TYPE_BOOL","oneofIndex":0,"jsonName":"boolValue"},
+          {"name":"struct_value","number":5,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Struct","oneofIndex":0,"jsonName":"structValue"},
+          {"name":"list_value","number":6,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.ListValue","oneofIndex":0,"jsonName":"listValue"}],
+         "oneofDecl":[{"name":"kind"}]},
+        {"name":"ListValue","field":[{"name":"values","number":1,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".google.protobuf.Value","jsonName":"values"}]}],
+       "enumType":[{"name":"NullValue","value":[{"name":"NULL_VALUE","number":0}]}]},
+      {"name":"width.proto","package":"local.width","syntax":"proto3",
+       "dependency":["google/protobuf/wrappers.proto","google/protobuf/any.proto","google/protobuf/struct.proto"],
+       "messageType":[{"name":"Reals","field":[
+          {"name":"single","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_FLOAT","jsonName":"single"},
+          {"name":"real","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_DOUBLE","jsonName":"real"},
+          {"name":"singles","number":3,"label":"LABEL_REPEATED","type":"TYPE_FLOAT","jsonName":"singles"},
+          {"name":"reals","number":4,"label":"LABEL_REPEATED","type":"TYPE_DOUBLE","jsonName":"reals"},
+          {"name":"snake_single","number":5,"label":"LABEL_OPTIONAL","type":"TYPE_FLOAT","jsonName":"snakeSingle"},
+          {"name":"table","number":6,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".local.width.Reals.TableEntry","jsonName":"table"},
+          {"name":"boxed","number":7,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.FloatValue","jsonName":"boxed"},
+          {"name":"boxed_real","number":8,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.DoubleValue","jsonName":"boxedReal"},
+          {"name":"any","number":9,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Any","jsonName":"any"},
+          {"name":"free","number":10,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Struct","jsonName":"free"},
+          {"name":"child","number":11,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".local.width.Reals","jsonName":"child"}],
+        "nestedType":[{"name":"TableEntry","field":[
+            {"name":"key","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","jsonName":"key"},
+            {"name":"value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_FLOAT","jsonName":"value"}],
+           "options":{"mapEntry":true}}]}]}]}"#;
+
+    /// Proto3 `Crossed`: the float `x` takes the JSON name `y`, the proto name of the
+    /// double `y`, which takes the JSON name `z`. Its own pool, so that a refusal of
+    /// the crossed names cannot take `CONTENT` down with it.
+    const CROSSED: &str = r#"{"file":[{"name":"crossed.proto","package":"local.crossed","syntax":"proto3",
+       "messageType":[{"name":"Crossed","field":[
+          {"name":"x","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_FLOAT","jsonName":"y"},
+          {"name":"y","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_DOUBLE","jsonName":"z"}]}]}]}"#;
+
+    fn descriptor(name: &str) -> MessageDescriptor {
+        let content = JsonValue::parse(CONTENT).expect("test descriptor JSON");
+        crate::descriptor::pool(content.view())
+            .expect("test descriptor set")
+            .get_message_by_name(name)
+            .expect(name)
+    }
+    fn decode(input: &str) -> Result<DynamicMessage, ValueError> {
+        input_message(
+            &descriptor(REALS),
+            &JsonValue::parse(input).expect("test JSON"),
+        )
+    }
+    fn field(message: &DynamicMessage, name: &str) -> Value {
+        message
+            .get_field_by_name(name)
+            .expect("declared field")
+            .into_owned()
+    }
+    fn nested(value: &Value) -> &DynamicMessage {
+        value.as_message().expect("a message value")
+    }
+    fn item(list: &Value, at: usize) -> Value {
+        list.as_list().expect("a list")[at].clone()
+    }
+    fn entry(map: &Value, key: &str) -> Value {
+        map.as_map().expect("a map")[&MapKey::String(key.into())].clone()
+    }
+    /// The `value` of a wrapper message.
+    fn unboxed(wrapper: &Value) -> Value {
+        field(nested(wrapper), "value")
+    }
+    /// `any`, a `google.protobuf.Any`, unpacked as `name`.
+    fn unpack(any: &DynamicMessage, name: &str) -> DynamicMessage {
+        let Value::Bytes(bytes) = field(any, "value") else {
+            panic!("Any.value is bytes")
+        };
+        DynamicMessage::decode(descriptor(name), bytes).expect("payload decodes")
+    }
+    /// The message `message.any` carries, unpacked as `name`.
+    fn carried(message: &DynamicMessage, name: &str) -> DynamicMessage {
+        unpack(nested(&field(message, "any")), name)
+    }
+
+    /// One outcome: the stored IEEE bits, a stored `NaN` (its payload is not
+    /// asserted), or a refusal.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Seen {
+        Bits(u64),
+        Nan,
+        Refused,
+    }
+    impl fmt::Debug for Seen {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            match self {
+                Self::Bits(bits) => write!(f, "{bits:#x}"),
+                Self::Nan => f.write_str("NaN"),
+                Self::Refused => f.write_str("refused"),
+            }
+        }
+    }
+    fn outcome(value: &Value) -> Seen {
+        match value {
+            Value::F32(x) if !x.is_nan() => Bits(u64::from(x.to_bits())),
+            Value::F64(x) if !x.is_nan() => Bits(x.to_bits()),
+            Value::F32(_) | Value::F64(_) => Nan,
+            other => panic!("not a float or double: {other:?}"),
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Field {
+        Float,
+        Double,
+    }
+    impl Field {
+        fn name(self) -> &'static str {
+            match self {
+                Float => "single",
+                Double => "real",
+            }
+        }
+        /// The token converted once at this width by Rust's correctly rounded parser;
+        /// a non-finite result is refused. No adapter involved.
+        fn parsed(self, token: &str) -> Seen {
+            let (bits, finite) = match self {
+                Float => {
+                    let x: f32 = token.parse().expect("a decimal literal");
+                    (u64::from(x.to_bits()), x.is_finite())
+                }
+                Double => {
+                    let x: f64 = token.parse().expect("a decimal literal");
+                    (x.to_bits(), x.is_finite())
+                }
+            };
+            if finite { Bits(bits) } else { Refused }
+        }
+        fn infinity(self, negative: bool) -> Seen {
+            Bits(match (self, negative) {
+                (Float, false) => u64::from(f32::INFINITY.to_bits()),
+                (Float, true) => u64::from(f32::NEG_INFINITY.to_bits()),
+                (Double, false) => f64::INFINITY.to_bits(),
+                (Double, true) => f64::NEG_INFINITY.to_bits(),
+            })
+        }
+    }
+
+    /// What the adapter stores for `{"<field>": <token>}`.
+    fn observe(at: Field, token: &str) -> Seen {
+        let input = format!(r#"{{"{}": {token}}}"#, at.name());
+        decode(&input).map_or(Refused, |message| outcome(&field(&message, at.name())))
+    }
+
+    struct Case {
+        label: &'static str,
+        field: Field,
+        /// Number-token spellings of one decimal value.
+        tokens: &'static [&'static str],
+        /// The old reading, kept for comparison and not run here: the token as u64, i64 or
+        /// binary64, then prost-reflect's `FloatVisitor`, which narrows u64 directly and
+        /// range-checks the binary64.
+        old: Seen,
+        /// The decimal rounded once to nearest-even at the field's width, refused if
+        /// that overflows. What the adapter should store.
+        width: Seen,
+    }
+
+    const CASES: &[Case] = &[
+        // Everyday fractions.
+        Case {
+            label: "f32 0.1",
+            field: Float,
+            tokens: &["0.1", "0.10", "1e-1", "1.0E-1", "0.01e1", "100e-3"],
+            old: Bits(0x3DCC_CCCD),
+            width: Bits(0x3DCC_CCCD),
+        },
+        Case {
+            label: "f32 0.2",
+            field: Float,
+            tokens: &["0.2"],
+            old: Bits(0x3E4C_CCCD),
+            width: Bits(0x3E4C_CCCD),
+        },
+        Case {
+            label: "f32 0.3",
+            field: Float,
+            tokens: &["0.3"],
+            old: Bits(0x3E99_999A),
+            width: Bits(0x3E99_999A),
+        },
+        // Exact finite values.
+        Case {
+            label: "f32 1.5",
+            field: Float,
+            tokens: &["1.5", "1.50", "15e-1"],
+            old: Bits(0x3FC0_0000),
+            width: Bits(0x3FC0_0000),
+        },
+        Case {
+            label: "f32 2^-40",
+            field: Float,
+            tokens: &["9.094947017729282379150390625e-13"],
+            old: Bits(0x2B80_0000),
+            width: Bits(0x2B80_0000),
+        },
+        Case {
+            label: "f32 MAX exact",
+            field: Float,
+            tokens: &[
+                "340282346638528859811704183484516925440",
+                "3.40282346638528859811704183484516925440e38",
+            ],
+            old: Bits(0x7F7F_FFFF),
+            width: Bits(0x7F7F_FFFF),
+        },
+        // The top of the range. f32::MAX = 2^128 - 2^104; values from there up to (not
+        // including) 2^128 - 2^103 round to it. The midpoint itself ties to the even
+        // 2^128, which overflows. As binary64 every token here exceeds f32::MAX, which
+        // `FloatVisitor::visit_f64` refuses.
+        Case {
+            label: "f32 MAX shortest",
+            field: Float,
+            tokens: &["3.4028235e38", "3.4028235e+38", "3.4028235E38"],
+            old: Refused,
+            width: Bits(0x7F7F_FFFF),
+        },
+        Case {
+            label: "f32 MIN shortest",
+            field: Float,
+            tokens: &["-3.4028235e38", "-3.4028235e+38"],
+            old: Refused,
+            width: Bits(0xFF7F_FFFF),
+        },
+        Case {
+            label: "f32 below overflow midpoint",
+            field: Float,
+            tokens: &["340282356779733661637539395458142568447"],
+            old: Refused,
+            width: Bits(0x7F7F_FFFF),
+        },
+        Case {
+            label: "f32 overflow midpoint",
+            field: Float,
+            tokens: &["340282356779733661637539395458142568448"],
+            old: Refused,
+            width: Refused,
+        },
+        Case {
+            label: "f32 above MAX shortest",
+            field: Float,
+            tokens: &["3.4028236e38"],
+            old: Refused,
+            width: Refused,
+        },
+        Case {
+            label: "f32 overflow",
+            field: Float,
+            tokens: &["1e39"],
+            old: Refused,
+            width: Refused,
+        },
+        Case {
+            label: "f32 negative overflow",
+            field: Float,
+            tokens: &["-1e39"],
+            old: Refused,
+            width: Refused,
+        },
+        // Integers. Within u64 the old reading narrowed the integer directly (`u64 as f32`);
+        // beyond it, through binary64: 2^100 + 2^76 + 1 became the binary32 midpoint
+        // 2^100 + 2^76, which ties to the even 2^100.
+        Case {
+            label: "f32 2^24+1",
+            field: Float,
+            tokens: &["16777217", "16777217.0", "1.6777217e7"],
+            old: Bits(0x4B80_0000),
+            width: Bits(0x4B80_0000),
+        },
+        Case {
+            label: "f32 2^60+2^36+1",
+            field: Float,
+            tokens: &["1152921573326323713"],
+            old: Bits(0x5D80_0001),
+            width: Bits(0x5D80_0001),
+        },
+        Case {
+            label: "f32 2^100+2^76+1",
+            field: Float,
+            tokens: &["1267650675786093127411026624513"],
+            old: Bits(0x7180_0000),
+            width: Bits(0x7180_0001),
+        },
+        // Midpoints. 1 + 2^-24 lies between 1 (even) and 1 + 2^-23 (odd); 1 + 3*2^-24
+        // between 1 + 2^-23 (odd) and 1 + 2^-22 (even).
+        Case {
+            label: "f32 midpoint 1+2^-24",
+            field: Float,
+            tokens: &["1.000000059604644775390625"],
+            old: Bits(0x3F80_0000),
+            width: Bits(0x3F80_0000),
+        },
+        Case {
+            label: "f32 above midpoint 1+2^-24",
+            field: Float,
+            tokens: &[ABOVE, "1000000059604644775390625001e-27"],
+            old: Bits(0x3F80_0000),
+            width: Bits(0x3F80_0001),
+        },
+        Case {
+            label: "f32 midpoint 1+3*2^-24",
+            field: Float,
+            tokens: &["1.000000178813934326171875"],
+            old: Bits(0x3F80_0002),
+            width: Bits(0x3F80_0002),
+        },
+        Case {
+            label: "f32 below midpoint 1+3*2^-24",
+            field: Float,
+            tokens: &["1.000000178813934326171874999"],
+            old: Bits(0x3F80_0002),
+            width: Bits(0x3F80_0001),
+        },
+        // Underflow and zeros.
+        Case {
+            label: "f32 to least subnormal",
+            field: Float,
+            tokens: &["1e-45"],
+            old: Bits(0x1),
+            width: Bits(0x1),
+        },
+        Case {
+            label: "f32 underflow",
+            field: Float,
+            tokens: &["1e-50", "1e-400"],
+            old: Bits(0x0),
+            width: Bits(0x0),
+        },
+        Case {
+            label: "f32 negative underflow",
+            field: Float,
+            tokens: &["-1e-50", "-1e-400"],
+            old: Bits(0x8000_0000),
+            width: Bits(0x8000_0000),
+        },
+        Case {
+            label: "f32 zero",
+            field: Float,
+            tokens: &["0", "0.0", "0e5"],
+            old: Bits(0x0),
+            width: Bits(0x0),
+        },
+        Case {
+            label: "f32 negative zero",
+            field: Float,
+            tokens: &["-0", "-0.0", "-0e5"],
+            old: Bits(0x8000_0000),
+            width: Bits(0x8000_0000),
+        },
+        // Double: one binary64 reading either way, so `old` is `width` throughout.
+        Case {
+            label: "f64 0.1",
+            field: Double,
+            tokens: &["0.1", "0.10", "1e-1", "1.0E-1", "0.01e1", "100e-3"],
+            old: Bits(0x3FB9_9999_9999_999A),
+            width: Bits(0x3FB9_9999_9999_999A),
+        },
+        Case {
+            label: "f64 0.2",
+            field: Double,
+            tokens: &["0.2"],
+            old: Bits(0x3FC9_9999_9999_999A),
+            width: Bits(0x3FC9_9999_9999_999A),
+        },
+        Case {
+            label: "f64 0.3",
+            field: Double,
+            tokens: &["0.3"],
+            old: Bits(0x3FD3_3333_3333_3333),
+            width: Bits(0x3FD3_3333_3333_3333),
+        },
+        Case {
+            label: "f64 1.5",
+            field: Double,
+            tokens: &["1.5", "1.50", "15e-1"],
+            old: Bits(0x3FF8_0000_0000_0000),
+            width: Bits(0x3FF8_0000_0000_0000),
+        },
+        Case {
+            label: "f64 2^-40",
+            field: Double,
+            tokens: &["9.094947017729282379150390625e-13"],
+            old: Bits(0x3D70_0000_0000_0000),
+            width: Bits(0x3D70_0000_0000_0000),
+        },
+        Case {
+            label: "f64 2^53+1",
+            field: Double,
+            tokens: &["9007199254740993", "9.007199254740993e15"],
+            old: Bits(0x4340_0000_0000_0000),
+            width: Bits(0x4340_0000_0000_0000),
+        },
+        Case {
+            label: "f64 midpoint 1+2^-53",
+            field: Double,
+            tokens: &["1.00000000000000011102230246251565404236316680908203125"],
+            old: Bits(0x3FF0_0000_0000_0000),
+            width: Bits(0x3FF0_0000_0000_0000),
+        },
+        Case {
+            label: "f64 above midpoint 1+2^-53",
+            field: Double,
+            tokens: &[ABOVE_64],
+            old: Bits(0x3FF0_0000_0000_0001),
+            width: Bits(0x3FF0_0000_0000_0001),
+        },
+        // f64::MAX + half an ulp is 2^1024 - 2^970, about 1.79769313486231580794e308.
+        Case {
+            label: "f64 MAX shortest",
+            field: Double,
+            tokens: &[
+                "1.7976931348623157e308",
+                "1.7976931348623157e+308",
+                "1.7976931348623158e308",
+            ],
+            old: Bits(0x7FEF_FFFF_FFFF_FFFF),
+            width: Bits(0x7FEF_FFFF_FFFF_FFFF),
+        },
+        Case {
+            label: "f64 above MAX",
+            field: Double,
+            tokens: &["1.7976931348623159e308"],
+            old: Refused,
+            width: Refused,
+        },
+        Case {
+            label: "f64 overflow",
+            field: Double,
+            tokens: &["1e309", "-1e309"],
+            old: Refused,
+            width: Refused,
+        },
+        Case {
+            label: "f64 to least subnormal",
+            field: Double,
+            tokens: &["5e-324"],
+            old: Bits(0x1),
+            width: Bits(0x1),
+        },
+        Case {
+            label: "f64 underflow",
+            field: Double,
+            tokens: &["1e-400"],
+            old: Bits(0x0),
+            width: Bits(0x0),
+        },
+        Case {
+            label: "f64 negative underflow",
+            field: Double,
+            tokens: &["-1e-400"],
+            old: Bits(0x8000_0000_0000_0000),
+            width: Bits(0x8000_0000_0000_0000),
+        },
+        Case {
+            label: "f64 zero",
+            field: Double,
+            tokens: &["0", "0.0", "0e5"],
+            old: Bits(0x0),
+            width: Bits(0x0),
+        },
+        Case {
+            label: "f64 negative zero",
+            field: Double,
+            tokens: &["-0", "-0.0", "-0e5"],
+            old: Bits(0x8000_0000_0000_0000),
+            width: Bits(0x8000_0000_0000_0000),
+        },
+    ];
+
+    /// Rows refused by the old reading and accepted at field width.
+    const NEWLY_ACCEPTED: &[&str] = &[
+        "f32 MAX shortest",
+        "f32 MIN shortest",
+        "f32 below overflow midpoint",
+    ];
+    /// Rows accepted by both, at different bits.
+    const NEWLY_ROUNDED: &[&str] = &[
+        "f32 2^100+2^76+1",
+        "f32 above midpoint 1+2^-24",
+        "f32 below midpoint 1+3*2^-24",
+    ];
+
+    /// The hand decimals and bits, checked by integer and power-of-two arithmetic
+    /// alone: no decimal-to-binary parser is involved.
+    #[test]
+    fn hand_values_hold_by_exact_arithmetic() {
+        let top = |low: u32| u128::MAX - (1u128 << low) + 1; // 2^128 - 2^low
+        for (token, value) in [
+            ("340282346638528859811704183484516925440", top(104)),
+            ("340282356779733661637539395458142568448", top(103)),
+            ("340282356779733661637539395458142568447", top(103) - 1),
+            (
+                "1267650675786093127411026624513",
+                (1 << 100) + (1 << 76) + 1,
+            ),
+            ("1152921573326323713", (1 << 60) + (1 << 36) + 1),
+            ("16777217", (1 << 24) + 1),
+            ("9007199254740993", (1 << 53) + 1),
+        ] {
+            assert_eq!(token.parse::<u128>(), Ok(value), "{token}");
+        }
+        // 2^-n = 5^n / 10^n: the fraction digits of 1 + 2^-24, 1 + 3*2^-24, 1 + 2^-53.
+        assert_eq!(5u128.pow(24), 59_604_644_775_390_625);
+        assert_eq!(3 * 5u128.pow(24), 178_813_934_326_171_875);
+        assert_eq!(
+            5u128.pow(53),
+            11_102_230_246_251_565_404_236_316_680_908_203_125
+        );
+        for (bits, value) in [
+            (0x3F80_0001_u32, 1.0 + f32::EPSILON),
+            (0x3F80_0002, 1.0 + 2.0 * f32::EPSILON),
+            (0x7F7F_FFFF, f32::MAX),
+            (0xFF7F_FFFF, f32::MIN),
+            (0x0000_0001, f32::MIN_POSITIVE * f32::EPSILON),
+            (0x2B80_0000, 2f32.powi(-40)),
+            (0x4B80_0000, 2f32.powi(24)),
+            (0x5D80_0001, 2f32.powi(60) + 2f32.powi(37)),
+            (0x7180_0000, 2f32.powi(100)),
+            (0x7180_0001, 2f32.powi(100) + 2f32.powi(77)),
+            (0x3FC0_0000, 1.5),
+            (0x8000_0000, -0.0),
+        ] {
+            assert_eq!(value.to_bits(), bits, "{value:e}");
+        }
+        for (bits, value) in [
+            (0x3FF0_0000_0000_0001_u64, 1.0 + f64::EPSILON),
+            (0x3FF0_0000_1000_0000, 1.0 + 2f64.powi(-24)),
+            (0x7FEF_FFFF_FFFF_FFFF, f64::MAX),
+            (0x0000_0000_0000_0001, f64::MIN_POSITIVE * f64::EPSILON),
+            (0x3D70_0000_0000_0000, 2f64.powi(-40)),
+            (0x4340_0000_0000_0000, 2f64.powi(53)),
+            (0x8000_0000_0000_0000, -0.0),
+        ] {
+            assert_eq!(value.to_bits(), bits, "{value:e}");
+        }
+    }
+
+    /// The hand-written field-width column agrees with a direct conversion. No adapter
+    /// involved.
+    #[test]
+    fn expected_bits_match_direct_parsing() {
+        for case in CASES {
+            for token in case.tokens {
+                assert_eq!(
+                    case.field.parsed(token),
+                    case.width,
+                    "{}: {token}",
+                    case.label
+                );
+            }
+        }
+    }
+
+    /// Every number-token spelling stores the field-width value. The quoted spelling,
+    /// which only ever reached the parser's own field-width reading, agrees wherever
+    /// that value is finite. Past the range it is stored as an infinity of the
+    /// token's sign: a known gap, pinned so that a change shows.
+    #[test]
+    fn number_tokens_read_once_at_field_width() {
+        let mut wrong = Vec::new();
+        for case in CASES {
+            for token in case.tokens {
+                let seen = observe(case.field, token);
+                if seen != case.width {
+                    wrong.push(format!(
+                        "{}: {token} -> {seen:?}, expected {:?}",
+                        case.label, case.width
+                    ));
+                }
+                let quoted = observe(case.field, &format!("\"{token}\""));
+                let expected = match case.width {
+                    Refused => case.field.infinity(token.starts_with('-')),
+                    finite => finite,
+                };
+                if quoted != expected {
+                    wrong.push(format!(
+                        "{}: \"{token}\" -> {quoted:?}, expected {expected:?}",
+                        case.label
+                    ));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Where field width parts from the old reading, by the table alone: three rows
+    /// newly accepted, three rounded differently, none newly refused.
+    #[test]
+    fn where_field_width_parts_from_the_old_reading() {
+        let (mut accepted, mut rounded, mut refused) = (Vec::new(), Vec::new(), Vec::new());
+        for case in CASES {
+            match (case.old, case.width) {
+                (old, width) if old == width => {}
+                (Refused, _) => accepted.push(case.label),
+                (_, Refused) => refused.push(case.label),
+                _ => rounded.push(case.label),
+            }
+        }
+        assert_eq!(accepted, NEWLY_ACCEPTED);
+        assert_eq!(rounded, NEWLY_ROUNDED);
+        assert!(refused.is_empty(), "{refused:?}");
+    }
+
+    /// `{"<list>": [x]}` as a typed caller serializes it.
+    fn typed<T: Serialize>(list: &str, x: T) -> JsonValue {
+        JsonValue::from_native_with_limits(&BTreeMap::from([(list, [x])]), JsonLimits::default())
+            .expect("a typed value converts")
+    }
+
+    /// Values a typed caller serializes, and the ProtoJSON printer's own output, read
+    /// back as the value they came from, boundaries included: the old reading refused
+    /// typed and printed `f32::MAX` and `f32::MIN`.
+    #[test]
+    fn typed_and_printed_values_read_back_unchanged() {
+        let singles = [
+            0.1,
+            0.2,
+            0.3,
+            1.0 + f32::EPSILON,
+            1.0 / 3.0,
+            -2.5,
+            16_777_216.0,
+            f32::MIN_POSITIVE,
+            f32::from_bits(1),
+            -0.0,
+            f32::MAX,
+            f32::MIN,
+        ];
+        let reals = [
+            0.1,
+            0.2,
+            0.3,
+            1.0 + f64::EPSILON,
+            1.0 / 3.0,
+            -2.5,
+            9_007_199_254_740_992.0,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            -0.0,
+            f64::MAX,
+            f64::MIN,
+        ];
+        let values = (singles
+            .iter()
+            .map(|x| ("singles", Value::F32(*x), typed("singles", *x))))
+        .chain(
+            reals
+                .iter()
+                .map(|x| ("reals", Value::F64(*x), typed("reals", *x))),
+        );
+        let mut wrong = Vec::new();
+        for (list, value, sent) in values {
+            let expected = outcome(&value);
+            let mut message = DynamicMessage::new(descriptor(REALS));
+            message.set_field_by_name(list, Value::List(vec![value.clone()]));
+            let printed = json_from_message(&descriptor(REALS), message.encode_to_vec().into())
+                .expect("printer output");
+            for (route, input) in [("typed", &sent), ("printed", &printed)] {
+                let token = (input.view().get(list))
+                    .and_then(|items| items.element(0))
+                    .and_then(JsonRef::number_text)
+                    .unwrap_or("<not a number>");
+                let seen = input_message(&descriptor(REALS), input)
+                    .map_or(Refused, |message| outcome(&item(&field(&message, list), 0)));
+                if seen != expected {
+                    wrong.push(format!(
+                        "{route} {value:?} as {token}: {seen:?}, expected {expected:?}"
+                    ));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    type Read = fn(&DynamicMessage) -> Value;
+
+    /// Each value in each position; `$` in a position's input stands for the value.
+    fn across(positions: &[(&str, Read)], values: &[(&str, Seen)]) -> Vec<String> {
+        let mut wrong = Vec::new();
+        for (token, expected) in values {
+            for (template, read) in positions {
+                let input = template.replace('$', token);
+                let seen = decode(&input).map_or(Refused, |message| outcome(&read(&message)));
+                if seen != *expected {
+                    wrong.push(format!("{input}: {seen:?}, expected {expected:?}"));
+                }
+            }
+        }
+        wrong
+    }
+
+    /// Every `float` position (singular under both names, repeated, map value,
+    /// `FloatValue`, nested, and `Any` payloads with `@type` first or last, a wrapper
+    /// payload, and an `Any` in an `Any`) reads a number token at binary32. Quoted
+    /// forms are the parser's in each: the special values and, a known gap, an
+    /// overflowing numeral as infinity.
+    #[test]
+    fn every_float_position_reads_at_binary32() {
+        let positions: &[(&str, Read)] = &[
+            (r#"{"single": $}"#, |m| field(m, "single")),
+            (r#"{"snakeSingle": $}"#, |m| field(m, "snake_single")),
+            (r#"{"snake_single": $}"#, |m| field(m, "snake_single")),
+            (r#"{"singles": [0, $]}"#, |m| item(&field(m, "singles"), 1)),
+            (r#"{"table": {"k": $}}"#, |m| entry(&field(m, "table"), "k")),
+            (r#"{"boxed": $}"#, |m| unboxed(&field(m, "boxed"))),
+            (r#"{"child": {"child": {"boxed": $}}}"#, |m| {
+                unboxed(&field(
+                    nested(&field(nested(&field(m, "child")), "child")),
+                    "boxed",
+                ))
+            }),
+            (
+                r#"{"any": {"@type": "type.googleapis.com/local.width.Reals", "single": $}}"#,
+                |m| field(&carried(m, REALS), "single"),
+            ),
+            (
+                r#"{"any": {"table": {"k": $}, "@type": "type.googleapis.com/local.width.Reals"}}"#,
+                |m| entry(&field(&carried(m, REALS), "table"), "k"),
+            ),
+            (
+                r#"{"any": {"@type": "type.googleapis.com/google.protobuf.FloatValue", "value": $}}"#,
+                |m| field(&carried(m, FLOAT), "value"),
+            ),
+            (
+                r#"{"any": {"value": $, "@type": "type.googleapis.com/google.protobuf.FloatValue"}}"#,
+                |m| field(&carried(m, FLOAT), "value"),
+            ),
+            (
+                r#"{"any": {"@type": "type.googleapis.com/google.protobuf.Any", "value":
+                    {"@type": "type.googleapis.com/local.width.Reals", "boxed": $}}}"#,
+                |m| unboxed(&field(&unpack(&carried(m, ANY), REALS), "boxed")),
+            ),
+        ];
+        let values = [
+            (ABOVE, Bits(0x3F80_0001)),
+            ("3.4028235e+38", Bits(0x7F7F_FFFF)),
+            ("-3.4028235e+38", Bits(0xFF7F_FFFF)),
+            ("1e39", Refused),
+            ("-1e39", Refused),
+            (r#""1.000000059604644775390625001""#, Bits(0x3F80_0001)),
+            (r#""Infinity""#, Bits(0x7F80_0000)),
+            (r#""-Infinity""#, Bits(0xFF80_0000)),
+            (r#""NaN""#, Nan),
+            (r#""1e39""#, Bits(0x7F80_0000)),
+        ];
+        let wrong = across(positions, &values);
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The same for `double`, where the old reading already rounded once: a control.
+    #[test]
+    fn every_double_position_reads_at_binary64() {
+        let positions: &[(&str, Read)] = &[
+            (r#"{"real": $}"#, |m| field(m, "real")),
+            (r#"{"reals": [0, $]}"#, |m| item(&field(m, "reals"), 1)),
+            (r#"{"boxedReal": $}"#, |m| unboxed(&field(m, "boxed_real"))),
+            (r#"{"boxed_real": $}"#, |m| unboxed(&field(m, "boxed_real"))),
+            (r#"{"child": {"real": $}}"#, |m| {
+                field(nested(&field(m, "child")), "real")
+            }),
+            (
+                r#"{"any": {"real": $, "@type": "type.googleapis.com/local.width.Reals"}}"#,
+                |m| field(&carried(m, REALS), "real"),
+            ),
+            (
+                r#"{"any": {"@type": "type.googleapis.com/google.protobuf.DoubleValue", "value": $}}"#,
+                |m| field(&carried(m, DOUBLE), "value"),
+            ),
+        ];
+        let values = [
+            (ABOVE_64, Bits(0x3FF0_0000_0000_0001)),
+            (ABOVE, Bits(0x3FF0_0000_1000_0000)),
+            ("1.7976931348623157e+308", Bits(0x7FEF_FFFF_FFFF_FFFF)),
+            ("1e309", Refused),
+            (
+                r#""1.000000000000000111022302462515654042363166809082031251""#,
+                Bits(0x3FF0_0000_0000_0001),
+            ),
+            (r#""-Infinity""#, Bits(0xFFF0_0000_0000_0000)),
+            (r#""NaN""#, Nan),
+            (r#""1e309""#, Bits(0x7FF0_0000_0000_0000)),
+        ];
+        let wrong = across(positions, &values);
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Free-form `Struct` numbers are doubles and keep the binary64 reading: the
+    /// binary32 midpoint token stays the binary64 midpoint 1 + 2^-24.
+    #[test]
+    fn struct_numbers_keep_the_binary64_reading() {
+        let input = r#"{"free": {"x": 1.000000059604644775390625001, "n": 7}}"#;
+        let message = decode(input).unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+        let fields = field(nested(&field(&message, "free")), "fields");
+        let number = |key: &str| outcome(&field(nested(&entry(&fields, key)), "number_value"));
+        assert_eq!(number("x"), Bits(0x3FF0_0000_1000_0000));
+        assert_eq!(number("n"), Bits(0x401C_0000_0000_0000));
+    }
+
+    /// A JSON name equal to another field's proto name resolves as the parser resolves
+    /// it, JSON name first, so the width follows the field the parser fills. Read as
+    /// the double `y`, `{"y": ABOVE}` would narrow to 1.0 in `x`.
+    #[test]
+    fn crossed_json_names_read_at_the_resolved_width() {
+        let content = JsonValue::parse(CROSSED).expect("test descriptor JSON");
+        let Ok(pool) = crate::descriptor::pool(content.view()) else {
+            eprintln!("[skipped] the pool refuses crossed json_names; the case cannot arise");
+            return;
+        };
+        let crossed = pool
+            .get_message_by_name("local.crossed.Crossed")
+            .expect("Crossed");
+        for (member, name, expected) in [
+            ("y", "x", Bits(0x3F80_0001)),
+            ("x", "x", Bits(0x3F80_0001)),
+            ("z", "y", Bits(0x3FF0_0000_1000_0000)),
+        ] {
+            let input = format!(r#"{{"{member}": {ABOVE}}}"#);
+            let message = input_message(&crossed, &JsonValue::parse(&input).expect("test JSON"))
+                .unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+            assert_eq!(outcome(&field(&message, name)), expected, "{input}");
+        }
+    }
+}

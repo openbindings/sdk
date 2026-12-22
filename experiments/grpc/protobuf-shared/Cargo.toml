@@ -1,0 +1,29 @@
+[package]
+name = "protobuf-shared-trial"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Isolated trial of one protobuf mapping under gRPC, gRPC-Web and Connect framing. Not a package."
+
+# Standalone: never part of an enclosing workspace.
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+# The shared code needs nothing else: no serde, SDK, transport or runtime.
+[dependencies]
+prost = "0.14.6"
+prost-reflect = "0.16.5"
+
+[dev-dependencies]
+# Native consumer in tests/shared.rs only, at the adapter's revision.
+openbindings = { git = "https://github.com/openbindings/sdk", rev = "66da8938172255bffb37c5f169bd85c0f2575b9c" }
+prost-reflect = { version = "0.16.5", features = ["serde"] }
+
+[build-dependencies]
+prost-build = "0.14.6"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

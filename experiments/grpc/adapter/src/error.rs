@@ -1,0 +1,325 @@
+//! Outcomes, kept apart by when they happen: resolution and refusal send nothing;
+//! a failure ends an invocation that may already have emitted output.
+use std::{fmt, net::SocketAddr};
+
+/// Why a binding cannot be interpreted. Resolution sends nothing of the bound method;
+/// only the opt-in reflecting path may have opened reflection streams.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ResolveError {
+    /// The source's kind is not exactly [`crate::PROTOTYPE_KIND`].
+    KindNotCovered(String),
+    /// Source `data` is absent, not an object, or has an undefined or ill-typed member.
+    SourceData(String),
+    /// `location` is not a dial address in one of the three port-explicit forms (GRPC-D-02).
+    Location(String),
+    /// A form the candidate defines but this path does not implement.
+    NotCovered(&'static str),
+    /// `content` is not a well-formed `FileDescriptorSet` in canonical JSON (GRPC-D-01),
+    /// or a reflected descriptor does not decode or build.
+    Descriptor(String),
+    /// Binding `data` is absent, not an object, or has an undefined or ill-typed member.
+    BindingData(String),
+    /// `selector` is not `<fully-qualified-service>/<method>` (GRPC-D-03).
+    Selector(String),
+    /// `selector` matches no method in the schema, compared byte-exactly.
+    UnknownSelector(String),
+    /// The bound method's message closure leaves the accepted schema range.
+    SchemaRange(String),
+    /// Reflecting path: the grant does not separately authorize reflection, or that
+    /// authorization cannot be used here. Nothing was dialed.
+    ReflectionNotAuthorized(&'static str),
+    /// Reflecting path: the transport or destination decision the bound call would
+    /// make refused the location. Nothing was dialed.
+    Refused(Refusal),
+    /// Reflecting path: reflection was dialed and did not yield the schema.
+    Reflection(ReflectionFailure),
+}
+
+impl fmt::Display for ResolveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::KindNotCovered(kind) => write!(f, "kind {kind:?} is not read by this prototype"),
+            Self::SourceData(why) => write!(f, "source data: {why}"),
+            Self::Location(why) => write!(f, "location: {why}"),
+            Self::NotCovered(form) => write!(f, "not covered by this prototype: {form}"),
+            Self::Descriptor(why) => write!(f, "content: {why}"),
+            Self::BindingData(why) => write!(f, "binding data: {why}"),
+            Self::Selector(why) => write!(f, "selector: {why}"),
+            Self::UnknownSelector(selector) => {
+                write!(f, "selector {selector:?} matches no method in the schema")
+            }
+            Self::SchemaRange(why) => write!(f, "schema range: {why}"),
+            Self::ReflectionNotAuthorized(why) => write!(f, "reflection not authorized: {why}"),
+            Self::Refused(refusal) => write!(f, "refused before reflection: {refusal}"),
+            Self::Reflection(failure) => write!(f, "reflection: {failure}"),
+        }
+    }
+}
+impl std::error::Error for ResolveError {}
+
+impl From<ReflectionFailure> for ResolveError {
+    fn from(failure: ReflectionFailure) -> Self {
+        Self::Reflection(failure)
+    }
+}
+
+/// A Server Reflection protocol version (GRPC-P-01).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReflectionVersion {
+    /// `grpc.reflection.v1.ServerReflection`.
+    V1,
+    /// `grpc.reflection.v1alpha.ServerReflection`, tried only after `v1` failed with
+    /// status `UNIMPLEMENTED`.
+    V1Alpha,
+}
+
+/// Why dialed reflection did not yield the schema. The bound method was not sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ReflectionFailure {
+    /// An info stream ended with this status. On `v1`, any code but `UNIMPLEMENTED`
+    /// and `NOT_FOUND` lands here and never triggers `v1alpha`.
+    Status {
+        /// The stream's protocol version.
+        version: ReflectionVersion,
+        /// The status code only.
+        code: tonic::Code,
+    },
+    /// An in-stream `ErrorResponse`. It is not a stream status, so never a version signal.
+    ErrorResponse {
+        /// The stream's protocol version.
+        version: ReflectionVersion,
+        /// The response's `error_code`.
+        code: tonic::Code,
+    },
+    /// Both `v1` and `v1alpha` failed with `UNIMPLEMENTED`.
+    Unavailable,
+    /// The server broke the reflection exchange.
+    Protocol(&'static str),
+    /// The grant's deadline, one budget for the whole resolution, elapsed. Local.
+    DeadlineElapsed,
+    /// A request or an answer exceeds the grant's message bound. Local, never the
+    /// source's status, and never a version signal. A request over the bound is not
+    /// sent; a first one opens no stream.
+    MessageBound(MessageBound),
+    /// An import the closure names could not be obtained.
+    MissingImport(String),
+    /// Two different descriptors arrived under one file name.
+    ConflictingFile(String),
+    /// The reflected files import one another in a cycle.
+    ImportCycle(String),
+    /// The closure would exceed the implementation's file bound.
+    ClosureBound {
+        /// The bound.
+        limit: usize,
+    },
+}
+
+impl fmt::Display for ReflectionFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Status { version, code } => write!(f, "{version:?} stream status {code:?}"),
+            Self::ErrorResponse { version, code } => {
+                write!(f, "{version:?} error response {code:?}")
+            }
+            Self::Unavailable => f.write_str("the server implements neither v1 nor v1alpha"),
+            Self::Protocol(why) => write!(f, "protocol: {why}"),
+            Self::DeadlineElapsed => f.write_str("the grant's deadline elapsed"),
+            Self::MessageBound(bound) => write!(f, "local bound: {bound}"),
+            Self::MissingImport(name) => write!(f, "import {name:?} could not be obtained"),
+            Self::ConflictingFile(name) => write!(f, "two different descriptors for {name:?}"),
+            Self::ImportCycle(name) => write!(f, "import cycle through {name:?}"),
+            Self::ClosureBound { limit } => write!(f, "the closure exceeds {limit} files"),
+        }
+    }
+}
+impl std::error::Error for ReflectionFailure {}
+
+/// A message over the grant's `max_message_bytes`. The host's own bound, decided
+/// locally: never a status the server sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MessageBound {
+    /// An outgoing message's encoded size, or the size an incoming length prefix announced.
+    pub size: usize,
+    /// The grant's bound.
+    pub limit: usize,
+}
+
+impl fmt::Display for MessageBound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "a {}-byte message exceeds the {}-byte bound",
+            self.size, self.limit
+        )
+    }
+}
+
+/// A refusal before dispatch: no RPC was opened and nothing was sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Refusal {
+    /// A bare `host:port` makes no security claim and the host elected none.
+    TransportElectionRequired,
+    /// TLS was determined; this prototype carries no TLS transport.
+    TransportNotCovered,
+    /// The location names a destination the host cannot authorize here.
+    DestinationNotAuthorized(String),
+    /// The location's dial address differs from the host's authorized destination.
+    DestinationMismatch {
+        /// The location as the source carries it.
+        location: String,
+        /// The destination the host authorized.
+        authorized: SocketAddr,
+    },
+    /// The first input value does not unmarshal against the request message (GRPC-P-03).
+    Input(ValueError),
+    /// The first input value unmarshals, but its encoding exceeds the grant's message bound.
+    InputBound(MessageBound),
+    /// The binding's schema was reflected under another grant. A reflected schema is
+    /// used only with the grant, or a clone of it, whose context fetched it.
+    ReflectedUnderAnotherGrant,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TransportElectionRequired => {
+                f.write_str("a bare host:port requires a transport election before dispatch")
+            }
+            Self::TransportNotCovered => {
+                f.write_str("TLS transport is not covered by this prototype")
+            }
+            Self::DestinationNotAuthorized(why) => write!(f, "destination not authorized: {why}"),
+            Self::DestinationMismatch {
+                location,
+                authorized,
+            } => {
+                write!(
+                    f,
+                    "location {location:?} is not the authorized destination {authorized}"
+                )
+            }
+            Self::Input(error) => write!(f, "input refused before dispatch: {error}"),
+            Self::InputBound(bound) => write!(f, "input refused before dispatch: {bound}"),
+            Self::ReflectedUnderAnotherGrant => {
+                f.write_str("the schema was reflected under another grant; reflect under this one")
+            }
+        }
+    }
+}
+impl std::error::Error for Refusal {}
+
+/// How an invocation ended without success. Emitted outputs stand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Failure {
+    /// Nothing was dispatched (client-streaming and bidirectional first input).
+    Refused(Refusal),
+    /// A non-OK final status, code only (GRPC-P-06).
+    Status(tonic::Code),
+    /// Locally originated, distinct from any status the server may send.
+    Local(LocalFailure),
+}
+
+/// A locally originated end of an invocation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LocalFailure {
+    /// The caller cancelled; the RPC was cancelled.
+    Cancelled,
+    /// The input handle was dropped without being closed; the RPC was cancelled, not half-closed.
+    InputAbandoned,
+    /// A later input value did not unmarshal; the RPC was cancelled (GRPC-P-03).
+    InputRejected(ValueError),
+    /// A later input value exceeds the grant's message bound; it was not sent, and the
+    /// RPC was cancelled.
+    InputBound(MessageBound),
+    /// The host's deadline elapsed; the RPC was cancelled.
+    DeadlineElapsed,
+    /// A response message did not unmarshal against its descriptor (GRPC-P-05).
+    ResponseDecode(ValueError),
+    /// A response message's length prefix exceeds the grant's message bound; the
+    /// message was not read and the RPC was ended locally.
+    ResponseBound(MessageBound),
+    /// A single-response method ended with this many response messages instead of one.
+    ResponseCardinality {
+        /// Response messages received when the failure was detected.
+        received: usize,
+    },
+    /// The channel could not accept the call.
+    Transport,
+}
+
+/// A value that has no image on the other side of the ProtoJSON correspondence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValueError(String);
+
+impl ValueError {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+    /// Diagnostic text. It can quote input or descriptor names; treat it as untrusted.
+    pub fn message(&self) -> &str {
+        &self.0
+    }
+}
+impl fmt::Display for ValueError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for ValueError {}
+
+/// Why an input value was not sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SendError {
+    /// The first value did not unmarshal; nothing was dispatched.
+    Refused(ValueError),
+    /// A later value did not unmarshal; the RPC was cancelled.
+    Rejected(ValueError),
+    /// The first value exceeds the grant's message bound; nothing was dispatched.
+    RefusedBound(MessageBound),
+    /// A later value exceeds the grant's message bound; the RPC was cancelled.
+    RejectedBound(MessageBound),
+    /// Input was already closed or the invocation already ended.
+    Closed,
+    /// The RPC no longer accepts input.
+    Ended,
+}
+impl fmt::Display for SendError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(error) => write!(f, "first input refused before dispatch: {error}"),
+            Self::Rejected(error) => write!(f, "input rejected; the RPC was cancelled: {error}"),
+            Self::RefusedBound(bound) => write!(f, "first input refused before dispatch: {bound}"),
+            Self::RejectedBound(bound) => {
+                write!(f, "input not sent; the RPC was cancelled: {bound}")
+            }
+            Self::Closed => f.write_str("input is closed"),
+            Self::Ended => f.write_str("the RPC no longer accepts input"),
+        }
+    }
+}
+impl std::error::Error for SendError {}
+
+/// Why host-supplied binding context was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GrantError {
+    /// The destination is not a loopback address.
+    NotLoopback(SocketAddr),
+    /// Outgoing metadata violates the gRPC metadata rules (GRPC-P-07).
+    Metadata(String),
+}
+impl fmt::Display for GrantError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotLoopback(address) => write!(f, "{address} is not a loopback destination"),
+            Self::Metadata(why) => write!(f, "metadata: {why}"),
+        }
+    }
+}
+impl std::error::Error for GrantError {}

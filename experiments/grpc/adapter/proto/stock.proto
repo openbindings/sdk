@@ -1,0 +1,24 @@
+// Synthetic schema for the loopback tests only. The OBI fixture carries the same
+// schema as a canonical-JSON FileDescriptorSet; keep the two in step.
+syntax = "proto3";
+
+package local.b1;
+
+service Stock {
+  rpc Lookup(Item) returns (StockLevel);
+  rpc Watch(Item) returns (stream StockLevel);
+  rpc Collect(stream Note) returns (StockLevel);
+  rpc Exchange(stream Note) returns (stream Note);
+}
+
+message Item {
+  string sku = 1;
+}
+
+message StockLevel {
+  int32 count = 1;
+}
+
+message Note {
+  string text = 1;
+}

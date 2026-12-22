@@ -1,0 +1,98 @@
+{
+  "openbindings": "0.2.0",
+  "name": "Cross-check base: local.b1 Stock",
+  "description": "Independent cross-check fixture for the private test kind local.grpc.ac13. The token PORT in data.location is replaced by a numeric port before validation. Not evidence for openbindings.grpc@1.",
+  "operations": {
+    "lookupStock": {
+      "description": "One item in, its stock level out.",
+      "input": {"$ref": "#/schemas/Item"},
+      "output": {"$ref": "#/schemas/StockLevel"}
+    },
+    "watchStock": {
+      "description": "One item in, a sequence of stock levels out.",
+      "input": {"$ref": "#/schemas/Item"},
+      "output": {"$ref": "#/schemas/StockLevel"}
+    },
+    "collectNotes": {
+      "description": "A sequence of notes in, one stock level out.",
+      "input": {"$ref": "#/schemas/Note"},
+      "output": {"$ref": "#/schemas/StockLevel"}
+    },
+    "exchangeNotes": {
+      "description": "Notes in and notes out, concurrently.",
+      "input": {"$ref": "#/schemas/Note"},
+      "output": {"$ref": "#/schemas/Note"}
+    }
+  },
+  "sources": {
+    "rpc": {
+      "kind": "local.grpc.ac13",
+      "data": {
+        "location": "grpc://127.0.0.1:PORT",
+        "content": {
+          "file": [
+            {
+              "name": "stock.proto",
+              "package": "local.b1",
+              "messageType": [
+                {
+                  "name": "Item",
+                  "field": [
+                    {"name": "sku", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "sku"}
+                  ]
+                },
+                {
+                  "name": "StockLevel",
+                  "field": [
+                    {"name": "count", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_INT32", "jsonName": "count"}
+                  ]
+                },
+                {
+                  "name": "Note",
+                  "field": [
+                    {"name": "text", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "text"}
+                  ]
+                }
+              ],
+              "service": [
+                {
+                  "name": "Stock",
+                  "method": [
+                    {"name": "Lookup", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel"},
+                    {"name": "Watch", "inputType": ".local.b1.Item", "outputType": ".local.b1.StockLevel", "serverStreaming": true},
+                    {"name": "Collect", "inputType": ".local.b1.Note", "outputType": ".local.b1.StockLevel", "clientStreaming": true},
+                    {"name": "Exchange", "inputType": ".local.b1.Note", "outputType": ".local.b1.Note", "clientStreaming": true, "serverStreaming": true}
+                  ]
+                }
+              ],
+              "syntax": "proto3"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "bindings": {
+    "lookupStock.rpc": {"operation": "lookupStock", "source": "rpc", "data": {"selector": "local.b1.Stock/Lookup"}},
+    "watchStock.rpc": {"operation": "watchStock", "source": "rpc", "data": {"selector": "local.b1.Stock/Watch"}},
+    "collectNotes.rpc": {"operation": "collectNotes", "source": "rpc", "data": {"selector": "local.b1.Stock/Collect"}},
+    "exchangeNotes.rpc": {"operation": "exchangeNotes", "source": "rpc", "data": {"selector": "local.b1.Stock/Exchange"}}
+  },
+  "schemas": {
+    "Item": {
+      "type": "object",
+      "properties": {"sku": {"type": "string"}},
+      "additionalProperties": false
+    },
+    "StockLevel": {
+      "type": "object",
+      "properties": {"count": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}},
+      "additionalProperties": false
+    },
+    "Note": {
+      "type": "object",
+      "properties": {"text": {"type": "string"}},
+      "additionalProperties": false
+    }
+  }
+}
