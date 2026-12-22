@@ -1,9 +1,10 @@
 //! Server-first bidirectional startup against a synthetic loopback peer on 127.0.0.1.
 //! The adapter is reached only through the conformant OBI fixture and the grant.
 //!
-//! The peer scripts `Exchange` per RPC (greet before reading, read first, deny at
-//! once, greet then abort) and records connections, RPCs, notes received, the
-//! `authorization` value of each RPC, and how each greeting exchange's input ended.
+//! The peer scripts `Exchange` per RPC (greet before reading, hold the greeting at a
+//! barrier, read first, deny at once, greet then abort) and records connections, RPCs,
+//! notes received, the `authorization` value of each RPC, and how the input of each
+//! exchange it reads ended.
 //! What reached the peer is read only from those records. A successful `send` is
 //! queue acceptance only. Every wait is bounded; `quiet` is the one deliberate wait,
 //! and its elapsing is the observation.
@@ -22,7 +23,10 @@ use grpc_kind_trial::{
     Refusal, SendError,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
-use tokio::{net::TcpListener, sync::mpsc};
+use tokio::{
+    net::TcpListener,
+    sync::{Notify, mpsc, oneshot},
+};
 use tokio_stream::{
     StreamExt as _,
     wrappers::{ReceiverStream, TcpListenerStream},
@@ -61,6 +65,11 @@ enum Script {
     /// `fail` ends the RPC with `FAILED_PRECONDITION`.
     #[default]
     Greet,
+    /// As `Greet`, but report the RPC as held and greet only once released. Input is
+    /// watched meanwhile, so its end is recorded with the greeting still held.
+    HoldGreeting,
+    /// As `HoldGreeting`, with the response headers withheld until the release too.
+    HoldHeaders,
     /// Read first and echo; never speaks unprompted.
     ReadFirst,
     /// Refuse the RPC with `PERMISSION_DENIED` before reading or sending anything.
@@ -69,7 +78,7 @@ enum Script {
     GreetThenAbort,
 }
 
-/// How the peer saw a `Greet` or `ReadFirst` request stream end.
+/// How the peer saw the request stream end, under any script that reads it.
 #[derive(Debug, PartialEq, Eq)]
 enum End {
     /// A half-close.
@@ -87,6 +96,10 @@ struct Records {
     received: Mutex<Vec<String>>,
     authorization: Mutex<Vec<Option<String>>>,
     script: Mutex<Script>,
+    /// The barrier of the holding scripts: the peer signals `held` with the RPC open
+    /// and recorded, and greets after `release`. Both keep a signal sent early.
+    held: Notify,
+    release: Notify,
 }
 
 struct Service {
@@ -155,8 +168,12 @@ impl Stock for Service {
         let mut notes = request.into_inner();
         let (replies, outgoing) = mpsc::channel(4);
         let (records, ends) = (self.records.clone(), self.ends.clone());
+        let (headers_tx, headers) = oneshot::channel::<()>();
+        let holding = matches!(script, Script::HoldGreeting | Script::HoldHeaders);
+        // Present while the greeting is held; dropping it lets withheld headers go.
+        let mut held = holding.then_some(headers_tx);
         tokio::spawn(async move {
-            if script != Script::ReadFirst {
+            if matches!(script, Script::Greet | Script::GreetThenAbort) {
                 let _ = replies.send(Ok(note(GREETING))).await;
             }
             if script == Script::GreetThenAbort {
@@ -164,7 +181,16 @@ impl Stock for Service {
                 return;
             }
             let end = loop {
-                match notes.message().await {
+                let next = tokio::select! {
+                    biased;
+                    () = records.release.notified(), if held.is_some() => {
+                        held = None;
+                        let _ = replies.send(Ok(note(GREETING))).await;
+                        continue;
+                    }
+                    next = notes.message() => next,
+                };
+                match next {
                     Ok(Some(received)) => {
                         records.received.lock().unwrap().push(received.text.clone());
                         if received.text == "fail" {
@@ -181,6 +207,12 @@ impl Stock for Service {
             };
             let _ = ends.send(end);
         });
+        if holding {
+            self.records.held.notify_one();
+        }
+        if script == Script::HoldHeaders {
+            let _ = headers.await;
+        }
         Ok(Response::new(ReceiverStream::new(outgoing)))
     }
 }
@@ -242,9 +274,20 @@ impl Peer {
     fn take_authorization(&self) -> Vec<Option<String>> {
         std::mem::take(&mut *self.records.authorization.lock().unwrap())
     }
-    /// How the next `Greet` or `ReadFirst` exchange ended, by the peer's own record.
+    /// How the next exchange the peer reads ended, by the peer's own record.
     async fn end(&mut self) -> End {
         bounded(self.ends.recv()).await.expect("peer running")
+    }
+    /// Demands output until the peer holds the RPC open with its greeting unsent.
+    async fn demand_until_held(&self, outputs: &mut Outputs) {
+        tokio::select! {
+            event = outputs.next() => panic!("nothing is sent while held, got {event:?}"),
+            () = bounded(self.records.held.notified()) => {}
+        }
+    }
+    /// Lets the held exchange greet.
+    fn release(&self) {
+        self.records.release.notify_one();
     }
     fn grant(&self) -> LoopbackGrant {
         grant(self.addr, DEADLINE)
@@ -521,6 +564,114 @@ async fn after_demand_a_bad_value_cancels_once_and_resets() {
         "one RPC per invocation, none replayed"
     );
     assert_eq!(peer.take_authorization(), vec![Some(TOKEN.to_owned()); 2]);
+}
+
+// ---------------------------------------------------------------------------
+// Between the two: dispatched on demand, the greeting not yet sent. The value is the
+// first the caller offers, but dispatch has happened, so it is `Rejected` and cancels
+// as after the greeting, never `Refused` as before demand. The peer's barrier, not
+// timing, places the value in this window.
+
+/// Offers `bad` as the first value while the peer holds the RPC under `script`, with an
+/// output read pending. Checks everything but the error's kind and returns the send's
+/// error and the terminal. The greeting is never released.
+async fn first_value_while_held(
+    script: Script,
+    limit: Option<usize>,
+    bad: &JsonValue,
+) -> (SendError, Failure) {
+    let mut peer = Peer::start().await;
+    peer.script(script);
+    let document = document(peer.addr.port());
+    let grant = match limit {
+        Some(limit) => peer.grant().with_max_message_bytes(limit),
+        None => peer.grant(),
+    };
+
+    let (mut inputs, mut outputs) = exchange(&document, &grant);
+    peer.demand_until_held(&mut outputs).await;
+    // Dispatch is confirmed by the peer, credential included, before the value exists.
+    assert_eq!(peer.counts(), (1, 1), "{script:?}");
+    assert_eq!(peer.take_authorization(), [Some(TOKEN.to_owned())]);
+
+    // The first event the caller ever sees is the terminal, and it wakes the read.
+    let both = async { tokio::join!(outputs.next(), inputs.send(bad)) };
+    let (event, sent) = bounded(both).await;
+    let terminal = failure(event);
+    let error = sent.expect_err("not queued");
+    assert_eq!(failure(bounded(outputs.next()).await), terminal, "final");
+    assert_eq!(
+        peer.end().await,
+        End::Reset,
+        "{script:?}: reset while held, never a half-close"
+    );
+    assert_eq!(
+        bounded(inputs.send(&note_value("late"))).await,
+        Err(SendError::Closed)
+    );
+    assert_eq!(inputs.close(), Err(SendError::Closed));
+
+    settle().await;
+    assert!(peer.take_received().is_empty(), "no request message");
+    assert_eq!(peer.counts(), (1, 1), "{script:?}: none replayed");
+    assert!(
+        peer.take_authorization().is_empty(),
+        "the credential was used once"
+    );
+    (error, terminal)
+}
+
+async fn a_bad_first_value_while_held_cancels(script: Script) {
+    let (error, terminal) = first_value_while_held(script, None, &json(MALFORMED)).await;
+    assert!(matches!(error, SendError::Rejected(_)), "{error:?}");
+    assert!(
+        matches!(terminal, Failure::Local(LocalFailure::InputRejected(_))),
+        "{terminal:?}"
+    );
+
+    let long = note_value(&"n".repeat(LONG));
+    let (error, terminal) = first_value_while_held(script, Some(BOUND), &long).await;
+    assert!(matches!(error, SendError::RejectedBound(_)), "{error:?}");
+    assert!(
+        matches!(terminal, Failure::Local(LocalFailure::InputBound(_))),
+        "{terminal:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_bad_first_value_before_the_greeting_cancels_once_and_resets() {
+    a_bad_first_value_while_held_cancels(Script::HoldGreeting).await;
+}
+
+/// The same with the call still waiting for response headers.
+#[tokio::test]
+async fn a_bad_first_value_before_response_headers_cancels_once_and_resets() {
+    a_bad_first_value_while_held_cancels(Script::HoldHeaders).await;
+}
+
+/// The control: with no bad value, each held exchange greets on release and completes.
+#[tokio::test]
+async fn a_held_exchange_greets_once_released() {
+    for script in [Script::HoldGreeting, Script::HoldHeaders] {
+        let mut peer = Peer::start().await;
+        peer.script(script);
+        let document = document(peer.addr.port());
+
+        let (mut inputs, mut outputs) = exchange(&document, &peer.grant());
+        peer.demand_until_held(&mut outputs).await;
+        peer.release();
+        expect_note(bounded(outputs.next()).await, GREETING);
+        bounded(inputs.send(&note_value("a")))
+            .await
+            .expect("queued");
+        expect_note(bounded(outputs.next()).await, "a");
+        inputs.close().expect("half-close");
+        expect_completed(bounded(outputs.next()).await);
+        assert_eq!(peer.end().await, End::Eof, "{script:?}");
+        assert_eq!(peer.take_received(), ["a"]);
+        assert_eq!(peer.counts(), (1, 1));
+        assert_eq!(peer.take_authorization(), [Some(TOKEN.to_owned())]);
+    }
 }
 
 // ---------------------------------------------------------------------------
