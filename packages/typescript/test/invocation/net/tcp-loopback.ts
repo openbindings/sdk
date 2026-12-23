@@ -1045,7 +1045,8 @@ async function serveHttp(
   let wake = (): void => undefined;
   const finish = (): void => {
     // Only the end of a complete request shows that the caller finished. An aborted one also ends.
-    if (!over && request.complete) inbound.push(CLOSE_FRAME);
+    // A last line without its newline is a frame cut off, so even a complete request then broke off.
+    if (!over && request.complete && partial === "") inbound.push(CLOSE_FRAME);
     over = true;
     wake();
   };
@@ -1080,7 +1081,7 @@ async function serveHttp(
   return written;
 }
 
-test("[http] a carrier returns a close frame at the end of a complete request; an aborted request never completes its input", async () => {
+test("[http] a carrier returns a close frame at the end of a complete request; an aborted request or a cut line never completes its input", async () => {
   let served = (_written: Promise<string[]>): void => undefined;
   const server = createHttpServer((request, response) =>
     served(serveHttp(request, response)),
@@ -1091,10 +1092,10 @@ test("[http] a carrier returns a close frame at the end of a complete request; a
   const address = server.address();
   assert(typeof address === "object" && address !== null, "listening");
   const lines = [openFrame("count").replaceAll("\n", " "), inputFrame(1)];
-  const body = lines.map((line) => `${line}\n`).join("");
-  const size = new TextEncoder().encode(body).length;
-  const chunk = `${size.toString(16)}\r\n${body}\r\n`;
-  // Both clients send the same frames, none of them a close frame, and then the same FIN.
+  const chunk = (text: string): string =>
+    `${new TextEncoder().encode(text).length.toString(16)}\r\n${text}\r\n`;
+  const body = chunk(lines.map((line) => `${line}\n`).join(""));
+  // Every client sends the same two frames first, never a close frame, and ends with the same FIN.
   const exchangeEnding = async (ending: string): Promise<string[]> => {
     const written = new Promise<string[]>((resolve, reject) => {
       served = (frames) => void frames.then(resolve, reject);
@@ -1108,7 +1109,7 @@ test("[http] a carrier returns a close frame at the end of a complete request; a
     try {
       socket.resume();
       socket.write(
-        `POST / HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n${chunk}${ending}`,
+        `POST / HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n${body}${ending}`,
       );
       socket.end();
       return await within(written, "the serving call ended");
@@ -1131,6 +1132,13 @@ test("[http] a carrier returns a close frame at the end of a complete request; a
         '{"kind":"error","binding":"count.b","error":{"code":"ERR_TRANSPORT_CLOSED"}}',
       ],
       "without the last chunk the same FIN leaves input broken off",
+    );
+    equal(
+      await exchangeEnding(`${chunk(inputFrame(2))}0\r\n\r\n`),
+      [
+        '{"kind":"error","binding":"count.b","error":{"code":"ERR_TRANSPORT_CLOSED"}}',
+      ],
+      "a complete request whose last line has no newline leaves input broken off",
     );
   } finally {
     await within(
