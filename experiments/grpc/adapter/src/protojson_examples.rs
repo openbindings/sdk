@@ -5,7 +5,9 @@
 //! Wire bytes and emitted members are written by hand. Nothing is dialed. Only singular
 //! `int32`, `int64`, `uint64`, string, enum and `bytes` fields, one repeated `int64`, one
 //! oneof of a string and an `int32`, and a message of one string, singular and repeated, are
-//! covered, and `bytes` only as one padded standard base64 value.
+//! covered, and `bytes` only as one padded standard base64 value. A singular message split
+//! across several wire records is covered from wire to JSON only, for a message of a string,
+//! an `int32` and a repeated string.
 #![cfg(test)]
 
 use openbindings::{JsonKind, JsonMember, JsonRef, JsonValue};
@@ -20,7 +22,7 @@ use crate::{descriptor, protojson};
 /// `StockLevel` in `tests/value_roundtrip.rs`, under the same names and numbers. `Contact` is
 /// one real oneof, `channel`, of `email` or `extension`. `Notes` has the two `Note` fields of
 /// that `StockLevel`, again under the same names and numbers; the JSON name of `top_note` is
-/// `remark`.
+/// `remark`. `Shelf` has one `Draft` type under a singular and a repeated field.
 const CONTENT: &str = r#"{"file":[{"name":"order.proto","package":"local.examples","syntax":"proto3",
   "messageType":[{"name":"Order","field":[
     {"name":"quantity","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","jsonName":"quantity"},
@@ -42,7 +44,14 @@ const CONTENT: &str = r#"{"file":[{"name":"order.proto","package":"local.example
     {"name":"text","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","jsonName":"text"}]},
    {"name":"Notes","field":[
     {"name":"notes","number":5,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".local.examples.Note","jsonName":"notes"},
-    {"name":"top_note","number":10,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".local.examples.Note","jsonName":"remark"}]}],
+    {"name":"top_note","number":10,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".local.examples.Note","jsonName":"remark"}]},
+   {"name":"Draft","field":[
+    {"name":"title","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","jsonName":"title"},
+    {"name":"copies","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","jsonName":"copies"},
+    {"name":"tags","number":3,"label":"LABEL_REPEATED","type":"TYPE_STRING","jsonName":"tags"}]},
+   {"name":"Shelf","field":[
+    {"name":"draft","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".local.examples.Draft","jsonName":"draft"},
+    {"name":"drafts","number":2,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".local.examples.Draft","jsonName":"drafts"}]}],
   "enumType":[{"name":"State","value":[
     {"name":"STATE_UNSPECIFIED","number":0},{"name":"READY","number":1},{"name":"HELD","number":5}]}]}]}"#;
 
@@ -350,6 +359,117 @@ fn an_empty_repeated_message_keeps_its_place() {
             0x2a, 0x03, 0x0a, 0x01, b'a', // "a"
         ],
         r#"{"notes":[{"text":"b"},{},{"text":"a"}]}"#,
+    );
+}
+
+/// `wire`, read as a `Shelf`, is emitted as `expected`, compared as values. Returns what was
+/// emitted.
+#[track_caller]
+fn assert_shelf(wire: &[u8], expected: &str) -> JsonValue {
+    let shelf = declared("local.examples.Shelf");
+    let value = protojson::json_from_message(&shelf, wire.to_vec().into())
+        .unwrap_or_else(|error| panic!("{wire:02x?}: {error}"));
+    let wanted = JsonValue::parse(expected).expect("test JSON");
+    assert_eq!(
+        value.semantic_eq(&wanted),
+        Some(true),
+        "{wire:02x?}: emitted {}, expected {expected}",
+        value.text()
+    );
+    value
+}
+
+/// Protobuf has a parser merge the records of a singular message field: fields given in
+/// different records are all kept, and repeated ones are concatenated in wire order. The tags
+/// are unsorted, with a repeat across records.
+#[test]
+fn a_split_singular_message_reads_as_one() {
+    let expected = r#"{"draft":{"title":"a","copies":2,"tags":["y","x","y"]}}"#;
+    let whole: &[u8] = &[
+        0x0a, 0x0e, // draft, 14 bytes
+        0x0a, 0x01, b'a', // title
+        0x10, 0x02, // copies
+        0x1a, 0x01, b'y', 0x1a, 0x01, b'x', 0x1a, 0x01, b'y', // tags
+    ];
+    let split: &[u8] = &[
+        0x0a, 0x06, 0x0a, 0x01, b'a', 0x1a, 0x01, b'y', // draft: title, tag "y"
+        0x0a, 0x02, 0x10, 0x02, // draft: copies
+        0x0a, 0x06, 0x1a, 0x01, b'x', 0x1a, 0x01, b'y', // draft: tags "x", "y"
+    ];
+    for wire in [whole, split] {
+        let value = assert_shelf(wire, expected);
+        let draft = value.view().get("draft").expect("an emitted member");
+        let tags = draft.get("tags").expect("an emitted member");
+        let tags: Vec<_> = (tags.elements().expect("an array")).map(string).collect();
+        assert_eq!(tags, ["y", "x", "y"], "{wire:02x?}");
+    }
+}
+
+/// An empty record makes the message present and changes nothing else, wherever it comes.
+#[test]
+fn an_empty_record_of_a_split_message_clears_nothing() {
+    assert_shelf(&[0x0a, 0x00, 0x0a, 0x00], r#"{"draft":{}}"#);
+
+    let expected = r#"{"draft":{"title":"a","tags":["x"]}}"#;
+    assert_shelf(
+        &[
+            0x0a, 0x00, // draft: empty
+            0x0a, 0x06, 0x0a, 0x01, b'a', 0x1a, 0x01, b'x', // draft: title, tag
+        ],
+        expected,
+    );
+    assert_shelf(
+        &[
+            0x0a, 0x06, 0x0a, 0x01, b'a', 0x1a, 0x01, b'x', // draft: title, tag
+            0x0a, 0x00, // draft: empty
+        ],
+        expected,
+    );
+    assert_shelf(
+        &[
+            0x0a, 0x03, 0x0a, 0x01, b'a', // draft: title
+            0x0a, 0x00, // draft: empty
+            0x0a, 0x03, 0x1a, 0x01, b'x', // draft: tag
+        ],
+        expected,
+    );
+}
+
+/// The last value of a singular scalar wins across records, even when it is a default written
+/// out on the wire. That record is not empty, unlike those above. `title` has no presence, so
+/// its default is then not emitted.
+#[test]
+fn the_last_scalar_of_a_split_message_wins() {
+    assert_shelf(
+        &[
+            0x0a, 0x05, 0x0a, 0x01, b'b', 0x10, 0x03, // draft: title "b", copies 3
+            0x0a, 0x05, 0x0a, 0x01, b'a', 0x10, 0x02, // draft: title "a", copies 2
+        ],
+        r#"{"draft":{"title":"a","copies":2}}"#,
+    );
+    assert_shelf(
+        &[
+            0x0a, 0x05, 0x0a, 0x01, b'b', 0x10, 0x03, // draft: title "b", copies 3
+            0x0a, 0x02, 0x0a, 0x00, // draft: title ""
+        ],
+        r#"{"draft":{"copies":3}}"#,
+    );
+}
+
+/// The same three `Draft` payloads under both fields, interleaved: `drafts` keeps one element
+/// per record, the empty one included, while `draft` merges them although they are apart.
+#[test]
+fn only_the_singular_field_merges_its_records() {
+    assert_shelf(
+        &[
+            0x12, 0x03, 0x0a, 0x01, b'a', // drafts: title
+            0x0a, 0x03, 0x0a, 0x01, b'a', // draft: title
+            0x12, 0x00, // drafts: empty
+            0x0a, 0x00, // draft: empty
+            0x12, 0x02, 0x10, 0x02, // drafts: copies
+            0x0a, 0x02, 0x10, 0x02, // draft: copies
+        ],
+        r#"{"draft":{"title":"a","copies":2},"drafts":[{"title":"a"},{},{"copies":2}]}"#,
     );
 }
 

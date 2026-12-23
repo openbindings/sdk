@@ -2,8 +2,8 @@
 //!
 //! `StockLevel` of `tests/cross/base.obi.json` is widened by SDK edits, as `wire_drift.rs`
 //! derives its descriptors, and bound with [`GrpcBinding::resolve`]. Each value is written
-//! by hand four ways: wire bytes, the fields present, a [`Level`] and JSON. Nothing is
-//! dialed and no call is authorized.
+//! by hand four ways: wire bytes, the fields present, a [`Level`] (or a [`Nesting`] of one)
+//! and JSON. Nothing is dialed and no call is authorized.
 //!
 //! JSON is only rendered here, not read, and not through the adapter's own call conversion.
 //! No value is checked against the operation's output schema, which is not widened.
@@ -77,6 +77,15 @@ struct Level {
     top_note: Option<Note>,
 }
 
+/// `StockLevel` with the field [`nesting`] adds, as far as its test sets it.
+#[derive(Clone, PartialEq, prost::Message)]
+struct Nesting {
+    #[prost(int32, tag = "1")]
+    count: i32,
+    #[prost(message, optional, tag = "11")]
+    nested: Option<Level>,
+}
+
 fn json(text: &str) -> JsonValue {
     JsonValue::parse(text).unwrap_or_else(|error| panic!("test JSON {text:?}: {error}"))
 }
@@ -84,6 +93,16 @@ fn json(text: &str) -> JsonValue {
 /// The response type of `Lookup`, as the adapter resolves it.
 fn level() -> MessageDescriptor {
     level_from(LEVEL)
+}
+
+/// The same, with a singular `nested` field of its own type, so that an embedded message
+/// has scalar, repeated and message fields to merge.
+fn nesting() -> MessageDescriptor {
+    let last = r#""jsonName":"remark"}]"#;
+    assert!(LEVEL.contains(last));
+    let extended = r#""jsonName":"remark"},
+      {"name":"nested","number":11,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".local.b1.StockLevel","jsonName":"nested"}]"#;
+    level_from(&LEVEL.replace(last, extended))
 }
 
 /// The same, with `schema` as the descriptor JSON of `StockLevel`.
@@ -147,16 +166,19 @@ fn content(message: &DynamicMessage) -> Vec<(String, Value)> {
 }
 
 /// One value, written by hand four ways.
-struct Expected<'a> {
+struct Expected<'a, M = Level> {
     wire: &'a [u8],
     fields: Vec<(&'a str, Value)>,
-    typed: Level,
+    typed: M,
     json: &'a str,
 }
 
 /// Each form against the others. `fields` lists exactly the fields present.
 #[track_caller]
-fn assert_value(level: &MessageDescriptor, expected: Expected<'_>) {
+fn assert_value<M>(level: &MessageDescriptor, expected: Expected<'_, M>)
+where
+    M: prost::Message + Default + PartialEq + std::fmt::Debug,
+{
     let Expected {
         wire,
         fields,
@@ -176,7 +198,7 @@ fn assert_value(level: &MessageDescriptor, expected: Expected<'_>) {
     assert_eq!(built.encode_to_vec(), wire, "built, encoded");
     assert_eq!(decoded.encode_to_vec(), wire, "decoded, encoded again");
     assert_eq!(typed.encode_to_vec(), wire, "prost's own encoding");
-    let by_prost = Level::decode(wire).expect("decodes as Level");
+    let by_prost = M::decode(wire).expect("decodes by prost's own codec");
     assert_eq!(by_prost, typed, "prost's own decoding");
 
     let rendered = JsonValue::from_native_with_limits(&decoded, JsonLimits::default())
@@ -187,6 +209,23 @@ fn assert_value(level: &MessageDescriptor, expected: Expected<'_>) {
         "rendered {}, expected {text}",
         rendered.text()
     );
+}
+
+/// `sent` repeats a singular message field. Both codecs read it as the `expected` value,
+/// whose own wire has that field once, and write it back as that wire.
+#[track_caller]
+fn assert_merges<M>(level: &MessageDescriptor, sent: &[u8], expected: Expected<'_, M>)
+where
+    M: prost::Message + Default + PartialEq + std::fmt::Debug,
+{
+    let merged = decode(level, sent);
+    let once = decode(level, expected.wire);
+    assert_eq!(content(&merged), content(&once), "merged");
+    assert_eq!(merged.encode_to_vec(), expected.wire, "merged, encoded");
+    let by_prost = M::decode(sent).expect("decodes by prost's own codec");
+    assert_eq!(by_prost, expected.typed, "prost's own merging");
+    // `once` against the values written by hand.
+    assert_value(level, expected);
 }
 
 // ---------------------------------------------------------------------------
@@ -429,6 +468,120 @@ fn field_order_on_the_wire_does_not_change_the_value() {
     assert_eq!(content(&decode(&level, &sent)), fields);
     let by_prost = Level::decode(&sent[..]).expect("decodes as Level");
     assert_eq!(by_prost, typed);
+}
+
+/// Two records of the singular `nested`, with `count` between them, are one merged message:
+/// a scalar sent again takes the later value, one not sent again stays, repeated fields
+/// append in wire order, and the embedded `top_note` merges by the same rules.
+#[test]
+fn a_repeated_singular_message_merges_field_by_field() {
+    let level = nesting();
+    let sent = [
+        // nested, 22 bytes: count = 4, held = 5, batches = [3, 1]
+        &[0x5a, 0x16][..],
+        &[0x08, 0x04, 0x10, 0x05],
+        &[0x22, 0x02, 0x03, 0x01],
+        // notes = [{ text: "b" }], lot_code = "A7", top_note = { text: "c" }
+        &[0x2a, 0x03, 0x0a, 0x01, b'b'],
+        &[0x4a, 0x02, b'A', b'7'],
+        &[0x52, 0x03, 0x0a, 0x01, b'c'],
+        // the outer count = 9
+        &[0x08, 0x09],
+        // nested again, 23 bytes: held = 0, which is present, and batches = [2, 1]
+        &[0x5a, 0x17],
+        &[0x10, 0x00],
+        &[0x22, 0x02, 0x02, 0x01],
+        // notes = [{ text: "a" }, { text: "b" }]
+        &[0x2a, 0x03, 0x0a, 0x01, b'a'],
+        &[0x2a, 0x03, 0x0a, 0x01, b'b'],
+        // total = 7, lot_code = "B", top_note = {}
+        &[0x30, 0x07],
+        &[0x4a, 0x01, b'B'],
+        &[0x52, 0x00],
+    ]
+    .concat();
+    let wire = [
+        // the outer count, then nested once, 35 bytes: count, held, batches
+        &[0x08, 0x09][..],
+        &[0x5a, 0x23],
+        &[0x08, 0x04, 0x10, 0x00],
+        &[0x22, 0x04, 0x03, 0x01, 0x02, 0x01],
+        // notes: "b", "a", "b"
+        &[0x2a, 0x03, 0x0a, 0x01, b'b'],
+        &[0x2a, 0x03, 0x0a, 0x01, b'a'],
+        &[0x2a, 0x03, 0x0a, 0x01, b'b'],
+        // total, lot_code, top_note
+        &[0x30, 0x07],
+        &[0x4a, 0x01, b'B'],
+        &[0x52, 0x03, 0x0a, 0x01, b'c'],
+    ]
+    .concat();
+
+    let notes = ["b", "a", "b"];
+    let mut nested = DynamicMessage::new(level.clone());
+    for (name, value) in [
+        ("count", Value::I32(4)),
+        ("held", Value::I32(0)),
+        (
+            "batches",
+            Value::List([3, 1, 2, 1].map(Value::I64).to_vec()),
+        ),
+        (
+            "notes",
+            Value::List(notes.map(|text| note(&level, text)).to_vec()),
+        ),
+        ("total", Value::I64(7)),
+        ("lot_code", Value::String("B".into())),
+        ("top_note", note(&level, "c")),
+    ] {
+        nested.set_field_by_name(name, value);
+    }
+    let expected = Expected {
+        wire: &wire,
+        fields: vec![("count", Value::I32(9)), ("nested", Value::Message(nested))],
+        typed: Nesting {
+            count: 9,
+            nested: Some(Level {
+                count: 4,
+                held: Some(0),
+                batches: vec![3, 1, 2, 1],
+                notes: notes.map(|text| Note { text: text.into() }).to_vec(),
+                total: 7,
+                lot_code: "B".into(),
+                top_note: Some(Note { text: "c".into() }),
+                ..Level::default()
+            }),
+        },
+        json: r#"{"count":9,"nested":{"count":4,"held":0,"batches":["3","1","2","1"],
+            "notes":[{"text":"b"},{"text":"a"},{"text":"b"}],"total":"7","lotCode":"B",
+            "remark":{"text":"c"}}}"#,
+    };
+    assert_merges(&level, &sent, expected);
+}
+
+/// An empty record of a singular message field adds nothing: it neither clears nor replaces
+/// what another record gave, before it or after it.
+#[test]
+fn an_empty_record_does_not_clear_a_singular_message() {
+    let level = level();
+    let after = [0x52, 0x03, 0x0a, 0x01, b'b', 0x52, 0x00];
+    let before = [0x52, 0x00, 0x52, 0x03, 0x0a, 0x01, b'b'];
+    // "a", empty, "b": the later text wins across the empty record.
+    let between = [
+        0x52, 0x03, 0x0a, 0x01, b'a', 0x52, 0x00, 0x52, 0x03, 0x0a, 0x01, b'b',
+    ];
+    for sent in [&after[..], &before, &between] {
+        let expected = Expected {
+            wire: &[0x52, 0x03, 0x0a, 0x01, b'b'],
+            fields: vec![("top_note", note(&level, "b"))],
+            typed: Level {
+                top_note: Some(Note { text: "b".into() }),
+                ..Level::default()
+            },
+            json: r#"{"remark":{"text":"b"}}"#,
+        };
+        assert_merges(&level, sent, expected);
+    }
 }
 
 /// Through binary64, 2^53 + 1 would become 2^53 and both maxima would round up.

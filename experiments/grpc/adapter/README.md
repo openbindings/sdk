@@ -202,16 +202,17 @@ Two test files check ordinary values against hand-written wire bytes. They take 
 paths, and neither dials:
 
 - **Codec** (`tests/value_roundtrip.rs`): wire bytes to and from `DynamicMessage`, under a
-  descriptor from `GrpcBinding::resolve`, checked against a hand-written prost-derived type
-  (`Level`), except the unpacked `int64` case, which is only decoded. JSON is rendered from
-  the message, never read into one, and not through `src/protojson.rs`.
+  descriptor from `GrpcBinding::resolve`, checked against hand-written prost-derived types
+  (`Level`, and `Nesting`, which holds one), except the unpacked `int64` case, which is only
+  decoded. JSON is rendered from the message, never read into one, and not through
+  `src/protojson.rs`.
 - **Adapter** (`src/protojson_examples.rs`): `input_message` (`JsonValue` to message) and
   `json_from_message` (wire bytes to `JsonValue`), the functions `src/call.rs` uses. The
   descriptor comes from `descriptor::pool`, with no OBI or `resolve`, and no prost-derived
   type is compared.
 
-To run only these two, from this directory, with `protoc` on `PATH` and the locked
-dependencies already fetched:
+To run only these two, split-message cases included, from this directory, with `protoc` on
+`PATH` and the locked dependencies (the pinned SDK revision included) already fetched:
 
 ```sh
 cargo test --locked --offline --lib protojson_examples::
@@ -225,13 +226,32 @@ cargo test --locked --offline --test value_roundtrip
 | Singular message: empty (`52 00`, `{"remark":{}}`) kept, absent omitted | yes | yes; `null` reads as absent |
 | Repeated messages: order and duplicates | yes | yes |
 | Repeated messages: an empty element keeps its place | no | yes |
-| Wire fields out of order; unpacked `int64` | yes | no |
+| Singular message split across wire records: merged | yes; JSON from the merged wire only | yes, wire to JSON only |
+| Wire fields out of order | yes | interleaved message fields only |
+| Unpacked `int64` | decoded only | no |
 | Real `oneof`; `bytes` | no | yes |
+
+A peer may send a singular message field in several records. They are read as one message:
+
+- A field set in only one record is kept, and repeated fields append in wire order.
+- The last value of a singular scalar wins, even an explicit default. Without presence, that
+  default is then omitted from the JSON.
+- An empty record makes the message present but clears nothing.
+- A message inside the split one merges by the same rules (codec only).
+- Records of a repeated message field never merge: each is one element, even if empty
+  (beside a split field, adapter only).
+
+JSON input cannot express a split, so there is no JSON-to-wire case.
 
 Outside these two files' coverage:
 
-- **Calls.** Both work in memory, so neither shows a nested message crossing in an RPC.
-- **Other nested shapes.** Both nest one level, in a message of one string. Neither covers
-  deeper nesting, a message in a `oneof` or map, or a singular message split across several
-  wire records.
+- **Calls.** Both work in memory, so neither shows a nested or split message crossing in an
+  RPC. The adapter cases stop at the conversion functions.
+- **Default overwrites.** Resetting a scalar without presence is checked only in the adapter
+  file, for a string. The codec file resets an `optional` `int32` instead.
+- **Other nested shapes.** The codec file nests two levels at most, the adapter file one.
+  Neither covers a message in a `oneof` or map, or enums or unknown fields across the records
+  of a split message.
+- **Independence.** `prost-reflect` is built on `prost`, so the codec comparison is not fully
+  independent. The hand-written bytes and values are the stronger check.
 - **Schemas.** Neither checks a value against an operation schema.
