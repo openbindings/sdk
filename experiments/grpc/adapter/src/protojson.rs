@@ -2662,15 +2662,8 @@ mod map_choice {
 /// the correct schema, when `Shade` is two public imports away. The import graph and `Ask` are
 /// those of `tests/enum_values.rs`, which has the scoping rule and shows which enum is bound.
 ///
-/// Only the relative name `Shade` is used here. The published prost-reflect 0.16.5 binds it to
-/// the wrong enum with no error, so wrong values cross both ways. `protoc` writes
-/// `.demo.cart.Shade` instead, which that version refuses, so no value crosses.
-///
-/// `known_limitation_` tests state the correct answer, fail with that version and are ignored.
-/// To run only those three:
-/// `cargo test --locked --offline --lib protojson::enum_imports:: -- --ignored`. "Enum values
-/// behind public imports" in `README.md` has the exact failures. A panic before the final
-/// comparison is a different problem.
+/// Only the relative name `Shade` is used here. prost-reflect 0.16.5 alone binds it to the wrong
+/// enum with no error; `src/imports.rs` prevents that.
 #[cfg(test)]
 mod enum_imports {
     use std::collections::BTreeMap;
@@ -2805,21 +2798,10 @@ mod enum_imports {
     }
 
     #[test]
-    #[ignore = "known limitation: prost-reflect 0.16.5 binds demo.Shade, whose BLUE is 2"]
-    fn known_limitation_two_public_hops_singular_crosses_blue() {
-        assert_crosses(TWO_HOPS, &singular());
-    }
-
-    #[test]
-    #[ignore = "known limitation: prost-reflect 0.16.5 binds demo.Shade, whose BLUE is 2"]
-    fn known_limitation_two_public_hops_repeated_crosses_blue() {
-        assert_crosses(TWO_HOPS, &repeated());
-    }
-
-    #[test]
-    #[ignore = "known limitation: prost-reflect 0.16.5 binds demo.Shade, whose BLUE is 2"]
-    fn known_limitation_two_public_hops_map_crosses_blue() {
-        assert_crosses(TWO_HOPS, &map());
+    fn two_public_hops_cross_blue() {
+        for case in [singular(), repeated(), map()] {
+            assert_crosses(TWO_HOPS, &case);
+        }
     }
 }
 
@@ -2830,10 +2812,7 @@ mod enum_imports {
 /// The number 2 has no name in the correct `demo.cart.Shade`, so it stays a number both ways. It
 /// is `BLUE` in the wrong `demo.Shade`, so a set bound to that enum fails every case here.
 ///
-/// The published prost-reflect 0.16.5 refuses the set, so the ignored probe fails there at
-/// `REFUSED`, before any value is converted. A failure at the comparison instead means that the
-/// set was bound and a value is wrong. To run the control and the probe:
-/// `cargo test --locked --offline --lib protojson::enum_compiled_json:: -- --include-ignored`.
+/// prost-reflect 0.16.5 alone refuses the set; `src/imports.rs` makes it buildable.
 #[cfg(test)]
 mod enum_compiled_json {
     use prost::Message as _;
@@ -2907,8 +2886,7 @@ mod enum_compiled_json {
     }
 
     /// The same set, edited here so that `case.proto` also imports `near.proto` directly. That
-    /// changes no meaning and needs no second public import, so the cases themselves are checked
-    /// with either version of the library. It says nothing about the set as `protoc` wrote it.
+    /// changes no meaning and needs no second public import, so this checks the cases themselves.
     #[test]
     fn control_with_a_direct_import_added_every_shape_crosses() {
         let mut set = FileDescriptorSet::decode(compiled().as_slice()).expect("a descriptor set");
@@ -2922,8 +2900,7 @@ mod enum_compiled_json {
 
     /// The bytes `protoc` wrote, unedited. A refusal fails; it is never skipped.
     #[test]
-    #[ignore = "known limitation: prost-reflect 0.16.5 misses the second public import and refuses the set"]
-    fn known_limitation_compiled_set_crosses_every_shape() {
+    fn the_compiled_set_crosses_every_shape() {
         let ask = ask(compiled()).unwrap_or_else(|why| panic!("REFUSED: {why}"));
         assert_every_case_crosses(&ask);
     }

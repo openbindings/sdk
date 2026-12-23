@@ -28,6 +28,7 @@ mod descriptor;
 mod discover;
 mod error;
 mod host;
+mod imports;
 mod protojson;
 mod reflect;
 mod resolve;

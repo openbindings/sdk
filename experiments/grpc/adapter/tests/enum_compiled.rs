@@ -8,15 +8,9 @@
 //! `Shade` in `case.proto` is `demo.cart.Shade` (`BLUE = 1`), reached through `dep.proto` and
 //! `mid.proto`. `demo.Shade` (`BLUE = 2`) is also visible, and is the wrong answer.
 //!
-//! `protoc` writes `.demo.cart.Shade`, which cannot fall back to the outer enum. Published
-//! prost-reflect 0.16.5 misses the second public import, so it refuses this whole valid set. The
-//! silent binding to `demo.Shade` needs a relative name, which only the hand-written sets in
-//! `enum_values.rs` have.
-//!
-//! The `control_` tests hold before and after a fix. The `known_limitation_` test states the
-//! correct answer and is ignored, because it fails with that version, with `Err` on both routes.
-//! An `Ok` holding `demo.Shade` or a wire with 2 would be a silently wrong value. That fails the
-//! second control too, so the two kinds of failure cannot be confused.
+//! `protoc` writes `.demo.cart.Shade`. prost-reflect 0.16.5 alone misses the second public
+//! import and refuses this whole valid set; `src/imports.rs` makes that import direct before the
+//! adapter builds its pool.
 //!
 //! Nothing is dialed. The adapter route ends at the method it binds; prost-reflect encodes the
 //! values, so the adapter's own JSON conversion is not exercised here.
@@ -219,14 +213,11 @@ fn control_protoc_wrote_the_whole_graph_with_qualified_names() {
     );
 }
 
-/// Either every value is right, or the set is refused over the inner enum's name. Passing here
-/// does not mean the set binds.
+/// prost-reflect alone, without `src/imports.rs`: either every value is right, or the set is
+/// refused over the inner enum's name. Passing here does not mean that the set binds.
 #[test]
-fn control_the_routes_agree_and_no_value_is_silently_wrong() {
-    let bytes = compiled();
-    let library = by_library(&bytes);
-    assert_eq!(by_adapter(&bytes), library, "adapter, then prost-reflect");
-    match library {
+fn control_the_library_alone_is_right_or_refuses() {
+    match by_library(&compiled()) {
         Ok(crossings) => assert_eq!(crossings, correct(), "SILENTLY WRONG"),
         Err(why) => assert!(
             why.contains("'demo.cart.Shade'"),
@@ -236,21 +227,9 @@ fn control_the_routes_agree_and_no_value_is_silently_wrong() {
 }
 
 // ---------------------------------------------------------------------------
-// The correct answer, which prost-reflect 0.16.5 does not give
+// The adapter
 
 #[test]
-#[ignore = "known limitation: prost-reflect 0.16.5 misses the second public import and refuses the set"]
-fn known_limitation_two_public_hops_compiled_set_binds_the_inner_enum() {
-    let bytes = compiled();
-    assert_eq!(
-        [
-            ("adapter", by_adapter(&bytes)),
-            ("prost-reflect alone", by_library(&bytes)),
-        ],
-        [
-            ("adapter", Ok(correct())),
-            ("prost-reflect alone", Ok(correct())),
-        ],
-        "Err is a refusal of the set; Ok with other values is silently wrong"
-    );
+fn the_compiled_set_binds_the_inner_enum() {
+    assert_eq!(by_adapter(&compiled()), Ok(correct()));
 }

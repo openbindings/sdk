@@ -48,6 +48,8 @@ use b1::{
 
 const EMBEDDED: &str = include_str!("fixtures/stock.obi.json");
 const LOCATION_ONLY: &str = include_str!("fixtures/stock.reflect.obi.json");
+/// What `protoc` wrote for `fixtures/public_enum`, where an enum is two public imports away.
+const PUBLIC_ENUM: &str = include_str!("fixtures/public_enum/compiled.hex");
 const DEADLINE: Duration = Duration::from_secs(10);
 const KEYS: [&str; 4] = ["lookup.rpc", "watch.rpc", "collect.rpc", "exchange.rpc"];
 /// Fixture edit targets: the lookup selector and the location's scheme and host.
@@ -554,6 +556,39 @@ async fn location_only_bindings_resolve_and_run_as_the_provided_descriptor_does(
     let error = resolve(&without, "lookup.rpc").expect_err("not covered");
     assert!(matches!(error, ResolveError::NotCovered(_)), "{error}");
     assert_eq!(server.probe.streams(), (4, 0));
+}
+
+/// A reflected file keeps the imports `protoc` gave it, so public links are followed here too.
+#[tokio::test]
+async fn a_reflected_type_two_public_imports_away_is_bound() {
+    let set: Vec<u8> = (PUBLIC_ENUM.split_whitespace())
+        .map(|byte| u8::from_str_radix(byte, 16).expect("a hex byte"))
+        .collect();
+    let files = FileDescriptorSet::decode(set.as_slice())
+        .expect("a descriptor set")
+        .file;
+    let server = Loopback::scripted(move |asked| {
+        let wanted = match asked {
+            MessageRequest::FileContainingSymbol(symbol) => {
+                assert_eq!(symbol, "demo.cart.Shop");
+                "case.proto"
+            }
+            MessageRequest::FileByFilename(name) => name.as_str(),
+            other => panic!("unexpected {other:?}"),
+        };
+        let mut held = files.iter();
+        let file = held.find(|file| file.name() == wanted).expect(wanted);
+        Reply::Files(vec![file.clone()])
+    })
+    .await;
+    let document = location_only(server.addr.port(), &[(LOOKUP, r#""demo.cart.Shop/Pick""#)]);
+    let binding = reflect(&document, "lookup.rpc", &reflecting(server.addr))
+        .await
+        .expect("the reflected set builds");
+    let tone = binding.method().input().get_field_by_name("tone");
+    let kind = tone.expect("Ask.tone").kind();
+    let shade = kind.as_enum().expect("an enum").full_name().to_owned();
+    assert_eq!(shade, "demo.cart.Shade");
 }
 
 #[tokio::test]

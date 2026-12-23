@@ -17,17 +17,11 @@
 //! Public imports are transitive and the innermost scope wins, so `Shade` in `case.proto` is
 //! `demo.cart.Shade` and `BLUE` is 1.
 //!
-//! The spelling in the set decides how the published prost-reflect 0.16.5 fails here:
-//!
-//! - `Shade`, a relative name, binds `demo.Shade` with no error. This needs a set that still
-//!   holds the relative name.
-//! - `.demo.cart.Shade`, which `protoc` writes, is refused, and the whole set with it.
-//!
-//! `control_` tests hold before and after a fix. `known_limitation_` tests state the correct
-//! answer and are ignored, because they fail with that version: three on the wrong enum and
-//! one on the refusal. No test requires a wrong binding. To run only those four:
-//! `cargo test --locked --offline --test enum_values -- --ignored`. "Enum values behind public
-//! imports" in `README.md` has the exact failures; any other failure is a different problem.
+//! prost-reflect 0.16.5 alone gets both spellings wrong over two public links: it binds the
+//! relative name `Shade` to `demo.Shade` with no error, and refuses `.demo.cart.Shade`, which
+//! `protoc` writes. `src/imports.rs` makes every visible file a direct import before the pool
+//! is built, so the adapter binds the inner enum. The `control_` tests need no second link and
+//! compare the adapter with the library alone.
 //!
 //! Nothing is dialed. The values that cross as JSON are in `mod enum_imports` of
 //! `src/protojson.rs`, because the conversion is private to the crate.
@@ -267,31 +261,18 @@ fn control_a_private_import_hides_the_inner_enum() {
 }
 
 // ---------------------------------------------------------------------------
-// Two public hops: the correct answers, which prost-reflect 0.16.5 does not give
+// Two public hops, through the adapter
 
 #[test]
-#[ignore = "known limitation: prost-reflect 0.16.5 misses the second public import and binds demo.Shade"]
-fn known_limitation_two_public_hops_singular_binds_the_inner_enum() {
-    assert_binds(TWO_HOPS, "Shade", "tone", INNER);
-}
-
-#[test]
-#[ignore = "known limitation: prost-reflect 0.16.5 misses the second public import and binds demo.Shade"]
-fn known_limitation_two_public_hops_repeated_binds_the_inner_enum() {
-    assert_binds(TWO_HOPS, "Shade", "tones", INNER);
-}
-
-#[test]
-#[ignore = "known limitation: prost-reflect 0.16.5 misses the second public import and binds demo.Shade"]
-fn known_limitation_two_public_hops_map_binds_the_inner_enum() {
-    assert_binds(TWO_HOPS, "Shade", "named", INNER);
-}
-
-/// The spelling `protoc` writes. It cannot reach the outer enum, so the failure with 0.16.5 is
-/// a refusal of this valid set and not a wrong value. All three fields use the spelling, so the
-/// refusal is not specific to `tone`, the only field asserted here.
-#[test]
-#[ignore = "known limitation: prost-reflect 0.16.5 misses the second public import and refuses the set"]
-fn known_limitation_two_public_hops_fully_qualified_binds_the_inner_enum() {
-    assert_binds(TWO_HOPS, ".demo.cart.Shade", "tone", INNER);
+fn two_public_hops_bind_the_inner_enum() {
+    let set = |spelling| set(TWO_HOPS, spelling);
+    for spelling in ["Shade", "cart.Shade", ".demo.cart.Shade"] {
+        for field in FIELDS {
+            assert_eq!(
+                by_adapter(&set(spelling), field).as_deref(),
+                Ok(INNER),
+                "Ask.{field} as {spelling}"
+            );
+        }
+    }
 }

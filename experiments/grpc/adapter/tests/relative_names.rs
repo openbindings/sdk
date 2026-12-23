@@ -1,12 +1,10 @@
-//! Relative type names behind public imports. `RELATIVE-NAMES.md` has the rule, the known
-//! limitation and how to reproduce it.
+//! Relative type names behind public imports. `RELATIVE-NAMES.md` has the rule.
 //!
 //! `case.proto` (package `shop.cart`) writes one name twice: as the type of `Ask.thing` and
 //! as the input of `Probe/Take`. Two messages can answer to `Thing`: `shop.cart.Thing`
 //! (`far.proto`, the inner scope) and `shop.Thing` (`outer.proto`, the outer one).
 //!
-//! Prefixes: `control_` holds before and after a fix; `known_limitation_` states the correct
-//! answer, fails today and is ignored. No test requires a wrong binding. Nothing is dialed.
+//! The `control_` tests compare the adapter with prost-reflect alone. Nothing is dialed.
 use grpc_kind_trial::{GrpcBinding, ResolveError};
 use openbindings::{JsonLimits, JsonValue, validate_document};
 use prost::Message as _;
@@ -258,37 +256,18 @@ fn control_a_leading_dot_names_exactly_one_type() {
     assert_binds(TWO_HOPS, ".shop.Thing", OUTER);
 }
 
-/// Valid sets that prost-reflect 0.16.5 refuses. Binding the inner type is right and a
-/// refusal is safe, so either passes; anything else fails.
+/// prost-reflect 0.16.5 alone binds `shop.Thing` for the first of these, with no error, and
+/// refuses the other three valid sets.
 #[test]
-fn control_two_public_hops_with_no_other_candidate_are_bound_correctly_or_refused() {
+fn two_public_hops_bind_the_inner_type() {
     for (route, name) in [
+        (TWO_HOPS, "Thing"),
         (TWO_HOPS, ".shop.cart.Thing"),
         (TWO_HOPS, "cart.Thing"),
         (NO_OUTER, "Thing"),
     ] {
-        let set = set(route, name);
-        match by_adapter(&set) {
-            Ok(bound) => assert_eq!(bound, INNER, "{name}"),
-            Err(error) => assert!(
-                matches!(
-                    error,
-                    ResolveError::Descriptor(_) | ResolveError::NotCovered(_)
-                ),
-                "{name}: {error:?}"
-            ),
-        }
-        match by_library(&set) {
-            Ok(bound) => assert_eq!(bound, INNER, "{name}"),
-            Err(error) => assert!(error.contains("'shop.cart.Thing'"), "{name}: {error}"),
-        }
+        let bound = by_adapter(&set(route, name))
+            .unwrap_or_else(|error| panic!("{name} through {route:?}: {error}"));
+        assert_eq!(bound, INNER, "{name} through {route:?}");
     }
-}
-
-/// The correct answer. Today both columns bind `shop.Thing` with no error, so a request
-/// carries `note` under the wrong number.
-#[test]
-#[ignore = "known limitation: prost-reflect 0.16.5 misses the second public import and binds shop.Thing; see RELATIVE-NAMES.md"]
-fn known_limitation_two_public_hops_bind_the_inner_type() {
-    assert_binds(TWO_HOPS, "Thing", INNER);
 }

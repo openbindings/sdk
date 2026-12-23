@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use openbindings::{JsonKind, JsonRef};
 use prost_reflect::{Cardinality, DescriptorPool, Kind, MethodDescriptor, ReflectMessage as _};
 
-use crate::{error::ResolveError, protojson};
+use crate::{error::ResolveError, imports, protojson};
 
 /// Prototype limitation, not a defect of the set: the pinned `descriptor.proto` defines
 /// `"editions"`, but prost-reflect 0.16.5 cannot hold such a file in any pool.
@@ -37,8 +37,11 @@ pub(crate) fn pool(content: JsonRef<'_>) -> Result<DescriptorPool, ResolveError>
 }
 
 /// The pool builder, for embedded and reflected sets alike.
-pub(crate) fn build(set: prost_types::FileDescriptorSet) -> Result<DescriptorPool, ResolveError> {
+pub(crate) fn build(
+    mut set: prost_types::FileDescriptorSet,
+) -> Result<DescriptorPool, ResolveError> {
     check_syntax(&set)?;
+    imports::make_direct(&mut set.file)?;
     DescriptorPool::from_file_descriptor_set(set)
         .map_err(|error| ResolveError::Descriptor(error.to_string()))
 }
