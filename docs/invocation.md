@@ -5,14 +5,16 @@ Start with [call an operation](first-call.md) for the shortest call, and
 with an in-process kind implementation.
 
 An invocation is an attempt to carry out an operation through a realization.
-The project's binding-invoker and operation-invoker interfaces are one voluntary
-pattern for making an invocation, and other patterns can invoke the same
-binding. An invocation can supply operation inputs, receive operation outputs
-and provide binding context for the selected binding. Binding context is
-information for that binding beyond the document's declarations and the
-operation's input and output values. The binding's source kind interprets it.
-A request can omit context. Some bindings need it to proceed, and others need
-none.
+It need not succeed or deliver any value. An invocation pattern is one way
+software can carry out invocations. The project's binding-invoker and
+operation-invoker interfaces are one voluntary pattern, and software can use
+other patterns for the same binding.
+
+Binding context is information a realization uses for an invocation through a
+binding, apart from the operation's input and output values and the source and
+binding declarations. A credential and a chosen server are examples. The kind of
+the binding's source governs its meaning. A request can omit it. Some bindings
+need it to proceed, and others use none.
 
 `BindingInvoker` runs an explicitly named binding from an owned conformant
 interface. Import `BindingInvokerExt` to call its checked methods directly.
@@ -79,7 +81,10 @@ error or cancellation. It returns `None` while the invocation is unsettled.
 For example, if two sends succeed and the provider receives only the first
 before completing, the count is `Some(1)`. The walkthrough checks it even on success. Delivery alone does not establish processing or effects.
 
-Caller input closure drains previously accepted values. Provider input closure
+Caller input closure finishes the input and drains previously accepted values.
+Dropping the input handle while input is still open cancels the attempt instead,
+and releases the accepted values that the provider has not received. To send no
+value, close input; `let (_, output) = call.split()` drops it. Provider input closure
 declines further values and may emit `InputClosed` while output continues. Terminal
 settlement suppresses an undelivered closure notice.
 Providers may split `ProviderIo`; its input has both an async `next` and a Stream
@@ -212,7 +217,7 @@ Provider-supplied operation-layer identification and selection codes are rejecte
 provider boundary; `ERR_BINDING_NOT_FOUND` belongs to the binding interface and is
 allowed. Local evidence and resource-policy findings never become portable data.
 
-An application that keeps runtime context for reuse keys each value by the exact
+An application that keeps context for reuse keys each value by the exact
 source entry it was acquired for: its source key, kind and exact data, preserving
 absent data as distinct from JSON null. A change starts with no kept context and
 requires acquiring what the producer asks for again. The two-kind host example's

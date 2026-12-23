@@ -425,7 +425,7 @@ impl DescribeKindRequest {
 }
 carrier!(
     CheckSourceRequest,
-    "A proposed source kind/data pair with separate optional runtime context."
+    "A proposed source kind/data pair with separate optional context."
 );
 impl CheckSourceRequest {
     /// Construct a request from a nonempty kind, optional exact data and opaque
@@ -510,7 +510,7 @@ carrier!(
     "A source entry the kind stands behind; not a document-conformance or availability proof."
 );
 impl SourceEntry {
-    /// Admit OpenBindings source fields and x- extensions. Runtime context is not a source field.
+    /// Admit OpenBindings source fields and x- extensions. Context is not a source field.
     pub fn from_json(value: JsonValue) -> Result<Self, CarrierError> {
         let object = object(value, Some((&["kind", "data", "description"], true)))?;
         kind(&object)?;

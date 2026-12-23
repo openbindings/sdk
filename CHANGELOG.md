@@ -18,7 +18,7 @@
 
 - Use the same 16 rules for ordinary validation and explicit native reference
   assessment in Rust and TypeScript at
-  `7f9d9b6980325d4ad90e7696ff857af7a2d15cf2`. Names may contain any nonempty
+  `fb14d9f6d3464ad6b910a1fa493f456f8f3298ad`. Names may contain any nonempty
   text and aliases may repeat within one operation. Validate local references
   by default and preserve explicit transport refusals for proofs using them.
   Discovery adds `unsupported-native-references`.
@@ -27,6 +27,18 @@
   cases and preserve the 513 historical inputs with 20 revised expectations.
 - Align source pull locations and interface declarations with
   `13168988d9f8289c8ce4af4d0856b0beefd705c5`.
+
+### Changed
+
+- Breaking: in Rust, only `InvocationInput::close` finishes a caller's input.
+  Dropping the handle while input is still open now cancels the call: output
+  ends with `ERR_CANCELLED`, the provider's cancellation token fires, and
+  accepted values that the provider has not received are released. Before, the
+  drop finished the input, so a sending task that returned early at a `?` let
+  the provider act on part of it. A caller that sends no value closes the handle
+  instead of dropping it: `let (_, output) = call.split()` now cancels. A drop
+  after `close`, after the provider stopped taking input or after the call ended
+  still changes nothing.
 
 ## 2026-12-05 specification alignment (unreleased)
 

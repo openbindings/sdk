@@ -231,7 +231,8 @@ async fn zero_null_and_output_then_failure_require_terminal_observation() {
         let client = &provider;
         let call = client.invoke(request(), cancel()).unwrap();
         let control = call.control();
-        let (_, mut output) = call.split();
+        let (mut input, mut output) = call.split();
+        input.close();
         match mode {
             Mode::Empty => assert!(matches!(output.next().await, Some(OutputEvent::Complete))),
             Mode::Null => {
@@ -291,8 +292,8 @@ async fn all_cardinalities_share_output_driving_and_bounded_bidi_handoffs() {
     }
     let provider = Fixture::new(Mode::Server(23));
     let client = &provider;
-    let (input, mut output) = client.invoke(request(), cancel()).unwrap().split();
-    drop(input);
+    let (mut input, mut output) = client.invoke(request(), cancel()).unwrap().split();
+    input.close();
     assert_eq!(
         collect(&mut output).await.unwrap(),
         (0..23).map(|i| i.to_string()).collect::<Vec<_>>()
@@ -347,7 +348,8 @@ async fn cancellation_full_queues_preserves_committed_output_order_and_releases_
     let client = &provider;
     let call = client.invoke(request(), cancel()).unwrap();
     let control = call.control();
-    let (_, mut output) = call.split();
+    let (mut input, mut output) = call.split();
+    input.close();
     assert!(matches!(output.next().await, Some(OutputEvent::Output(v)) if v.text()=="0"));
     control.cancel();
     assert_eq!(
@@ -369,19 +371,22 @@ async fn pre_cancel_external_control_and_output_abandonment_do_not_cancel_siblin
     let client = &provider;
     let cancelled = cancel();
     cancelled.cancel();
-    let (_, mut output) = client.invoke(request(), cancelled).unwrap().split();
+    let (mut input, mut output) = client.invoke(request(), cancelled).unwrap().split();
+    input.close();
     assert_eq!(code(output.next().await), "ERR_CANCELLED");
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
     let parent = cancel();
     let first = client.invoke(request(), parent.clone()).unwrap();
     let sibling = client.invoke(request(), parent.clone()).unwrap();
     let sibling_control = sibling.control();
-    let (_, mut first_output) = first.split();
+    let (mut first_input, mut first_output) = first.split();
+    first_input.close();
     assert!(poll(pin!(first_output.next())).is_pending());
     drop(first_output);
     assert!(!parent.is_cancelled());
     assert!(sibling_control.outcome().is_none());
-    let (_, mut sibling_output) = sibling.split();
+    let (mut sibling_input, mut sibling_output) = sibling.split();
+    sibling_input.close();
     assert!(poll(pin!(sibling_output.next())).is_pending());
     parent.cancel();
     assert_eq!(code(sibling_output.next().await), "ERR_CANCELLED");
@@ -393,7 +398,8 @@ async fn challenge_boundary_is_checked_without_inventing_retry_or_effect_guarant
         let client = &provider;
         let call = client.invoke(request(), cancel()).unwrap();
         let control = call.control();
-        let (_, mut output) = call.split();
+        let (mut input, mut output) = call.split();
+        input.close();
         if matches!(mode, Mode::OutputChallenge) {
             assert!(matches!(output.next().await, Some(OutputEvent::Output(_))));
         }
@@ -442,7 +448,8 @@ async fn native_borrowed_nonclone_provider_is_send_and_retained_output_survives(
         let client = Arc::new(provider);
         let call = client.invoke(request(), cancel()).unwrap();
         send(&call);
-        let (_, mut output) = call.split();
+        let (mut input, mut output) = call.split();
+        input.close();
         let Some(OutputEvent::Output(value)) = output.next().await else {
             panic!("value")
         };
@@ -506,7 +513,8 @@ async fn delivery_limits_are_local_on_input_and_terminal_on_bad_provider_output(
         .invoke_with_limits(request(), cancel(), client_limits)
         .unwrap();
     let control = call.control();
-    let (_, mut output) = call.split();
+    let (mut input, mut output) = call.split();
+    input.close();
     assert_eq!(code(output.next().await), "ERR_EXECUTION_FAILED");
     assert_eq!(
         control.boundary_failure().unwrap().kind(),
@@ -526,7 +534,8 @@ async fn delivery_limits_are_local_on_input_and_terminal_on_bad_provider_output(
 fn no_busy_self_wake_when_provider_is_pending() {
     let provider = Fixture::new(Mode::Park);
     let client = &provider;
-    let (_, mut output) = client.invoke(request(), cancel()).unwrap().split();
+    let (mut input, mut output) = client.invoke(request(), cancel()).unwrap().split();
+    input.close();
     let counter = Arc::new(Counter::default());
     let waker = Waker::from(counter.clone());
     let mut read = pin!(output.next());
@@ -635,7 +644,8 @@ async fn supplied_unusable_context_can_receive_a_safe_renewed_challenge() {
     let client = &provider;
     let request = request()
         .with_context(InvocationContext::try_from(json(r#"{"token":"expired"}"#)).unwrap());
-    let (_, mut output) = client.invoke(request, cancel()).unwrap().split();
+    let (mut input, mut output) = client.invoke(request, cancel()).unwrap().split();
+    input.close();
     assert_eq!(code(output.next().await), "CONTEXT_REQUIRED");
     assert_eq!(provider.effects.load(Ordering::SeqCst), 0);
     assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
@@ -648,7 +658,8 @@ async fn per_handle_cancel_before_first_poll_does_no_provider_work() {
     let client = &provider;
     let call = client.invoke(request(), cancel()).unwrap();
     call.control().cancel();
-    let (_, mut output) = call.split();
+    let (mut input, mut output) = call.split();
+    input.close();
     assert_eq!(code(output.next().await), "ERR_CANCELLED");
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
 }
@@ -701,7 +712,8 @@ async fn advisory_preflight_can_challenge_or_fail_without_becoming_an_invocation
             other => panic!("{other:?}"),
         }
         assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
-        let (_, mut output) = client.invoke(request(), cancel()).unwrap().split();
+        let (mut input, mut output) = client.invoke(request(), cancel()).unwrap().split();
+        input.close();
         assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
     }
 }
@@ -719,7 +731,8 @@ async fn no_preflight_prediction_does_not_suppress_a_live_context_challenge() {
         Ok(None)
     ));
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
-    let (_, mut output) = client.invoke(request(), cancel()).unwrap().split();
+    let (mut input, mut output) = client.invoke(request(), cancel()).unwrap().split();
+    input.close();
     let Some(OutputEvent::Error(error)) = output.next().await else {
         panic!("live context challenge must remain an unsuccessful terminal");
     };
@@ -763,7 +776,8 @@ async fn oversized_terminal_and_preflight_answers_fall_back_without_data_or_retr
             .invoke_with_limits(request(), cancel(), client_limits)
             .unwrap();
         let control = call.control();
-        let (_, mut output) = call.split();
+        let (mut input, mut output) = call.split();
+        input.close();
         let Some(OutputEvent::Error(failure)) = output.next().await else {
             panic!("error")
         };
@@ -828,9 +842,12 @@ async fn dropped_and_cancelled_attempts_preserve_live_siblings_and_other_parents
     assert_eq!(provider.live.load(Ordering::SeqCst), 0);
     let provider = Fixture::new(Mode::Park);
     let client = &provider;
-    let (_, mut a) = client.invoke(request(), external.clone()).unwrap().split();
-    let (_, mut b) = client.invoke(request(), external.clone()).unwrap().split();
-    let (_, mut c) = client.invoke(request(), unrelated.clone()).unwrap().split();
+    let (mut ai, mut a) = client.invoke(request(), external.clone()).unwrap().split();
+    ai.close();
+    let (mut bi, mut b) = client.invoke(request(), external.clone()).unwrap().split();
+    bi.close();
+    let (mut ci, mut c) = client.invoke(request(), unrelated.clone()).unwrap().split();
+    ci.close();
     for output in [&mut a, &mut b, &mut c] {
         assert!(poll(pin!(output.next())).is_pending());
     }

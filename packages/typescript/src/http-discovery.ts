@@ -29,7 +29,7 @@ export const ACCEPT = MEDIA_TYPE + ", application/json";
 export const COMPANION_VERSION = "0.1.0";
 /** Applied companion specification revision. */
 export const APPLIED_COMPANION_REVISION =
-  "7f9d9b6980325d4ad90e7696ff857af7a2d15cf2";
+  "fb14d9f6d3464ad6b910a1fa493f456f8f3298ad";
 /** Default decoded discovery-body limit in bytes. */
 export const DEFAULT_MAX_DOCUMENT_BYTES = 1 << 20;
 /** Maximum number of checked redirects. */

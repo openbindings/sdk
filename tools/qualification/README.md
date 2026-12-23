@@ -25,8 +25,20 @@ Sixteen cases now conform and four retain relationship violations.
 delta against the current corpus. Fault probes deliberately restore each
 former naming restriction and require the exact 14 name and two alias failures.
 
-For an applied specification change, review and update the revision declarations,
-CI checkout, bundled schema, current corpus digest and expected delta together.
+To move the applied specification to a commit that keeps the schema and the
+conformance corpus, fetch a local specification clone that has full history, then run:
+
+```sh
+python3 tools/apply-spec-revision.py FULL_COMMIT SPEC_REPOSITORY
+```
+
+The commit must be on the clone's `origin/release/0.2` and come after the applied
+one. The script rewrites every declaration, including the CI checkout, in a
+temporary copy and runs the checks that need no build there. It changes this tree
+only when all of them pass, and then every file or none. Read the prose difference
+it names and correct any SDK documentation that no longer matches.
+If the schema or corpus differs, it refuses the move. Review and update the bundled
+schema, current corpus digest and expected delta together with the declarations.
 Use a full specification checkout containing the historical commit for
 `node tools/verify-spec.mjs . SPEC_CHECKOUT FULL_REVISION --self-test`.
 The check reads historical files directly from Git and compares the embedded

@@ -15,7 +15,10 @@ this example. The SDK leaves the choice of runtime to the host.
    value](document-to-typed-result.md) before sending or using it.
 2. Supply a provider and name the operation. The invoker selects the sole
    supported binding in this example.
-3. Send the one value this caller has and close its input. Closing input
+3. Send the one value this caller has and close its input. Only `close()`
+   finishes input. A function that returns before it, for example at the `?`
+   after `send`, drops the handle, and that cancels the call: the provider
+   never takes part of the input for all of it. Closing input
    leaves output open. For multiple inputs, [drive both sides
    concurrently](invocation.md) so that a full queue can drain.
 4. Read each output and check the terminal result. This caller collects its

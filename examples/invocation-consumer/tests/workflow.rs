@@ -23,19 +23,33 @@ async fn authored() -> ConformantDocument {
     prospective
 }
 
-async fn exchange<F: Future<Output = Result<(), InvocationError>>>(
-    call: Invocation<F>,
-    values: Vec<JsonValue>,
-) -> (
+type Exchanged = (
     Vec<JsonValue>,
     Result<(), InvocationError>,
     Result<(), WriteError>,
-) {
+);
+async fn exchange<F: Future<Output = Result<(), InvocationError>>>(
+    call: Invocation<F>,
+    values: Vec<JsonValue>,
+) -> Exchanged {
+    exchange_until_rejected(call, values, false).await
+}
+/// `finish` says that the values accepted before a rejected one are the whole input.
+async fn exchange_until_rejected<F: Future<Output = Result<(), InvocationError>>>(
+    call: Invocation<F>,
+    values: Vec<JsonValue>,
+    finish: bool,
+) -> Exchanged {
     let (mut input, mut output) = call.split();
-    // Own the sender so an early write error also closes input.
+    // Own the sender so that returning a write error drops it, which cancels the call.
     let sending = async move {
         for value in values {
-            input.send(value).await?;
+            if let Err(error) = input.send(value).await {
+                if finish {
+                    input.close();
+                }
+                return Err(error);
+            }
         }
         input.close();
         Ok(())
@@ -191,9 +205,14 @@ async fn invalid_selection_and_missing_binding_produce_no_operation_effects() {
 }
 
 #[tokio::test]
-async fn rejected_send_still_allows_the_provider_to_finish() {
+async fn a_rejected_send_cancels_unless_the_caller_finishes_with_what_was_accepted() {
     // Reject the first write, then repeat after values below and at the byte limit.
-    for accepted in [vec![], vec!["123", "null"]] {
+    for (accepted, finish) in [
+        (vec![], true),
+        (vec!["123", "null"], true),
+        (vec![], false),
+        (vec!["123", "null"], false),
+    ] {
         let call = Catalog::default();
         let mut limits = InvocationLimits::default();
         limits.max_value_bytes = Some(4);
@@ -213,11 +232,21 @@ async fn rejected_send_still_allows_the_provider_to_finish() {
             .collect();
         let (outputs, terminal, sent) = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            exchange(invocation, inputs),
+            exchange_until_rejected(invocation, inputs, finish),
         )
         .await
         .expect("a rejected write must not strand the provider waiting for EOF");
         assert!(matches!(sent, Err(WriteError::ValueTooLarge)));
+        if !finish {
+            assert_eq!(terminal.unwrap_err().code(), "ERR_CANCELLED");
+            // The provider received a prefix at most, and every other value is counted.
+            assert!(outputs.len() <= call.values());
+            assert_eq!(
+                call.values() + control.undelivered_inputs().unwrap(),
+                accepted.len()
+            );
+            continue;
+        }
         terminal.unwrap();
         assert_eq!(
             outputs.iter().map(JsonValue::text).collect::<Vec<_>>(),
