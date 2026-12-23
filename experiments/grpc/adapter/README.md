@@ -19,7 +19,7 @@ identifier included.
 | `src/reflect.rs` | Server Reflection for location-only sources. |
 | `src/descriptor.rs` | Native machinery: descriptors to a `DescriptorPool`, selector to `MethodDescriptor`, bound-closure range check. |
 | `src/discover.rs` | Offline catalog and drift reports. Never dials and never edits a document. |
-| `src/protojson.rs` | ProtoJSON between SDK `JsonValue`s and `DynamicMessage`s, with no JSON text. Its test module `map_choice` covers a map and a real `oneof`, in memory; `enum_imports` covers [enum values behind public imports](#enum-values-behind-public-imports), and `enum_compiled_json` covers [JSON for the compiled set](#json-for-the-compiled-set). |
+| `src/protojson.rs` | ProtoJSON between SDK `JsonValue`s and `DynamicMessage`s, with no JSON text. Its test module `map_choice` covers a map and a real `oneof`, in memory; `enum_imports` covers [enum values behind public imports](#enum-values-behind-public-imports), `enum_compiled_json` covers [JSON for the compiled set](#json-for-the-compiled-set), and `value_gaps` covers [map keys, field masks and other value forms](#map-keys-field-masks-and-other-value-forms). |
 | `src/protojson_examples.rs` | Test only: ordinary values through that conversion, both ways, in memory. |
 | `src/address.rs` | GRPC-D-02 dial-address grammar. |
 | `src/host.rs` | Host-supplied binding context (`LoopbackGrant`) and the single transport/target decision. |
@@ -398,7 +398,8 @@ hand, and each map has one entry.
 ### Map, oneof and value tests
 
 42 tests cover maps, real `oneof`s and ordinary values: 11 in the `map_choice` library module
-and 31 in four companion files.
+and 31 in four companion files. The six `value_gaps` tests are counted separately, under
+[map keys, field masks and other value forms](#map-keys-field-masks-and-other-value-forms).
 
 | Tests | Count | Path | Described in |
 | --- | --- | --- | --- |
@@ -420,7 +421,8 @@ Check the counts as well as the exit status: a filter that matches nothing also 
 
 All 42 work in memory. None makes an RPC, so a pass says nothing about what a gRPC service
 accepts or returns. They use only prost and prost-reflect: this crate has no harness for a peer
-built on another protobuf implementation.
+built on another protobuf implementation. Two separate C++ programs were run on a few other values
+(see [C++ observations](#c-observations-outside-this-crate)).
 
 ### Ordinary value coverage
 
@@ -581,3 +583,152 @@ Not covered:
 - A `oneof` and a map in the same message, clearing a selection or removing an entry, deeper
   nesting, and unknown fields.
 - Exact encodings: what each codec writes is read back and compared as a value, not as bytes.
+
+### Map keys, field masks and other value forms
+
+The six `value_gaps` tests in `src/protojson.rs` take the adapter path in memory: `input_message`
+(JSON to wire) and `json_from_message` (wire to JSON). Wires and JSON are written by hand, and what
+the adapter encodes is compared byte for byte. Two of the tests check these values both ways:
+
+| Test | JSON | Wire |
+| --- | --- | --- |
+| `int64_map_keys_beyond_binary64_cross_both_ways` | `{"levels":{"9007199254740993":4}}` | `0a 0b 08 81 80 80 80 80 80 80 10 10 04` |
+| the same | `{"levels":{"-9007199254740993":4}}` | `0a 0d 08 ff ff ff ff ff ff ff ef ff 01 10 04` |
+| `a_field_mask_path_changes_case_both_ways` | `{"mask":"unitCost"}` | `0a 0b 0a 09 75 6e 69 74 5f 63 6f 73 74` |
+
+- **Keys:** `levels` is a `map<int64, uint32>`. The keys are ±(2^53 + 1), which binary64 cannot hold.
+  Every digit is kept, and the value 4 stays a JSON number.
+- **Mask:** the path is `unit_cost` on the wire and `unitCost` in JSON. It is data: the message
+  declares no such field, and nothing checks the path against a message.
+
+The other four tests:
+
+- **Durations, both ways:** `1.5s` is emitted as `1.500s` and `-0.5s` as `-0.500s`. Both spellings of
+  each are read as the same wire.
+- **Timestamps, both ways:** `2024-01-01T00:00:00Z` is `0a 06 08 80 81 c8 ac 06`, and
+  `2024-01-01T00:00:00.500Z` is `0a 0c 08 80 81 c8 ac 06 10 80 ca b5 ee 01`. The input
+  `2024-01-01T01:00:00.500+01:00` is read as that second wire. The wire keeps no offset, so the
+  output is always in `Z`.
+- **Non-finite floats, output only:** a `float` `NaN` or `Infinity` and a `double` `-Infinity` are
+  emitted as strings.
+- **Base64:** URL-safe or unpadded input is read as the same bytes, which are emitted in the padded
+  standard form.
+
+To run all six, only the two in the table, or the whole library, under the same conditions as above:
+
+```sh
+cargo test --locked --offline --lib protojson::value_gaps::
+cargo test --locked --offline --lib -- value_gaps::int64_map_keys value_gaps::a_field_mask
+cargo test --locked --offline --lib
+```
+
+Counts with the `Timestamp` test included, with published prost-reflect 0.16.5:
+
+| Run | Expected | Basis |
+| --- | --- | --- |
+| all six | 6 passed, 0 failed, 0 ignored, 85 filtered out | recorded run |
+| only the two | 2 passed, 0 failed, 0 ignored, 89 filtered out | counted from the source |
+| whole library | 87 passed, 0 failed, 4 ignored | recorded run |
+
+That run's log names no commit. It gives SHA-256
+`2d9f14beec866c3cfdfdfbe90f27e4a4fc57aff702b48bb457674e59e3744937` for `src/protojson.rs` and the
+same `Cargo.lock` hash as below, but none for the other files in `src/`. The counts apply only to
+that source.
+
+**Historical counts.** The rest of this section, up to the list of what `value_gaps` does not cover,
+is about commit `13836f88`, from before the `Timestamp` test. Its counts do not include that test:
+
+| Run at `13836f88`, with published prost-reflect 0.16.5 | Expected | Basis |
+| --- | --- | --- |
+| all five | 5 passed, 0 failed, 0 ignored, 85 filtered out | recorded run |
+| only the two | 2 passed, 0 failed, 0 ignored, 88 filtered out | counted from the source |
+| whole library | 86 passed, 0 failed, 4 ignored | recorded run |
+
+This earlier run's log names no commit either. It gives SHA-256 hashes for `src/protojson.rs` and
+`Cargo.lock` that match `13836f88`, but none for the other files in `src/`, which hold 46 of the 90
+library tests and the descriptor code that `value_gaps` uses. So the hashes do not show that the
+whole run used that commit.
+
+To repeat the checks on exactly that commit, run this from this crate's directory in a Git checkout
+that has the commit, under the same conditions as above. It tests a temporary copy of the committed
+crate, so uncommitted changes have no effect:
+
+```sh
+(
+  set -e
+  commit=13836f88fb9f4b0a520494f239f139a16e5eaec8
+  copy="$(mktemp -d)"
+  git archive --format=tar --output="$copy.tar" "$commit"
+  tar -xf "$copy.tar" -C "$copy"
+  cd "$copy"
+  shasum -a 256 src/protojson.rs Cargo.lock
+  cargo tree --locked --offline -i prost-reflect
+  cargo test --locked --offline --lib protojson::value_gaps::
+  cargo test --locked --offline --lib
+)
+```
+
+The hashes should be the two in the earlier log:
+
+```text
+6d845515576585df71e473c4cd86392ca9f0eaa00617df986780f6c9c8a5eea2  src/protojson.rs
+dc5d25c67089f4ab00b159a98b0b06dcc645f4e996d59b0d9d3119b81a0078dd  Cargo.lock
+```
+
+`cargo tree` should show `prost-reflect v0.16.5` with no path after it. Matching counts are a new
+result for that commit; they do not show which source the earlier run used. To test another commit,
+change `commit` and do not expect these hashes or counts. The copy and its `.tar` file stay in the
+temporary directory until you delete them.
+
+The 90 library tests in the earlier run are listed here. The later run has 91: the same groups, with
+6 in `value_gaps`.
+
+| Where | Tests |
+| --- | --- |
+| `src/protojson.rs`: `map_choice` 11, `enum_imports` 5, `enum_compiled_json` 2, `value_gaps` 5 | 23 |
+| `src/protojson.rs`: `tests` 8, `more` 4, `width` 9, mostly on exact integers and float rounding | 21 |
+| `src/protojson_examples.rs` | 14 |
+| `bound` 9, `budget` 4, `discover` 14, `host` 5 | 32 |
+
+In both runs, the four ignored tests are the known enum limitations: three in `enum_imports` and one in
+`enum_compiled_json`.
+
+Not covered by `value_gaps`:
+
+- **Keys:** other key types, the `int64` limits, and more than one entry or a repeated key.
+- **Masks:** no path, several paths, a dotted path, a name that does not survive the change of case,
+  and `"unit_cost"` as the JSON spelling.
+- **Timestamps:** range limits, malformed strings, other fraction lengths, times before 1970, and
+  offsets that are negative or change the date.
+- **Other forms:** duration limits or malformed strings, non-finite input, and malformed base64.
+- **Context:** an OBI, `resolve`, reflection, an RPC or an operation schema. The descriptor is written
+  by hand, with local copies of `Duration`, `FieldMask` and `Timestamp`.
+
+#### C++ observations, outside this crate
+
+Two separate C++ programs were run, each with `protoc` 33.4 and the protobuf headers of the same
+release. Neither is bundled with this crate and no Cargo target runs them, so the commands above do
+not reproduce these results.
+
+**Keys and masks.** The first program's log shows 44 checks passed and none failed. There are 11 for
+each value: 3 on a message built in C++, 4 from bytes and 4 from JSON.
+
+| Value | Checks | Matching Rust test |
+| --- | --- | --- |
+| The two `int64` keys in the table above | 22 | yes |
+| The mask path in the table above | 11 | yes |
+| `{"entries":{"9007199254740993":"ok"}}`, a string value | 11 | none |
+
+For the two `int64` keys and the mask path, C++ wrote the same bytes and JSON as in the `value_gaps`
+table, and read both. It also accepted the mask spelling `"unit_cost"` in JSON. That is an
+observation, not one of the 44 checks: the log does not show what was decoded, and no Rust test
+tries it.
+
+**Timestamps.** The second program is an independent control that uses generated C++ code. Its log
+shows 30 checks passed and none failed: 11 for the whole second and 19 for the half second. C++
+wrote the same bytes and JSON as the Rust test expects, and read both, the `+01:00` input included.
+Four of the 19 cover `2024-01-01T00:00:00.5Z`, which is read as the same half second and written back
+as `.500Z`; no Rust test tries that spelling.
+
+The C++ programs never exchanged data with the Rust tests; they agree only on the same constants.
+Durations, non-finite floats and base64 have no C++ check.

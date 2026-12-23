@@ -2929,12 +2929,14 @@ mod enum_compiled_json {
     }
 }
 
-/// `Duration` strings, `int64` map keys and a `FieldMask` path in both directions, non-finite
-/// floats in output, and URL-safe or unpadded base64 in input, through [`input_message`] and
-/// [`json_from_message`]. The wires and the JSON strings are written by hand.
+/// `Duration` and `Timestamp` strings, `int64` map keys and a `FieldMask` path in both
+/// directions, non-finite floats in output, and URL-safe or unpadded base64 in input, through
+/// [`input_message`] and [`json_from_message`]. The wires and the JSON strings are written by
+/// hand.
 ///
 /// Only accepted values are covered, in singular fields or, for the keys, a map of one entry.
-/// Not tried here: `Duration` range limits, malformed strings or other fraction lengths; a
+/// Not tried here: `Duration` or `Timestamp` range limits, malformed strings or other fraction
+/// lengths; a `Timestamp` before 1970, or an offset that is negative or changes the date; a
 /// `double` `NaN` or `Infinity`, or a `float` `-Infinity`; malformed base64; map keys of other
 /// integral types or `bool`; a `FieldMask` with no path, several paths, a dotted path, or a name
 /// that does not survive the change of case; the string and `bytes` forms in a list, map,
@@ -2945,8 +2947,8 @@ mod value_gaps {
 
     use super::*;
 
-    /// Proto3 `Waits`, `Reals`, `Order`, `Levels` and `Update`, with local copies of `Duration`
-    /// and `FieldMask`.
+    /// Proto3 `Waits`, `Reals`, `Order`, `Levels`, `Update` and `Listing`, with local copies of
+    /// `Duration`, `FieldMask` and `Timestamp`.
     const CONTENT: &str = r#"{"file":[
       {"name":"google/protobuf/duration.proto","package":"google.protobuf","syntax":"proto3","messageType":[
         {"name":"Duration","field":[
@@ -2955,9 +2957,15 @@ mod value_gaps {
       {"name":"google/protobuf/field_mask.proto","package":"google.protobuf","syntax":"proto3","messageType":[
         {"name":"FieldMask","field":[
           {"name":"paths","number":1,"label":"LABEL_REPEATED","type":"TYPE_STRING","jsonName":"paths"}]}]},
+      {"name":"google/protobuf/timestamp.proto","package":"google.protobuf","syntax":"proto3","messageType":[
+        {"name":"Timestamp","field":[
+          {"name":"seconds","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT64","jsonName":"seconds"},
+          {"name":"nanos","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","jsonName":"nanos"}]}]},
       {"name":"value_gaps.proto","package":"local.gaps","syntax":"proto3",
-       "dependency":["google/protobuf/duration.proto","google/protobuf/field_mask.proto"],
+       "dependency":["google/protobuf/duration.proto","google/protobuf/field_mask.proto","google/protobuf/timestamp.proto"],
        "messageType":[
+        {"name":"Listing","field":[
+          {"name":"updated_at","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Timestamp","jsonName":"updatedAt"}]},
         {"name":"Levels","field":[
           {"name":"levels","number":1,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".local.gaps.Levels.LevelsEntry","jsonName":"levels"}],
          "nestedType":[{"name":"LevelsEntry","field":[
@@ -3030,6 +3038,42 @@ mod value_gaps {
                 assert_sent(&waits, &format!(r#"{{"wait":"{text}"}}"#), wire);
             }
             assert_answered(&waits, wire, "wait", answered);
+        }
+    }
+
+    /// One instant whole, with half a second, and that half second again at offset `+01:00`,
+    /// which is read as the same wire. The wire keeps no offset, so the answer is always in `Z`,
+    /// with no fraction or three digits.
+    #[test]
+    fn timestamps_cross_both_ways_and_normalize_their_offset() {
+        let listing = descriptor("local.gaps.Listing");
+        // Field 1 (0x0a) holds the `Timestamp`: 0x08 is `seconds`, 0x10 is `nanos`.
+        let whole: &[u8] = &[0x0a, 0x06, 0x08, 0x80, 0x81, 0xc8, 0xac, 0x06];
+        let half: &[u8] = &[
+            0x0a, 0x0c, 0x08, 0x80, 0x81, 0xc8, 0xac, 0x06, 0x10, 0x80, 0xca, 0xb5, 0xee, 0x01,
+        ];
+        // The hand-written payloads against the typed message, with no adapter involved.
+        // 2024-01-01 is 54 years of 365 days and 13 leap days after 1970-01-01.
+        for (wire, nanos) in [(whole, 0), (half, 500_000_000)] {
+            let instant = prost_types::Timestamp {
+                seconds: (54 * 365 + 13) * 86_400,
+                nanos,
+            };
+            assert_eq!(instant.encode_to_vec(), &wire[2..], "{wire:02x?}");
+        }
+
+        let cases: [(&str, &str, &[u8]); 3] = [
+            ("2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z", whole),
+            ("2024-01-01T00:00:00.500Z", "2024-01-01T00:00:00.500Z", half),
+            (
+                "2024-01-01T01:00:00.500+01:00",
+                "2024-01-01T00:00:00.500Z",
+                half,
+            ),
+        ];
+        for (given, answered, wire) in cases {
+            assert_sent(&listing, &format!(r#"{{"updatedAt":"{given}"}}"#), wire);
+            assert_answered(&listing, wire, "updatedAt", answered);
         }
     }
 
