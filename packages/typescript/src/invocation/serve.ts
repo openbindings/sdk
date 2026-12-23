@@ -247,9 +247,11 @@ async function relay(
       // After settlement no further frame is acted on, and reading stops.
       if (call.control.outcome() !== undefined) return;
       if (text === undefined) {
-        // An aborted exchange is cancellation (FrameServerEnd.signal); a clean end of input is half-close.
+        // An aborted exchange is cancellation (FrameServerEnd.signal).
         if (lost.aborted) call.control.cancel();
-        else call.input.close();
+        // Undefined is no evidence that the caller finished: a dead peer's connection can end like a finished
+        // one, and a carrier that saw the caller finish returned a close frame. After either closure it says nothing.
+        else if (!call.input.isClosed) fail(InvocationError.transportClosed());
         return;
       }
       if (

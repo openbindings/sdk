@@ -395,7 +395,11 @@ none.
    attempt. A serving host adapts each connection to `FrameServerEnd` and calls
    `serveOperationInvoker(invoker, end, { admit })`. `admit` is required and
    has no default: it receives the peer's exact text and returns an
-   `InterfaceView`, or a `BoundaryFailure` to refuse the document.
+   `InterfaceView`, or a `BoundaryFailure` to refuse the document. A
+   `close` frame completes the peer's input. If `read()` gives undefined while
+   input is still open, the attempt ends `ERR_TRANSPORT_CLOSED`. When the
+   end itself shows that the peer finished, as the end of a complete HTTP
+   request does, return `{"kind":"close"}` from `read()` there.
 
 ### Example
 
