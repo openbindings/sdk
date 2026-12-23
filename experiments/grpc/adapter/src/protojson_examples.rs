@@ -3,20 +3,22 @@
 //! value), the functions `call.rs` uses.
 //!
 //! Wire bytes and emitted members are written by hand. Nothing is dialed. Only singular
-//! `int32`, `int64`, `uint64`, string, enum and `bytes` fields and one repeated `int64` are
-//! covered, and `bytes` only as one padded standard base64 value.
+//! `int32`, `int64`, `uint64`, string, enum and `bytes` fields, one repeated `int64` and one
+//! oneof of a string and an `int32` are covered, and `bytes` only as one padded standard
+//! base64 value.
 #![cfg(test)]
 
 use openbindings::{JsonKind, JsonMember, JsonRef, JsonValue};
 use prost::Message as _;
-use prost_reflect::{DynamicMessage, MessageDescriptor};
+use prost_reflect::{DynamicMessage, MessageDescriptor, Value};
 
 use crate::{descriptor, protojson};
 
 /// Proto3 `Order`. `display_name` and `state` have JSON names that are not their
 /// lowerCamelCase forms. `reserved_count` and `prior_state` are proto3 `optional`, each in
 /// its synthetic oneof; the other fields have no presence. `Totals` has the 64-bit fields of
-/// `StockLevel` in `tests/value_roundtrip.rs`, under the same names and numbers.
+/// `StockLevel` in `tests/value_roundtrip.rs`, under the same names and numbers. `Contact` is
+/// one real oneof, `channel`, of `email` or `extension`.
 const CONTENT: &str = r#"{"file":[{"name":"order.proto","package":"local.examples","syntax":"proto3",
   "messageType":[{"name":"Order","field":[
     {"name":"quantity","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","jsonName":"quantity"},
@@ -29,7 +31,11 @@ const CONTENT: &str = r#"{"file":[{"name":"order.proto","package":"local.example
    {"name":"Totals","field":[
     {"name":"batches","number":4,"label":"LABEL_REPEATED","type":"TYPE_INT64","jsonName":"batches"},
     {"name":"total","number":6,"label":"LABEL_OPTIONAL","type":"TYPE_INT64","jsonName":"total"},
-    {"name":"capacity","number":7,"label":"LABEL_OPTIONAL","type":"TYPE_UINT64","jsonName":"capacity"}]}],
+    {"name":"capacity","number":7,"label":"LABEL_OPTIONAL","type":"TYPE_UINT64","jsonName":"capacity"}]},
+   {"name":"Contact","field":[
+    {"name":"email","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","oneofIndex":0,"jsonName":"email"},
+    {"name":"extension","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","oneofIndex":0,"jsonName":"extension"}],
+    "oneofDecl":[{"name":"channel"}]}],
   "enumType":[{"name":"State","value":[
     {"name":"STATE_UNSPECIFIED","number":0},{"name":"READY","number":1},{"name":"HELD","number":5}]}]}]}"#;
 
@@ -66,8 +72,8 @@ fn read(input: &str) -> DynamicMessage {
 
 /// The members the adapter emits for `wire`, sorted by name. A string keeps its quotes, so
 /// `7` and `"7"` differ.
-fn emitted(wire: &[u8]) -> Vec<(String, String)> {
-    let value = protojson::json_from_message(&order(), wire.to_vec().into())
+fn emitted(descriptor: &MessageDescriptor, wire: &[u8]) -> Vec<(String, String)> {
+    let value = protojson::json_from_message(descriptor, wire.to_vec().into())
         .unwrap_or_else(|error| panic!("{wire:02x?}: {error}"));
     let mut members: Vec<_> = (value.view().members().expect("an object"))
         .map(|JsonMember { name, value }| {
@@ -86,10 +92,15 @@ fn emitted(wire: &[u8]) -> Vec<(String, String)> {
 
 #[track_caller]
 fn assert_emitted(wire: &[u8], expected: &[(&str, &str)]) {
+    assert_emitted_from(&order(), wire, expected);
+}
+
+#[track_caller]
+fn assert_emitted_from(descriptor: &MessageDescriptor, wire: &[u8], expected: &[(&str, &str)]) {
     let expected: Vec<_> = (expected.iter())
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect();
-    assert_eq!(emitted(wire), expected, "{wire:02x?}");
+    assert_eq!(emitted(descriptor, wire), expected, "{wire:02x?}");
 }
 
 #[test]
@@ -203,6 +214,62 @@ fn sixty_four_bit_integers_cross_exactly() {
     );
     assert_eq!(string(member("total")), "9007199254740993");
     assert_eq!(string(member("capacity")), "18446744073709551615");
+}
+
+/// `input` is read as a `Contact` with only `selected` set and encoded as `wire`, which is
+/// emitted as `expected`.
+#[track_caller]
+fn assert_contact(
+    input: &str,
+    selected: Option<(&str, Value)>,
+    wire: &[u8],
+    expected: &[(&str, &str)],
+) {
+    let contact = declared("local.examples.Contact");
+    let value = JsonValue::parse(input).expect("test JSON");
+    let message = protojson::input_message(&contact, &value)
+        .unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+    for name in ["email", "extension"] {
+        let set = (message.has_field_by_name(name))
+            .then(|| message.get_field_by_name(name).expect(name).into_owned());
+        let wanted = (selected.as_ref())
+            .filter(|(field, _)| *field == name)
+            .map(|(_, value)| value.clone());
+        assert_eq!(set, wanted, "{input}: {name}");
+    }
+    assert_eq!(message.encode_to_vec(), wire, "{input}");
+    assert_emitted_from(&contact, wire, expected);
+}
+
+/// A selected default is still a selection: it is on the wire and emitted, unlike an unset
+/// `channel`. The oneof's own name is never a member.
+#[test]
+fn a_oneof_keeps_its_selection_even_at_a_default() {
+    for field in declared("local.examples.Contact").fields() {
+        let channel = field.containing_oneof().expect("a oneof member");
+        assert_eq!(channel.name(), "channel");
+        assert!(!channel.is_synthetic(), "{}", field.name());
+    }
+
+    assert_contact("{}", None, &[], &[]);
+    assert_contact(
+        r#"{"email":""}"#,
+        Some(("email", Value::String(String::new()))),
+        &[0x0a, 0x00],
+        &[("email", r#""""#)],
+    );
+    assert_contact(
+        r#"{"extension":0}"#,
+        Some(("extension", Value::I32(0))),
+        &[0x10, 0x00],
+        &[("extension", "0")],
+    );
+    assert_contact(
+        r#"{"email":"ada@example.test"}"#,
+        Some(("email", Value::String("ada@example.test".into()))),
+        b"\x0a\x10ada@example.test",
+        &[("email", r#""ada@example.test""#)],
+    );
 }
 
 /// Not a round trip of the JSON: a default given to a field without presence, or `null`
