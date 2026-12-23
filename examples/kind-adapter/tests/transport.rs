@@ -172,7 +172,8 @@ async fn native_is_send_and_borrowed_local_transport_needs_no_static() {
     }
     let native = Adapter(Native);
     let call = require_send(native.invoke(request(), CancellationToken::new()).unwrap());
-    let (_, mut output) = call.split();
+    let (mut input, mut output) = call.split();
+    input.close();
     while output.next().await.is_some() {}
 
     let callback = Callback(|_: ProviderIo, _: CancellationToken| ready(Ok(())));
@@ -181,14 +182,16 @@ async fn native_is_send_and_borrowed_local_transport_needs_no_static() {
             .invoke(request(), CancellationToken::new())
             .unwrap(),
     );
-    let (_, mut output) = call.split();
+    let (mut input, mut output) = call.split();
+    input.close();
     while output.next().await.is_some() {}
 
     let handle = std::rc::Rc::new(());
     let local = Adapter(Local(&handle));
-    let (_, mut output) = local
+    let (mut input, mut output) = local
         .invoke(request(), CancellationToken::new())
         .unwrap()
         .split();
+    input.close();
     while output.next().await.is_some() {}
 }

@@ -113,7 +113,9 @@ The annotation does not apply to input or other lifecycle handles.
 Dropping output cancels the attempt and releases its future; input and control
 handles retain no provider future. `InvocationControl::cancel` settles the
 attempt. Its provider future is never polled again and is dropped at the output
-handle's next poll or when that handle is dropped. Closing caller input drains accepted values.
+handle's next poll or when that handle is dropped. Closing caller input finishes it and
+drains accepted values. Dropping the input handle before that cancels the attempt too,
+so an early `?` in the sending task never passes for finished input.
 Closing provider input declines further values and may emit `InputClosed` while
 output continues. Terminal completion suppresses an undelivered closure notice.
 Committed values precede the terminal; an output value alone never establishes

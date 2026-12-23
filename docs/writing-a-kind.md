@@ -806,7 +806,9 @@ the terminal `Complete` establishes success; `Error` establishes failure.
 
 On the application side, only the output handle drives the kind implementation. Poll input submission and output consumption concurrently. Awaiting a send
 while leaving output unpolled can stall the call. Closing input drains accepted
-values; dropping output cancels the attempt. A successful input send means queue
+values; dropping output, or input that is still open, cancels the attempt. A kind
+implementation therefore never reads broken-off input as finished input.
+A successful input send means queue
 acceptance, not processing. `InvocationControl::undelivered_inputs()` reports
 accepted inputs never received by the kind implementation after settlement.
 

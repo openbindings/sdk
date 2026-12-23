@@ -81,7 +81,10 @@ error or cancellation. It returns `None` while the invocation is unsettled.
 For example, if two sends succeed and the provider receives only the first
 before completing, the count is `Some(1)`. The walkthrough checks it even on success. Delivery alone does not establish processing or effects.
 
-Caller input closure drains previously accepted values. Provider input closure
+Caller input closure finishes the input and drains previously accepted values.
+Dropping the input handle while input is still open cancels the attempt instead,
+and releases the accepted values that the provider has not received. To send no
+value, close input; `let (_, output) = call.split()` drops it. Provider input closure
 declines further values and may emit `InputClosed` while output continues. Terminal
 settlement suppresses an undelivered closure notice.
 Providers may split `ProviderIo`; its input has both an async `next` and a Stream
