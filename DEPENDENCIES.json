@@ -43,6 +43,11 @@
           "path": "LICENSE-MIT",
           "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f",
           "retrieved_from": null
+        },
+        {
+          "path": "UNLICENSE",
+          "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c",
+          "retrieved_from": null
         }
       ]
     },
@@ -500,6 +505,11 @@
       "declared_license": "MIT",
       "repository": "https://github.com/fancy-regex/fancy-regex",
       "notices": [
+        {
+          "path": "AUTHORS",
+          "sha256": "d5fca2653c88ad02d197faead77e22b80c70636b5bec6e02f2805f389a21b86d",
+          "retrieved_from": null
+        },
         {
           "path": "LICENSE",
           "sha256": "3bc70e239e91272782006c638fc0452a714d384224f11f0923036b7be07cf9b5",
@@ -1198,6 +1208,11 @@
           "path": "LICENSE-MIT",
           "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f",
           "retrieved_from": null
+        },
+        {
+          "path": "UNLICENSE",
+          "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c",
+          "retrieved_from": null
         }
       ]
     },
@@ -1214,6 +1229,11 @@
         },
         {
           "path": "LICENSE.txt",
+          "sha256": "9387c2d197e2370a740ca457dae1662c56de56b811ee4862024343961307f9bf",
+          "retrieved_from": null
+        },
+        {
+          "path": "LICENSES/MIT.txt",
           "sha256": "9387c2d197e2370a740ca457dae1662c56de56b811ee4862024343961307f9bf",
           "retrieved_from": null
         }
@@ -2014,6 +2034,11 @@
         {
           "path": "LICENSE-MIT",
           "sha256": "91e934255ba3b2f21103d68c5581c23ef34aa95c4628e4405b8c901935e11c69",
+          "retrieved_from": null
+        },
+        {
+          "path": "THIRD_PARTY",
+          "sha256": "522fccc56dcbadbe90ab5524a17b8127cde3f951c30c17002641caf44959c22a",
           "retrieved_from": null
         }
       ]

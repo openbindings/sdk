@@ -183,7 +183,9 @@ construction and evaluation; passing Original-only tests cannot qualify it.
 Refresh both attribution inventories and notices offline with
 `python3 tools/attribution.py`; verify with `--check`. The native inventory is the
 union of closures for Linux (GNU), macOS and Windows (MSVC) on x86_64 and aarch64,
-so a dependency pulled in by only one platform is still attributed. Fetch every
+so a dependency pulled in by only one platform is still attributed. A package whose
+sources lack its own license terms fails until its upstream text is stored in
+`tools/attribution/retrieved`. Fetch every
 platform's sources first with `cargo fetch --locked`.
 
 ## Advisory policy
