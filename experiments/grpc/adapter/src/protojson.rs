@@ -2822,3 +2822,109 @@ mod enum_imports {
         assert_crosses(TWO_HOPS, &map());
     }
 }
+
+/// The set `protoc` wrote for the graph of [`enum_imports`], through [`input_message`] and
+/// [`json_from_message`]. `tests/enum_compiled.rs` shows which enum that set binds, but encodes
+/// with prost-reflect alone; `enum_imports` crosses JSON, but over a handwritten relative name.
+///
+/// The number 2 has no name in the correct `demo.cart.Shade`, so it stays a number both ways. It
+/// is `BLUE` in the wrong `demo.Shade`, so a set bound to that enum fails every case here.
+///
+/// The published prost-reflect 0.16.5 refuses the set, so the ignored probe fails there at
+/// `REFUSED`, before any value is converted. A failure at the comparison instead means that the
+/// set was bound and a value is wrong. To run the control and the probe:
+/// `cargo test --locked --offline --lib protojson::enum_compiled_json:: -- --include-ignored`.
+#[cfg(test)]
+mod enum_compiled_json {
+    use prost::Message as _;
+    use prost_reflect::ReflectMessage as _;
+    use prost_types::FileDescriptorSet;
+
+    use super::*;
+
+    const COMPILED: &str = include_str!("../tests/fixtures/public_enum/compiled.hex");
+
+    /// The canonical JSON of an `Ask` and its wire, both written by hand from `case.proto`.
+    const CASES: [(&str, &[u8]); 6] = [
+        (r#"{"tone":"BLUE"}"#, b"\x08\x01"),
+        (r#"{"tone":2}"#, b"\x08\x02"),
+        (
+            r#"{"tones":["BLUE","UNKNOWN","BLUE"]}"#,
+            b"\x12\x03\x01\x00\x01",
+        ),
+        (r#"{"tones":[2,"UNKNOWN","BLUE"]}"#, b"\x12\x03\x02\x00\x01"),
+        (
+            r#"{"named":{"sky":"BLUE"}}"#,
+            b"\x1a\x07\x0a\x03sky\x10\x01",
+        ),
+        (r#"{"named":{"sky":2}}"#, b"\x1a\x07\x0a\x03sky\x10\x02"),
+    ];
+
+    /// What the adapter sends for a case's JSON and answers for its wire. `Err` is a refusal.
+    #[derive(Debug, PartialEq)]
+    struct Crossing {
+        json: &'static str,
+        sent: Result<Vec<u8>, String>,
+        answered: Result<String, String>,
+    }
+
+    fn compiled() -> Vec<u8> {
+        COMPILED
+            .split_whitespace()
+            .map(|byte| u8::from_str_radix(byte, 16).expect("a hex byte"))
+            .collect()
+    }
+
+    /// `Ask` in the pool the adapter builds from `set`, carried as object `content`.
+    fn ask(set: Vec<u8>) -> Result<MessageDescriptor, String> {
+        let set_type = FileDescriptorSet::default().descriptor();
+        let content = json_from_message(&set_type, set.into()).expect("the set has a JSON value");
+        let pool = crate::descriptor::pool(content.view()).map_err(|error| error.to_string())?;
+        Ok(pool.get_message_by_name("demo.cart.Ask").expect("Ask"))
+    }
+
+    /// Both directions of every case in one comparison, so a failure shows them all.
+    #[track_caller]
+    fn assert_every_case_crosses(ask: &MessageDescriptor) {
+        let seen = CASES.map(|(json, wire)| {
+            let input = JsonValue::parse(json).expect("test JSON");
+            Crossing {
+                json,
+                sent: input_message(ask, &input)
+                    .map(|message| message.encode_to_vec())
+                    .map_err(|error| error.to_string()),
+                answered: json_from_message(ask, wire.to_vec().into())
+                    .map(|answer| answer.text().replace(char::is_whitespace, ""))
+                    .map_err(|error| error.to_string()),
+            }
+        });
+        let expected = CASES.map(|(json, wire)| Crossing {
+            json,
+            sent: Ok(wire.to_vec()),
+            answered: Ok(json.to_owned()),
+        });
+        assert_eq!(seen, expected, "the set was bound, but a value is wrong");
+    }
+
+    /// The same set, edited here so that `case.proto` also imports `near.proto` directly. That
+    /// changes no meaning and needs no second public import, so the cases themselves are checked
+    /// with either version of the library. It says nothing about the set as `protoc` wrote it.
+    #[test]
+    fn control_with_a_direct_import_added_every_shape_crosses() {
+        let mut set = FileDescriptorSet::decode(compiled().as_slice()).expect("a descriptor set");
+        let mut files = set.file.iter_mut();
+        let case = files.find(|file| file.name() == "case.proto");
+        let case = case.expect("case.proto");
+        case.dependency.push("near.proto".to_owned());
+        let ask = ask(set.encode_to_vec()).unwrap_or_else(|why| panic!("REFUSED: {why}"));
+        assert_every_case_crosses(&ask);
+    }
+
+    /// The bytes `protoc` wrote, unedited. A refusal fails; it is never skipped.
+    #[test]
+    #[ignore = "known limitation: prost-reflect 0.16.5 misses the second public import and refuses the set"]
+    fn known_limitation_compiled_set_crosses_every_shape() {
+        let ask = ask(compiled()).unwrap_or_else(|why| panic!("REFUSED: {why}"));
+        assert_every_case_crosses(&ask);
+    }
+}

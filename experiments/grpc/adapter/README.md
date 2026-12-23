@@ -19,7 +19,7 @@ identifier included.
 | `src/reflect.rs` | Server Reflection for location-only sources. |
 | `src/descriptor.rs` | Native machinery: descriptors to a `DescriptorPool`, selector to `MethodDescriptor`, bound-closure range check. |
 | `src/discover.rs` | Offline catalog and drift reports. Never dials and never edits a document. |
-| `src/protojson.rs` | ProtoJSON between SDK `JsonValue`s and `DynamicMessage`s, with no JSON text. Its test module `map_choice` covers a map and a real `oneof`, in memory; `enum_imports` covers [enum values behind public imports](#enum-values-behind-public-imports). |
+| `src/protojson.rs` | ProtoJSON between SDK `JsonValue`s and `DynamicMessage`s, with no JSON text. Its test module `map_choice` covers a map and a real `oneof`, in memory; `enum_imports` covers [enum values behind public imports](#enum-values-behind-public-imports), and `enum_compiled_json` covers [JSON for the compiled set](#json-for-the-compiled-set). |
 | `src/protojson_examples.rs` | Test only: ordinary values through that conversion, both ways, in memory. |
 | `src/address.rs` | GRPC-D-02 dial-address grammar. |
 | `src/host.rs` | Host-supplied binding context (`LoopbackGrant`) and the single transport/target decision. |
@@ -218,14 +218,18 @@ add `--offline`. The tests bind 127.0.0.1 only.
 
 ### Enum values behind public imports
 
-14 tests check enum fields whose type is two public imports away: 6 in `tests/enum_values.rs`
-(which enum is bound), 5 in the `enum_imports` module of `src/protojson.rs` (which values cross as
-JSON) and 3 in `tests/enum_compiled.rs` (a set that `protoc` wrote). Six are controls and eight
-are ignored known limitations. All work in memory. The correct enum is `demo.cart.Shade`
+16 tests check enum fields whose type is two public imports away. Seven are controls and nine are
+ignored known limitations. All work in memory. The correct enum is `demo.cart.Shade`
 (`BLUE = 1`); the wrong one is `demo.Shade` (`BLUE = 2`).
 
-The first 11 use descriptor sets written by hand and are described first. The other 3 are under
-[the compiled set](#the-compiled-set).
+| Tests | Count | Descriptor set | Checks |
+| --- | --- | --- | --- |
+| `tests/enum_values.rs` | 6 | written by hand | which enum is bound |
+| `enum_imports` in `src/protojson.rs` | 5 | written by hand | which values cross as JSON |
+| `tests/enum_compiled.rs` | 3 | written by `protoc` | which enum is bound |
+| `enum_compiled_json` in `src/protojson.rs` | 2 | written by `protoc`; the control edits it | which values cross as JSON |
+
+The first 11 are described first. The other 5 are under [the compiled set](#the-compiled-set).
 
 Run these from this directory, with Rust 1.88 or later, `protoc` on `PATH` and the locked
 dependencies already fetched. First check which prost-reflect is selected:
@@ -265,10 +269,10 @@ cargo test --locked --offline --lib protojson::enum_imports:: -- --ignored
 The local copy is a separate experiment. It is not in this directory, not selected and not
 qualified for adoption.
 
-A nonzero exit alone proves nothing. With the published crate, each failure must be the test's
-final `left == right` assertion, with the values below: on its `left` line, except the sent bytes,
-which are in the assertion message. The binding tests must show the same enum, or the same missing
-name, for `adapter` and `prost-reflect alone`:
+A nonzero exit alone proves nothing. With the published crate, each of these seven failures must be
+the test's final `left == right` assertion, with the values below: on its `left` line, except the
+sent bytes, which are in the assertion message. The binding tests must show the same enum, or the
+same missing name, for `adapter` and `prost-reflect alone`:
 
 | Binding test (`known_limitation_two_public_hops_…`) | Published 0.16.5 | Correct |
 | --- | --- | --- |
@@ -301,26 +305,27 @@ cargo test --locked --offline --test enum_compiled
 cargo test --locked --offline --test enum_compiled -- --ignored
 ```
 
-| Command | Published 0.16.5 |
-| --- | --- |
-| `--test enum_compiled` | 2 passed, 0 failed, 1 ignored |
-| `--test enum_compiled -- --ignored` | 0 passed, 1 failed |
+| Command | Published 0.16.5 | Local copy of 0.16.5 |
+| --- | --- | --- |
+| `--test enum_compiled` | 2 passed, 0 failed, 1 ignored | the same |
+| `--test enum_compiled -- --ignored` | 0 passed, 1 failed | 1 passed, 0 failed |
 
 - **Controls:** the set holds all five files, with every reference to the enum written as
   `.demo.cart.Shade`; and the adapter and prost-reflect alone agree, either on the correct values
-  or on a refusal that names `demo.cart.Shade`. The second passes on the refusal today, so it does
-  not show that the set binds.
+  or on a refusal that names `demo.cart.Shade`. With the published crate the second passes on
+  the refusal, so it does not show that the set binds.
 - **Known limitation:** `known_limitation_two_public_hops_compiled_set_binds_the_inner_enum`
-  asserts the correct enum and wire for `tone`, `tones` and `named`. It must fail at its final
-  assertion, with `Err("name 'demo.cart.Shade' is not defined")` for both `adapter` and
-  `prost-reflect alone`. This test reads the adapter's reason without the `content: ` prefix.
+  asserts the correct enum and wire for `tone`, `tones` and `named`. With the published crate it
+  must fail at its final assertion, with `Err("name 'demo.cart.Shade' is not defined")` for both
+  `adapter` and `prost-reflect alone`. This test reads the adapter's reason
+  without the `content: ` prefix.
 
 This is a visible refusal of a valid set, not the silent wrong enum, which needs a relative name.
 `protoc` did not write one here.
 
-Not covered: this file with the local copy of prost-reflect, reflected sets, live calls, and the
-adapter's JSON conversion for this set. Because the set is refused, no value from it has crossed
-with the published crate. It is one small schema and one `protoc` version.
+These three tests do not put an `Ask` through the adapter's JSON conversion; that is tested
+[separately](#json-for-the-compiled-set). Neither covers reflected sets or live calls, and both
+use one small schema and one `protoc` version.
 
 To regenerate the set and compare it with the fixture, run this from this directory with
 libprotoc 33.4. It changes nothing in the repository:
@@ -342,6 +347,53 @@ The size should be 523, the SHA-256
 nothing. `sed` drops the trailing spaces and blank line that macOS `od` writes, which
 `git diff --check` rejects. `diff -b` ignores the column spacing, which differs between `od`
 versions, but not the bytes. To replace the fixture on purpose, copy `"$compiled.hex"` over it.
+
+##### JSON for the compiled set
+
+The `enum_compiled_json` module in `src/protojson.rs` takes the same `compiled.hex` through the
+adapter's own conversion: `input_message` (JSON to wire) and `json_from_message` (wire to JSON).
+Each of these six pairs is checked in both directions:
+
+| Field | JSON | Wire |
+| --- | --- | --- |
+| `tone` | `{"tone":"BLUE"}` | `08 01` |
+| `tone` | `{"tone":2}` | `08 02` |
+| `tones` | `{"tones":["BLUE","UNKNOWN","BLUE"]}` | `12 03 01 00 01` |
+| `tones` | `{"tones":[2,"UNKNOWN","BLUE"]}` | `12 03 02 00 01` |
+| `named` | `{"named":{"sky":"BLUE"}}` | `1a 07 0a 03 73 6b 79 10 01` |
+| `named` | `{"named":{"sky":2}}` | `1a 07 0a 03 73 6b 79 10 02` |
+
+The correct enum has no name for 2, so it stays a number. In the wrong enum 2 is `BLUE`, so a set
+bound to that enum would fail every pair.
+
+Under the same conditions as above, the control and then the known-red probe:
+
+```sh
+cargo test --locked --offline --lib protojson::enum_compiled_json::
+cargo test --locked --offline --lib protojson::enum_compiled_json:: -- --ignored
+```
+
+| Command | Published 0.16.5 | Local copy of 0.16.5 |
+| --- | --- | --- |
+| `--lib protojson::enum_compiled_json::` | 1 passed, 0 failed, 1 ignored | the same |
+| `--lib protojson::enum_compiled_json:: -- --ignored` | 0 passed, 1 failed | 1 passed, 0 failed |
+
+- **Control:** `control_with_a_direct_import_added_every_shape_crosses` edits the set in memory so
+  that `case.proto` also imports `near.proto` directly. No second public import is then needed,
+  and all six pairs cross both ways with either copy. This checks the pairs and the conversion. It
+  says nothing about the set as `protoc` wrote it.
+- **Known limitation:** `known_limitation_compiled_set_crosses_every_shape` uses the unedited set.
+  With the published crate it must panic with
+  `REFUSED: content: name 'demo.cart.Shade' is not defined`. The set is refused before any value
+  is converted, so this is not a wrong value. A failure at the final comparison instead means that
+  the set was bound and a value is wrong. With the local copy, all six pairs cross both ways.
+
+So no value has crossed under the unedited set with the published crate. The pass with the local
+copy does not change that copy's status: it is a separate experiment, not selected here and not
+qualified for adoption.
+
+Limits: the module has no OBI, `resolve`, reflection, RPC or typed peer. The pairs are written by
+hand, and each map has one entry.
 
 ### Map, oneof and value tests
 
