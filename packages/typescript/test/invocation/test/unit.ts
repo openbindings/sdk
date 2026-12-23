@@ -1214,11 +1214,14 @@ test("serve completes input on a close frame: a read that ends first is transpor
   );
 });
 
-test("serve drops a message that arrives after the provider closed input, readable or not", async () => {
-  for (const late of [
+test("serve drops a late value, readable or not, and still refuses a message that is none", async () => {
+  const dropped = [
     '{"kind":"input","value":1}',
     '{"kind":"input","value":',
-  ]) {
+    '{"kind":"close"}',
+  ];
+  const refused = [openFrame("server"), '{"kind":"rewind"}'];
+  for (const late of [...dropped, ...refused]) {
     let read = false;
     const stub = stubEnd(
       async (i) => {
@@ -1235,18 +1238,26 @@ test("serve drops a message that arrives after the provider closed input, readab
       },
     );
     await serveOperationInvoker(local().invoker, stub.end, HOST);
-    assert(read, "the late message was read");
+    assert(read, `${late}: read`);
     equal(
       stub.written[0],
       '{"kind":"input_closed","binding":"server.b"}',
       late,
     );
-    equal(
-      stub.written.length,
-      25,
-      `${late}: input_closed, 23 outputs, complete`,
-    );
-    equal(stub.written.at(-1), '{"kind":"complete"}', late);
+    const terminal = JSON.parse(stub.written.at(-1)!) as {
+      kind: string;
+      error?: { code: string };
+    };
+    if (refused.includes(late)) {
+      equal(terminal.error?.code, "ERR_FRAME_PROTOCOL", late);
+    } else {
+      equal(terminal.kind, "complete", late);
+      equal(
+        stub.written.length,
+        25,
+        `${late}: input_closed, 23 outputs, complete`,
+      );
+    }
   }
 });
 
