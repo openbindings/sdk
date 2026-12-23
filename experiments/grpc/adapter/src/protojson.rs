@@ -3381,6 +3381,29 @@ mod value_presence {
         }
     }
 
+    /// One unbroken path for each state: the adapter's own answer, not a copy of its text, is
+    /// what goes back in, and the bytes that come out are the bytes that went in.
+    #[test]
+    fn explicit_null_and_absence_return_as_the_same_bytes_through_their_own_answer() {
+        let preference = preference();
+        for (state, wire, expected) in [
+            ("explicit null", SETTING_NULL, r#"{"setting":null}"#),
+            ("absent", EMPTY, "{}"),
+        ] {
+            let answer = json_from_message(&preference, wire.to_vec().into())
+                .unwrap_or_else(|error| panic!("{state}: not answered: {error}"));
+            assert_eq!(
+                answer.semantic_eq(&json(expected)),
+                Some(true),
+                "{state}: answered {}, expected {expected}",
+                answer.text()
+            );
+            let returned = input_message(&preference, &answer)
+                .unwrap_or_else(|error| panic!("{state}: refused: {error}"));
+            assert_eq!(returned.encode_to_vec(), wire, "{state}");
+        }
+    }
+
     /// A typed caller's `None`, serialized as `null` and not omitted, is a present null in
     /// `setting` and nothing in `limit`. To leave `setting` alone, the member must be omitted.
     #[test]

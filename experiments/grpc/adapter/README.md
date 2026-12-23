@@ -400,7 +400,7 @@ hand, and each map has one entry.
 42 tests cover maps, real `oneof`s and ordinary values: 11 in the `map_choice` library module
 and 31 in four companion files. The six `value_gaps` tests are counted separately, under
 [map keys, field masks and other value forms](#map-keys-field-masks-and-other-value-forms), and so
-are the four `value_presence` tests, under [JSON null and presence](#json-null-and-presence).
+are the five `value_presence` tests, under [JSON null and presence](#json-null-and-presence).
 
 | Tests | Count | Path | Described in |
 | --- | --- | --- | --- |
@@ -684,7 +684,8 @@ change `commit` and do not expect these hashes or counts. The copy and its `.tar
 temporary directory until you delete them.
 
 The 90 library tests in the earlier run are listed here. The later run has 91: the same groups, with
-6 in `value_gaps`. The run with `value_presence` has 95: those 91 and its own 4.
+6 in `value_gaps`. The first run with `value_presence` has 95: those 91 and its own 4. The current run
+has 96, with 5 in `value_presence`.
 
 | Where | Tests |
 | --- | --- |
@@ -693,7 +694,7 @@ The 90 library tests in the earlier run are listed here. The later run has 91: t
 | `src/protojson_examples.rs` | 14 |
 | `bound` 9, `budget` 4, `discover` 14, `host` 5 | 32 |
 
-In all three runs, the four ignored tests are the known enum limitations: three in `enum_imports` and one in
+In all four runs, the four ignored tests are the known enum limitations: three in `enum_imports` and one in
 `enum_compiled_json`.
 
 Not covered by `value_gaps`:
@@ -753,7 +754,7 @@ Durations, non-finite floats and base64 have no C++ check.
 
 ### JSON null and presence
 
-The four `value_presence` tests in `src/protojson.rs` check what JSON `null` means in two fields of one
+The five `value_presence` tests in `src/protojson.rs` check what JSON `null` means in two fields of one
 proto3 message: `google.protobuf.Value setting = 1` and `optional int32 limit = 2`. In `setting`,
 `null` is a present value. In `limit`, it is the same as leaving the field out. All work in memory.
 
@@ -773,18 +774,46 @@ proto3 message: `google.protobuf.Value setting = 1` and `optional int32 limit = 
 | `null_is_sent_as_present_only_in_the_value_field` | `input_message`: field presence, exact bytes, and the same value read back by the prost type |
 | `a_null_member_is_answered_only_for_a_present_null_value` | `json_from_message`: an absent field has no member, never a `null` one |
 | `a_none_written_as_null_is_present_only_in_the_value_field` | a Rust `None` serialized as `null`: present in `setting`, absent in `limit` |
+| `explicit_null_and_absence_return_as_the_same_bytes_through_their_own_answer` | wire to JSON and back to wire in one continuous trip, from the two wires below |
 
 So a typed caller that means to leave a `Value` field unset must omit the member, not write `null`.
 
-To run the four, or the whole library, under the same conditions as above:
+**Continuous trip:** the other four tests never join the two directions. The fifth passes the JSON
+value from `json_from_message` itself, not a copy of its text, straight to `input_message`, and
+requires the starting bytes back:
+
+| Start | JSON in between | Bytes back |
+| --- | --- | --- |
+| explicit null, `0a 02 08 00` | `{"setting":null}` | `0a 02 08 00` |
+| both fields absent, empty | `{}` | empty |
+
+A `Value` with no kind set (`0a 00`) is outside the assertions: no `value_presence` test tries it, so
+a pass says nothing about it.
+
+To run the five, or the whole library, under the same conditions as above:
 
 ```sh
 cargo test --locked --offline --lib protojson::value_presence::
 cargo test --locked --offline --lib
 ```
 
-Counts with published prost-reflect 0.16.5. The two `value_gaps` rows are for the commands
+Current counts, with published prost-reflect 0.16.5. The two `value_gaps` rows are for the commands
 [above](#map-keys-field-masks-and-other-value-forms), whose filtered-out counts change:
+
+| Run | Expected | Basis |
+| --- | --- | --- |
+| all five | 5 passed, 0 failed, 0 ignored, 91 filtered out | recorded run |
+| whole library | 92 passed, 0 failed, 4 ignored | recorded run |
+| all six `value_gaps` | 6 passed, 0 failed, 0 ignored, 90 filtered out | counted from the source |
+| only the two in the `value_gaps` table | 2 passed, 0 failed, 0 ignored, 94 filtered out | counted from the source |
+
+That run's log names no commit. It gives SHA-256
+`facad46c08fe654c6e166ff6229a2d44ef6c10b9374ff18ba1ebea744cc6c263` for `src/protojson.rs` and the
+same `Cargo.lock` hash as above, but none for the other files in `src/`. The counts apply only to
+that source.
+
+**Historical counts,** from the run before the fifth test was added, also with published
+prost-reflect 0.16.5:
 
 | Run | Expected | Basis |
 | --- | --- | --- |
@@ -793,13 +822,14 @@ Counts with published prost-reflect 0.16.5. The two `value_gaps` rows are for th
 | all six `value_gaps` | 6 passed, 0 failed, 0 ignored, 89 filtered out | counted from the source |
 | only the two in the `value_gaps` table | 2 passed, 0 failed, 0 ignored, 93 filtered out | counted from the source |
 
-That run's log names no commit. It gives SHA-256
+This earlier run's log names no commit either. It gives SHA-256
 `501e8a535203fdb46d6f5cea74ba470efe5fd6414d737fa9a6347447c8517d1f` for `src/protojson.rs` and the
 same `Cargo.lock` hash as above, but none for the other files in `src/`. The counts apply only to
 that source.
 
 Not covered by `value_presence`:
 
+- **Other continuous trips:** any start but the two above, and JSON to wire and back to JSON.
 - **Other values:** a `Value` with no kind set, or holding a number, boolean, object or list; and
   `null` inside a `Struct`, list, map, `oneof`, wrapper or `Any`.
 - **Other combinations:** `setting` null beside a present `limit`, `setting` `"x"` beside a null
