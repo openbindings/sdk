@@ -1196,23 +1196,53 @@ test("serve completes input on a close frame: a read that ends first is transpor
   equal(await served("count", value), lost, "broken off after a value");
   equal(await served("count"), lost, "broken off before any value");
 
-  // Once the provider has closed input there is none left to break off, and no value left to read.
-  for (const late of [undefined, '{"kind":"input","value":']) {
-    const stub = stubEnd(async (i) => {
-      if (i === 0) return openFrame("early-close");
-      while (stub.written.length === 0) await tick();
-      return i === 1 ? late : undefined;
-    });
-    await serveOperationInvoker(local().invoker, stub.end, HOST);
-    equal(
-      stub.written,
-      [
-        '{"kind":"input_closed","binding":"early-close.b"}',
-        '{"kind":"output","value":7}',
-        '{"kind":"complete"}',
-      ],
-      `${late ?? "an end"} after input_closed changes nothing`,
+  // Once the provider has closed input there is none left to break off.
+  const stub = stubEnd(async (i) => {
+    if (i === 0) return openFrame("early-close");
+    while (stub.written.length === 0) await tick();
+    return undefined;
+  });
+  await serveOperationInvoker(local().invoker, stub.end, HOST);
+  equal(
+    stub.written,
+    [
+      '{"kind":"input_closed","binding":"early-close.b"}',
+      '{"kind":"output","value":7}',
+      '{"kind":"complete"}',
+    ],
+    "an end after input_closed changes nothing",
+  );
+});
+
+test("serve drops a message that arrives after the provider closed input, readable or not", async () => {
+  for (const late of [
+    '{"kind":"input","value":1}',
+    '{"kind":"input","value":',
+  ]) {
+    let read = false;
+    const stub = stubEnd(
+      async (i) => {
+        if (i === 0) return openFrame("server");
+        if (i > 1) return pending();
+        while (stub.written.length === 0) await tick();
+        read = true;
+        return late;
+      },
+      async (_frame, i) => {
+        // The unread outputs hold the provider, so the attempt is still running when the message is read.
+        if (i === 0) await ticks(20);
+        return "accepted";
+      },
     );
+    await serveOperationInvoker(local().invoker, stub.end, HOST);
+    assert(read, "the late message was read");
+    equal(stub.written[0], '{"kind":"input_closed","binding":"server.b"}');
+    equal(
+      stub.written.length,
+      25,
+      `${late}: input_closed, 23 outputs, complete`,
+    );
+    equal(stub.written.at(-1), '{"kind":"complete"}', late);
   }
 });
 
@@ -1420,11 +1450,10 @@ test("closed input refuses before any size check, locally and at a serving host"
     "transcript",
   );
 
-  // A late message after half-close is dropped unparsed: oversized, past the frame bound or unreadable.
+  // A late input after half-close is dropped, even oversized or past the frame bound (unparsed).
   const late = [
     `{"kind":"input","value":"${"x".repeat(2000)}`,
     '{"kind":"input","value":123}',
-    '{"kind":"input","value":',
   ];
   const stub = stubEnd((i) =>
     i === 0
