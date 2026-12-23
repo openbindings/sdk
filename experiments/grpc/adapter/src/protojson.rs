@@ -2928,3 +2928,125 @@ mod enum_compiled_json {
         assert_every_case_crosses(&ask);
     }
 }
+
+/// `Duration` strings in both directions, non-finite floats in output, and URL-safe or unpadded
+/// base64 in input, through [`input_message`] and [`json_from_message`]. The wires and the JSON
+/// strings are written by hand.
+///
+/// Only singular fields and accepted values are covered. Not tried here: `Duration` range limits,
+/// malformed strings or other fraction lengths; a `double` `NaN` or `Infinity`, or a `float`
+/// `-Infinity`; malformed base64; these values in a list, map, `oneof` or `Any`. No OBI,
+/// `resolve` or RPC is involved.
+#[cfg(test)]
+mod value_gaps {
+    use prost::Message as _;
+
+    use super::*;
+
+    /// Proto3 `Waits`, `Reals` and `Order`, with a local copy of `Duration`.
+    const CONTENT: &str = r#"{"file":[
+      {"name":"google/protobuf/duration.proto","package":"google.protobuf","syntax":"proto3","messageType":[
+        {"name":"Duration","field":[
+          {"name":"seconds","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT64","jsonName":"seconds"},
+          {"name":"nanos","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","jsonName":"nanos"}]}]},
+      {"name":"value_gaps.proto","package":"local.gaps","syntax":"proto3",
+       "dependency":["google/protobuf/duration.proto"],
+       "messageType":[
+        {"name":"Waits","field":[
+          {"name":"wait","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Duration","jsonName":"wait"}]},
+        {"name":"Reals","field":[
+          {"name":"single","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_FLOAT","jsonName":"single"},
+          {"name":"real","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_DOUBLE","jsonName":"real"}]},
+        {"name":"Order","field":[
+          {"name":"payload","number":6,"label":"LABEL_OPTIONAL","type":"TYPE_BYTES","jsonName":"payload"}]}]}]}"#;
+
+    fn descriptor(name: &str) -> MessageDescriptor {
+        let content = JsonValue::parse(CONTENT).expect("test descriptor JSON");
+        crate::descriptor::pool(content.view())
+            .expect("test descriptor set")
+            .get_message_by_name(name)
+            .expect(name)
+    }
+
+    /// `input` is accepted and encoded as exactly `wire`.
+    #[track_caller]
+    fn assert_sent(descriptor: &MessageDescriptor, input: &str, wire: &[u8]) {
+        let value = JsonValue::parse(input).expect("test JSON");
+        let message = input_message(descriptor, &value)
+            .unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+        assert_eq!(message.encode_to_vec(), wire, "{input}");
+    }
+
+    /// `wire` is answered as an object whose one member is `name`, the JSON string `expected`.
+    #[track_caller]
+    fn assert_answered(descriptor: &MessageDescriptor, wire: &[u8], name: &str, expected: &str) {
+        let answer = json_from_message(descriptor, wire.to_vec().into())
+            .unwrap_or_else(|error| panic!("{wire:02x?}: {error}"));
+        let shown = answer.text();
+        let view = answer.view();
+        assert_eq!(view.members().expect("an object").count(), 1, "{shown}");
+        let member = (view.get(name)).unwrap_or_else(|| panic!("{shown}: no member {name}"));
+        assert!(member.kind() == JsonKind::String, "{shown}: not a string");
+        assert_eq!(member.as_str().as_deref(), Some(expected), "{shown}");
+    }
+
+    /// 1.5 s, and -0.5 s, whose sign is in `nanos` alone because its `seconds` is 0. The
+    /// answer has three fraction digits, and is itself read as the same wire.
+    #[test]
+    fn durations_cross_both_ways_and_keep_their_sign() {
+        let waits = descriptor("local.gaps.Waits");
+        // Field 1 (0x0a) holds the `Duration`: 0x08 is `seconds`, 0x10 is `nanos`, and a
+        // negative `nanos` is a ten-byte varint.
+        let cases: [(&str, &str, &[u8]); 2] = [
+            (
+                "1.5s",
+                "1.500s",
+                &[0x0a, 0x08, 0x08, 0x01, 0x10, 0x80, 0xca, 0xb5, 0xee, 0x01],
+            ),
+            (
+                "-0.5s",
+                "-0.500s",
+                &[
+                    0x0a, 0x0b, 0x10, 0x80, 0xb6, 0xca, 0x91, 0xfe, 0xff, 0xff, 0xff, 0xff, 0x01,
+                ],
+            ),
+        ];
+        for (given, answered, wire) in cases {
+            for text in [given, answered] {
+                assert_sent(&waits, &format!(r#"{{"wait":"{text}"}}"#), wire);
+            }
+            assert_answered(&waits, wire, "wait", answered);
+        }
+    }
+
+    /// JSON has no such numbers, so each is answered as a string, never `null` or a refusal.
+    /// The wires are little-endian IEEE 754, after the key of `single` (0x0d) or `real` (0x11).
+    #[test]
+    fn non_finite_floats_are_answered_as_strings() {
+        let reals = descriptor("local.gaps.Reals");
+        let cases: [(&[u8], &str, &str); 3] = [
+            (&[0x0d, 0x00, 0x00, 0xc0, 0x7f], "single", "NaN"),
+            (&[0x0d, 0x00, 0x00, 0x80, 0x7f], "single", "Infinity"),
+            (
+                &[0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0xff],
+                "real",
+                "-Infinity",
+            ),
+        ];
+        for (wire, name, expected) in cases {
+            assert_answered(&reals, wire, name, expected);
+        }
+    }
+
+    /// Either alphabet, padded or not, is read as the bytes `fb ff 00 80`, which are answered
+    /// in the padded standard form only. The value needs both characters the alphabets differ in.
+    #[test]
+    fn url_safe_and_unpadded_base64_are_read_as_the_same_bytes() {
+        let order = descriptor("local.gaps.Order");
+        let wire = [0x32, 0x04, 0xfb, 0xff, 0x00, 0x80];
+        for payload in ["-_8AgA==", "-_8AgA", "+/8AgA"] {
+            assert_sent(&order, &format!(r#"{{"payload":"{payload}"}}"#), &wire);
+        }
+        assert_answered(&order, &wire, "payload", "+/8AgA==");
+    }
+}
