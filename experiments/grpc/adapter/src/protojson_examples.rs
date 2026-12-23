@@ -3,11 +3,11 @@
 //! value), the functions `call.rs` uses.
 //!
 //! Wire bytes and emitted members are written by hand. Nothing is dialed. Only singular
-//! `int32`, string, enum and `bytes` fields are covered, and `bytes` only as one padded
-//! standard base64 value.
+//! `int32`, `int64`, `uint64`, string, enum and `bytes` fields and one repeated `int64` are
+//! covered, and `bytes` only as one padded standard base64 value.
 #![cfg(test)]
 
-use openbindings::{JsonKind, JsonMember, JsonValue};
+use openbindings::{JsonKind, JsonMember, JsonRef, JsonValue};
 use prost::Message as _;
 use prost_reflect::{DynamicMessage, MessageDescriptor};
 
@@ -15,7 +15,8 @@ use crate::{descriptor, protojson};
 
 /// Proto3 `Order`. `display_name` and `state` have JSON names that are not their
 /// lowerCamelCase forms. `reserved_count` and `prior_state` are proto3 `optional`, each in
-/// its synthetic oneof; the other fields have no presence.
+/// its synthetic oneof; the other fields have no presence. `Totals` has the 64-bit fields of
+/// `StockLevel` in `tests/value_roundtrip.rs`, under the same names and numbers.
 const CONTENT: &str = r#"{"file":[{"name":"order.proto","package":"local.examples","syntax":"proto3",
   "messageType":[{"name":"Order","field":[
     {"name":"quantity","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","jsonName":"quantity"},
@@ -24,7 +25,11 @@ const CONTENT: &str = r#"{"file":[{"name":"order.proto","package":"local.example
     {"name":"state","number":4,"label":"LABEL_OPTIONAL","type":"TYPE_ENUM","typeName":".local.examples.State","jsonName":"currentState"},
     {"name":"prior_state","number":5,"label":"LABEL_OPTIONAL","type":"TYPE_ENUM","typeName":".local.examples.State","oneofIndex":1,"proto3Optional":true,"jsonName":"priorState"},
     {"name":"payload","number":6,"label":"LABEL_OPTIONAL","type":"TYPE_BYTES","jsonName":"payload"}],
-    "oneofDecl":[{"name":"_reserved_count"},{"name":"_prior_state"}]}],
+    "oneofDecl":[{"name":"_reserved_count"},{"name":"_prior_state"}]},
+   {"name":"Totals","field":[
+    {"name":"batches","number":4,"label":"LABEL_REPEATED","type":"TYPE_INT64","jsonName":"batches"},
+    {"name":"total","number":6,"label":"LABEL_OPTIONAL","type":"TYPE_INT64","jsonName":"total"},
+    {"name":"capacity","number":7,"label":"LABEL_OPTIONAL","type":"TYPE_UINT64","jsonName":"capacity"}]}],
   "enumType":[{"name":"State","value":[
     {"name":"STATE_UNSPECIFIED","number":0},{"name":"READY","number":1},{"name":"HELD","number":5}]}]}]}"#;
 
@@ -41,12 +46,16 @@ const FULL_EMITTED: &[(&str, &str)] = &[
     ("reservedCount", "2"),
 ];
 
-fn order() -> MessageDescriptor {
+fn declared(name: &str) -> MessageDescriptor {
     let content = JsonValue::parse(CONTENT).expect("test descriptor JSON");
     descriptor::pool(content.view())
         .expect("test descriptor set")
-        .get_message_by_name("local.examples.Order")
-        .expect("Order")
+        .get_message_by_name(name)
+        .expect(name)
+}
+
+fn order() -> MessageDescriptor {
+    declared("local.examples.Order")
 }
 
 fn read(input: &str) -> DynamicMessage {
@@ -130,6 +139,70 @@ fn bytes_cross_as_padded_standard_base64() {
     let wire = [0x32, 0x04, 0xfb, 0xff, 0x00, 0x80];
     assert_eq!(read(r#"{"payload":"+/8AgA=="}"#).encode_to_vec(), wire);
     assert_emitted(&wire, &[("payload", r#""+/8AgA==""#)]);
+}
+
+/// The text of a JSON string; a number with the same digits is refused.
+fn string(value: JsonRef<'_>) -> String {
+    assert!(value.kind() == JsonKind::String, "not a JSON string");
+    value.as_str().expect("a string").into_owned()
+}
+
+/// Through binary64, 2^53 + 1 would become 2^53 and both maxima would round up. Strings and
+/// number tokens are read as the same message, which is emitted as strings only, with
+/// `batches` in the order given. The wire is that of the test of the same name in
+/// `tests/value_roundtrip.rs`, where prost's own codec agrees with it.
+#[test]
+fn sixty_four_bit_integers_cross_exactly() {
+    let totals = declared("local.examples.Totals");
+    let wire = [
+        // batches, 37 bytes packed: i64::MIN, 2^53 + 1, i64::MAX, -1
+        &[0x22u8, 0x25][..],
+        &[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01],
+        &[0x81, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x10],
+        &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f],
+        &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01],
+        // total = 2^53 + 1
+        &[0x30, 0x81, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x10],
+        // capacity = u64::MAX
+        &[
+            0x38, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01,
+        ],
+    ]
+    .concat();
+
+    for input in [
+        r#"{"batches":["-9223372036854775808","9007199254740993","9223372036854775807","-1"],
+            "total":"9007199254740993","capacity":"18446744073709551615"}"#,
+        r#"{"batches":[-9223372036854775808,9007199254740993,9223372036854775807,-1],
+            "total":9007199254740993,"capacity":18446744073709551615}"#,
+    ] {
+        let value = JsonValue::parse(input).expect("test JSON");
+        let message = protojson::input_message(&totals, &value)
+            .unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+        assert_eq!(message.encode_to_vec(), wire, "{input}");
+    }
+
+    let value = protojson::json_from_message(&totals, wire.into()).expect("a JSON value");
+    let mut names: Vec<_> = (value.view().members().expect("an object"))
+        .map(|JsonMember { name, .. }| name.as_str().expect("a member name").to_string())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["batches", "capacity", "total"]);
+    let member = |name: &str| value.view().get(name).expect("an emitted member");
+    let batches: Vec<_> = (member("batches").elements().expect("an array"))
+        .map(string)
+        .collect();
+    assert_eq!(
+        batches,
+        [
+            "-9223372036854775808",
+            "9007199254740993",
+            "9223372036854775807",
+            "-1",
+        ]
+    );
+    assert_eq!(string(member("total")), "9007199254740993");
+    assert_eq!(string(member("capacity")), "18446744073709551615");
 }
 
 /// Not a round trip of the JSON: a default given to a field without presence, or `null`
