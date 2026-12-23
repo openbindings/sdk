@@ -2929,29 +2929,43 @@ mod enum_compiled_json {
     }
 }
 
-/// `Duration` strings in both directions, non-finite floats in output, and URL-safe or unpadded
-/// base64 in input, through [`input_message`] and [`json_from_message`]. The wires and the JSON
-/// strings are written by hand.
+/// `Duration` strings, `int64` map keys and a `FieldMask` path in both directions, non-finite
+/// floats in output, and URL-safe or unpadded base64 in input, through [`input_message`] and
+/// [`json_from_message`]. The wires and the JSON strings are written by hand.
 ///
-/// Only singular fields and accepted values are covered. Not tried here: `Duration` range limits,
-/// malformed strings or other fraction lengths; a `double` `NaN` or `Infinity`, or a `float`
-/// `-Infinity`; malformed base64; these values in a list, map, `oneof` or `Any`. No OBI,
-/// `resolve` or RPC is involved.
+/// Only accepted values are covered, in singular fields or, for the keys, a map of one entry.
+/// Not tried here: `Duration` range limits, malformed strings or other fraction lengths; a
+/// `double` `NaN` or `Infinity`, or a `float` `-Infinity`; malformed base64; map keys of other
+/// integral types or `bool`; a `FieldMask` with no path, several paths, a dotted path, or a name
+/// that does not survive the change of case; the string and `bytes` forms in a list, map,
+/// `oneof` or `Any`. No OBI, `resolve` or RPC is involved.
 #[cfg(test)]
 mod value_gaps {
     use prost::Message as _;
 
     use super::*;
 
-    /// Proto3 `Waits`, `Reals` and `Order`, with a local copy of `Duration`.
+    /// Proto3 `Waits`, `Reals`, `Order`, `Levels` and `Update`, with local copies of `Duration`
+    /// and `FieldMask`.
     const CONTENT: &str = r#"{"file":[
       {"name":"google/protobuf/duration.proto","package":"google.protobuf","syntax":"proto3","messageType":[
         {"name":"Duration","field":[
           {"name":"seconds","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT64","jsonName":"seconds"},
           {"name":"nanos","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","jsonName":"nanos"}]}]},
+      {"name":"google/protobuf/field_mask.proto","package":"google.protobuf","syntax":"proto3","messageType":[
+        {"name":"FieldMask","field":[
+          {"name":"paths","number":1,"label":"LABEL_REPEATED","type":"TYPE_STRING","jsonName":"paths"}]}]},
       {"name":"value_gaps.proto","package":"local.gaps","syntax":"proto3",
-       "dependency":["google/protobuf/duration.proto"],
+       "dependency":["google/protobuf/duration.proto","google/protobuf/field_mask.proto"],
        "messageType":[
+        {"name":"Levels","field":[
+          {"name":"levels","number":1,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".local.gaps.Levels.LevelsEntry","jsonName":"levels"}],
+         "nestedType":[{"name":"LevelsEntry","field":[
+           {"name":"key","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT64","jsonName":"key"},
+           {"name":"value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_UINT32","jsonName":"value"}],
+           "options":{"mapEntry":true}}]},
+        {"name":"Update","field":[
+          {"name":"mask","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.FieldMask","jsonName":"mask"}]},
         {"name":"Waits","field":[
           {"name":"wait","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Duration","jsonName":"wait"}]},
         {"name":"Reals","field":[
@@ -3048,5 +3062,56 @@ mod value_gaps {
             assert_sent(&order, &format!(r#"{{"payload":"{payload}"}}"#), &wire);
         }
         assert_answered(&order, &wire, "payload", "+/8AgA==");
+    }
+
+    /// 2^53 + 1 and its negative, the integers nearest zero that binary64 cannot hold. Each is
+    /// a member name with every digit, and its `uint32` value is a JSON number. One entry per
+    /// message, because the order of a map's entries is not defined.
+    #[test]
+    fn int64_map_keys_beyond_binary64_cross_both_ways() {
+        let levels = descriptor("local.gaps.Levels");
+        // Field 1 (0x0a) holds the entry: 0x08 is the key, 0x10 is the value, 4. The key is a
+        // varint of eight bytes, or ten when negative.
+        let cases: [(&str, &[u8]); 2] = [
+            (
+                "9007199254740993",
+                &[
+                    0x0a, 0x0b, 0x08, 0x81, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x10, 0x10, 0x04,
+                ],
+            ),
+            (
+                "-9007199254740993",
+                &[
+                    0x0a, 0x0d, 0x08, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xef, 0xff, 0x01,
+                    0x10, 0x04,
+                ],
+            ),
+        ];
+        for (key, wire) in cases {
+            assert_sent(&levels, &format!(r#"{{"levels":{{"{key}":4}}}}"#), wire);
+
+            let answer = json_from_message(&levels, wire.to_vec().into())
+                .unwrap_or_else(|error| panic!("{wire:02x?}: {error}"));
+            let shown = answer.text();
+            let view = answer.view();
+            assert_eq!(view.members().expect("an object").count(), 1, "{shown}");
+            let map = (view.get("levels")).unwrap_or_else(|| panic!("{shown}: no member levels"));
+            assert_eq!(map.members().expect("an object").count(), 1, "{shown}");
+            let level = (map.get(key)).unwrap_or_else(|| panic!("{shown}: no member {key}"));
+            assert!(level.kind() == JsonKind::Number, "{shown}: not a number");
+            let level = level.as_number().and_then(|number| number.to_u64());
+            assert_eq!(level, Some(4), "{shown}");
+        }
+    }
+
+    /// The path is a proto field name on the wire and its lowerCamelCase form in JSON, where the
+    /// mask is one string. The names inside the mask are data: `Update` declares no `unit_cost`.
+    #[test]
+    fn a_field_mask_path_changes_case_both_ways() {
+        let update = descriptor("local.gaps.Update");
+        // Field 1 (0x0a) holds the `FieldMask`, whose field 1 (0x0a) is a path of nine bytes.
+        let wire = b"\x0a\x0b\x0a\x09unit_cost";
+        assert_sent(&update, r#"{"mask":"unitCost"}"#, wire);
+        assert_answered(&update, wire, "mask", "unitCost");
     }
 }
