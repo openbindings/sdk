@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package demo.cart;
+
+import "dep.proto";
+import "outer.proto";
+
+message Ask {
+  Shade tone = 1;
+  repeated Shade tones = 2;
+  map<string, Shade> named = 3;
+}
+
+message Reply {}
+
+service Shop {
+  rpc Pick(Ask) returns (Reply);
+}

@@ -36,7 +36,8 @@ identifier included.
 | `tests/value_outer.rs` | The same codec path for outer fields beside that `oneof` or map (no JSON). |
 | `tests/relative_names.rs`, `RELATIVE-NAMES.md` | Relative message names behind public imports, offline, with one ignored test for a known case that silently binds the wrong type (see [limitations](#unsupported-forms-and-limitations)). |
 | `tests/enum_values.rs` | The same for enum fields, offline, with four ignored tests: three bind the wrong enum and one is refused (see [enum values](#enum-values-behind-public-imports)). |
-| `tests/fixtures/`, `tests/cross/` | Conformant OBIs (`stock.obi.json`: `sources.rpc` plus four bindings; `stock.reflect.obi.json`: location only), drift data and cross-corpus inputs. |
+| `tests/enum_compiled.rs` | The same enum fields in a set that `protoc` wrote, offline, with one ignored test: the valid set is refused (see [the compiled set](#the-compiled-set)). |
+| `tests/fixtures/`, `tests/cross/` | Conformant OBIs (`stock.obi.json`: `sources.rpc` plus four bindings; `stock.reflect.obi.json`: location only), drift data, the compiled enum set (`public_enum/`) and cross-corpus inputs. |
 | `proto/stock.proto`, `build.rs` | Generates the **test server only**. The adapter has no generated client. |
 
 The crate implements neither the SDK's binding-invoker nor its operation-invoker. It
@@ -177,8 +178,10 @@ All of these are refused before dispatch unless noted:
   and binds the outer type. In the message test, `note` is then encoded as field 2 instead of
   field 1. In the enum tests, `BLUE` is sent as 2 instead of 1, and a correct 1 is read as an
   unnamed number (see [enum values](#enum-values-behind-public-imports)). This is unresolved.
-  `protoc` writes fully qualified names, so its output for that layout is expected to be refused
-  instead. Reflected sets use the same pool builder but are not tested for this.
+  The silent case needs a set that still holds the relative name; the tests write theirs by hand.
+  `protoc` writes fully qualified names, and the set that libprotoc 33.4 wrote for the enum
+  layout is refused whole instead (see [the compiled set](#the-compiled-set)). Reflected sets use
+  the same pool builder but are not tested for this.
   [`tests/RELATIVE-NAMES.md`](tests/RELATIVE-NAMES.md) has the workarounds and the untested
   forms. It describes messages, but its workarounds have the same effect on these enum fields:
   a direct import of the declaring file binds the intended enum with either spelling, and a
@@ -215,10 +218,14 @@ add `--offline`. The tests bind 127.0.0.1 only.
 
 ### Enum values behind public imports
 
-11 tests check enum fields whose type is two public imports away: 6 in `tests/enum_values.rs`
-(which enum is bound) and 5 in the `enum_imports` module of `src/protojson.rs` (which values
-cross as JSON). Four are controls and seven are ignored known limitations. All work in memory.
-The correct enum is `demo.cart.Shade` (`BLUE = 1`); the wrong one is `demo.Shade` (`BLUE = 2`).
+14 tests check enum fields whose type is two public imports away: 6 in `tests/enum_values.rs`
+(which enum is bound), 5 in the `enum_imports` module of `src/protojson.rs` (which values cross as
+JSON) and 3 in `tests/enum_compiled.rs` (a set that `protoc` wrote). Six are controls and eight
+are ignored known limitations. All work in memory. The correct enum is `demo.cart.Shade`
+(`BLUE = 1`); the wrong one is `demo.Shade` (`BLUE = 2`).
+
+The first 11 use descriptor sets written by hand and are described first. The other 3 are under
+[the compiled set](#the-compiled-set).
 
 Run these from this directory, with Rust 1.88 or later, `protoc` on `PATH` and the locked
 dependencies already fetched. First check which prost-reflect is selected:
@@ -274,13 +281,67 @@ name, for `adapter` and `prost-reflect alone`:
 | `repeated_crosses_blue` | `12 03 02 00 02` | `{"tones":[1,"UNKNOWN",1]}` | `12 03 01 00 01` | `{"tones":["BLUE","UNKNOWN","BLUE"]}` |
 | `map_crosses_blue` | `1a 07 0a 03 73 6b 79 10 02` | `{"named":{"sky":1}}` | `1a 07 0a 03 73 6b 79 10 01` | `{"named":{"sky":"BLUE"}}` |
 
-So the seven are six wrong enums and one refusal. Any other failure is a different problem,
+So these seven are six wrong enums and one refusal. Any other failure is a different problem,
 including a panic at `a valid descriptor set`, `refused:` or a decode error.
 
-Not covered: reflected sets, live calls, a set that `protoc` wrote, and values under the fully
-qualified spelling behind two public imports. The correct wires are written by hand and checked
-against prost's own codec, on which prost-reflect is built, so that check is not fully
+These 11 do not cover reflected sets, live calls, a set that `protoc` wrote, or values under the
+fully qualified spelling behind two public imports. The correct wires are written by hand and
+checked against prost's own codec, on which prost-reflect is built, so that check is not fully
 independent.
+
+#### The compiled set
+
+`tests/enum_compiled.rs` reads `tests/fixtures/public_enum/compiled.hex`, a hex dump of the 523
+bytes that libprotoc 33.4 wrote for the five `.proto` files beside it. The tests never run
+`protoc`; only this crate's build script needs it, for the test server. Under the same conditions
+as above:
+
+```sh
+cargo test --locked --offline --test enum_compiled
+cargo test --locked --offline --test enum_compiled -- --ignored
+```
+
+| Command | Published 0.16.5 |
+| --- | --- |
+| `--test enum_compiled` | 2 passed, 0 failed, 1 ignored |
+| `--test enum_compiled -- --ignored` | 0 passed, 1 failed |
+
+- **Controls:** the set holds all five files, with every reference to the enum written as
+  `.demo.cart.Shade`; and the adapter and prost-reflect alone agree, either on the correct values
+  or on a refusal that names `demo.cart.Shade`. The second passes on the refusal today, so it does
+  not show that the set binds.
+- **Known limitation:** `known_limitation_two_public_hops_compiled_set_binds_the_inner_enum`
+  asserts the correct enum and wire for `tone`, `tones` and `named`. It must fail at its final
+  assertion, with `Err("name 'demo.cart.Shade' is not defined")` for both `adapter` and
+  `prost-reflect alone`. This test reads the adapter's reason without the `content: ` prefix.
+
+This is a visible refusal of a valid set, not the silent wrong enum, which needs a relative name.
+`protoc` did not write one here.
+
+Not covered: this file with the local copy of prost-reflect, reflected sets, live calls, and the
+adapter's JSON conversion for this set. Because the set is refused, no value from it has crossed
+with the published crate. It is one small schema and one `protoc` version.
+
+To regenerate the set and compare it with the fixture, run this from this directory with
+libprotoc 33.4. It changes nothing in the repository:
+
+```sh
+protoc --version
+compiled="$(mktemp)"
+protoc --include_imports --descriptor_set_out="$compiled" \
+  -Itests/fixtures/public_enum tests/fixtures/public_enum/case.proto
+wc -c < "$compiled"
+shasum -a 256 "$compiled"
+od -An -v -tx1 "$compiled" | sed -e 's/[[:space:]]*$//' -e '/^$/d' > "$compiled.hex"
+diff -b "$compiled.hex" tests/fixtures/public_enum/compiled.hex
+```
+
+`protoc` warns that `outer.proto` is unused, which is expected: the correct `Shade` is not in it.
+The size should be 523, the SHA-256
+`a132d7d48ae5ee17f7ad5faec06b3518bf74e39e74a47f6c462c3e19c19b9027`, and `diff` should print
+nothing. `sed` drops the trailing spaces and blank line that macOS `od` writes, which
+`git diff --check` rejects. `diff -b` ignores the column spacing, which differs between `od`
+versions, but not the bytes. To replace the fixture on purpose, copy `"$compiled.hex"` over it.
 
 ### Map, oneof and value tests
 
