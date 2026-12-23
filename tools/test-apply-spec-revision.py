@@ -3,8 +3,10 @@
 from pathlib import Path
 from unittest import mock
 import importlib.util
+import itertools
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -117,11 +119,11 @@ class ApplySpecRevision(unittest.TestCase):
 
     def test_a_failed_write_changes_nothing(self):
         changed = 4  # README.md, docs/names.md, CHANGELOG.md and native-revision.txt
-        for function in ["tempfile.mkstemp", "shutil.copymode", "os.replace"]:
+        for function, count in [("tempfile.mkstemp", 2 * changed), ("shutil.copymode", 2 * changed), ("os.replace", changed)]:
             owner, name = function.split(".")
             original = getattr(getattr(self.tool, owner), name)
-            for failing in range(changed):
-                calls = iter(range(changed))
+            for failing in range(count):
+                calls = itertools.count()
 
                 def fail(*arguments, **options):
                     if next(calls) == failing:
@@ -130,6 +132,39 @@ class ApplySpecRevision(unittest.TestCase):
 
                 with self.subTest(function=function, failing=failing), mock.patch.object(getattr(self.tool, owner), name, fail):
                     self.assert_refused(self.merged, "no space", OSError)
+
+    def test_undoing_needs_neither_write_permission_nor_the_git_index(self):
+        # Windows refuses to rename over a read-only file, so there nothing would move at all.
+        for name in ["README.md", "CHANGELOG.md"] if os.name != "nt" else []:
+            (self.sdk / name).chmod(0o444)
+            self.addCleanup((self.sdk / name).chmod, 0o644)
+        lock, original, calls = self.sdk / ".git/index.lock", os.replace, itertools.count()
+
+        def fail(*arguments):
+            if next(calls) == 3:
+                lock.touch()
+                raise OSError("no space")
+            return original(*arguments)
+
+        self.addCleanup(lock.unlink, missing_ok=True)
+        with mock.patch.object(self.tool.os, "replace", fail), self.assertRaisesRegex(OSError, "no space"):
+            self.move(self.merged)
+        self.assertEqual(self.files(), self.before)
+
+    def test_stopping_twice_changes_nothing(self):
+        for stop in self.tool.STOPS:
+            self.addCleanup(signal.signal, stop, signal.getsignal(stop))
+        for stop in self.tool.STOPS:
+            original, calls = os.replace, itertools.count()
+
+            def interrupted(*arguments):
+                original(*arguments)
+                if next(calls) in (1, 2):  # during the move, then during the undo
+                    signal.raise_signal(stop)
+
+            with self.subTest(stop=stop.name), mock.patch.object(self.tool.os, "replace", interrupted), self.assertRaises(KeyboardInterrupt):
+                self.move(self.merged)
+            self.assertEqual(self.files(), self.before)
 
     def test_a_late_refusal_changes_nothing(self):
         self.assert_refused(self.renamed, "has no openbindings.md#names")

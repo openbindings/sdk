@@ -28,6 +28,7 @@ REVISION = ROOT / 'tools/qualification/native-revision.txt'
 REPLAY = ROOT / 'tools/qualification/replay'
 SCHEMA = 'openbindings.schema.json'
 MERGED = 'refs/remotes/origin/release/0.2'
+STOPS = [getattr(signal, name) for name in ['SIGINT', 'SIGTERM', 'SIGHUP'] if hasattr(signal, name)]
 PROSE = ['openbindings.md', 'http-discovery.md']
 CHECKS = [['node', 'tools/verify-spec.mjs', '.', '{spec}', '{new}', '--self-test'],
           [sys.executable, 'tools/verify-authority-pins.py', '--self-test'],
@@ -119,19 +120,23 @@ def replace(changes):
     """Put every new file in place, or none of them."""
     staged, moved = {}, []
     try:
-        for name, (_, after) in changes.items():
-            handle, staged[name] = tempfile.mkstemp(dir=(ROOT / name).parent)
-            with open(handle, 'wb') as output:
-                output.write(after)
-            shutil.copymode(ROOT / name, staged[name])
+        for name, versions in changes.items():
+            # Both versions are written first, so undoing only renames: no space, write permission or Git index needed.
+            for version, content in zip(['before', 'after'], versions):
+                handle, staged[name, version] = tempfile.mkstemp(dir=(ROOT / name).parent)
+                with open(handle, 'wb') as output:
+                    output.write(content)
+                shutil.copymode(ROOT / name, staged[name, version])
         if edited := [name for name, (before, _) in changes.items() if (ROOT / name).read_bytes() != before]:
             raise SystemExit(f'Edited while the checks ran: {", ".join(edited)}. Nothing was changed.')
         for name in changes:
             moved.append(name)
-            os.replace(staged[name], ROOT / name)
+            os.replace(staged[name, 'after'], ROOT / name)
     except BaseException:
-        if moved:
-            git(ROOT, 'checkout', '--quiet', 'HEAD', '--', *moved)
+        for stop in STOPS:
+            signal.signal(stop, signal.SIG_IGN)  # a second stop must not cut the undo short
+        for name in moved:
+            os.replace(staged[name, 'before'], ROOT / name)
         raise
     finally:
         for path in staged.values():
@@ -141,7 +146,8 @@ def replace(changes):
 def main():
     if len(sys.argv) != 3 or not re.fullmatch('[0-9a-f]{40}', sys.argv[1]):
         raise SystemExit(__doc__)
-    signal.signal(signal.SIGTERM, signal.default_int_handler)  # being stopped also undoes
+    for stop in STOPS:
+        signal.signal(stop, signal.default_int_handler)  # being stopped also undoes
     new, repository, old = sys.argv[1], Path(sys.argv[2]).resolve(), REVISION.read_text().strip()
     if git(ROOT, 'status', '--porcelain', '--untracked-files=no'):
         raise SystemExit('Commit or set aside the changes to tracked files first')
