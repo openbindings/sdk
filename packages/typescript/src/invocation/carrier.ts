@@ -39,11 +39,15 @@ export interface FrameCarrier {
 /** The serving side of one exchange, adapted from a host connection. */
 export interface FrameServerEnd {
   /**
-   * Next inbound input frame, or undefined once the caller ended input (a half-close, while
-   * `signal` is not aborted) or the exchange ended. Reject when the carrier failed to deliver
-   * input: the adapter settles its attempt ERR_TRANSPORT_CLOSED and writes that terminal if
-   * the exchange still takes output. That is transport loss, distinct from the caller's
-   * cancellation, which a host reports only by aborting `signal`.
+   * Next inbound input frame, or undefined once the inbound stream or the exchange ended. A
+   * `close` frame completes the caller's input. Undefined does not: a dead peer's TCP connection
+   * or pipe can end exactly like a finished one, so input still open then has broken off. When
+   * the end itself shows that the caller finished, as the end of a complete HTTP request does
+   * and an aborted one does not, return `{"kind":"close"}` there. Reject when the carrier failed
+   * to deliver input. The adapter treats a rejection, and undefined while input is open and
+   * `signal` is not aborted, as transport loss: it settles its attempt ERR_TRANSPORT_CLOSED and
+   * writes that terminal if the exchange still takes output. That is distinct from the caller's
+   * cancellation, which a host reports only by aborting `signal`, also after a `close` frame.
    */
   read(): Promise<string | undefined>;
   /**

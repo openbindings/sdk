@@ -11,6 +11,9 @@
  * socket is opened with `allowHalfOpen: true` on both sides, so a FIN ends one
  * direction only and the other keeps carrying frames until its own FIN.
  *
+ * One case carries the frames in an HTTP request instead, one per line, because
+ * the end of a complete request shows that its sender finished. A FIN does not.
+ *
  * A host socket paused by backpressure is not read, so a peer's RST may go
  * unseen there. The host therefore bounds each continuous pause by its own
  * deadline and then resets the connection itself, recorded as "pause-deadline"
@@ -23,6 +26,12 @@ import {
   type Server,
   type Socket,
 } from "node:net";
+import {
+  createServer as createHttpServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import { spawn } from "node:child_process";
 import {
   DefaultOperationInvoker,
   Json,
@@ -56,10 +65,17 @@ import {
 
 type NodeProcess = {
   argv?: string[];
+  execPath?: string;
   exitCode?: number;
   exit?: (code: number) => never;
 };
 const nodeProcess = (globalThis as { process?: NodeProcess }).process;
+
+function execPath(): string {
+  const path = nodeProcess?.execPath;
+  assert(path !== undefined, "this file runs under Node");
+  return path;
+}
 
 /** Largest frame either side accepts, in UTF-16 units; a larger declared length ends the connection. */
 const MAX_FRAME_UNITS = 1 << 20;
@@ -68,6 +84,8 @@ const MAX_HEADER = String(MAX_FRAME_UNITS).length;
 const READ_CAPACITY = 4;
 /** Every cleanup wait in this file is bounded by this. */
 const BOUND_MS = 2000;
+/** Starting another Node process may take longer than any wait on one that is already running. */
+const PROCESS_MS = 15_000;
 /**
  * The host's choice of how long one continuous pause of a served socket may last before the host
  * releases the connection. Provisional: long enough that no orderly test here pauses that long,
@@ -134,6 +152,8 @@ type CloseReason =
   | "frame-violation"
   | "local-abort"
   | "closed";
+
+const framedText = (frame: string): string => `${frame.length}:${frame}`;
 
 /** One TCP connection carrying length-prefixed frames, with bounded read and write backpressure. */
 class FramedSocket {
@@ -311,7 +331,7 @@ class FramedSocket {
     return new Promise((resolve) => {
       const onGone = (): void => resolve("closed");
       this.gone.signal.addEventListener("abort", onGone, { once: true });
-      this.socket.write(`${frame.length}:${frame}`, (error) => {
+      this.socket.write(framedText(frame), (error) => {
         this.gone.signal.removeEventListener("abort", onGone);
         if (error) {
           resolve("closed");
@@ -405,6 +425,8 @@ interface Session {
 class Host {
   readonly kind = new FixtureKind();
   readonly sessions: Session[] = [];
+  /** Every frame the serving calls wrote, in order, whether or not a client still read it. */
+  readonly written: string[] = [];
   readonly server: Server;
   /** Test hook, awaited after each accepted server write. */
   afterWrite: ((framed: FramedSocket) => Promise<void>) | undefined;
@@ -432,6 +454,7 @@ class Host {
           return frame;
         },
         write: async (frame) => {
+          this.written.push(frame);
           const result = await framed.write(frame);
           if (result === "accepted") await this.afterWrite?.(framed);
           return result;
@@ -818,10 +841,15 @@ test("[tcp] count and early-close with inputs: exact transcripts and exact local
     );
   }));
 
-test("[tcp] an orderly FIN mid-exchange is half-close and the host keeps delivering; an RST at the same point cancels", () =>
+test("[tcp] a close frame completes input and the host keeps delivering after the FIN; a FIN without one is transport loss and an RST cancels", () =>
   withHost(async (host, _remote, clients) => {
-    // Two values echoed, then a FIN with no close frame. Echo completes only once its input ends,
-    // so the completion can only be written after the host read that FIN.
+    // Two values echoed, then a close frame and a FIN. The host reads the close frame only once it has
+    // seen that FIN, so the completion can only be written after it.
+    host.beforeRead = async () => {
+      const framed = host.sessions[0]?.framed;
+      if (framed?.framesRead === 3)
+        await until(() => framed.finReceived, "the host saw the first FIN");
+    };
     const echo = await dialRaw(host.port, clients);
     for (const frame of [openFrame("echo"), inputFrame(1), inputFrame(2)])
       equal(await echo.write(frame), "accepted", "written");
@@ -836,6 +864,7 @@ test("[tcp] an orderly FIN mid-exchange is half-close and the host keeps deliver
       ],
       "outputs before the FIN",
     );
+    equal(await echo.write(CLOSE_FRAME), "accepted", "written");
     echo.end();
     equal(
       await readRest(echo),
@@ -843,7 +872,22 @@ test("[tcp] an orderly FIN mid-exchange is half-close and the host keeps deliver
       "the host still writes after the FIN",
     );
 
-    // A FIN before any output: the value is computed from input read before the FIN and written after it.
+    // The same exchange with a FIN and no close frame: the input broke off, so the attempt does not complete.
+    const cut = await dialRaw(host.port, clients);
+    for (const frame of [openFrame("echo"), inputFrame(1), inputFrame(2)])
+      equal(await cut.write(frame), "accepted", "written");
+    cut.end();
+    equal(
+      await readRest(cut),
+      [
+        '{"kind":"output","binding":"echo.b","value":1}',
+        '{"kind":"output","value":2}',
+        '{"kind":"error","error":{"code":"ERR_TRANSPORT_CLOSED"}}',
+      ],
+      "delivered outputs stand, and the terminal reports the loss",
+    );
+
+    // A provider that acts on its whole input computes nothing from the values read before the FIN.
     const count = await dialRaw(host.port, clients);
     for (const frame of [
       openFrame("count"),
@@ -856,10 +900,9 @@ test("[tcp] an orderly FIN mid-exchange is half-close and the host keeps deliver
     equal(
       await readRest(count),
       [
-        '{"kind":"output","binding":"count.b","value":3}',
-        '{"kind":"complete"}',
+        '{"kind":"error","binding":"count.b","error":{"code":"ERR_TRANSPORT_CLOSED"}}',
       ],
-      "output after the FIN",
+      "no output from input that broke off",
     );
 
     // The same point with an RST instead: the served attempt is cancelled and nothing is written.
@@ -872,15 +915,16 @@ test("[tcp] an orderly FIN mid-exchange is half-close and the host keeps deliver
     ])
       equal(await reset.write(frame), "accepted", "written");
     await until(
-      () => host.sessions.length === 3,
-      "the host accepted the third connection",
+      () => host.sessions.length === 4,
+      "the host accepted the fourth connection",
     );
-    const [echoSession, countSession, resetSession] = host.sessions;
+    const [echoSession, cutSession, countSession, resetSession] = host.sessions;
     assert(
       echoSession !== undefined &&
+        cutSession !== undefined &&
         countSession !== undefined &&
         resetSession !== undefined,
-      "three sessions",
+      "four sessions",
     );
     await until(
       () => resetSession.framed.framesRead === 4 && host.kind.live === 1,
@@ -895,13 +939,18 @@ test("[tcp] an orderly FIN mid-exchange is half-close and the host keeps deliver
 
     equal(
       [echoSession.framed.framesRead, echoSession.framed.framesWritten],
+      [4, 3],
+      "echo: open, two inputs and close in; two outputs and the completion out",
+    );
+    equal(
+      [cutSession.framed.framesRead, cutSession.framed.framesWritten],
       [3, 3],
-      "echo: open and two inputs in; two outputs and the completion out",
+      "echo without close: two outputs and the loss out",
     );
     equal(
       [countSession.framed.framesRead, countSession.framed.framesWritten],
-      [4, 2],
-      "count with FIN: output and completion out",
+      [4, 1],
+      "count without close: only the loss out",
     );
     equal(
       [resetSession.framed.framesRead, resetSession.framed.framesWritten],
@@ -910,24 +959,24 @@ test("[tcp] an orderly FIN mid-exchange is half-close and the host keeps deliver
     );
     equal(
       host.kind.calls,
-      3,
+      4,
       "one provider call per connection, none replayed",
     );
     // A reading host observes each directly: a FIN is an "end" before an orderly close, an RST an ECONNRESET.
     await within(
-      Promise.all([
-        echoSession.framed.closed,
-        countSession.framed.closed,
-        resetSession.framed.closed,
-      ]),
-      "the three host sockets closed",
+      Promise.all(
+        [echoSession, cutSession, countSession, resetSession].map(
+          ({ framed }) => framed.closed,
+        ),
+      ),
+      "the four host sockets closed",
     );
     equal(
-      [echoSession, countSession, resetSession].map(({ framed }) => [
-        framed.reason,
-        framed.finReceived,
-      ]),
+      [echoSession, cutSession, countSession, resetSession].map(
+        ({ framed }) => [framed.reason, framed.finReceived],
+      ),
       [
+        ["closed", true],
         ["closed", true],
         ["closed", true],
         ["peer-reset", false],
@@ -935,6 +984,169 @@ test("[tcp] an orderly FIN mid-exchange is half-close and the host keeps deliver
       "FIN seen as an orderly end, RST as an observed reset; neither as the other",
     );
   }));
+
+test("[tcp] a client process killed after one value never completes its input", () =>
+  withHost(async (host) => {
+    // The client is another process, so the operating system closes its socket, not this file.
+    const client = spawn(
+      execPath(),
+      [
+        "-e",
+        `const socket = require("node:net").connect(Number(process.argv[1]), "127.0.0.1", () => socket.write(process.argv[2]));
+         setInterval(() => undefined, 1000);`,
+        String(host.port),
+        [openFrame("count"), inputFrame(1)].map(framedText).join(""),
+      ],
+      { stdio: "ignore" },
+    );
+    try {
+      const exited = new Promise<string | null>((resolve) =>
+        client.once("exit", (_code, signal) => resolve(signal)),
+      );
+      await until(
+        () => host.sessions[0]?.framed.framesRead === 2 && host.kind.live === 1,
+        "the host read the value and the provider waits for more input",
+        PROCESS_MS,
+      );
+      const session = host.sessions[0];
+      assert(session !== undefined, "one session");
+      client.kill("SIGKILL");
+      equal(
+        await within(exited, "the client process died"),
+        "SIGKILL",
+        "killed, not finished",
+      );
+      await within(session.served, "the serving call ended");
+      // A dead peer usually looks like an orderly end. A system that resets the connection instead
+      // cancels the attempt, and then nothing is written.
+      equal(
+        host.written,
+        session.framed.finReceived
+          ? [
+              '{"kind":"error","binding":"count.b","error":{"code":"ERR_TRANSPORT_CLOSED"}}',
+            ]
+          : [],
+        "no output and no completion from input that broke off",
+      );
+    } finally {
+      client.kill("SIGKILL");
+    }
+  }));
+
+/** Serve one HTTP request whose body carries one frame per line, and return every frame written for it. */
+async function serveHttp(
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<string[]> {
+  const inbound: string[] = [];
+  const written: string[] = [];
+  let partial = "";
+  let over = false;
+  let wake = (): void => undefined;
+  const finish = (): void => {
+    // Only the end of a complete request shows that the caller finished. An aborted one also ends.
+    // A last line without its newline is a frame cut off, so even a complete request then broke off.
+    if (!over && request.complete && partial === "") inbound.push(CLOSE_FRAME);
+    over = true;
+    wake();
+  };
+  request.setEncoding("utf8");
+  request.on("data", (chunk) => {
+    const lines = (partial + chunk).split("\n");
+    partial = lines.pop() ?? "";
+    inbound.push(...lines);
+    wake();
+  });
+  request.on("end", finish);
+  request.on("error", finish);
+  response.on("error", () => undefined);
+  await serveOperationInvoker(
+    new DefaultOperationInvoker(new FixtureKind()),
+    {
+      read: async () => {
+        while (inbound.length === 0 && !over)
+          await new Promise<void>((resolve) => (wake = resolve));
+        return inbound.shift();
+      },
+      write: async (frame) => {
+        written.push(frame);
+        response.write(`${frame}\n`);
+        return "accepted";
+      },
+      end: () => response.end(),
+      signal: new AbortController().signal,
+    },
+    HOST,
+  );
+  return written;
+}
+
+test("[http] a carrier returns a close frame at the end of a complete request; an aborted request or a cut line never completes its input", async () => {
+  let served = (_written: Promise<string[]>): void => undefined;
+  const server = createHttpServer((request, response) =>
+    served(serveHttp(request, response)),
+  );
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const address = server.address();
+  assert(typeof address === "object" && address !== null, "listening");
+  const lines = [openFrame("count").replaceAll("\n", " "), inputFrame(1)];
+  const chunk = (text: string): string =>
+    `${new TextEncoder().encode(text).length.toString(16)}\r\n${text}\r\n`;
+  const body = chunk(lines.map((line) => `${line}\n`).join(""));
+  // Every client sends the same two frames first, never a close frame, and ends with the same FIN.
+  const exchangeEnding = async (ending: string): Promise<string[]> => {
+    const written = new Promise<string[]>((resolve, reject) => {
+      served = (frames) => void frames.then(resolve, reject);
+    });
+    const socket = dial({
+      host: "127.0.0.1",
+      port: address.port,
+      allowHalfOpen: true,
+    });
+    socket.on("error", () => undefined);
+    try {
+      socket.resume();
+      socket.write(
+        `POST / HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n${body}${ending}`,
+      );
+      socket.end();
+      return await within(written, "the serving call ended");
+    } finally {
+      socket.destroy();
+    }
+  };
+  try {
+    equal(
+      await exchangeEnding("0\r\n\r\n"),
+      [
+        '{"kind":"output","binding":"count.b","value":1}',
+        '{"kind":"complete"}',
+      ],
+      "the last chunk marks a finished request, so its input is complete",
+    );
+    equal(
+      await exchangeEnding(""),
+      [
+        '{"kind":"error","binding":"count.b","error":{"code":"ERR_TRANSPORT_CLOSED"}}',
+      ],
+      "without the last chunk the same FIN leaves input broken off",
+    );
+    equal(
+      await exchangeEnding(`${chunk(inputFrame(2))}0\r\n\r\n`),
+      [
+        '{"kind":"error","binding":"count.b","error":{"code":"ERR_TRANSPORT_CLOSED"}}',
+      ],
+      "a complete request whose last line has no newline leaves input broken off",
+    );
+  } finally {
+    await within(
+      new Promise<void>((resolve) => server.close(() => resolve())),
+      "HTTP server closed",
+    );
+  }
+});
 
 test("[tcp] loss after sending inputs is ERR_TRANSPORT_CLOSED with exact write evidence and no replay", () =>
   withHost(async (host, remote, clients) => {

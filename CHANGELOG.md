@@ -8,6 +8,14 @@
   despite a schema mismatch. Outputs arrive without a validation marker.
   See [migration](docs/migration.md) before updating callers.
 
+- `serveOperationInvoker` no longer takes the end of the inbound stream for the
+  end of a peer's input. When `FrameServerEnd.read` gives undefined while input
+  is still open, the attempt now settles `ERR_TRANSPORT_CLOSED`. Before, the
+  ended connection of a dead or cancelling peer could complete its input, and a
+  provider could act on input that had broken off. When the end itself shows
+  that the peer finished, as the end of a complete HTTP request does, the host
+  returns a `close` frame from `read` there.
+
 - Use the same 16 rules for ordinary validation and explicit native reference
   assessment in Rust and TypeScript at
   `7f9d9b6980325d4ad90e7696ff857af7a2d15cf2`. Names may contain any nonempty

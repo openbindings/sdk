@@ -1,6 +1,6 @@
 /**
- * The few `node:net` declarations the loopback network test uses, so it needs
- * no @types/node. Only tsconfig.net.json includes this file; src/ never imports Node.
+ * The few `node:net`, `node:http` and `node:child_process` declarations the loopback network test uses, so
+ * it needs no @types/node. Only tsconfig.net.json includes this file; src/ never imports Node.
  * `allowHalfOpen` is required here (optional in Node) so neither side can rely on Node's default.
  */
 declare module "node:net" {
@@ -57,4 +57,43 @@ declare module "node:net" {
     readonly port: number;
     readonly allowHalfOpen: boolean;
   }): Socket;
+}
+
+declare module "node:http" {
+  import type { Server } from "node:net";
+
+  interface IncomingMessage {
+    /** True once the whole request was received and parsed: the sender finished it. */
+    readonly complete: boolean;
+    setEncoding(encoding: "utf8"): this;
+    on(event: "data", listener: (chunk: string) => void): this;
+    on(event: "end", listener: () => void): this;
+    on(event: "error", listener: (error: Error) => void): this;
+  }
+
+  interface ServerResponse {
+    write(data: string): boolean;
+    end(): this;
+    on(event: "error", listener: (error: Error) => void): this;
+  }
+
+  function createServer(
+    listener: (request: IncomingMessage, response: ServerResponse) => void,
+  ): Server;
+}
+
+declare module "node:child_process" {
+  interface ChildProcess {
+    kill(signal: "SIGKILL"): boolean;
+    once(
+      event: "exit",
+      listener: (code: number | null, signal: string | null) => void,
+    ): this;
+  }
+
+  function spawn(
+    command: string,
+    args: readonly string[],
+    options: { readonly stdio: "ignore" },
+  ): ChildProcess;
 }

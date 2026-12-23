@@ -654,6 +654,13 @@ cannot stop provider code already running, whose later `io` calls reject with
 long as its carrier unless its signal aborts. A serving host must abort
 `end.signal` when its connection goes away; `serveOperationInvoker` resolves
 once the exchange is over, with its attempt settled and `end.end()` called.
+A `close` frame completes the peer's input. If `end.read()` gives undefined
+while input is still open, the attempt settles `ERR_TRANSPORT_CLOSED`, because
+a dead peer's TCP connection or pipe can end like a finished one. When the end
+itself shows that the peer finished, as the end of a complete HTTP request does
+and an aborted one does not, `end.read()` returns `{"kind":"close"}` there. A
+peer can still cancel after it, so keep aborting `end.signal` when the exchange
+is reset.
 
 ### Frame scanner and limits
 
