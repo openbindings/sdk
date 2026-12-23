@@ -255,15 +255,14 @@ async function relay(
         else if (!call.input.isClosed) fail(InvocationError.transportClosed());
         return;
       }
+      // After either closure no value can be taken, so a later message is dropped, readable or not.
+      if (call.input.isClosed) continue;
       if (
         maxFrame !== undefined &&
         typeof text === "string" &&
         utf8Exceeds(text, maxFrame)
-      ) {
-        // Refused unparsed. After either closure it could only be late input, which is dropped.
-        if (call.input.isClosed) continue;
+      )
         return fail(InvocationError.executionFailed());
-      }
       const next = decodeInputFrame(text);
       if (isBoundaryFailure(next) || next.kind === "open")
         return fail(InvocationError.frameProtocol());
@@ -273,7 +272,7 @@ async function relay(
         // No frame refuses one value, and dropping it would hide the loss: fail the attempt (serving policy).
         return fail(InvocationError.executionFailed());
       }
-      // Other late input after either closure is dropped: implementation policy.
+      // A value still waiting when input closes is dropped the same way.
     }
   };
   // Anything else that fails while relaying input is this host's own failure.

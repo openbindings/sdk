@@ -1196,22 +1196,24 @@ test("serve completes input on a close frame: a read that ends first is transpor
   equal(await served("count", value), lost, "broken off after a value");
   equal(await served("count"), lost, "broken off before any value");
 
-  // Once the provider has closed input there is none left to break off.
-  const stub = stubEnd(async (i) => {
-    if (i === 0) return openFrame("early-close");
-    while (stub.written.length === 0) await tick();
-    return undefined;
-  });
-  await serveOperationInvoker(local().invoker, stub.end, HOST);
-  equal(
-    stub.written,
-    [
-      '{"kind":"input_closed","binding":"early-close.b"}',
-      '{"kind":"output","value":7}',
-      '{"kind":"complete"}',
-    ],
-    "an end after input_closed changes nothing",
-  );
+  // Once the provider has closed input there is none left to break off, and no value left to read.
+  for (const late of [undefined, '{"kind":"input","value":']) {
+    const stub = stubEnd(async (i) => {
+      if (i === 0) return openFrame("early-close");
+      while (stub.written.length === 0) await tick();
+      return i === 1 ? late : undefined;
+    });
+    await serveOperationInvoker(local().invoker, stub.end, HOST);
+    equal(
+      stub.written,
+      [
+        '{"kind":"input_closed","binding":"early-close.b"}',
+        '{"kind":"output","value":7}',
+        '{"kind":"complete"}',
+      ],
+      `${late ?? "an end"} after input_closed changes nothing`,
+    );
+  }
 });
 
 test("serve releases its attempt when the carrier rejects, including while reads are pending", async () => {
@@ -1418,10 +1420,11 @@ test("closed input refuses before any size check, locally and at a serving host"
     "transcript",
   );
 
-  // A late input after half-close is dropped, even oversized or past the frame bound (unparsed).
+  // A late message after half-close is dropped unparsed: oversized, past the frame bound or unreadable.
   const late = [
     `{"kind":"input","value":"${"x".repeat(2000)}`,
     '{"kind":"input","value":123}',
+    '{"kind":"input","value":',
   ];
   const stub = stubEnd((i) =>
     i === 0
