@@ -42,6 +42,7 @@ run([sys.executable, 'tools/verify-api-reference.py', '--rust-only'])
 # Offline checks below read every platform's dependencies; fetch them all first.
 run(['cargo', 'fetch', '--locked'])
 run([sys.executable, 'tools/verify-dependency-isolation.py'])
+run([sys.executable, 'tools/test-attribution.py'])
 run([sys.executable, 'tools/attribution.py', '--check'])
 run([sys.executable, 'tools/verify-consumer-compat.py'])
 for example in ['first_use', 'replacement']:
