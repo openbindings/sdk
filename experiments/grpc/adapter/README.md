@@ -19,7 +19,7 @@ identifier included.
 | `src/reflect.rs` | Server Reflection for location-only sources. |
 | `src/descriptor.rs` | Native machinery: descriptors to a `DescriptorPool`, selector to `MethodDescriptor`, bound-closure range check. |
 | `src/discover.rs` | Offline catalog and drift reports. Never dials and never edits a document. |
-| `src/protojson.rs` | ProtoJSON between SDK `JsonValue`s and `DynamicMessage`s, with no JSON text. Its test module `map_choice` covers a map and a real `oneof`, in memory. |
+| `src/protojson.rs` | ProtoJSON between SDK `JsonValue`s and `DynamicMessage`s, with no JSON text. Its test module `map_choice` covers a map and a real `oneof`, in memory; `enum_imports` covers [enum values behind public imports](#enum-values-behind-public-imports). |
 | `src/protojson_examples.rs` | Test only: ordinary values through that conversion, both ways, in memory. |
 | `src/address.rs` | GRPC-D-02 dial-address grammar. |
 | `src/host.rs` | Host-supplied binding context (`LoopbackGrant`) and the single transport/target decision. |
@@ -34,7 +34,8 @@ identifier included.
 | `tests/value_roundtrip.rs` | Ordinary values through the protobuf codec under a resolved descriptor, in memory; JSON is only rendered. |
 | `tests/value_choice.rs`, `value_map.rs` | The same codec path for a message in a real `oneof` (no JSON) and for a `map<string, message>` (JSON only rendered). |
 | `tests/value_outer.rs` | The same codec path for outer fields beside that `oneof` or map (no JSON). |
-| `tests/relative_names.rs`, `RELATIVE-NAMES.md` | Relative type names behind public imports, offline, with one ignored test for a known case that silently binds the wrong type (see [limitations](#unsupported-forms-and-limitations)). |
+| `tests/relative_names.rs`, `RELATIVE-NAMES.md` | Relative message names behind public imports, offline, with one ignored test for a known case that silently binds the wrong type (see [limitations](#unsupported-forms-and-limitations)). |
+| `tests/enum_values.rs` | The same for enum fields, offline, with four ignored tests: three bind the wrong enum and one is refused (see [enum values](#enum-values-behind-public-imports)). |
 | `tests/fixtures/`, `tests/cross/` | Conformant OBIs (`stock.obi.json`: `sources.rpc` plus four bindings; `stock.reflect.obi.json`: location only), drift data and cross-corpus inputs. |
 | `proto/stock.proto`, `build.rs` | Generates the **test server only**. The adapter has no generated client. |
 
@@ -170,13 +171,18 @@ These are the prototype's choices, open to change.
 All of these are refused before dispatch unless noted:
 
 - **Not refused, silently wrong type:** a relative type name (no leading dot) in an embedded
-  descriptor set can bind to the wrong message with no error. In the known case, the intended
-  type is visible only through one chain of two public imports, and a type of the same name in
-  an outer package is also visible. prost-reflect 0.16.5 misses the second public import and
-  binds the outer type. In the test, `note` is then encoded as field 2 instead of field 1. This
-  is unresolved. `protoc` writes fully qualified names, so its output for that layout is refused
-  instead. Reflected sets use the same pool builder but are not tested for this. Workarounds and
-  untested forms are in [`tests/RELATIVE-NAMES.md`](tests/RELATIVE-NAMES.md).
+  descriptor set can bind to the wrong message or enum with no error. In the known case, the
+  intended type is visible only through one chain of two public imports, and a type of the same
+  name in an outer package is also visible. prost-reflect 0.16.5 misses the second public import
+  and binds the outer type. In the message test, `note` is then encoded as field 2 instead of
+  field 1. In the enum tests, `BLUE` is sent as 2 instead of 1, and a correct 1 is read as an
+  unnamed number (see [enum values](#enum-values-behind-public-imports)). This is unresolved.
+  `protoc` writes fully qualified names, so its output for that layout is expected to be refused
+  instead. Reflected sets use the same pool builder but are not tested for this.
+  [`tests/RELATIVE-NAMES.md`](tests/RELATIVE-NAMES.md) has the workarounds and the untested
+  forms. It describes messages, but its workarounds have the same effect on these enum fields:
+  a direct import of the declaring file binds the intended enum with either spelling, and a
+  fully qualified name behind two public imports is refused.
 - Location-only sources through `resolve`. Reflection needs `resolve_reflecting` or
   `attempt` (decision 11).
 - String `content` (single-file `.proto` text).
@@ -206,6 +212,75 @@ cargo test --locked
 
 The first build fetches the locked crates and the pinned SDK revision. Once they are fetched,
 add `--offline`. The tests bind 127.0.0.1 only.
+
+### Enum values behind public imports
+
+11 tests check enum fields whose type is two public imports away: 6 in `tests/enum_values.rs`
+(which enum is bound) and 5 in the `enum_imports` module of `src/protojson.rs` (which values
+cross as JSON). Four are controls and seven are ignored known limitations. All work in memory.
+The correct enum is `demo.cart.Shade` (`BLUE = 1`); the wrong one is `demo.Shade` (`BLUE = 2`).
+
+Run these from this directory, with Rust 1.88 or later, `protoc` on `PATH` and the locked
+dependencies already fetched. First check which prost-reflect is selected:
+
+```sh
+cargo tree --locked --offline -i prost-reflect
+```
+
+`prost-reflect v0.16.5` alone is the published crate, which `Cargo.lock` selects. A path after it
+means a local copy; the version number does not tell the two apart.
+
+**Default.** Both commands should pass, with either copy:
+
+```sh
+cargo test --locked --offline --test enum_values
+cargo test --locked --offline --lib protojson::enum_imports::
+```
+
+| Command | Expected |
+| --- | --- |
+| `--test enum_values` | 2 passed, 0 failed, 4 ignored |
+| `--lib protojson::enum_imports::` | 2 passed, 0 failed, 3 ignored |
+
+**Known-red probes.** These run only the ignored tests, which assert the correct answer. Run them
+separately, because Cargo stops at the first failing test target:
+
+```sh
+cargo test --locked --offline --test enum_values -- --ignored
+cargo test --locked --offline --lib protojson::enum_imports:: -- --ignored
+```
+
+| Command | Published 0.16.5 | Local copy of 0.16.5 |
+| --- | --- | --- |
+| `--test enum_values -- --ignored` | 0 passed, 4 failed | 4 passed, 0 failed |
+| `--lib protojson::enum_imports:: -- --ignored` | 0 passed, 3 failed | 3 passed, 0 failed |
+
+The local copy is a separate experiment. It is not in this directory, not selected and not
+qualified for adoption.
+
+A nonzero exit alone proves nothing. With the published crate, each failure must be the test's
+final `left == right` assertion, with the values below: on its `left` line, except the sent bytes,
+which are in the assertion message. The binding tests must show the same enum, or the same missing
+name, for `adapter` and `prost-reflect alone`:
+
+| Binding test (`known_limitation_two_public_hops_…`) | Published 0.16.5 | Correct |
+| --- | --- | --- |
+| `singular_binds_the_inner_enum`, `repeated_…`, `map_…` | `Ok("demo.Shade { BLUE = 2 }")` | `Ok("demo.cart.Shade { BLUE = 1 }")` |
+| `fully_qualified_binds_the_inner_enum` | `Err`: `name 'demo.cart.Shade' is not defined` (the adapter prefixes `content: `) | `Ok("demo.cart.Shade { BLUE = 1 }")` |
+
+| Value test (`known_limitation_two_public_hops_…`) | Published 0.16.5: sent | Published 0.16.5: JSON from the correct wire | Correct wire | Correct JSON |
+| --- | --- | --- | --- | --- |
+| `singular_crosses_blue` | `08 02` | `{"tone":1}` | `08 01` | `{"tone":"BLUE"}` |
+| `repeated_crosses_blue` | `12 03 02 00 02` | `{"tones":[1,"UNKNOWN",1]}` | `12 03 01 00 01` | `{"tones":["BLUE","UNKNOWN","BLUE"]}` |
+| `map_crosses_blue` | `1a 07 0a 03 73 6b 79 10 02` | `{"named":{"sky":1}}` | `1a 07 0a 03 73 6b 79 10 01` | `{"named":{"sky":"BLUE"}}` |
+
+So the seven are six wrong enums and one refusal. Any other failure is a different problem,
+including a panic at `a valid descriptor set`, `refused:` or a decode error.
+
+Not covered: reflected sets, live calls, a set that `protoc` wrote, and values under the fully
+qualified spelling behind two public imports. The correct wires are written by hand and checked
+against prost's own codec, on which prost-reflect is built, so that check is not fully
+independent.
 
 ### Map, oneof and value tests
 

@@ -2657,3 +2657,168 @@ mod map_choice {
         }
     }
 }
+
+/// `BLUE` through [`input_message`] and [`json_from_message`], against a typed peer that holds
+/// the correct schema, when `Shade` is two public imports away. The import graph and `Ask` are
+/// those of `tests/enum_values.rs`, which has the scoping rule and shows which enum is bound.
+///
+/// Only the relative name `Shade` is used here. The published prost-reflect 0.16.5 binds it to
+/// the wrong enum with no error, so wrong values cross both ways. `protoc` writes
+/// `.demo.cart.Shade` instead, which that version refuses, so no value crosses.
+///
+/// `known_limitation_` tests state the correct answer, fail with that version and are ignored.
+/// To run only those three:
+/// `cargo test --locked --offline --lib protojson::enum_imports:: -- --ignored`. "Enum values
+/// behind public imports" in `README.md` has the exact failures. A panic before the final
+/// comparison is a different problem.
+#[cfg(test)]
+mod enum_imports {
+    use std::collections::BTreeMap;
+
+    use prost::Message as _;
+
+    use super::*;
+
+    /// `case.proto` with its imports left open. Here `Shade` means `demo.cart.Shade`.
+    const CONTENT: &str = r#"{"file":[
+      {"name":"near.proto","package":"demo.cart","syntax":"proto3",
+       "enumType":[{"name":"Shade","value":[{"name":"UNKNOWN","number":0},{"name":"BLUE","number":1}]}]},
+      {"name":"outer.proto","package":"demo","syntax":"proto3",
+       "enumType":[{"name":"Shade","value":[{"name":"UNKNOWN","number":0},{"name":"BLUE","number":2}]}]},
+      {"name":"mid.proto","package":"demo.cart","syntax":"proto3","dependency":["near.proto"],"publicDependency":[0]},
+      {"name":"dep.proto","package":"demo.cart","syntax":"proto3","dependency":["mid.proto"],"publicDependency":[0]},
+      {"name":"case.proto","package":"demo.cart","syntax":"proto3","dependency":[$IMPORTS],
+       "messageType":[{"name":"Ask","field":[
+          {"name":"tone","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_ENUM","typeName":"Shade","jsonName":"tone"},
+          {"name":"tones","number":2,"label":"LABEL_REPEATED","type":"TYPE_ENUM","typeName":"Shade","jsonName":"tones"},
+          {"name":"named","number":3,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".demo.cart.Ask.NamedEntry","jsonName":"named"}],
+        "nestedType":[{"name":"NamedEntry","field":[
+            {"name":"key","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","jsonName":"key"},
+            {"name":"value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_ENUM","typeName":"Shade","jsonName":"value"}],
+           "options":{"mapEntry":true}}]}]}]}"#;
+
+    const TWO_HOPS: &str = r#""dep.proto","outer.proto""#;
+    /// [`TWO_HOPS`] and a direct import, which adds nothing new to what is visible.
+    const DIRECT: &str = r#""dep.proto","outer.proto","near.proto""#;
+
+    /// `demo.cart.Shade` and its `Ask`, by hand for prost's own codec.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, prost::Enumeration)]
+    #[repr(i32)]
+    enum PeerShade {
+        Unknown = 0,
+        Blue = 1,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct PeerAsk {
+        #[prost(enumeration = "PeerShade", tag = "1")]
+        tone: i32,
+        #[prost(enumeration = "PeerShade", repeated, tag = "2")]
+        tones: Vec<i32>,
+        #[prost(btree_map = "string, enumeration(PeerShade)", tag = "3")]
+        named: BTreeMap<String, i32>,
+    }
+
+    /// One `Ask`: the caller's JSON, the peer's value and the bytes the peer writes.
+    struct Case {
+        json: &'static str,
+        peer: PeerAsk,
+        wire: &'static [u8],
+    }
+
+    const BLUE: i32 = PeerShade::Blue as i32;
+    const UNKNOWN: i32 = PeerShade::Unknown as i32;
+
+    fn singular() -> Case {
+        Case {
+            json: r#"{"tone":"BLUE"}"#,
+            peer: PeerAsk {
+                tone: BLUE,
+                ..PeerAsk::default()
+            },
+            wire: b"\x08\x01",
+        }
+    }
+    fn repeated() -> Case {
+        Case {
+            json: r#"{"tones":["BLUE","UNKNOWN","BLUE"]}"#,
+            peer: PeerAsk {
+                tones: vec![BLUE, UNKNOWN, BLUE],
+                ..PeerAsk::default()
+            },
+            wire: b"\x12\x03\x01\x00\x01",
+        }
+    }
+    /// One entry, because the order of a map's entries on the wire is not defined.
+    fn map() -> Case {
+        Case {
+            json: r#"{"named":{"sky":"BLUE"}}"#,
+            peer: PeerAsk {
+                named: BTreeMap::from([("sky".to_owned(), BLUE)]),
+                ..PeerAsk::default()
+            },
+            wire: b"\x1a\x07\x0a\x03sky\x10\x01",
+        }
+    }
+
+    /// The caller's JSON is what the peer receives, and the peer's bytes are answered as that
+    /// JSON. One assertion over both directions, so a failure shows both.
+    #[track_caller]
+    fn assert_crosses(imports: &str, case: &Case) {
+        let content = CONTENT.replace("$IMPORTS", imports);
+        let content = JsonValue::parse(&content).expect("test descriptor JSON");
+        let ask = crate::descriptor::pool(content.view())
+            .expect("a valid descriptor set")
+            .get_message_by_name("demo.cart.Ask")
+            .expect("Ask");
+
+        let input = JsonValue::parse(case.json).expect("test JSON");
+        let sent = input_message(&ask, &input)
+            .unwrap_or_else(|error| panic!("{}: refused: {error}", case.json))
+            .encode_to_vec();
+        let received = PeerAsk::decode(sent.as_slice()).expect("the peer decodes the request");
+        let answer = json_from_message(&ask, case.wire.to_vec().into())
+            .unwrap_or_else(|error| panic!("{:02x?}: {error}", case.wire));
+        let answer = answer.text().replace(char::is_whitespace, "");
+        assert_eq!(
+            (&received, answer.as_str()),
+            (&case.peer, case.json),
+            "sent {sent:02x?}, the peer writes {:02x?}",
+            case.wire
+        );
+    }
+
+    /// The hand-written wires are the ones prost's own codec writes, with no adapter or
+    /// descriptor involved. prost-reflect is built on prost, so this is not fully independent.
+    #[test]
+    fn control_the_typed_peer_writes_the_expected_wires() {
+        for case in [singular(), repeated(), map()] {
+            assert_eq!(case.peer.encode_to_vec(), case.wire, "{}", case.json);
+        }
+    }
+
+    #[test]
+    fn control_a_direct_import_crosses_blue() {
+        for case in [singular(), repeated(), map()] {
+            assert_crosses(DIRECT, &case);
+        }
+    }
+
+    #[test]
+    #[ignore = "known limitation: prost-reflect 0.16.5 binds demo.Shade, whose BLUE is 2"]
+    fn known_limitation_two_public_hops_singular_crosses_blue() {
+        assert_crosses(TWO_HOPS, &singular());
+    }
+
+    #[test]
+    #[ignore = "known limitation: prost-reflect 0.16.5 binds demo.Shade, whose BLUE is 2"]
+    fn known_limitation_two_public_hops_repeated_crosses_blue() {
+        assert_crosses(TWO_HOPS, &repeated());
+    }
+
+    #[test]
+    #[ignore = "known limitation: prost-reflect 0.16.5 binds demo.Shade, whose BLUE is 2"]
+    fn known_limitation_two_public_hops_map_crosses_blue() {
+        assert_crosses(TWO_HOPS, &map());
+    }
+}
