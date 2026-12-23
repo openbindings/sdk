@@ -338,7 +338,7 @@ one selects no lane. Compiled checks observe cancellation before and after the
 synchronous backend call.
 See the [execution policy](../crates/openbindings-json-schema-evaluator/README.md#execution-paths).
 
-Each Original value invocation starts a fresh evaluation allowance. Verdict and diagnostic
+Each Original value evaluation starts a fresh evaluation allowance. Verdict and diagnostic
 passes share what remains; diagnostic exhaustion preserves an established failure
 with incomplete problems. Required custom-meta evaluation debits its own evaluation
 allowance and the shared preparation allowance, so either exhaustion can return a

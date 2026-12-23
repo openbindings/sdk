@@ -22,7 +22,7 @@ use std::sync::Arc;
 /// returns no verdict. Exhausted diagnostics preserve an established failure
 /// with incomplete problems. These are not elapsed-time deadlines or total
 /// process-memory bounds.
-/// Each value invocation starts a fresh evaluation allowance; verdict and
+/// Each value evaluation starts a fresh evaluation allowance; verdict and
 /// diagnostic passes share what remains. Required custom-meta evaluation debits
 /// its own evaluation allowance and the enclosing preparation attempt, so either
 /// exhaustion can return a preparation limit.

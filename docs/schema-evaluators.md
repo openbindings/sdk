@@ -179,7 +179,7 @@ performance and host qualification remains separate; older exact dependency-
 accounting receipts do not define the current public contract.
 
 The built-in evaluator's `Limits::evaluation_sdk_work_units` and
-`Limits::evaluation_sdk_reservation_bytes` apply to each value invocation. Verdict
+`Limits::evaluation_sdk_reservation_bytes` apply to each value evaluation. Verdict
 and diagnostic passes share its remaining allowance; repeated evaluations start
 fresh. Outcome calls can instead use the compiled lane, which enforces the same
 work cap and search ceiling and admits values by static admission and peak

@@ -31,6 +31,10 @@ in [OBI-01](https://github.com/openbindings/spec/blob/7f9d9b6980325d4ad90e7696ff
 the same bytes can yield different values across parsers. Context is an opaque
 JSON object the caller provides by value on each attempt. It can carry a
 credential, an approval or a configuration value the artifact does not supply.
+In an invocation request it holds what the OpenBindings specification calls
+binding context. A source check or pull uses the same object for what the kind
+needs to reach the source. Reading a source is not an invocation through one of its
+bindings, so that is not binding context.
 The SDK refuses ambiguity without interpreting members, using the exact JSON's
 existing duplicate index. Every request decoder
 that admits a context member applies the same check and reports it through its

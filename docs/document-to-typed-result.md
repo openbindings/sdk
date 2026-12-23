@@ -244,7 +244,7 @@ Only `Fails` establishes a mismatch. A preparation failure, `Undefined` or
 `NoVerdict` has its own local diagnostic. For example, an unavailable resource
 may prevent a verdict. None of these outcomes is an invocation terminal.
 
-When context is stored per source, call
+When you keep context per source, call
 `invoker.select(&request.interface, &request.address)` before loading it.
 Read the returned binding's `source()`, then use
 `OperationRequest::binding(interface, binding.key()).with_context(context)`

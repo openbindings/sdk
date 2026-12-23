@@ -11,7 +11,7 @@ A Rust kind implementation supplies the protocol behavior through the SDK's
 optional interface traits. The project calls packaged kind implementations kind
 adapters, such as the OpenAPI kind adapter. The application
 constructs it with host configuration, chooses which binding to invoke or source
-to pull, supplies runtime context, and decides which document edits to adopt.
+to pull, supplies context, and decides which document edits to adopt.
 The SDK supplies checked calls and exact JSON. Applications supply kind-specific
 transports, credential storage and routing, and decide retries.
 
@@ -383,7 +383,7 @@ implements it for two local kinds. Its hook accepts a
 `CheckSourceRequest` containing `{kind, data?, context?}` and returns a
 `CheckResult` or `CheckFailure`. A `CheckResult::Checked` carries the source
 entry the kind stands behind, possibly completed or normalized as its rules
-allow. It excludes runtime context. It changes no document and performs none
+allow. It excludes the request's context. It changes no document and performs none
 of the source's operations. Disclose any execution needed to check it before
 the application calls `check_source`. The SDK checks carrier size and matching
 request/response kinds; availability, trust and kind-specific validity remain
@@ -697,7 +697,7 @@ kind and exact data, with absent data distinct from JSON null. Changing any of
 these starts with no kept context; acquire what the producer asks for again.
 
 Secrets never go in documents or diagnostics. Keep credentials and approvals
-in separately supplied runtime `Context`, or host configuration with a clear
+in separately supplied `Context`, or host configuration with a clear
 lifetime. Do not copy context into source data, binding data, reports,
 descriptions, messages, error codes or error data. Redacted SDK `Debug` output
 does not sanitize your own logs or serialization.
@@ -728,7 +728,7 @@ The SDK cannot prove a no-effects claim. It also does not reject a kind implemen
 unsupported claim of cancellation, so test that your mapping is truthful.
 
 Use `ContextChallenge::try_from` on an exact `{message, schema}` object and
-`InvocationError::challenge` for missing runtime context. The schema is an
+`InvocationError::challenge` for missing binding context. The schema is an
 object-form schema for the next attempt's context; mark secret properties
 `writeOnly`. The challenge is a request, not permission to release credentials.
 Use titled `oneOf` branches for alternatives and the optional `oauth2` annotation

@@ -208,7 +208,7 @@ fn prepare_bounded(schema: &Schema, resources: &ExternalSchemas)
 | `total_pattern_memory` | 64 MiB | Immutable pattern-program representation |
 | `evaluation_sdk_reservation_bytes` | 48 MiB | Original SDK storage reservations, with completed comparison scratch released; compiled peak scratch admission |
 
-Each Original value invocation starts a fresh evaluation allowance. Verdict and diagnostic
+Each Original value evaluation starts a fresh evaluation allowance. Verdict and diagnostic
 passes share what remains; diagnostic exhaustion preserves an established failure
 with incomplete problems. Required custom-meta evaluation debits both its own
 evaluation allowance and the enclosing preparation Attempt, so either exhaustion

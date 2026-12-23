@@ -17,10 +17,10 @@ For a complete protocol implementation walkthrough, read
 `DefaultOperationInvoker::new(provider)` supplies that implementation over a
 binding invoker. Neither invoker checks the operation's value schemas. A caller
 can evaluate them separately before sending or using each value. A request can
-also carry binding context, which gives the selected binding information beyond
-the document's declarations and the operation's input and output values. The
-binding's source kind interprets that context. A request can leave it out. Some
-bindings cannot proceed without it, and others need none. The SDK chooses no
+also carry binding context: information the realization uses for this invocation,
+apart from the operation's input and output values and the source and binding
+declarations. The kind of the binding's source governs its meaning. A request can
+leave it out. Some bindings cannot proceed without it, and others use none. The SDK chooses no
 async runtime, registry, transport, credential store or retry policy.
 
 In-process requests retain the complete proof, including any draft native
@@ -158,13 +158,13 @@ and `OperationInvoker` implementation need `BindingInvoker + CanActOnKind`,
 even with an explicit binding.
 
 Call `DefaultOperationInvoker::select(&interface, &address)` before loading
-source-specific context. It returns an `openbindings::Binding`, with its
+context you keep for each source. It returns an `openbindings::Binding`, with its
 key, source and operation, using only the document, address and the provider's
 `CanActOnKind::can_act_on`. It performs no schema work, context access or
-provider invocation. Read `binding.source()`, load that source's stored context,
+provider invocation. Read `binding.source()`, load the context you keep for it,
 then pass the selected key in `OperationRequest::binding(interface, binding.key())`
 with that context to `invoke` or `preflight`. This explicit binding keeps the
-later attempt on the source whose context you loaded. Selection checks the whole
+later attempt on the source you loaded context for. Selection checks the whole
 ordered list's operation membership before support queries. It does not admit
 the address: an empty ordered list or an empty key in that list returns
 `ERR_BINDING_NOT_FOUND`, while `invoke` and `preflight` reject those malformed
