@@ -1214,6 +1214,54 @@ test("serve completes input on a close frame: a read that ends first is transpor
   );
 });
 
+test("serve drops a late value and a late text that is no frame at all, and still refuses other late frames", async () => {
+  const dropped = [
+    '{"kind":"input","value":1}',
+    '{"kind":"input","value":',
+    "[]",
+    '{"kind":"close"}',
+  ];
+  const refused = [openFrame("server"), '{"kind":"rewind"}'];
+  for (const late of [...dropped, ...refused]) {
+    let read = false;
+    const stub = stubEnd(
+      async (i) => {
+        if (i === 0) return openFrame("server");
+        if (i > 1) return pending();
+        while (stub.written.length === 0) await tick();
+        read = true;
+        return late;
+      },
+      async (_frame, i) => {
+        // The unread outputs hold the provider, so the attempt is still running when the message is read.
+        if (i === 0) await ticks(20);
+        return "accepted";
+      },
+    );
+    await serveOperationInvoker(local().invoker, stub.end, HOST);
+    assert(read, `${late}: read`);
+    equal(
+      stub.written[0],
+      '{"kind":"input_closed","binding":"server.b"}',
+      late,
+    );
+    const terminal = JSON.parse(stub.written.at(-1)!) as {
+      kind: string;
+      error?: { code: string };
+    };
+    if (refused.includes(late)) {
+      equal(terminal.error?.code, "ERR_FRAME_PROTOCOL", late);
+    } else {
+      equal(terminal.kind, "complete", late);
+      equal(
+        stub.written.length,
+        25,
+        `${late}: input_closed, 23 outputs, complete`,
+      );
+    }
+  }
+});
+
 test("serve releases its attempt when the carrier rejects, including while reads are pending", async () => {
   const cause = new Error("synthetic server carrier failure");
   const flood = local();
