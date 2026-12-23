@@ -667,11 +667,43 @@ JavaScript has no drop, and garbage collection releases nothing:
 - A delegate holds its exchange until the attempt settles, then calls
   `carrier.abort()`, the only cancellation the remote sees: there is no cancel
   frame. A preflight waits as long as its carrier unless its signal aborts.
-- A serving host must abort `end.signal` when its connection goes away.
+- A serving host must abort `end.signal` when the exchange is gone: its
+  connection was lost, or the caller ended it and nobody is left to answer. The
+  attempt is cancelled and nothing more is written.
   `serveOperationInvoker` resolves once the exchange is over, with its attempt
   settled and `end.end()` called; release what `admit` created by then.
 - Dispose SDK owners as elsewhere in this README. Views, records, `Json` and
   errors need no disposal.
+
+Some callers cancel and can still read the answer. One that sends a signal to a
+process is an example: the process can still write its standard output. Such a
+caller expects `ERR_CANCELLED`, so do not abort `end.signal`. Stop the served
+call instead:
+
+```js
+import { serveOperationInvoker } from "@openbindings/sdk/invocation";
+
+/** Serve one exchange. Abort `stop` when the caller cancels and can still read the answer. */
+export function serveUntilStopped(invoker, end, options, stop) {
+  const stoppable = {
+    invoke: (request, call) =>
+      invoker.invoke(request, {
+        ...call,
+        signal: AbortSignal.any([call.signal, stop]),
+      }),
+    preflight: (request, call) => invoker.preflight(request, call),
+  };
+  return serveOperationInvoker(stoppable, end, options);
+}
+```
+
+In that process, `process.once("SIGTERM", () => stop.abort())` on an
+`AbortController` named `stop` is enough, with `stop.signal` as the last
+argument. Output already sent stands, and a call that already ended keeps its
+result. Before the `open` frame there is no call to cancel: nothing is answered
+unless one still arrives, and otherwise the exchange ends when `read()` does or
+when you abort `end.signal`. This block is in `test/serve-until-stopped.test.mjs` in the SDK
+checkout, which runs it and checks that both copies match byte for byte.
 
 ### Evidence and limits
 

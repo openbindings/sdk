@@ -133,8 +133,8 @@ function admitted(invoke: () => unknown): Invocation | "refused" | undefined {
  * ERR_EXECUTION_FAILED, never the peer's: unusable host configuration or
  * limits, an `admit` callback or invoker that throws, an invoker that refuses
  * the request, or one that returns no lifecycle Invocation. A rejected carrier
- * read is ERR_TRANSPORT_CLOSED; aborting `end.signal` is cancellation and ends
- * the exchange without another frame. Resolves once the exchange is over: a terminal frame is written,
+ * read is ERR_TRANSPORT_CLOSED; aborting `end.signal` says that the exchange is
+ * gone, cancels the attempt and writes no further frame. Resolves once the exchange is over: a terminal frame is written,
  * the carrier closes or fails, or `end.signal` aborts. Nothing ends it on garbage
  * collection, so a host must abort `end.signal` when its connection goes away:
  * an attempt waiting on a carrier that neither answers nor aborts stays pending
