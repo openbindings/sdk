@@ -3,9 +3,9 @@
 //! value), the functions `call.rs` uses.
 //!
 //! Wire bytes and emitted members are written by hand. Nothing is dialed. Only singular
-//! `int32`, `int64`, `uint64`, string, enum and `bytes` fields, one repeated `int64` and one
-//! oneof of a string and an `int32` are covered, and `bytes` only as one padded standard
-//! base64 value.
+//! `int32`, `int64`, `uint64`, string, enum and `bytes` fields, one repeated `int64`, one
+//! oneof of a string and an `int32`, and a message of one string, singular and repeated, are
+//! covered, and `bytes` only as one padded standard base64 value.
 #![cfg(test)]
 
 use openbindings::{JsonKind, JsonMember, JsonRef, JsonValue};
@@ -18,7 +18,9 @@ use crate::{descriptor, protojson};
 /// lowerCamelCase forms. `reserved_count` and `prior_state` are proto3 `optional`, each in
 /// its synthetic oneof; the other fields have no presence. `Totals` has the 64-bit fields of
 /// `StockLevel` in `tests/value_roundtrip.rs`, under the same names and numbers. `Contact` is
-/// one real oneof, `channel`, of `email` or `extension`.
+/// one real oneof, `channel`, of `email` or `extension`. `Notes` has the two `Note` fields of
+/// that `StockLevel`, again under the same names and numbers; the JSON name of `top_note` is
+/// `remark`.
 const CONTENT: &str = r#"{"file":[{"name":"order.proto","package":"local.examples","syntax":"proto3",
   "messageType":[{"name":"Order","field":[
     {"name":"quantity","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","jsonName":"quantity"},
@@ -35,7 +37,12 @@ const CONTENT: &str = r#"{"file":[{"name":"order.proto","package":"local.example
    {"name":"Contact","field":[
     {"name":"email","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","oneofIndex":0,"jsonName":"email"},
     {"name":"extension","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","oneofIndex":0,"jsonName":"extension"}],
-    "oneofDecl":[{"name":"channel"}]}],
+    "oneofDecl":[{"name":"channel"}]},
+   {"name":"Note","field":[
+    {"name":"text","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","jsonName":"text"}]},
+   {"name":"Notes","field":[
+    {"name":"notes","number":5,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".local.examples.Note","jsonName":"notes"},
+    {"name":"top_note","number":10,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".local.examples.Note","jsonName":"remark"}]}],
   "enumType":[{"name":"State","value":[
     {"name":"STATE_UNSPECIFIED","number":0},{"name":"READY","number":1},{"name":"HELD","number":5}]}]}]}"#;
 
@@ -269,6 +276,80 @@ fn a_oneof_keeps_its_selection_even_at_a_default() {
         Some(("email", Value::String("ada@example.test".into()))),
         b"\x0a\x10ada@example.test",
         &[("email", r#""ada@example.test""#)],
+    );
+}
+
+/// `input` is read as a `Notes` encoded as `wire`, which is emitted as `expected`. The JSON
+/// is compared as values, so member order does not matter. Returns what was read and what was
+/// emitted.
+#[track_caller]
+fn assert_notes(input: &str, wire: &[u8], expected: &str) -> (DynamicMessage, JsonValue) {
+    let notes = declared("local.examples.Notes");
+    let value = JsonValue::parse(input).expect("test JSON");
+    let message = protojson::input_message(&notes, &value)
+        .unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+    assert_eq!(message.encode_to_vec(), wire, "{input}");
+
+    let value = protojson::json_from_message(&notes, wire.to_vec().into())
+        .unwrap_or_else(|error| panic!("{wire:02x?}: {error}"));
+    let wanted = JsonValue::parse(expected).expect("test JSON");
+    assert_eq!(
+        value.semantic_eq(&wanted),
+        Some(true),
+        "{wire:02x?}: emitted {}, expected {expected}",
+        value.text()
+    );
+    (message, value)
+}
+
+/// A singular message field has presence without `optional`. `text` has none, so giving it
+/// its default leaves the message empty but still present.
+#[test]
+fn an_empty_message_is_kept_and_an_absent_one_is_not_emitted() {
+    for input in ["{}", r#"{"remark":null}"#, r#"{"notes":[]}"#] {
+        let (message, _) = assert_notes(input, &[], "{}");
+        assert!(!message.has_field_by_name("top_note"), "{input}");
+    }
+    for input in [r#"{"remark":{}}"#, r#"{"remark":{"text":""}}"#] {
+        let (message, _) = assert_notes(input, &[0x52, 0x00], r#"{"remark":{}}"#);
+        assert!(message.has_field_by_name("top_note"), "{input}");
+    }
+}
+
+/// Unsorted, with a repeat, so neither sorting nor deduplication passes. Field-number order,
+/// whatever the order of the members, is this example's chosen expected wire and is checked
+/// of this encoder only; Protobuf does not require it.
+#[test]
+fn repeated_messages_keep_their_order_and_duplicates() {
+    let (_, value) = assert_notes(
+        r#"{"remark":{"text":"c"},"notes":[{"text":"b"},{"text":"a"},{"text":"b"}]}"#,
+        &[
+            0x2a, 0x03, 0x0a, 0x01, b'b', // notes, one record each: "b"
+            0x2a, 0x03, 0x0a, 0x01, b'a', // "a"
+            0x2a, 0x03, 0x0a, 0x01, b'b', // "b"
+            0x52, 0x03, 0x0a, 0x01, b'c', // top_note
+        ],
+        r#"{"notes":[{"text":"b"},{"text":"a"},{"text":"b"}],"remark":{"text":"c"}}"#,
+    );
+    let notes = value.view().get("notes").expect("an emitted member");
+    let texts: Vec<_> = (notes.elements().expect("an array"))
+        .map(|note| string(note.get("text").expect("an emitted member")))
+        .collect();
+    assert_eq!(texts, ["b", "a", "b"]);
+}
+
+/// An element has no presence of its own, so an empty one is a zero-length record, emitted as
+/// `{}`. It is in the middle, so dropping or moving it fails.
+#[test]
+fn an_empty_repeated_message_keeps_its_place() {
+    assert_notes(
+        r#"{"notes":[{"text":"b"},{},{"text":"a"}]}"#,
+        &[
+            0x2a, 0x03, 0x0a, 0x01, b'b', // "b"
+            0x2a, 0x00, // empty
+            0x2a, 0x03, 0x0a, 0x01, b'a', // "a"
+        ],
+        r#"{"notes":[{"text":"b"},{},{"text":"a"}]}"#,
     );
 }
 
