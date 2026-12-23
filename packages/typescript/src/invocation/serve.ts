@@ -265,7 +265,7 @@ async function relay(
         return fail(InvocationError.executionFailed());
       }
       const next = decodeInputFrame(text);
-      // After either closure a text that cannot be read at all could only be a late value, dropped like a readable one.
+      // After either closure, a text the frame scanner refuses as a whole is dropped, as a late value is.
       if (isBoundaryFailure(next) && next.pointer === "" && call.input.isClosed)
         continue;
       if (isBoundaryFailure(next) || next.kind === "open")

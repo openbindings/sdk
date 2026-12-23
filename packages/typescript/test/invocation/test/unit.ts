@@ -1214,10 +1214,11 @@ test("serve completes input on a close frame: a read that ends first is transpor
   );
 });
 
-test("serve drops a late value, readable or not, and still refuses a message that is none", async () => {
+test("serve drops a late value and a late text that is no frame at all, and still refuses other late frames", async () => {
   const dropped = [
     '{"kind":"input","value":1}',
     '{"kind":"input","value":',
+    "[]",
     '{"kind":"close"}',
   ];
   const refused = [openFrame("server"), '{"kind":"rewind"}'];
