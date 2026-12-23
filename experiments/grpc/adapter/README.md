@@ -19,7 +19,7 @@ identifier included.
 | `src/reflect.rs` | Server Reflection for location-only sources. |
 | `src/descriptor.rs` | Native machinery: descriptors to a `DescriptorPool`, selector to `MethodDescriptor`, bound-closure range check. |
 | `src/discover.rs` | Offline catalog and drift reports. Never dials and never edits a document. |
-| `src/protojson.rs` | ProtoJSON between SDK `JsonValue`s and `DynamicMessage`s, with no JSON text. Its test module `map_choice` covers a map and a real `oneof`, in memory; `enum_imports` covers [enum values behind public imports](#enum-values-behind-public-imports), `enum_compiled_json` covers [JSON for the compiled set](#json-for-the-compiled-set), and `value_gaps` covers [map keys, field masks and other value forms](#map-keys-field-masks-and-other-value-forms). |
+| `src/protojson.rs` | ProtoJSON between SDK `JsonValue`s and `DynamicMessage`s, with no JSON text. Its test module `map_choice` covers a map and a real `oneof`, in memory; `enum_imports` covers [enum values behind public imports](#enum-values-behind-public-imports), `enum_compiled_json` covers [JSON for the compiled set](#json-for-the-compiled-set), `value_gaps` covers [map keys, field masks and other value forms](#map-keys-field-masks-and-other-value-forms), and `value_presence` covers [JSON null and presence](#json-null-and-presence). |
 | `src/protojson_examples.rs` | Test only: ordinary values through that conversion, both ways, in memory. |
 | `src/address.rs` | GRPC-D-02 dial-address grammar. |
 | `src/host.rs` | Host-supplied binding context (`LoopbackGrant`) and the single transport/target decision. |
@@ -399,7 +399,8 @@ hand, and each map has one entry.
 
 42 tests cover maps, real `oneof`s and ordinary values: 11 in the `map_choice` library module
 and 31 in four companion files. The six `value_gaps` tests are counted separately, under
-[map keys, field masks and other value forms](#map-keys-field-masks-and-other-value-forms).
+[map keys, field masks and other value forms](#map-keys-field-masks-and-other-value-forms), and so
+are the four `value_presence` tests, under [JSON null and presence](#json-null-and-presence).
 
 | Tests | Count | Path | Described in |
 | --- | --- | --- | --- |
@@ -421,7 +422,7 @@ Check the counts as well as the exit status: a filter that matches nothing also 
 
 All 42 work in memory. None makes an RPC, so a pass says nothing about what a gRPC service
 accepts or returns. They use only prost and prost-reflect: this crate has no harness for a peer
-built on another protobuf implementation. Two separate C++ programs were run on a few other values
+built on another protobuf implementation. Three separate C++ programs were run on a few other values
 (see [C++ observations](#c-observations-outside-this-crate)).
 
 ### Ordinary value coverage
@@ -453,7 +454,7 @@ cargo test --locked --offline --test value_roundtrip
 | --- | --- | --- |
 | JSON names; enum names; exact 64-bit integers | yes, rendered only | yes, both ways |
 | Optional scalar or enum: explicit default kept, absent omitted | yes | yes |
-| Singular message: empty (`52 00`, `{"remark":{}}`) kept, absent omitted | yes | yes; `null` reads as absent |
+| Singular message: empty (`52 00`, `{"remark":{}}`) kept, absent omitted | yes | yes; `null` reads as absent here, unlike in the `google.protobuf.Value` field `setting` under [JSON null and presence](#json-null-and-presence) |
 | Repeated messages: order and duplicates | yes | yes |
 | Repeated messages: an empty element keeps its place | no | yes |
 | Singular message split across wire records: merged | yes; JSON from the merged wire only | yes, wire to JSON only |
@@ -633,10 +634,12 @@ Counts with the `Timestamp` test included, with published prost-reflect 0.16.5:
 That run's log names no commit. It gives SHA-256
 `2d9f14beec866c3cfdfdfbe90f27e4a4fc57aff702b48bb457674e59e3744937` for `src/protojson.rs` and the
 same `Cargo.lock` hash as below, but none for the other files in `src/`. The counts apply only to
-that source.
+that source, from before `value_presence`. For the counts with that module, see
+[JSON null and presence](#json-null-and-presence).
 
-**Historical counts.** The rest of this section, up to the list of what `value_gaps` does not cover,
-is about commit `13836f88`, from before the `Timestamp` test. Its counts do not include that test:
+**Historical counts.** Except where a later run is named, the rest of this section, up to the list of
+what `value_gaps` does not cover, is about commit `13836f88`, from before the `Timestamp` test. Its
+counts do not include that test:
 
 | Run at `13836f88`, with published prost-reflect 0.16.5 | Expected | Basis |
 | --- | --- | --- |
@@ -681,7 +684,7 @@ change `commit` and do not expect these hashes or counts. The copy and its `.tar
 temporary directory until you delete them.
 
 The 90 library tests in the earlier run are listed here. The later run has 91: the same groups, with
-6 in `value_gaps`.
+6 in `value_gaps`. The run with `value_presence` has 95: those 91 and its own 4.
 
 | Where | Tests |
 | --- | --- |
@@ -690,7 +693,7 @@ The 90 library tests in the earlier run are listed here. The later run has 91: t
 | `src/protojson_examples.rs` | 14 |
 | `bound` 9, `budget` 4, `discover` 14, `host` 5 | 32 |
 
-In both runs, the four ignored tests are the known enum limitations: three in `enum_imports` and one in
+In all three runs, the four ignored tests are the known enum limitations: three in `enum_imports` and one in
 `enum_compiled_json`.
 
 Not covered by `value_gaps`:
@@ -706,9 +709,9 @@ Not covered by `value_gaps`:
 
 #### C++ observations, outside this crate
 
-Two separate C++ programs were run, each with `protoc` 33.4 and the protobuf headers of the same
-release. Neither is bundled with this crate and no Cargo target runs them, so the commands above do
-not reproduce these results.
+Three separate C++ programs were run, each with `protoc` 33.4 and the protobuf headers of the same
+release. None is bundled with this crate and no Cargo target runs them, so the commands in this file
+do not reproduce these results.
 
 **Keys and masks.** The first program's log shows 44 checks passed and none failed. There are 11 for
 each value: 3 on a message built in C++, 4 from bytes and 4 from JSON.
@@ -730,5 +733,80 @@ wrote the same bytes and JSON as the Rust test expects, and read both, the `+01:
 Four of the 19 cover `2024-01-01T00:00:00.5Z`, which is read as the same half second and written back
 as `.500Z`; no Rust test tries that spelling.
 
+**Null and presence.** The third program also uses generated C++ code, for a message with the same two
+fields as in [JSON null and presence](#json-null-and-presence). Its log shows 100 checks passed and
+none failed:
+
+| Message | Checks | Matching Rust case |
+| --- | --- | --- |
+| Neither field, from `{}` and `{"limit":null}` | 15 | yes |
+| `setting` null, with `limit` omitted or null | 15 | yes |
+| `setting` `"x"`, with `limit` omitted or null | 15 | only with `limit` omitted; the 4 checks from `{"setting":"x","limit":null}` have none |
+| `setting` `"x"` and `limit` 7 | 11 | yes |
+| `setting` null and `limit` 7; `setting` 1.5; `setting` `false`; `limit` 0 | 44 | none |
+
+For the matching cases, C++ wrote the same bytes and JSON as the Rust tests expect, and read both. The
+Rust case with `limit` 7 alone has no C++ check, and neither does the typed `None`.
+
 The C++ programs never exchanged data with the Rust tests; they agree only on the same constants.
 Durations, non-finite floats and base64 have no C++ check.
+
+### JSON null and presence
+
+The four `value_presence` tests in `src/protojson.rs` check what JSON `null` means in two fields of one
+proto3 message: `google.protobuf.Value setting = 1` and `optional int32 limit = 2`. In `setting`,
+`null` is a present value. In `limit`, it is the same as leaving the field out. All work in memory.
+
+| JSON input | Wire | JSON output |
+| --- | --- | --- |
+| `{}` | empty | `{}` |
+| `{"limit":null}` | empty | `{}` |
+| `{"setting":null}` | `0a 02 08 00` | the same |
+| `{"setting":null,"limit":null}` | `0a 02 08 00` | `{"setting":null}` |
+| `{"setting":"x"}` | `0a 03 1a 01 78` | the same |
+| `{"limit":7}` | `10 07` | the same |
+| `{"setting":"x","limit":7}` | `0a 03 1a 01 78 10 07` | the same |
+
+| Test | Checks |
+| --- | --- |
+| `control_the_typed_peer_and_the_json_keys_are_as_written` | the table itself, without the adapter: a hand-written prost type writes and reads each wire, and each JSON text has the members it should |
+| `null_is_sent_as_present_only_in_the_value_field` | `input_message`: field presence, exact bytes, and the same value read back by the prost type |
+| `a_null_member_is_answered_only_for_a_present_null_value` | `json_from_message`: an absent field has no member, never a `null` one |
+| `a_none_written_as_null_is_present_only_in_the_value_field` | a Rust `None` serialized as `null`: present in `setting`, absent in `limit` |
+
+So a typed caller that means to leave a `Value` field unset must omit the member, not write `null`.
+
+To run the four, or the whole library, under the same conditions as above:
+
+```sh
+cargo test --locked --offline --lib protojson::value_presence::
+cargo test --locked --offline --lib
+```
+
+Counts with published prost-reflect 0.16.5. The two `value_gaps` rows are for the commands
+[above](#map-keys-field-masks-and-other-value-forms), whose filtered-out counts change:
+
+| Run | Expected | Basis |
+| --- | --- | --- |
+| all four | 4 passed, 0 failed, 0 ignored, 91 filtered out | recorded run |
+| whole library | 91 passed, 0 failed, 4 ignored | recorded run |
+| all six `value_gaps` | 6 passed, 0 failed, 0 ignored, 89 filtered out | counted from the source |
+| only the two in the `value_gaps` table | 2 passed, 0 failed, 0 ignored, 93 filtered out | counted from the source |
+
+That run's log names no commit. It gives SHA-256
+`501e8a535203fdb46d6f5cea74ba470efe5fd6414d737fa9a6347447c8517d1f` for `src/protojson.rs` and the
+same `Cargo.lock` hash as above, but none for the other files in `src/`. The counts apply only to
+that source.
+
+Not covered by `value_presence`:
+
+- **Other values:** a `Value` with no kind set, or holding a number, boolean, object or list; and
+  `null` inside a `Struct`, list, map, `oneof`, wrapper or `Any`.
+- **Other combinations:** `setting` null beside a present `limit`, `setting` `"x"` beside a null
+  `limit`, and an explicit `limit` of 0.
+- **Context:** an OBI, `resolve`, reflection, an RPC or an operation schema. The descriptor is written
+  by hand, with a local copy of `struct.proto`.
+- **Independence:** the prost type uses prost's own codec, on which prost-reflect is built. The
+  hand-written bytes are the stronger check. The
+  [C++ observations](#c-observations-outside-this-crate) come from another implementation, but they
+  do not run the adapter.

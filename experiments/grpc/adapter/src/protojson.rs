@@ -3159,3 +3159,243 @@ mod value_gaps {
         assert_answered(&update, wire, "mask", "unitCost");
     }
 }
+
+/// JSON `null` is a present value in a `google.protobuf.Value` field and the absent one in an
+/// ordinary `optional` field, through [`input_message`] and [`json_from_message`]. The wires
+/// are written by hand and checked against a typed peer on prost's own codec.
+///
+/// Only a singular `Value` holding `null` or a string is covered, beside an `optional int32`.
+/// Not tried here: a `Value` with no kind set, the other kinds, or `null` inside a `Struct`,
+/// list, map, `oneof`, wrapper or `Any`. No OBI, `resolve` or RPC is involved.
+#[cfg(test)]
+mod value_presence {
+    use std::collections::BTreeMap;
+
+    use prost::Message as _;
+    use prost_types::value::Kind as Held;
+
+    use super::*;
+
+    use Member::{Missing, Null, Present};
+
+    /// Proto3 `Preference { google.protobuf.Value setting = 1; optional int32 limit = 2; }`,
+    /// with a local copy of `struct.proto`.
+    const CONTENT: &str = r#"{"file":[
+      {"name":"google/protobuf/struct.proto","package":"google.protobuf","syntax":"proto3",
+       "messageType":[
+        {"name":"Struct","field":[{"name":"fields","number":1,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".google.protobuf.Struct.FieldsEntry","jsonName":"fields"}],
+         "nestedType":[{"name":"FieldsEntry","field":[
+           {"name":"key","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","jsonName":"key"},
+           {"name":"value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Value","jsonName":"value"}],
+           "options":{"mapEntry":true}}]},
+        {"name":"Value","field":[
+          {"name":"null_value","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_ENUM","typeName":".google.protobuf.NullValue","oneofIndex":0,"jsonName":"nullValue"},
+          {"name":"number_value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_DOUBLE","oneofIndex":0,"jsonName":"numberValue"},
+          {"name":"string_value","number":3,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","oneofIndex":0,"jsonName":"stringValue"},
+          {"name":"bool_value","number":4,"label":"LABEL_OPTIONAL","type":"TYPE_BOOL","oneofIndex":0,"jsonName":"boolValue"},
+          {"name":"struct_value","number":5,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Struct","oneofIndex":0,"jsonName":"structValue"},
+          {"name":"list_value","number":6,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.ListValue","oneofIndex":0,"jsonName":"listValue"}],
+         "oneofDecl":[{"name":"kind"}]},
+        {"name":"ListValue","field":[{"name":"values","number":1,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".google.protobuf.Value","jsonName":"values"}]}],
+       "enumType":[{"name":"NullValue","value":[{"name":"NULL_VALUE","number":0}]}]},
+      {"name":"presence.proto","package":"local.presence","syntax":"proto3",
+       "dependency":["google/protobuf/struct.proto"],
+       "messageType":[{"name":"Preference","field":[
+          {"name":"setting","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".google.protobuf.Value","jsonName":"setting"},
+          {"name":"limit","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","oneofIndex":0,"proto3Optional":true,"jsonName":"limit"}],
+        "oneofDecl":[{"name":"_limit"}]}]}]}"#;
+
+    /// `Preference`, by hand for prost's own codec.
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct Peer {
+        #[prost(message, optional, tag = "1")]
+        setting: Option<prost_types::Value>,
+        #[prost(int32, optional, tag = "2")]
+        limit: Option<i32>,
+    }
+
+    /// How a JSON object carries one name. A missing member and a `null` one are different.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Member {
+        Missing,
+        Null,
+        Present,
+    }
+
+    struct Case {
+        input: &'static str,
+        /// `setting` and `limit` as `input` carries them.
+        given: [Member; 2],
+        peer: Peer,
+        wire: &'static [u8],
+        answer: &'static str,
+        /// `setting` and `limit` as `answer` carries them.
+        answered: [Member; 2],
+    }
+
+    // Field 1 (0x0a) holds the `Value`: 0x08 is `null_value`, 0x1a is `string_value`. Field 2
+    // (0x10) is `limit`.
+    const EMPTY: &[u8] = &[];
+    const SETTING_NULL: &[u8] = &[0x0a, 0x02, 0x08, 0x00];
+
+    fn cases() -> [Case; 7] {
+        let null = || Some(Held::NullValue(0));
+        let text = || Some(Held::StringValue("x".to_owned()));
+        [
+            Case {
+                input: "{}",
+                given: [Missing, Missing],
+                peer: peer(None, None),
+                wire: EMPTY,
+                answer: "{}",
+                answered: [Missing, Missing],
+            },
+            Case {
+                input: r#"{"limit":null}"#,
+                given: [Missing, Null],
+                peer: peer(None, None),
+                wire: EMPTY,
+                answer: "{}",
+                answered: [Missing, Missing],
+            },
+            Case {
+                input: r#"{"setting":null}"#,
+                given: [Null, Missing],
+                peer: peer(null(), None),
+                wire: SETTING_NULL,
+                answer: r#"{"setting":null}"#,
+                answered: [Null, Missing],
+            },
+            Case {
+                input: r#"{"setting":null,"limit":null}"#,
+                given: [Null, Null],
+                peer: peer(null(), None),
+                wire: SETTING_NULL,
+                answer: r#"{"setting":null}"#,
+                answered: [Null, Missing],
+            },
+            // The positives: neither field null, each alone and then both.
+            Case {
+                input: r#"{"setting":"x"}"#,
+                given: [Present, Missing],
+                peer: peer(text(), None),
+                wire: &[0x0a, 0x03, 0x1a, 0x01, b'x'],
+                answer: r#"{"setting":"x"}"#,
+                answered: [Present, Missing],
+            },
+            Case {
+                input: r#"{"limit":7}"#,
+                given: [Missing, Present],
+                peer: peer(None, Some(7)),
+                wire: &[0x10, 0x07],
+                answer: r#"{"limit":7}"#,
+                answered: [Missing, Present],
+            },
+            Case {
+                input: r#"{"setting":"x","limit":7}"#,
+                given: [Present, Present],
+                peer: peer(text(), Some(7)),
+                wire: &[0x0a, 0x03, 0x1a, 0x01, b'x', 0x10, 0x07],
+                answer: r#"{"setting":"x","limit":7}"#,
+                answered: [Present, Present],
+            },
+        ]
+    }
+
+    fn peer(setting: Option<Held>, limit: Option<i32>) -> Peer {
+        Peer {
+            setting: setting.map(|kind| prost_types::Value { kind: Some(kind) }),
+            limit,
+        }
+    }
+    fn json(text: &str) -> JsonValue {
+        JsonValue::parse(text).expect("test JSON")
+    }
+    fn preference() -> MessageDescriptor {
+        crate::descriptor::pool(json(CONTENT).view())
+            .expect("test descriptor set")
+            .get_message_by_name("local.presence.Preference")
+            .expect("Preference")
+    }
+    fn member(value: &JsonValue, name: &str) -> Member {
+        match value.view().get(name).map(|member| member.kind()) {
+            None => Missing,
+            Some(JsonKind::Null) => Null,
+            Some(_) => Present,
+        }
+    }
+    /// `setting` and `limit` as `value` carries them.
+    fn members(value: &JsonValue) -> [Member; 2] {
+        ["setting", "limit"].map(|name| member(value, name))
+    }
+
+    /// The hand-written expectations alone, with no adapter or descriptor involved: the typed
+    /// peer writes and reads each wire, and each JSON text has the members its case claims.
+    #[test]
+    fn control_the_typed_peer_and_the_json_keys_are_as_written() {
+        for case in cases() {
+            let input = case.input;
+            assert_eq!(case.peer.encode_to_vec(), case.wire, "{input}");
+            let read = Peer::decode(case.wire).expect("the peer decodes");
+            assert_eq!(read, case.peer, "{input}");
+            assert_eq!(members(&json(input)), case.given, "{input}");
+            assert_eq!(members(&json(case.answer)), case.answered, "{input}");
+        }
+    }
+
+    #[test]
+    fn null_is_sent_as_present_only_in_the_value_field() {
+        let preference = preference();
+        for case in cases() {
+            let input = case.input;
+            let message = input_message(&preference, &json(input))
+                .unwrap_or_else(|error| panic!("{input}: refused: {error}"));
+            assert_eq!(
+                ["setting", "limit"].map(|name| message.has_field_by_name(name)),
+                [case.peer.setting.is_some(), case.peer.limit.is_some()],
+                "{input}"
+            );
+            let sent = message.encode_to_vec();
+            assert_eq!(sent, case.wire, "{input}");
+            let received = Peer::decode(sent.as_slice()).expect("the peer decodes");
+            assert_eq!(received, case.peer, "{input}");
+        }
+    }
+
+    /// The bytes are the typed peer's own. An absent field has no member, never a `null` one.
+    #[test]
+    fn a_null_member_is_answered_only_for_a_present_null_value() {
+        let preference = preference();
+        for case in cases() {
+            let wire = case.peer.encode_to_vec();
+            let answer = json_from_message(&preference, wire.clone().into())
+                .unwrap_or_else(|error| panic!("{wire:02x?}: {error}"));
+            let shown = answer.text();
+            assert_eq!(members(&answer), case.answered, "{wire:02x?}: {shown}");
+            assert_eq!(
+                answer.semantic_eq(&json(case.answer)),
+                Some(true),
+                "{wire:02x?}: answered {shown}, expected {}",
+                case.answer
+            );
+        }
+    }
+
+    /// A typed caller's `None`, serialized as `null` and not omitted, is a present null in
+    /// `setting` and nothing in `limit`. To leave `setting` alone, the member must be omitted.
+    #[test]
+    fn a_none_written_as_null_is_present_only_in_the_value_field() {
+        let preference = preference();
+        for (name, wire) in [("setting", SETTING_NULL), ("limit", EMPTY)] {
+            let given = JsonValue::from_native_with_limits(
+                &BTreeMap::from([(name, None::<i32>)]),
+                JsonLimits::default(),
+            )
+            .expect("a typed value converts");
+            assert_eq!(member(&given, name), Null, "{name}: {}", given.text());
+            let message = input_message(&preference, &given)
+                .unwrap_or_else(|error| panic!("{name}: refused: {error}"));
+            assert_eq!(message.encode_to_vec(), wire, "{name}");
+        }
+    }
+}
