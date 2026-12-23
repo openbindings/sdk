@@ -1236,7 +1236,11 @@ test("serve drops a message that arrives after the provider closed input, readab
     );
     await serveOperationInvoker(local().invoker, stub.end, HOST);
     assert(read, "the late message was read");
-    equal(stub.written[0], '{"kind":"input_closed","binding":"server.b"}');
+    equal(
+      stub.written[0],
+      '{"kind":"input_closed","binding":"server.b"}',
+      late,
+    );
     equal(
       stub.written.length,
       25,
