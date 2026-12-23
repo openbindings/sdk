@@ -27,10 +27,13 @@ Rules inferred from the existing DEPENDENCIES.json / THIRD-PARTY-NOTICES.txt:
   (including embedded licenses and micromap's copyrights.yml). SHA-256 covers
   original source bytes. Source notices have retrieved_from null. Notices found
   only in source comments are not collected.
-* A package has its own terms when a license file at its root, or in a license
-  directory there, holds the wording of a license. An AUTHORS or NOTICE file, a
-  third-party notice, a vendored directory's license and a file that only names
-  a license do not count. A package without its own terms is an error.
+* A package has its own terms when a license file at its root holds the wording of
+  a license. Its name may add only words of the package's declared license, as in
+  LICENSE-MIT, and .txt or .md. Another license file, such as LICENSE-vendored or
+  one in LICENSES, counts only if a root license file so named points to it. An
+  AUTHORS or NOTICE file, a third-party notice, a vendored directory's license and
+  a file that only names a license do not count. A package without its own terms is
+  an error.
 * Only when a package's sources lack its own terms, add its exact name/version
   entries in attribution/retrieved/index.json. These texts were extracted from
   the original checked-in notices, stored once by SHA-256, and retain the
@@ -99,10 +102,10 @@ INVENTORIES = (
 )
 
 
-LICENSE = r'(un)?licen[cs]e|copying|copyright'
+LICENSE = r'(?:un)?licen[cs]e|copying|copyright'
 LICENSE_DIRECTORY = re.compile(r'\.?licen[cs]es?', re.I)
 NOTICE = re.compile(rf'{LICENSE}|third[-_]?party|(.*[-_. ])?notices?([-_. ]|$)|authors(\.(txt|md))?$', re.I)
-THIRD_PARTY = re.compile(r'third[-_ ]?party', re.I)
+POINTED = re.compile(rf'(?:{LICENSE})[^/]*|{LICENSE_DIRECTORY.pattern}/[^/]+', re.I)
 # Wording from the operative text of a license, which a pointer to one lacks.
 TERMS = re.compile(
     r'permission is hereby granted|permission to use, copy, modify|redistribution and use in source and binary'
@@ -208,15 +211,18 @@ def is_notice(path):
     return bool(NOTICE.match(name) or any(LICENSE_DIRECTORY.fullmatch(d) for d in directories))
 
 
-def has_own_terms(notices):
-    """Whether a license file of the package itself, not of something it vendors, holds license wording."""
-    for path, data in notices:
-        *directories, name = path.removeprefix('upstream/').split('/')
-        licensed = LICENSE_DIRECTORY.fullmatch(directories[0]) if directories else re.match(LICENSE, name, re.I)
-        text = ' '.join(data.decode('utf-8', 'replace').split())
-        if licensed and len(directories) < 2 and not THIRD_PARTY.search(name) and TERMS.search(text):
-            return True
-    return False
+def names_own_license(path, declared):
+    named = re.fullmatch(rf'(?:{LICENSE})([^/]*)', path, re.I)
+    words = re.compile(r'[a-z]+|[0-9]+')
+    return bool(named) and set(words.findall(named[1].lower())) <= {*words.findall((declared or '').lower()), 'txt', 'md'}
+
+
+def has_own_terms(notices, declared):
+    """Whether a stored text, or a license file that is the package's own, holds license wording."""
+    texts = {path: ' '.join(data.decode('utf-8', 'replace').split()) for path, data, _ in notices}
+    own = {path for path in texts if names_own_license(path, declared)}
+    pointed = {path for path in texts if POINTED.fullmatch(path) and any(path in texts[file] for file in own)}
+    return any(TERMS.search(texts[path]) for path in own | pointed | {path for path, _, url in notices if url})
 
 
 def package_record(package, retrieved, texts):
@@ -238,13 +244,13 @@ def package_record(package, retrieved, texts):
         data = path.read_bytes()
         notices.append({"path": relative, "sha256": digest(data), "retrieved_from": None})
         bodies[relative] = normalized_text(data)
-        originals.append((relative, data))
-    if not has_own_terms(originals):
+        originals.append((relative, data, None))
+    if not has_own_terms(originals, package["license"]):
         for notice in retrieved.get((package["name"], package["version"]), []):
             notices.append(notice)
             bodies[notice["path"]] = normalized_text(texts[notice["sha256"]])
-            originals.append((notice["path"], texts[notice["sha256"]]))
-    if not has_own_terms(originals):
+            originals.append((notice["path"], texts[notice["sha256"]], notice["retrieved_from"]))
+    if not has_own_terms(originals, package["license"]):
         raise ValueError(
             f"no license terms for {package['name']} {package['version']}; "
             "provide a hash-verified, pinned offline supplement"

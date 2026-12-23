@@ -39,11 +39,15 @@ export interface FrameCarrier {
 /** The serving side of one exchange, adapted from a host connection. */
 export interface FrameServerEnd {
   /**
-   * Next inbound input frame, or undefined once the caller ended input (a half-close, while
-   * `signal` is not aborted) or the exchange ended. Reject when the carrier failed to deliver
-   * input: the adapter settles its attempt ERR_TRANSPORT_CLOSED and writes that terminal if
-   * the exchange still takes output. That is transport loss, distinct from the caller's
-   * cancellation, which a host reports only by aborting `signal`.
+   * Next inbound input frame, or undefined once the inbound stream or the exchange ended. A
+   * `close` frame completes the caller's input. Undefined does not: a dead peer's TCP connection
+   * or pipe can end exactly like a finished one, so input still open then has broken off. When
+   * the end itself shows that the caller finished, as the end of a complete HTTP request does
+   * and an aborted one does not, return `{"kind":"close"}` there. Reject when the carrier failed
+   * to deliver input. The adapter treats a rejection, and undefined while input is open and
+   * `signal` is not aborted, as transport loss: it settles its attempt ERR_TRANSPORT_CLOSED and
+   * writes that terminal if the exchange still takes output. That is distinct from the caller's
+   * cancellation (see `signal`).
    */
   read(): Promise<string | undefined>;
   /**
@@ -57,9 +61,12 @@ export interface FrameServerEnd {
   /** End the outbound stream. Called once when the adapter is done with the exchange. */
   end(): void;
   /**
-   * Aborted when the caller ends the exchange or the connection is gone. The adapter treats
-   * it as cancellation of the served attempt (there is no cancel frame) and reads and writes
-   * nothing more. The host owns it: nothing else aborts it.
+   * Aborted when the exchange is gone: the connection was lost, or the caller ended it and
+   * nobody is left to answer. The adapter cancels the served attempt (there is no cancel frame)
+   * and reads and writes nothing more. The host owns it: nothing else aborts it. Do not abort
+   * it for a caller that cancels and can still read the answer: it would get no ERR_CANCELLED.
+   * Pass the served invoker a signal of your own instead, as the README's
+   * "Cancellation and release" shows.
    */
   readonly signal: AbortSignal;
 }
