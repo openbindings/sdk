@@ -652,7 +652,11 @@ cannot stop provider code already running, whose later `io` calls reject with
 `SettledError`. A delegate holds its exchange until settlement and then calls
 `carrier.abort()`, the only cancellation the remote sees. A preflight waits as
 long as its carrier unless its signal aborts. A serving host must abort
-`end.signal` when its connection goes away; `serveOperationInvoker` resolves
+`end.signal` when the exchange is gone, and nothing more is written. For a
+caller that cancels and can still read the answer, stop the served call with a
+signal of your own, so that it ends `ERR_CANCELLED`; the
+[package guide](../packages/typescript/README.md#cancellation-and-release)
+shows how. `serveOperationInvoker` resolves
 once the exchange is over, with its attempt settled and `end.end()` called.
 A `close` frame completes the peer's input. If `end.read()` gives undefined
 while input is still open, the attempt settles `ERR_TRANSPORT_CLOSED`, because

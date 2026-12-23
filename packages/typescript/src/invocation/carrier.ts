@@ -47,7 +47,7 @@ export interface FrameServerEnd {
    * to deliver input. The adapter treats a rejection, and undefined while input is open and
    * `signal` is not aborted, as transport loss: it settles its attempt ERR_TRANSPORT_CLOSED and
    * writes that terminal if the exchange still takes output. That is distinct from the caller's
-   * cancellation, which a host reports only by aborting `signal`, also after a `close` frame.
+   * cancellation (see `signal`).
    */
   read(): Promise<string | undefined>;
   /**
@@ -61,9 +61,12 @@ export interface FrameServerEnd {
   /** End the outbound stream. Called once when the adapter is done with the exchange. */
   end(): void;
   /**
-   * Aborted when the caller ends the exchange or the connection is gone. The adapter treats
-   * it as cancellation of the served attempt (there is no cancel frame) and reads and writes
-   * nothing more. The host owns it: nothing else aborts it.
+   * Aborted when the exchange is gone: the connection was lost, or the caller ended it and
+   * nobody is left to answer. The adapter cancels the served attempt (there is no cancel frame)
+   * and reads and writes nothing more. The host owns it: nothing else aborts it. Do not abort
+   * it for a caller that cancels and can still read the answer: it would get no ERR_CANCELLED.
+   * Pass the served invoker a signal of your own instead, as the README's
+   * "Cancellation and release" shows.
    */
   readonly signal: AbortSignal;
 }
