@@ -49,3 +49,5 @@ pub use tonic::Code;
 /// identifier. The unpublished candidate's proposed `openbindings.grpc@1` is
 /// deliberately not accepted: project tooling adopts an identifier only at publication.
 pub const PROTOTYPE_KIND: &str = "local.grpc.ac13";
+
+mod protojson_examples;
