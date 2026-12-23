@@ -2221,3 +2221,439 @@ mod width {
         }
     }
 }
+
+/// Messages in a map and in a real `oneof`, with ordinary, absent and empty values, through
+/// the adapter's own [`input_message`] and [`json_from_message`]. Expected values and wires
+/// are written by hand. Map entries and members are compared by value, never by order.
+///
+/// `picked` and `title` exclude each other: the descriptor says so, and a wire that sends
+/// both in turn is answered with the last. Split `picked` records, repeated map keys and
+/// outer values beside inner ones are valid wires too, and are answered by their protobuf
+/// meaning. Only declared fields are looked at. JSON that names both choices is not tried
+/// here, nor is a malformed wire or a limit, and no OBI, `resolve` or RPC is involved.
+#[cfg(test)]
+mod map_choice {
+    use std::collections::BTreeMap;
+
+    use prost::Message as _;
+    use prost_reflect::{MapKey, ReflectMessage as _, Value};
+
+    use super::*;
+
+    /// A `StockLevel` with `count`, an `optional` `held`, a map, and a real `oneof` of `picked`
+    /// and `title`. Map values and `picked` are themselves `StockLevel`s.
+    const CONTENT: &str = r#"{"file":[{"name":"map_choice.proto","package":"local.b1","syntax":"proto3",
+      "messageType":[{"name":"StockLevel","field":[
+        {"name":"count","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","jsonName":"count"},
+        {"name":"held","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","oneofIndex":1,"proto3Optional":true,"jsonName":"held"},
+        {"name":"stock_map","number":13,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".local.b1.StockLevel.StockMapEntry","jsonName":"stockMap"},
+        {"name":"picked","number":14,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".local.b1.StockLevel","oneofIndex":0,"jsonName":"picked"},
+        {"name":"title","number":15,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","oneofIndex":0,"jsonName":"title"}],
+        "nestedType":[{"name":"StockMapEntry","field":[
+          {"name":"key","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","jsonName":"key"},
+          {"name":"value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".local.b1.StockLevel","jsonName":"value"}],
+          "options":{"mapEntry":true}}],
+        "oneofDecl":[{"name":"selection"},{"name":"_held"}]}]}]}"#;
+
+    /// A `StockLevel` as plain data; `held` and `choice` keep their presence.
+    #[derive(Debug, Default, PartialEq)]
+    struct Level {
+        count: i32,
+        held: Option<i32>,
+        stock_map: BTreeMap<String, Level>,
+        choice: Option<Choice>,
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Choice {
+        Picked(Box<Level>),
+        Title(String),
+    }
+
+    fn child(count: i32, held: Option<i32>) -> Level {
+        Level {
+            count,
+            held,
+            ..Level::default()
+        }
+    }
+    fn holding<const N: usize>(entries: [(&str, Level); N]) -> Level {
+        Level {
+            stock_map: entries.map(|(key, value)| (key.to_owned(), value)).into(),
+            ..Level::default()
+        }
+    }
+    fn choosing(choice: Choice) -> Level {
+        Level {
+            choice: Some(choice),
+            ..Level::default()
+        }
+    }
+
+    fn json(text: &str) -> JsonValue {
+        JsonValue::parse(text).expect("test JSON")
+    }
+    fn descriptor() -> MessageDescriptor {
+        crate::descriptor::pool(json(CONTENT).view())
+            .expect("test descriptor set")
+            .get_message_by_name("local.b1.StockLevel")
+            .expect("StockLevel")
+    }
+
+    /// Every declared field present in `message`, by the message's own presence.
+    fn read(message: &DynamicMessage) -> Level {
+        let descriptor = message.descriptor();
+        let mut level = Level::default();
+        for field in descriptor.fields() {
+            if !message.has_field(&field) {
+                continue;
+            }
+            match (field.name(), message.get_field(&field).into_owned()) {
+                ("count", Value::I32(count)) => level.count = count,
+                ("held", Value::I32(held)) => level.held = Some(held),
+                ("stock_map", Value::Map(entries)) => {
+                    for (key, value) in entries {
+                        let (MapKey::String(key), Value::Message(value)) = (key, value) else {
+                            panic!("stock_map holds strings to messages")
+                        };
+                        level.stock_map.insert(key, read(&value));
+                    }
+                }
+                ("picked", Value::Message(inner)) => {
+                    let choice = Choice::Picked(Box::new(read(&inner)));
+                    assert_eq!(level.choice.replace(choice), None, "two choices");
+                }
+                ("title", Value::String(title)) => {
+                    let choice = Choice::Title(title);
+                    assert_eq!(level.choice.replace(choice), None, "two choices");
+                }
+                (name, value) => panic!("{name} is {value:?}"),
+            }
+        }
+        level
+    }
+
+    /// `text` is read as `expected`. What that message encodes to, and each hand-written
+    /// wire, is answered as `text`, and the answer itself is read as `expected` again.
+    #[track_caller]
+    fn assert_crosses(text: &str, wires: &[&[u8]], expected: &Level) {
+        let descriptor = descriptor();
+        let message = input_message(&descriptor, &json(text))
+            .unwrap_or_else(|error| panic!("{text}: refused: {error}"));
+        assert_eq!(&read(&message), expected, "{text}: input");
+
+        let encoded = message.encode_to_vec();
+        for wire in wires.iter().copied().chain([encoded.as_slice()]) {
+            let answer = json_from_message(&descriptor, wire.to_vec().into())
+                .unwrap_or_else(|error| panic!("{text}: {wire:02x?}: {error}"));
+            assert_eq!(
+                answer.semantic_eq(&json(text)),
+                Some(true),
+                "{wire:02x?}: answered {}, expected {text}",
+                answer.text()
+            );
+            let again = input_message(&descriptor, &answer)
+                .unwrap_or_else(|error| panic!("{}: refused: {error}", answer.text()));
+            assert_eq!(&read(&again), expected, "{text}: {wire:02x?}: read again");
+        }
+    }
+
+    // Keys: 0x10 `held`, 0x6a `stock_map`, 0x72 `picked`, 0x7a `title`; inside a map
+    // entry, 0x0a is the key and 0x12 the value.
+
+    #[test]
+    fn held_zero_is_present_and_absent_held_is_not() {
+        assert_crosses(r#"{"held":0}"#, &[&[0x10, 0x00]], &child(0, Some(0)));
+        assert_crosses("{}", &[&[]], &Level::default());
+    }
+
+    #[test]
+    fn picked_and_title_stay_distinct_choices() {
+        assert_crosses(
+            r#"{"picked":{"count":4,"held":0}}"#,
+            &[
+                &[0x72, 0x04, 0x08, 0x04, 0x10, 0x00],
+                &[0x72, 0x04, 0x10, 0x00, 0x08, 0x04],
+            ],
+            &choosing(Choice::Picked(Box::new(child(4, Some(0))))),
+        );
+        // Without `held`, the same choice has no `held` member.
+        assert_crosses(
+            r#"{"picked":{"count":4}}"#,
+            &[&[0x72, 0x02, 0x08, 0x04]],
+            &choosing(Choice::Picked(Box::new(child(4, None)))),
+        );
+        assert_crosses(
+            r#"{"title":"B"}"#,
+            &[&[0x7a, 0x01, b'B']],
+            &choosing(Choice::Title("B".to_owned())),
+        );
+    }
+
+    /// `picked` and `title` share the one real `oneof`. `held` is alone in the synthetic
+    /// one that carries its presence, and the other fields are in none.
+    #[test]
+    fn only_picked_and_title_exclude_each_other() {
+        let descriptor = descriptor();
+        for (name, expected) in [
+            ("count", None),
+            ("held", Some(("_held", true))),
+            ("stock_map", None),
+            ("picked", Some(("selection", false))),
+            ("title", Some(("selection", false))),
+        ] {
+            let field = descriptor.get_field_by_name(name).expect(name);
+            let group = field.containing_oneof();
+            let group = group.as_ref().map(|g| (g.name(), g.is_synthetic()));
+            assert_eq!(group, expected, "{name}");
+        }
+    }
+
+    /// Unlike a string without presence, `title` is kept at its default.
+    #[test]
+    fn an_empty_title_is_still_the_choice() {
+        assert_crosses(
+            r#"{"title":""}"#,
+            &[&[0x7a, 0x00]],
+            &choosing(Choice::Title(String::new())),
+        );
+    }
+
+    /// The control: both choices in one valid wire, one after the other. Were they ordinary
+    /// fields, both would be answered. Switching back starts from an empty `picked`, so
+    /// `count` does not return.
+    #[test]
+    fn a_later_choice_on_the_wire_replaces_the_earlier_one() {
+        let count: &[u8] = &[0x72, 0x02, 0x08, 0x04]; // picked { count: 4 }
+        let held: &[u8] = &[0x72, 0x02, 0x10, 0x00]; // picked { held: 0 }
+        let title: &[u8] = &[0x7a, 0x01, b'B']; // title: "B"
+        let untitled: &[u8] = &[0x7a, 0x00]; // title: ""
+        assert_crosses(
+            r#"{"title":"B"}"#,
+            &[&[count, title].concat()],
+            &choosing(Choice::Title("B".to_owned())),
+        );
+        assert_crosses(
+            r#"{"title":""}"#,
+            &[&[count, untitled].concat()],
+            &choosing(Choice::Title(String::new())),
+        );
+        assert_crosses(
+            r#"{"picked":{"count":4}}"#,
+            &[&[title, count].concat()],
+            &choosing(Choice::Picked(Box::new(child(4, None)))),
+        );
+        assert_crosses(
+            r#"{"picked":{"held":0}}"#,
+            &[&[count, title, held].concat()],
+            &choosing(Choice::Picked(Box::new(child(0, Some(0))))),
+        );
+    }
+
+    #[test]
+    fn an_empty_child_is_present() {
+        assert_crosses(
+            r#"{"stockMap":{"a":{}}}"#,
+            &[&[0x6a, 0x05, 0x0a, 0x01, b'a', 0x12, 0x00]],
+            &holding([("a", Level::default())]),
+        );
+        assert_crosses(
+            r#"{"picked":{}}"#,
+            &[&[0x72, 0x00]],
+            &choosing(Choice::Picked(Box::default())),
+        );
+    }
+
+    #[test]
+    fn two_map_entries_keep_their_own_values_in_either_order() {
+        let a = [0x6a, 0x07, 0x0a, 0x01, b'a', 0x12, 0x02, 0x08, 0x04]; // count = 4
+        let b = [0x6a, 0x07, 0x0a, 0x01, b'b', 0x12, 0x02, 0x10, 0x00]; // held = 0
+        assert_crosses(
+            r#"{"stockMap":{"a":{"count":4},"b":{"held":0}}}"#,
+            &[&[a, b].concat(), &[b, a].concat()],
+            &holding([("a", child(4, None)), ("b", child(0, Some(0)))]),
+        );
+    }
+
+    // Valid wires that are not the ones an encoder writes. The records and what they mean are
+    // those of `tests/value_choice.rs`, `value_map.rs` and `value_outer.rs`, which stop at
+    // the protobuf value or its plain rendering.
+
+    const COUNT: &[u8] = &[0x08, 0x09]; // the outer count = 9
+    const HELD_ZERO: &[u8] = &[0x10, 0x00]; // the outer held = 0
+
+    const PICKED_COUNT: &[u8] = &[0x72, 0x02, 0x08, 0x04]; // count = 4
+    const PICKED_HELD: &[u8] = &[0x72, 0x02, 0x10, 0x05]; // held = 5
+    const PICKED_HELD_ZERO: &[u8] = &[0x72, 0x02, 0x10, 0x00];
+    const PICKED_EMPTY: &[u8] = &[0x72, 0x00];
+
+    const A_COUNT: &[u8] = &[0x6a, 0x07, 0x0a, 0x01, b'a', 0x12, 0x02, 0x08, 0x04]; // count = 4
+    const A_HELD: &[u8] = &[0x6a, 0x07, 0x0a, 0x01, b'a', 0x12, 0x02, 0x10, 0x05]; // held = 5
+    const A_HELD_ZERO: &[u8] = &[0x6a, 0x07, 0x0a, 0x01, b'a', 0x12, 0x02, 0x10, 0x00];
+    const A_EMPTY: &[u8] = &[0x6a, 0x05, 0x0a, 0x01, b'a', 0x12, 0x00];
+    const B_HELD: &[u8] = &[0x6a, 0x07, 0x0a, 0x01, b'b', 0x12, 0x02, 0x10, 0x05]; // held = 5
+
+    fn picked(count: i32, held: Option<i32>) -> Level {
+        choosing(Choice::Picked(Box::new(child(count, held))))
+    }
+    /// `inside` with the outer `count = 9` and `held = 0` beside it.
+    fn beside(inside: Level) -> Level {
+        Level {
+            count: 9,
+            held: Some(0),
+            ..inside
+        }
+    }
+
+    /// Records of `picked` with no other choice between them are one `picked`: each adds or
+    /// replaces only the fields it carries, and an empty one clears nothing.
+    #[test]
+    fn split_picked_records_are_answered_as_one() {
+        assert_crosses(
+            r#"{"picked":{"count":4,"held":5}}"#,
+            &[
+                &[PICKED_COUNT, PICKED_HELD].concat(),
+                &[PICKED_HELD, PICKED_COUNT].concat(),
+                &[PICKED_COUNT, PICKED_HELD, PICKED_EMPTY].concat(),
+            ],
+            &picked(4, Some(5)),
+        );
+        // A later zero replaces `held` and is still present; `count` stays.
+        assert_crosses(
+            r#"{"picked":{"count":4,"held":0}}"#,
+            &[
+                &[PICKED_COUNT, PICKED_HELD_ZERO].concat(),
+                &[PICKED_COUNT, PICKED_HELD, PICKED_HELD_ZERO].concat(),
+            ],
+            &picked(4, Some(0)),
+        );
+    }
+
+    /// Unlike `picked`, a repeated key does not merge: its last value is the whole value, even
+    /// when empty. The answer has one member for the key, and other keys keep theirs.
+    #[test]
+    fn a_repeated_map_key_is_answered_with_its_last_value() {
+        assert_crosses(
+            r#"{"stockMap":{"a":{"held":5}}}"#,
+            &[&[A_COUNT, A_HELD].concat()],
+            &holding([("a", child(0, Some(5)))]),
+        );
+        assert_crosses(
+            r#"{"stockMap":{"a":{"count":4}}}"#,
+            &[&[A_HELD, A_COUNT].concat()],
+            &holding([("a", child(4, None))]),
+        );
+        assert_crosses(
+            r#"{"stockMap":{"a":{"held":0}}}"#,
+            &[&[A_COUNT, A_HELD_ZERO].concat()],
+            &holding([("a", child(0, Some(0)))]),
+        );
+        assert_crosses(
+            r#"{"stockMap":{"a":{},"b":{"held":5}}}"#,
+            &[&[A_COUNT, B_HELD, A_EMPTY].concat()],
+            &holding([("a", Level::default()), ("b", child(0, Some(5)))]),
+        );
+    }
+
+    /// The outer `count` and `held = 0` are answered beside the fields of the same names
+    /// inside, in three record orders beside `picked` and one beside the map, and do not
+    /// change how the inner ones combine.
+    #[test]
+    fn outer_values_are_answered_beside_inner_ones() {
+        assert_crosses(
+            r#"{"count":9,"held":0,"picked":{"count":4,"held":5}}"#,
+            &[
+                &[COUNT, HELD_ZERO, PICKED_COUNT, PICKED_HELD].concat(),
+                &[PICKED_COUNT, COUNT, HELD_ZERO, PICKED_HELD].concat(),
+                &[PICKED_COUNT, PICKED_HELD, HELD_ZERO, COUNT].concat(),
+            ],
+            &beside(picked(4, Some(5))),
+        );
+        assert_crosses(
+            r#"{"count":9,"held":0,"stockMap":{"a":{"held":0},"b":{"held":5}}}"#,
+            &[&[A_COUNT, COUNT, B_HELD, HELD_ZERO, A_HELD_ZERO].concat()],
+            &beside(holding([
+                ("a", child(0, Some(0))),
+                ("b", child(0, Some(5))),
+            ])),
+        );
+        // The control: neither level supplies a field that only the other has.
+        assert_crosses(
+            r#"{"count":9,"picked":{"held":0}}"#,
+            &[&[COUNT, PICKED_HELD_ZERO].concat()],
+            &Level {
+                count: 9,
+                ..picked(0, Some(0))
+            },
+        );
+        assert_crosses(
+            r#"{"held":0,"stockMap":{"a":{"count":4}}}"#,
+            &[&[HELD_ZERO, A_COUNT].concat()],
+            &Level {
+                held: Some(0),
+                ..holding([("a", child(4, None))])
+            },
+        );
+    }
+
+    /// The names of `StockLevel` inside a map value or a `oneof` are single words, spelled
+    /// alike in Protobuf and JSON. Here, under a descriptor of its own, every field has a
+    /// lowerCamelCase JSON name that differs from its proto name.
+    #[test]
+    fn map_values_and_choices_use_lower_camel_case_names() {
+        const STOCK: &str = r#"{"file":[{"name":"names.proto","package":"local.names","syntax":"proto3",
+          "messageType":[{"name":"Stock","field":[
+            {"name":"items_by_code","number":1,"label":"LABEL_REPEATED","type":"TYPE_MESSAGE","typeName":".local.names.Stock.ItemsByCodeEntry","jsonName":"itemsByCode"}],
+            "nestedType":[{"name":"ItemsByCodeEntry","field":[
+              {"name":"key","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","jsonName":"key"},
+              {"name":"value","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_MESSAGE","typeName":".local.names.Item","jsonName":"value"}],
+              "options":{"mapEntry":true}}]},
+           {"name":"Item","field":[
+            {"name":"item_count","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","jsonName":"itemCount"},
+            {"name":"reserved_count","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","oneofIndex":1,"proto3Optional":true,"jsonName":"reservedCount"},
+            {"name":"short_name","number":3,"label":"LABEL_OPTIONAL","type":"TYPE_STRING","oneofIndex":0,"jsonName":"shortName"},
+            {"name":"size_code","number":4,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","oneofIndex":0,"jsonName":"sizeCode"}],
+            "oneofDecl":[{"name":"label"},{"name":"_reserved_count"}]}]}]}"#;
+        let text = r#"{"itemsByCode":{
+            "a":{"itemCount":4,"reservedCount":0,"shortName":""},
+            "b":{"sizeCode":0}}}"#;
+        let wire: &[u8] = &[
+            0x0a, 0x0b, 0x0a, 0x01, b'a', 0x12, 0x06, // "a", a value of 6 bytes
+            0x08, 0x04, 0x10, 0x00, 0x1a, 0x00, // item_count, reserved_count, short_name
+            0x0a, 0x07, 0x0a, 0x01, b'b', 0x12, 0x02, // "b", a value of 2 bytes
+            0x20, 0x00, // size_code
+        ];
+        let descriptor = crate::descriptor::pool(json(STOCK).view())
+            .expect("test descriptor set")
+            .get_message_by_name("local.names.Stock")
+            .expect("Stock");
+
+        let answer = json_from_message(&descriptor, wire.to_vec().into()).expect("a JSON value");
+        assert_eq!(
+            answer.semantic_eq(&json(text)),
+            Some(true),
+            "answered {}, expected {text}",
+            answer.text()
+        );
+
+        // The emitted spelling is read back as the message that was sent.
+        let again = input_message(&descriptor, &answer).expect("the answer is read");
+        let sent = DynamicMessage::decode(descriptor, wire).expect("decodes");
+        assert_eq!(again, sent);
+        let entries = again.get_field_by_name("items_by_code").expect("the map");
+        let entries = entries.as_map().expect("a map");
+        assert_eq!(entries.len(), 2);
+        for (key, expected) in [
+            ("a", &["item_count", "reserved_count", "short_name"][..]),
+            ("b", &["size_code"][..]),
+        ] {
+            let item = entries[&MapKey::String(key.to_owned())]
+                .as_message()
+                .expect("a message");
+            for name in ["item_count", "reserved_count", "short_name", "size_code"] {
+                let present = item.has_field_by_name(name);
+                assert_eq!(present, expected.contains(&name), "{key}: {name}");
+            }
+        }
+    }
+}

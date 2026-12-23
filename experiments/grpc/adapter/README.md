@@ -19,7 +19,7 @@ identifier included.
 | `src/reflect.rs` | Server Reflection for location-only sources. |
 | `src/descriptor.rs` | Native machinery: descriptors to a `DescriptorPool`, selector to `MethodDescriptor`, bound-closure range check. |
 | `src/discover.rs` | Offline catalog and drift reports. Never dials and never edits a document. |
-| `src/protojson.rs` | ProtoJSON between SDK `JsonValue`s and `DynamicMessage`s, with no JSON text. |
+| `src/protojson.rs` | ProtoJSON between SDK `JsonValue`s and `DynamicMessage`s, with no JSON text. Its test module `map_choice` covers a map and a real `oneof`, in memory. |
 | `src/protojson_examples.rs` | Test only: ordinary values through that conversion, both ways, in memory. |
 | `src/address.rs` | GRPC-D-02 dial-address grammar. |
 | `src/host.rs` | Host-supplied binding context (`LoopbackGrant`) and the single transport/target decision. |
@@ -32,6 +32,9 @@ identifier included.
 | `tests/server_first.rs` | Bidirectional dispatch on output demand. |
 | `tests/discovery.rs`, `wire_drift.rs`, `cross.rs` | Offline discovery and drift; drift on the wire; cross-corpus rows without sockets. |
 | `tests/value_roundtrip.rs` | Ordinary values through the protobuf codec under a resolved descriptor, in memory; JSON is only rendered. |
+| `tests/value_choice.rs`, `value_map.rs` | The same codec path for a message in a real `oneof` (no JSON) and for a `map<string, message>` (JSON only rendered). |
+| `tests/value_outer.rs` | The same codec path for outer fields beside that `oneof` or map (no JSON). |
+| `tests/relative_names.rs`, `RELATIVE-NAMES.md` | Relative type names behind public imports, offline, with one ignored test for a known case that silently binds the wrong type (see [limitations](#unsupported-forms-and-limitations)). |
 | `tests/fixtures/`, `tests/cross/` | Conformant OBIs (`stock.obi.json`: `sources.rpc` plus four bindings; `stock.reflect.obi.json`: location only), drift data and cross-corpus inputs. |
 | `proto/stock.proto`, `build.rs` | Generates the **test server only**. The adapter has no generated client. |
 
@@ -166,6 +169,14 @@ These are the prototype's choices, open to change.
 
 All of these are refused before dispatch unless noted:
 
+- **Not refused, silently wrong type:** a relative type name (no leading dot) in an embedded
+  descriptor set can bind to the wrong message with no error. In the known case, the intended
+  type is visible only through one chain of two public imports, and a type of the same name in
+  an outer package is also visible. prost-reflect 0.16.5 misses the second public import and
+  binds the outer type. In the test, `note` is then encoded as field 2 instead of field 1. This
+  is unresolved. `protoc` writes fully qualified names, so its output for that layout is refused
+  instead. Reflected sets use the same pool builder but are not tested for this. Workarounds and
+  untested forms are in [`tests/RELATIVE-NAMES.md`](tests/RELATIVE-NAMES.md).
 - Location-only sources through `resolve`. Reflection needs `resolve_reflecting` or
   `attempt` (decision 11).
 - String `content` (single-file `.proto` text).
@@ -187,19 +198,47 @@ All of these are refused before dispatch unless noted:
 
 ## Running
 
-From this directory, with `protoc` on `PATH`:
+From this directory, with Rust 1.88 or later and `protoc` on `PATH`:
 
 ```sh
 cargo test --locked
 ```
 
-The first build fetches the locked crates and the pinned SDK revision. The tests bind
-127.0.0.1 only.
+The first build fetches the locked crates and the pinned SDK revision. Once they are fetched,
+add `--offline`. The tests bind 127.0.0.1 only.
+
+### Map, oneof and value tests
+
+42 tests cover maps, real `oneof`s and ordinary values: 11 in the `map_choice` library module
+and 31 in four companion files.
+
+| Tests | Count | Path | Described in |
+| --- | --- | --- | --- |
+| `map_choice` in `src/protojson.rs` | 11 | adapter JSON, both ways | [Oneof and map coverage](#oneof-and-map-coverage) |
+| `tests/value_choice.rs` | 6 | codecs, no JSON | [Oneof and map coverage](#oneof-and-map-coverage) |
+| `tests/value_map.rs` | 7 | codecs, JSON only rendered | [Oneof and map coverage](#oneof-and-map-coverage) |
+| `tests/value_outer.rs` | 8 | codecs, no JSON | [Outer fields](#outer-fields-beside-a-oneof-or-map) |
+| `tests/value_roundtrip.rs` | 10 | codecs, JSON only rendered | [Ordinary value coverage](#ordinary-value-coverage) |
+
+To run all 42 from this directory, with Rust 1.88 or later, `protoc` on `PATH` and the locked
+dependencies already fetched:
+
+```sh
+cargo test --locked --offline --lib protojson::map_choice::
+cargo test --locked --offline --test value_choice --test value_map --test value_outer --test value_roundtrip
+```
+
+Check the counts as well as the exit status: a filter that matches nothing also succeeds.
+
+All 42 work in memory. None makes an RPC, so a pass says nothing about what a gRPC service
+accepts or returns. They use only prost and prost-reflect: this crate has no harness for a peer
+built on another protobuf implementation.
 
 ### Ordinary value coverage
 
-Two test files check ordinary values against hand-written wire bytes. They take different
-paths, and neither dials:
+Two files check ordinary values against hand-written wire bytes: `tests/value_roundtrip.rs` and
+`src/protojson_examples.rs`, whose own tests are not among the 42 above. They take different
+paths, and neither dials.
 
 - **Codec** (`tests/value_roundtrip.rs`): wire bytes to and from `DynamicMessage`, under a
   descriptor from `GrpcBinding::resolve`, checked against hand-written prost-derived types
@@ -211,8 +250,9 @@ paths, and neither dials:
   descriptor comes from `descriptor::pool`, with no OBI or `resolve`, and no prost-derived
   type is compared.
 
-To run only these two, split-message cases included, from this directory, with `protoc` on
-`PATH` and the locked dependencies (the pinned SDK revision included) already fetched:
+To run only these two, split-message cases included, from this directory, with Rust 1.88 or
+later, `protoc` on `PATH` and the locked dependencies (the pinned SDK revision included) already
+fetched:
 
 ```sh
 cargo test --locked --offline --lib protojson_examples::
@@ -229,7 +269,7 @@ cargo test --locked --offline --test value_roundtrip
 | Singular message split across wire records: merged | yes; JSON from the merged wire only | yes, wire to JSON only |
 | Wire fields out of order | yes | interleaved message fields only |
 | Unpacked `int64` | decoded only | no |
-| Real `oneof`; `bytes` | no | yes |
+| Real `oneof` of a string and an `int32`; `bytes` | no | yes |
 
 A peer may send a singular message field in several records. They are read as one message:
 
@@ -250,8 +290,106 @@ Outside these two files' coverage:
 - **Default overwrites.** Resetting a scalar without presence is checked only in the adapter
   file, for a string. The codec file resets an `optional` `int32` instead.
 - **Other nested shapes.** The codec file nests two levels at most, the adapter file one.
-  Neither covers a message in a `oneof` or map, or enums or unknown fields across the records
-  of a split message.
+  Neither covers a message in a `oneof` or map (see below), or enums or unknown fields across
+  the records of a split message.
 - **Independence.** `prost-reflect` is built on `prost`, so the codec comparison is not fully
   independent. The hand-written bytes and values are the stronger check.
 - **Schemas.** Neither checks a value against an operation schema.
+
+### Oneof and map coverage
+
+`tests/value_choice.rs` and `tests/value_map.rs` take the codec path only, in memory. Each
+hand-written wire is read by two codecs:
+
+- **prost's own codec**, into prost-derived types declared by hand in the test file. They are
+  not generated and never consult a descriptor. Each `Level` declares every field of its
+  widened schema; only `Picked`, the message inside the `oneof`, is partial.
+- **prost-reflect**, into a `DynamicMessage` under the descriptor that `GrpcBinding::resolve`
+  builds from the document's embedded content. This is not gRPC Server Reflection.
+
+The independence limit above applies here too. To run only these two, under the same
+conditions as above:
+
+```sh
+cargo test --locked --offline --test value_choice
+cargo test --locked --offline --test value_map
+```
+
+| Case | Message in a real `oneof` (`value_choice.rs`) | `map<string, message>` value (`value_map.rs`) |
+| --- | --- | --- |
+| Later record of the same case or key | merges with the earlier one | replaces the earlier value |
+| Later empty record of the same case or key | clears nothing | replaces the value with an empty one |
+| Another case or key in between | another case discards the earlier message; switching back starts empty | another key's value is untouched |
+| Empty message | its case is still selected | the entry is still present |
+| `optional` scalar set to zero inside the message | present | present |
+| JSON | none | rendered only |
+
+Map entries have no order on the wire, so map encodings are compared as values, never as
+bytes. In all four companion files `GrpcBinding::resolve` reads the embedded descriptor set
+through `src/protojson.rs`, but the test messages never pass through it. Neither file here dials
+or checks a value against an operation schema. Each one's opening comment lists the shapes it
+does not cover.
+
+The `map_choice` module in `src/protojson.rs` takes the adapter path: `input_message` and
+`json_from_message`, in memory, under a descriptor from `descriptor::pool`. Ten of its 11 tests
+use one `StockLevel` that has both fields; the names test has a small schema of its own. They
+cover:
+
+- **Presence:** `held = 0`, an empty `picked`, an empty map value and `title = ""` are kept both
+  ways; an absent `held` is not emitted.
+- **Map entries:** two entries keep their own values, in either wire order.
+- **Exclusivity:** the descriptor puts `picked` and `title`, and no other field, in one real
+  `oneof`. When a wire sends both in turn, only the last is emitted, and switching back to
+  `picked` does not restore its earlier fields.
+- **Split `picked`:** records with no other choice between them are emitted as one `picked`. A
+  later `held = 0` replaces the earlier value, and an empty record clears nothing.
+- **Repeated map key:** the last value is emitted whole, even if empty, with nothing merged from
+  the earlier one. Another key keeps its value.
+- **Outer fields:** the outer `count` and `held = 0` are emitted beside inner fields of the same
+  names, in three record orders beside `picked` and one beside the map. Neither level supplies a
+  field that only the other has.
+- **Names:** inside map values, `optional` and `oneof` fields such as `reserved_count` and
+  `short_name` are emitted in lowerCamelCase, and that JSON is read back as the same message.
+
+A consumer of the JSON sees only the final value, not that a switch, split or repeated key
+happened. JSON input cannot express a split. Not tried in this module: JSON input that names both
+choices, repeats a key or uses the original proto names; a message that sets both the map and a
+choice; malformed wires; and size or nesting limits. It also has no OBI, `resolve`, RPC, operation
+schema or generated type, says nothing about unknown fields, and does not show that a service
+accepts these values. To run only this module, under the same conditions as above:
+
+```sh
+cargo test --locked --offline --lib protojson::map_choice::
+```
+
+### Outer fields beside a oneof or map
+
+`tests/value_outer.rs` checks that the outer `count` and `optional` `held` are unaffected by a
+`oneof` or map beside them, whose messages have fields of the same names and numbers. It reads
+the two schemas from the `LEVEL` constants in `value_choice.rs` and `value_map.rs`, and uses the
+same two codecs, in memory. The independence limit above applies.
+
+| Case | Beside the `oneof` | Beside the map |
+| --- | --- | --- |
+| Outer `count = 9` and a present `held = 0`, sent before, after and around the field | kept with each case, an empty message and no selection | kept with two entries, an inner `held = 0`, an empty value and no entries |
+| A field set only inside | not present outside | not present outside |
+| Change on the wire, outer records in between | same-case records still merge; switching to `title`, or there and back, keeps the outer values | a later record of the key still replaces the value; the outer values and the other key are kept |
+| Change made on the decoded value, then encoded | switching there and back keeps the outer values | replacing one entry keeps the outer values and the other key |
+
+To run all 8 tests, or only the 4 for either field, under the same conditions as above:
+
+```sh
+cargo test --locked --offline --test value_outer
+cargo test --locked --offline --test value_outer -- selection switching_the_case
+cargo test --locked --offline --test value_outer -- entry map_entries
+```
+
+Not covered:
+
+- JSON in either direction, the conversion in `src/protojson.rs` for these messages, RPCs, and
+  operation schemas.
+- Outer values other than `count = 9` and `held = 0` (each also absent in the second row), or an
+  outer field sent twice.
+- A `oneof` and a map in the same message, clearing a selection or removing an entry, deeper
+  nesting, and unknown fields.
+- Exact encodings: what each codec writes is read back and compared as a value, not as bytes.
