@@ -40,10 +40,10 @@ serde = { version = "1", features = ["derive"] }
 tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls = "0.26.6"
 tokio-stream = { version = "0.1.19", features = ["net"] }
-tonic = { version = "0.14.9", features = ["tls-connect-info"] }
-tonic-prost = "0.14.9"
+tonic = { version = "0.14.11", features = ["tls-connect-info"] }
+tonic-prost = "0.14.11"
 # The synthetic reflection servers only.
-tonic-reflection = "0.14.9"
+tonic-reflection = "0.14.11"
 
 # The kind's conformance cases, each a test of its own (tests/cases/README.md).
 [[test]]

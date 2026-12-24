@@ -176,7 +176,7 @@ async fn unread_values_survive_an_end_without_a_status() {
         ("fin", DEADLINE, no_status(NoStatus::ConnectionLost)),
         ("rst 2", DEADLINE, no_status(NoStatus::Reset { code: 2 })),
         ("rst 8", DEADLINE, no_status(NoStatus::Reset { code: 8 })),
-        ("goaway 0 0", DEADLINE, no_status(NoStatus::Missing)),
+        ("goaway 0 0", DEADLINE, no_status(NoStatus::ConnectionLost)),
     ] {
         for method in [MANY, TALK] {
             let mut peer = raw().await;
@@ -297,20 +297,14 @@ async fn an_answer_cut_short_is_a_failure_and_is_not_sent_again() {
     let reset = |code| NoStatus::Reset { code };
     let mut wrong = Vec::new();
     for (method, script, values, why) in [
-        // The HTTP library shows NO_ERROR as an ordinary end, here without a status. That
-        // holds for a reset and for a GOAWAY once the answer has begun.
-        (ONE, "headers;message 1;rst 0", vec![], NoStatus::Missing),
+        // NO_ERROR does not make the answer a complete one.
+        (ONE, "headers;message 1;rst 0", vec![], reset(0)),
         (ONE, "goaway 1 0;fin", vec![], lost),
         (ONE, "goaway 1 0;sleep 50;fin", vec![], lost),
         (ONE, "fin", vec![], lost),
         (ONE, "headers x-request-id=r-1;rst 7", vec![], reset(7)),
         (MANY, "headers;message 1;rst 7", vec![1], reset(7)),
-        (
-            MANY,
-            "headers;message 1;goaway 0 0;fin",
-            vec![1],
-            NoStatus::Missing,
-        ),
+        (MANY, "headers;message 1;goaway 0 0;fin", vec![1], lost),
     ] {
         let peer = raw().await;
         let script = format!("request;{script}|request;{ANSWERED}");

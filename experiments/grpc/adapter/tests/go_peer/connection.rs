@@ -111,8 +111,7 @@ async fn a_malformed_answer_is_named_for_what_it_is() {
             0,
             missing(),
         ),
-        // The HTTP library shows this as an ordinary end. No status either way.
-        ("headers;message 1;rst 0", 1, missing()),
+        ("headers;message 1;rst 0", 1, reset(0)),
         ("headers;message 1;rst 2", 1, reset(2)),
         ("headers;message 1;rst 11", 1, reset(11)),
         ("rst 8", 0, reset(8)),

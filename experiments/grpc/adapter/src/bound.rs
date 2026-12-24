@@ -51,7 +51,7 @@ pub(crate) const PREFIX: usize = 5;
 const STATUS: &str = "grpc-status";
 const MESSAGE: &str = "grpc-message";
 
-/// Response metadata removed before tonic parses it. tonic 0.14.9 panics on details that
+/// Response metadata removed before tonic parses it. tonic 0.14.11 panics on details that
 /// are not base64, and replaces the server's code when the message is not UTF-8. It also
 /// refuses any `grpc-encoding` it was not told to accept, even when no message is
 /// compressed; the prefix says whether one is.
@@ -281,7 +281,8 @@ pub(crate) struct WatchedBody<B> {
     body: Pin<Box<B>>,
     prefixes: Prefixes,
     /// Why there is no status if none follows, for an answer whose HTTP status or content
-    /// type is not gRPC's. The status in its trailers counts all the same (GRPC-P-52).
+    /// type is not gRPC's. The status in its trailers counts all the same: for the HTTP status
+    /// by GRPC-P-52, and for the content type because the kind leaves it open.
     other: Option<NoStatus>,
 }
 

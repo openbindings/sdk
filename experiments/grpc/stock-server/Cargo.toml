@@ -14,11 +14,11 @@ path = "src/lib.rs"
 
 [dependencies]
 prost = "0.14.6"
-tonic = { version = "0.14.9", default-features = false, features = ["codegen"] }
-tonic-prost = "0.14.9"
+tonic = { version = "0.14.11", default-features = false, features = ["codegen"] }
+tonic-prost = "0.14.11"
 
 [build-dependencies]
-tonic-prost-build = "0.14.9"
+tonic-prost-build = "0.14.11"
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }

@@ -239,8 +239,8 @@ These are the prototype's choices, open to change.
     HTTP/2 counts it, and the server is told. Beyond it the call ends without a status, also
     where trailers over the limit held one, and `NoStatus::Protocol` or `NoStatus::OwnLimit`
     says that this side stopped.
-14. **The status in the trailers counts whatever the HTTP status and content type are**
-    (GRPC-P-52). A page from a proxy is read to its end for that, and none of it is kept. It ends
+14. **The status in the trailers counts whatever the HTTP status is** (GRPC-P-52), and also
+    under a content type that is not gRPC's, where the kind leaves it open. A page from a proxy is read to its end for that, and none of it is kept. It ends
     the call at the deadline if it does not end before.
 
 ## Unsupported forms and limitations
@@ -266,8 +266,6 @@ All of these are refused before dispatch unless noted:
 - Custom options are dropped from a set, whatever their value.
 - An enum without a value, and a field number from 19000 to 19999, which protobuf keeps for itself:
   prost-reflect refuses the whole set, though GRPC-D-09 does not.
-- A stream reset with `NO_ERROR` is reported as a missing status, because hyper hands it
-  on as an ordinary end.
 - **A caller that leaves about 10,600 very small messages unread loses the call.** h2 closes the
   connection then, to guard against a server that floods it with tiny frames: each unread DATA frame
   below 256 bytes costs what it lacks to 256, and all of them together may cost 2.5 MiB. The caller

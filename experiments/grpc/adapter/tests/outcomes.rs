@@ -495,8 +495,8 @@ async fn v1alpha_is_asked_when_the_server_says_it_does_not_implement_v1() {
 
 #[tokio::test]
 async fn a_servers_status_keeps_its_code_and_message_and_withholds_the_response() {
-    // A status counts in the block that ends the stream, whatever the HTTP status is and
-    // whatever came before it (GRPC-P-52).
+    // A status counts in the block that ends the stream, whatever the HTTP status is
+    // (GRPC-P-52). Under another content type the kind leaves it open, and it counts here.
     let ended = |status, headers, body| Answer {
         status,
         headers,
@@ -547,7 +547,7 @@ async fn a_servers_status_keeps_its_code_and_message_and_withholds_the_response(
             Code::Unavailable,
             None,
         ),
-        // tonic 0.14.9 panics on these details.
+        // tonic 0.14.11 panics on these details.
         (
             "beside details that are not base64",
             grpc(Then::Trailers(
@@ -560,7 +560,7 @@ async fn a_servers_status_keeps_its_code_and_message_and_withholds_the_response(
             Code::InvalidArgument,
             None,
         ),
-        // tonic 0.14.9 reports UNKNOWN for these messages.
+        // tonic 0.14.11 reports UNKNOWN for these messages.
         (
             "beside a message that is not UTF-8",
             grpc(Then::Trailers(
