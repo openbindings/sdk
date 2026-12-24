@@ -1345,6 +1345,9 @@ def caught(fault: Fault) -> str | None:
         )
     ]
     if run.returncode and not unmoved:
+        # A case of bridge/tests/cases says how it failed, with the server's record.
+        for line in re.findall(r'^ +G-\d+: .*', run.stdout, re.MULTILINE):
+            print(line)
         return None
     output = (run.stdout + run.stderr).splitlines()
     if 'could not compile' in run.stderr:
