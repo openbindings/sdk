@@ -11,6 +11,6 @@ CASES_AS_WRITTEN=1 cargo test --test cases    # the adapter gets .proto text as 
 ```
 
 The tests need protoc 33.4 and the `go` of the [independent server](../../../go-peer/README.md)
-on the path. Each case ends as met, not met with the reason and the server's record, or not
-run with the reason. `../../case_faults.py` puts faults into the adapter and the bridge that
-single cases must notice.
+on the path. Each case ends as met, not met with the reason and the
+server's record, declined by the evaluator, or not run with the reason. `../../case_faults.py`
+puts faults into the adapter and the bridge that single cases must notice.
