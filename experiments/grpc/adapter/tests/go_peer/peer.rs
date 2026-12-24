@@ -4,7 +4,8 @@
 //! printed, so nothing here restates its schema.
 //!
 //! `TRAFFIC_PEER` names a built peer. Without it, it is built here from the module
-//! cache with `go`, offline; a missing Go tool fails the tests, it never skips them.
+//! cache, offline, with the `go` on the path, which must be 1.25.13. Without one the
+//! tests fail; they never skip.
 //! `TRAFFIC_PEER_LIE` makes the peer misbehave, to show that a test notices.
 #![allow(dead_code)]
 use std::{
@@ -62,7 +63,7 @@ fn built() -> &'static Path {
             .arg(".")
             .current_dir(source)
             .envs([
-                ("GOTOOLCHAIN", GO),
+                ("GOTOOLCHAIN", "local"),
                 ("GOWORK", "off"),
                 ("GOPROXY", "off"),
                 ("GOSUMDB", "off"),

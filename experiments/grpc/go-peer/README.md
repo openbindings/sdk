@@ -10,13 +10,13 @@ It listens on 127.0.0.1 only and ends when its standard input ends, or after two
 
 ```sh
 cd experiments/grpc/go-peer
-GOTOOLCHAIN=go1.25.13 GOWORK=off GOPROXY=off GOSUMDB=off CGO_ENABLED=0 go build -o "$TRAFFIC_PEER" .
+GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off CGO_ENABLED=0 go build -o "$TRAFFIC_PEER" .
 cd ../adapter
 cargo test --offline --test go_peer
 cargo test --offline --test slow_reader -- --nocapture --test-threads 1
 ```
 
-`TRAFFIC_PEER` names the built program. Without it the tests build it themselves with the
+The `go` on the path must be 1.25.13. `TRAFFIC_PEER` names the built program. Without it the tests build it themselves with the
 same settings. They never skip: no Go tool, no pass. `TRAFFIC_PEER_LIE` (`drop`, `dup`,
 `swap`, `ok`, `recode`, `mute`) makes the peer misbehave, and the tests must then fail.
 
