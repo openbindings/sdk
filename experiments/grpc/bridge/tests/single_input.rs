@@ -550,9 +550,10 @@ async fn a_host_learns_whether_the_call_may_have_been_sent() {
         let tell = told.clone();
         let host = Host::new(Reach::Only(peer.addr), DEADLINE)
             .watching(move |sent| tell.lock().unwrap().push(sent));
-        let call = DefaultOperationInvoker::new(Bridge::new(host))
+        let invoker = DefaultOperationInvoker::new(Bridge::new(host))
             .with_limits(limits(2))
-            .expect("valid limits")
+            .expect("valid limits");
+        let call = invoker
             .invoke(request(&peer, "watch"), CancellationToken::new())
             .expect("admitted");
         let (mut input, mut output) = call.split();
