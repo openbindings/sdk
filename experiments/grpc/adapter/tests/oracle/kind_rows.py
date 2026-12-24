@@ -6,7 +6,7 @@ compiles a schema given as text; imports of google/protobuf/ files are left out 
 is a schema are taken: a string protoc refuses is for a compiler to refuse, not for this adapter."""
 import json, pathlib, subprocess, sys, tempfile
 
-SCHEMAS = {*range(45, 70), 380, 381, 382, 383, 384, 386, 437, 438, 439}  # of data.json
+SCHEMAS = {*range(45, 70), 380, 381, 382, 383, 384, 386, 437, 438, 439, 513, 514}  # of data.json
 SKIP = {"G-126": "for implementations without exact numbers", "G-214": "about compression", "G-215": "about compression"}
 sets = {}
 

@@ -116,9 +116,6 @@ vals.p3.Free	wire	52330a2d747970652e676f6f676c65617069732e636f6d2f676f6f676c652e
 # GRPC-P-46: text that is not UTF-8, also where the schema lets it pass. C++ prints something else.
 vals.e23.Loose	wire	0a01ff	refused
 
-# GRPC-P-39: google.protobuf.Empty is among the bundled files. The C++ program was not given it.
-vals.p3.Free	wire	522b0a29747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e456d707479	{"any":{"@type":"type.googleapis.com/google.protobuf.Empty","value":{}}}
-
 # GRPC-P-45: the same float, in fewer digits.
 vals.p3.Numbers	wire	2dffff7f7f	{"f":3.4028235e+38}
 
@@ -186,3 +183,16 @@ oracle.sets.Set	wire	0b10e8071ad2021acf020b10e8071ac7021ac4020b10e8071abc021ab90
 vals.p3.Names	json	{"fooBar":null,"foo_bar":"b"}	0a0162
 vals.p3.Names	json	{"foo_bar":"b","fooBar":null}	0a0162
 vals.p3.Names	json	{"fooBar":null,"foo_bar":null}	
+
+# The guide's section on Any: Empty has no special JSON mapping. So `value` is a field it does not have.
+# Go lets it pass, as it says for runtimes that read the guide otherwise.
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Empty","value":{}}}	refused
+
+# As outside an Any: a leap second is no such time, and these are no FieldMask paths (GRPC-P-64).
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Timestamp","value":"1972-06-30T23:59:60Z"}}	refused
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.FieldMask","value":"a,,b"}}	refused
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.FieldMask","value":"a b"}}	refused
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.FieldMask","value":","}}	refused
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.FieldMask","value":"foo_bar"}}	refused
+vals.p3.Free	json	{"any":{"value":"a,,b","@type":"type.googleapis.com/google.protobuf.FieldMask"}}	refused
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Any","value":{"@type":"type.googleapis.com/google.protobuf.FieldMask","value":"a,,b"}}}	refused

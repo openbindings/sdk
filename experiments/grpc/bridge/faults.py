@@ -149,6 +149,42 @@ faults.FAULTS = [
             "if Catalog::is_closed(enumeration) {",
             'if enumeration.parent_file().file_descriptor_proto().syntax() != "proto3" {',
         ),
+        # each row names every field its method reaches
+        (
+            "all-named",
+            ["--test", "pull"],
+            "many_methods_that_share_many_types_are_pulled_in_a_small_answer",
+            "src/schema.rs",
+            'if self.names.len() == NAMED {',
+            'if self.names.len() == usize::MAX {',
+        ),
+        # what a method loses far away has no name
+        (
+            "far-loss-hidden",
+            ["--test", "pull"],
+            "a_loss_far_from_the_method_is_still_reported",
+            "src/schema.rs",
+            '                if !near.contains(&goal) {',
+            '                if false {',
+        ),
+        # nobody adds up the rows
+        (
+            "row-size",
+            ["--test", "pull"],
+            "an_answer_that_would_be_too_large_is_refused_with_a_way_out",
+            "src/pull.rs",
+            '        self.size += row.to_string().len();\n',
+            '',
+        ),
+        # a method is added although it leads to a schema that differs
+        (
+            "differing-ignored",
+            ["--test", "pull"],
+            "only_methods_that_lead_to_a_differing_schema_are_left_out",
+            "src/schema.rs",
+            '                    pending.extend(&users[place]);\n',
+            '',
+        ),
     ]
 ]
 

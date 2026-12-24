@@ -5,19 +5,24 @@
 //!
 //! Every message and enum outside `google.protobuf`'s special forms becomes one named
 //! schema under its full protobuf name, so recursion needs no special case. What a
-//! schema cannot state is a [`Loss`]. What cannot be stated at all refuses the method.
-use std::collections::{BTreeMap, BTreeSet};
+//! schema cannot state is a loss, which the report names with the methods it touches.
+//!
+//! Each type is written and walked once, however many methods share it.
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    fmt, iter,
+};
 
 use grpc_kind_trial::Catalog;
 use prost_reflect::{Cardinality, EnumDescriptor, Kind, MessageDescriptor, MethodDescriptor};
 use serde_json::{Map, Value, json};
 
-/// Something the descriptor constrains and the schema does not.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Loss {
-    pub(crate) code: &'static str,
-    pub(crate) subject: String,
-}
+/// How many names a list in the report gives before it says that there are others.
+pub(crate) const NAMED: usize = 20;
+/// How many references are followed from a method to name what it loses, the nearest first. A
+/// kind of loss that lies further is still reported, with one name.
+const NEAR: usize = 200;
 
 /// Why a method has no schemas.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,26 +31,32 @@ pub(crate) struct Unstated {
     pub(crate) message: String,
 }
 
-/// One method's slots, and the named schemas they reach, by key.
+/// What a descriptor constrains and its schema does not: the fields and types, by kind of loss.
+type Losses = BTreeMap<&'static str, BTreeSet<String>>;
+
+/// One method's slots.
 #[derive(Clone, Debug)]
 pub(crate) struct Projection {
     pub(crate) input: Value,
     pub(crate) output: Value,
-    pub(crate) needs: BTreeSet<String>,
-    pub(crate) losses: BTreeSet<Loss>,
+    /// The named schemas both refer to, as places in [`Schemas::written`].
+    pub(crate) uses: Vec<usize>,
+    losses: Losses,
 }
 
 /// The named schemas of one source, written once each and shared by its methods.
 pub(crate) struct Schemas<'a> {
-    prefix: &'a str,
-    written: BTreeMap<String, Result<Named, Unstated>>,
+    prefix: Cow<'a, str>,
+    pub(crate) written: Vec<Named>,
+    places: HashMap<String, usize>,
 }
 
-#[derive(Clone, Debug)]
-struct Named {
-    schema: Value,
-    uses: Vec<Type>,
-    losses: BTreeSet<Loss>,
+#[derive(Debug)]
+pub(crate) struct Named {
+    pub(crate) key: String,
+    pub(crate) schema: Value,
+    pub(crate) uses: Vec<usize>,
+    losses: Losses,
 }
 
 #[derive(Clone, Debug)]
@@ -63,53 +74,193 @@ impl Type {
 }
 
 impl<'a> Schemas<'a> {
-    pub(crate) fn new(prefix: &'a str) -> Self {
+    pub(crate) fn new(prefix: Cow<'a, str>) -> Self {
         Self {
             prefix,
-            written: BTreeMap::new(),
+            written: Vec::new(),
+            places: HashMap::new(),
         }
     }
 
-    pub(crate) fn project(&mut self, method: &MethodDescriptor) -> Result<Projection, Unstated> {
-        let mut writer = Writer::new(self.prefix);
+    pub(crate) fn project(&mut self, method: &MethodDescriptor) -> Projection {
+        let prefix = self.prefix.clone();
+        let mut writer = Writer::new(&prefix);
         let input = writer.message(&method.input());
         let output = writer.message(&method.output());
-        let Writer {
-            mut uses,
-            mut losses,
-            ..
-        } = writer;
-        let mut needs = BTreeSet::new();
-        while let Some(used) = uses.pop() {
-            if !needs.insert(format!("{}{}", self.prefix, used.name())) {
-                continue;
-            }
-            let prefix = self.prefix;
-            let named = self
-                .written
-                .entry(used.name().to_owned())
-                .or_insert_with(|| Writer::new(prefix).named(&used));
-            let named = named.as_ref().map_err(Clone::clone)?;
-            uses.extend(named.uses.iter().cloned());
-            losses.extend(named.losses.iter().cloned());
+        let mut pending = Vec::new();
+        let uses = self.places(writer.uses, &mut pending);
+        while let Some((place, of)) = pending.pop() {
+            let mut writer = Writer::new(&prefix);
+            let schema = match &of {
+                Type::Message(message) => writer.fields(message),
+                Type::Enum(enumeration) => values(enumeration),
+            };
+            let uses = self.places(writer.uses, &mut pending);
+            let named = &mut self.written[place];
+            (named.schema, named.uses, named.losses) = (schema, uses, writer.losses);
         }
-        Ok(Projection {
+        Projection {
             input,
             output,
-            needs,
-            losses,
-        })
+            uses,
+            losses: writer.losses,
+        }
     }
 
-    /// Every schema written so far, by key.
-    pub(crate) fn all(&self) -> Map<String, Value> {
-        let written = self.written.iter();
-        written
-            .filter_map(|(name, named)| {
-                let schema = named.as_ref().ok()?.schema.clone();
-                Some((format!("{}{name}", self.prefix), schema))
-            })
-            .collect()
+    /// The places of `types`, once each. New ones are left in `pending` to be written.
+    fn places(&mut self, types: Vec<Type>, pending: &mut Vec<(usize, Type)>) -> Vec<usize> {
+        let mut seen = HashSet::new();
+        let mut uses = Vec::new();
+        for of in types {
+            let place = match self.places.get(of.name()) {
+                Some(&place) => place,
+                None => {
+                    let place = self.written.len();
+                    self.places.insert(of.name().to_owned(), place);
+                    self.written.push(Named {
+                        key: format!("{}{}", self.prefix, of.name()),
+                        schema: Value::Null,
+                        uses: Vec::new(),
+                        losses: Losses::new(),
+                    });
+                    pending.push((place, of));
+                    place
+                }
+            };
+            if seen.insert(place) {
+                uses.push(place);
+            }
+        }
+        uses
+    }
+
+    /// What each schema's uses lead to among `goals`, itself included: the first goal, or none.
+    fn leading(&self, users: &[Vec<usize>], goals: impl IntoIterator<Item = usize>) -> Leads {
+        let mut leads = vec![None; self.written.len()];
+        for goal in goals {
+            let mut pending = vec![goal];
+            while let Some(place) = pending.pop() {
+                if leads[place].is_none() {
+                    leads[place] = Some(goal);
+                    pending.extend(&users[place]);
+                }
+            }
+        }
+        leads
+    }
+
+    /// The questions about what a method reaches, once every method is projected.
+    pub(crate) fn reach(&self) -> Reach {
+        let mut users = vec![Vec::new(); self.written.len()];
+        let mut losing: BTreeMap<&'static str, Vec<usize>> = BTreeMap::new();
+        for (place, named) in self.written.iter().enumerate() {
+            for &used in &named.uses {
+                users[used].push(place);
+            }
+            for &code in named.losses.keys() {
+                losing.entry(code).or_default().push(place);
+            }
+        }
+        let losses = (losing.into_iter())
+            .map(|(code, places)| (code, self.leading(&users, places)))
+            .collect();
+        Reach { users, losses }
+    }
+
+    /// Which of `goals` a schema leads to: the one with the first key.
+    pub(crate) fn to(&self, reach: &Reach, mut goals: Vec<usize>) -> Leads {
+        goals.sort_by(|&a, &b| self.written[a].key.cmp(&self.written[b].key));
+        self.leading(&reach.users, goals)
+    }
+
+    /// The goal with the first key that a method leads to.
+    pub(crate) fn first(&self, leads: &Leads, method: &Projection) -> Option<usize> {
+        let goals = method.uses.iter().filter_map(|&place| leads[place]);
+        goals.min_by(|&a, &b| self.written[a].key.cmp(&self.written[b].key))
+    }
+
+    /// What `method` loses anywhere in what it reaches, by kind, with the nearest names.
+    pub(crate) fn losses(&self, reach: &Reach, method: &Projection) -> Vec<(&'static str, Few)> {
+        let mut near = Vec::new();
+        let mut seen = HashSet::new();
+        let mut steps = 0..NEAR;
+        let (mut uses, mut next) = (&method.uses, 0);
+        loop {
+            for (&place, _) in uses.iter().zip(&mut steps) {
+                if seen.insert(place) {
+                    near.push(place);
+                }
+            }
+            let Some(&place) = near.get(next) else { break };
+            (uses, next) = (&self.written[place].uses, next + 1);
+        }
+        let mut lost: BTreeMap<_, _> = (method.losses.keys())
+            .map(|&code| (code, Few::default()))
+            .collect();
+        for (&code, leads) in &reach.losses {
+            if let Some(goal) = self.first(leads, method) {
+                lost.insert(code, Few::default());
+                if !near.contains(&goal) {
+                    near.push(goal);
+                }
+            }
+        }
+        for (code, few) in &mut lost {
+            let places = near.iter().map(|&place| &self.written[place].losses);
+            let names = iter::once(&method.losses).chain(places);
+            few.add(names.filter_map(|losses| losses.get(code)).flatten());
+            few.unsure = steps.is_empty();
+        }
+        lost.into_iter().collect()
+    }
+}
+
+/// For each schema the goal it leads to, if any.
+pub(crate) type Leads = Vec<Option<usize>>;
+
+/// What the schemas refer to, the other way round.
+pub(crate) struct Reach {
+    users: Vec<Vec<usize>>,
+    /// For each kind of loss, a schema with it.
+    losses: BTreeMap<&'static str, Leads>,
+}
+
+/// Some names of a list that may be long.
+#[derive(Default)]
+pub(crate) struct Few {
+    pub(crate) names: Vec<String>,
+    others: bool,
+    /// Not everything was looked at.
+    unsure: bool,
+}
+impl Few {
+    pub(crate) fn of(names: &[String]) -> Self {
+        let mut few = Self::default();
+        few.add(names.iter());
+        few
+    }
+
+    fn add<'n>(&mut self, names: impl Iterator<Item = &'n String>) {
+        for name in names {
+            if self.names.contains(name) {
+                continue;
+            }
+            if self.names.len() == NAMED {
+                self.others = true;
+                return;
+            }
+            self.names.push(name.clone());
+        }
+    }
+}
+impl fmt::Display for Few {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.names.join(", "))?;
+        match (self.others, self.unsure) {
+            (true, _) => f.write_str(" and others"),
+            (false, true) => f.write_str(" and perhaps others"),
+            (false, false) => Ok(()),
+        }
     }
 }
 
@@ -129,7 +280,7 @@ pub(crate) fn reference(key: &str) -> String {
 struct Writer<'a> {
     prefix: &'a str,
     uses: Vec<Type>,
-    losses: BTreeSet<Loss>,
+    losses: Losses,
 }
 
 impl<'a> Writer<'a> {
@@ -137,23 +288,11 @@ impl<'a> Writer<'a> {
         Self {
             prefix,
             uses: Vec::new(),
-            losses: BTreeSet::new(),
+            losses: Losses::new(),
         }
     }
 
-    fn named(mut self, of: &Type) -> Result<Named, Unstated> {
-        let schema = match of {
-            Type::Message(message) => self.fields(message)?,
-            Type::Enum(enumeration) => values(enumeration),
-        };
-        Ok(Named {
-            schema,
-            uses: self.uses,
-            losses: self.losses,
-        })
-    }
-
-    fn fields(&mut self, message: &MessageDescriptor) -> Result<Value, Unstated> {
+    fn fields(&mut self, message: &MessageDescriptor) -> Value {
         for oneof in message.oneofs() {
             if !oneof.is_synthetic() && oneof.fields().len() > 1 {
                 self.lose("oneof-exclusivity", oneof.full_name());
@@ -212,7 +351,7 @@ impl<'a> Writer<'a> {
             required.dedup();
             schema["required"] = json!(required);
         }
-        Ok(schema)
+        schema
     }
 
     fn map(&mut self, entry: &Kind, name: &str) -> Value {
@@ -300,10 +439,7 @@ impl<'a> Writer<'a> {
     }
 
     fn lose(&mut self, code: &'static str, subject: &str) {
-        self.losses.insert(Loss {
-            code,
-            subject: subject.to_owned(),
-        });
+        (self.losses.entry(code).or_default()).insert(subject.to_owned());
     }
 }
 

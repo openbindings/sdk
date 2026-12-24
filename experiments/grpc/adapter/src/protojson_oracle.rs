@@ -224,3 +224,180 @@ fn the_kinds_own_value_rows_pass() {
     assert!(rows > 200, "{rows} rows");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Every value the cases give a field whose type has a JSON form of its own, once in the field
+/// and once in an `Any`: the same bytes, or refused both times.
+#[test]
+fn a_form_of_its_own_is_read_alike_in_an_any() {
+    let pool = pool();
+    let holder = pool.get_message_by_name("vals.p3.Free").expect("Free");
+    let mut compared = 0;
+    for line in ANSWERS.lines() {
+        let columns: Vec<&str> = line.split('\t').collect();
+        let [
+            name @ ("vals.p3.Times" | "vals.p3.Wrapped"),
+            "json",
+            payload,
+            ..,
+        ] = columns[..]
+        else {
+            continue;
+        };
+        let given = JsonValue::parse(payload).expect("JSON");
+        let message = pool.get_message_by_name(name).expect(name);
+        let mut members = given.view().members().expect("an object");
+        let (Some(member), None) = (members.next(), members.next()) else {
+            continue;
+        };
+        let field = message.get_field_by_json_name(&member.name.as_str().expect("a name"));
+        let field = field.expect("a declared field");
+        if field.is_list() || member.value.kind() == JsonKind::Null {
+            continue;
+        }
+        let kind = field.kind();
+        let of = kind.as_message().expect("a message").full_name();
+        let value = member.value.text();
+        let carried = format!(r#"{{"any":{{"@type":"x/{of}","value":{value}}}}}"#);
+        let outside = protojson::input_message(&message, &given)
+            .map(|sent| nested(&sent, field.number()).encode_to_vec());
+        let inside = JsonValue::parse(&carried).expect("JSON");
+        let inside = protojson::input_message(&holder, &inside).map(|sent| {
+            match &*nested(&sent, 10).get_field_by_number(2).expect("value") {
+                Value::Bytes(bytes) => bytes.to_vec(),
+                other => panic!("{other:?}"),
+            }
+        });
+        assert_eq!(inside.ok(), outside.ok(), "{carried}");
+        compared += 1;
+    }
+    assert!(compared > 60, "{compared} values");
+}
+
+fn nested(message: &DynamicMessage, number: u32) -> DynamicMessage {
+    let field = message.get_field_by_number(number).expect("declared");
+    field.as_message().expect("a message").clone()
+}
+
+#[test]
+fn a_refused_input_says_where() {
+    let pool = pool();
+    for (name, input, why) in [
+        (
+            "vals.p3.Presence",
+            r#"{"sub":{"n":2147483648}}"#,
+            "int32 field: the value is outside its range, at sub.n",
+        ),
+        (
+            "vals.p3.Enums",
+            r#"{"many":["KIND_ONE","KIND_TWO"]}"#,
+            "unrecognized enum value 'KIND_TWO', at many[1]",
+        ),
+        (
+            "vals.p3.Enums",
+            r#"{"named":{"a b":1.5}}"#,
+            r#"enum field: the value is not an integer, at named["a b"]"#,
+        ),
+        (
+            "vals.p3.Keys",
+            r#"{"i32":{"x":"a"}}"#,
+            "int32 map key: the string is not a JSON integer numeral, at i32.x",
+        ),
+        (
+            "vals.p3.Numbers",
+            r#"{"ds":[1,"x"]}"#,
+            r#""x" is no JSON number, nor NaN, Infinity or -Infinity, at ds[1]"#,
+        ),
+        (
+            "vals.p3.Times",
+            r#"{"mask":"a,,b"}"#,
+            r#""a,,b" is no list of FieldMask paths, at mask"#,
+        ),
+        (
+            "vals.p3.Presence",
+            r#"{"sub":{"id":7}}"#,
+            "invalid type: integer `7`, expected a string, at sub.id",
+        ),
+        (
+            "vals.p3.Presence",
+            r#"{"sub":{"no":7}}"#,
+            "unrecognized field name 'no', at sub",
+        ),
+        (
+            "vals.p3.Presence",
+            r#"{"no":7}"#,
+            "unrecognized field name 'no'",
+        ),
+        // The type comes last, and the place is kept.
+        (
+            "vals.p3.Free",
+            r#"{"any":{"id":7,"@type":"x/vals.p3.Sub"}}"#,
+            "invalid type: integer `7`, expected a string, at any.id",
+        ),
+        (
+            "vals.p3.Free",
+            r#"{"any":{"value":"a b","@type":"x/google.protobuf.FieldMask"}}"#,
+            r#""a b" is no list of FieldMask paths, at any.value"#,
+        ),
+        (
+            "vals.p3.Free",
+            r#"{"any":{"@type":"x/google.protobuf.Empty","value":{}}}"#,
+            r#"google.protobuf.Empty has no field "value", at any"#,
+        ),
+        (
+            "oracle.sets.Set",
+            r#"{"[oracle.sets.Item.item]":{"n":"x"}}"#,
+            r#"int32 field: the string is not a JSON integer numeral, at ["[oracle.sets.Item.item]"].n"#,
+        ),
+    ] {
+        let message = pool.get_message_by_name(name).expect(name);
+        let input = JsonValue::parse(input).expect("JSON");
+        let error = protojson::input_message(&message, &input).expect_err(why);
+        assert_eq!(error.to_string(), why);
+    }
+}
+
+#[test]
+fn a_message_without_a_json_value_says_why_and_where() {
+    let pool = pool();
+    let holder = pool.get_message_by_name("vals.p3.Free").expect("Free");
+    let any = |of: &str, value: &[u8]| {
+        let any = prost_types::Any {
+            type_url: format!("x/{of}"),
+            value: value.to_vec(),
+        };
+        [&[0x52, any.encoded_len() as u8], &any.encode_to_vec()[..]].concat()
+    };
+    let nan = [&[0x11], &f64::NAN.to_le_bytes()[..]].concat();
+    let nan = [&[0x32, 14, 0x0a, 1, b'k', 0x12, 9], &nan[..]].concat();
+    for (wire, why) in [
+        (
+            vec![0x2a, 2, 8, 0, 0x2a, 0],
+            "a google.protobuf.Value has no kind set, at values[1]",
+        ),
+        (
+            nan,
+            "a google.protobuf.Value is NaN, which JSON has no number for, at by.k",
+        ),
+        (
+            any("a.Gone", b""),
+            r#"an Any names "x/a.Gone", which the schema does not have, at any"#,
+        ),
+        (
+            any("google.protobuf.FieldMask", b"\x0a\x03x_0"),
+            r#"the FieldMask path "x_0" has no JSON form, at any.value"#,
+        ),
+        (
+            any(
+                "google.protobuf.Timestamp",
+                &[0x08, 0x80, 0xc0, 0xa8, 0xca, 0x9a, 0x3a],
+            ),
+            "a google.protobuf.Timestamp of 2000000000000 seconds is outside its range, at any.value",
+        ),
+    ] {
+        let error = protojson::json_from_message(&holder, wire.into()).expect_err(why);
+        assert_eq!(
+            error.to_string(),
+            format!("response has no JSON value: {why}")
+        );
+    }
+}

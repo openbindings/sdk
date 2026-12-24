@@ -56,6 +56,14 @@ impl Fault {
             why: why.into(),
         }
     }
+
+    /// Of the whole text, which protoc may take.
+    pub fn over(why: &str) -> Self {
+        Self {
+            class: Class::NotSupported,
+            ..Self::new(&[], why)
+        }
+    }
 }
 
 type Checked = Result<(), Fault>;
@@ -99,6 +107,12 @@ pub(crate) fn json_name(name: &str) -> String {
 
 /// What the resolved file no longer shows, or what must be known before the library resolves.
 pub(crate) fn check_parsed(file: &FileDescriptorProto) -> Checked {
+    let package = file.package();
+    refuse_if(
+        package.len() > MAX_PACKAGE_LENGTH || package.matches('.').count() > MAX_PACKAGE_DOTS,
+        &[2],
+        "the package name is too long or too deep",
+    )?;
     let mut names = HashSet::new();
     for (path, import) in each(&[], 3, &file.dependency) {
         if BUNDLED_POOL.get_file_by_name(import).is_none() {
@@ -438,11 +452,6 @@ impl<'a> Checker<'a> {
         let (file, features) = (self.file, self.features);
         let options = file.options.clone().unwrap_or_default();
         let package = file.package();
-        refuse_if(
-            package.len() > MAX_PACKAGE_LENGTH || package.matches('.').count() > MAX_PACKAGE_DOTS,
-            &[2],
-            "the package name is too long or too deep",
-        )?;
         if !package.is_empty() {
             check_style(Style::Package, package, features, &[2])?;
         }

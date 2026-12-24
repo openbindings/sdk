@@ -255,7 +255,8 @@ All of these are refused before dispatch unless noted:
   `attempt` (decision 11).
 - Proxies; connection reuse between calls.
 - `.proto` text over 1 MiB, with brackets more than 100 deep, or with more fields times number
-  ranges in one message than 20 million. `tests/text/cases.txt` names the few texts that protoc
+  ranges in one message than 20 million. Its names count as those of a set do, and those that
+  options use may cost 128 MiB of tries. `tests/text/cases.txt` names the few texts that protoc
   takes and this adapter refuses, each as `differs:`.
 - A method that reaches a message of an edition after 2024, or a message set that the schema extends
   with number 1 or one above 536,870,911, which prost has no room for. A received item with such a
