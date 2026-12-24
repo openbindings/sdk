@@ -130,6 +130,15 @@ func TestScripts(t *testing.T) {
 		{[]string{"-raw"}, traffic + "Many", "request;headers;short;trailers grpc-status=0", 1, nil, codes.Internal},
 		{[]string{"-raw"}, traffic + "Many", "request;headers;over 5000000;trailers grpc-status=0", 1, nil, codes.ResourceExhausted},
 		{[]string{"-raw"}, traffic + "Many", "request;headers :status=503;eos", 1, nil, codes.Internal},
+		// A complete answer stands, whatever follows it.
+		{[]string{"-raw"}, traffic + "Many", "request;headers;message 1;trailers grpc-status=0;fin", 1, []uint32{1}, codes.OK},
+		{[]string{"-raw"}, traffic + "Many", "recv 2;headers;message 1;trailers grpc-status=5;rst 8", 2, []uint32{1}, codes.NotFound},
+		{[]string{"-raw"}, traffic + "Many", "recv 1;goaway 1 0;sleep 50;headers;message 1;trailers grpc-status=0", 1, []uint32{1}, codes.OK},
+		{[]string{"-raw"}, traffic + "Many", "request;headers;message 1;fin", 1, []uint32{1}, codes.Unavailable},
+		{[]string{"-raw"}, traffic + "Many", "request;headers;junk;gone", 1, nil, codes.Internal},
+		// grpc-go sends a refused call again, also after headers, and the second part answers.
+		{[]string{"-raw"}, traffic + "Many", "request;rst 7|request;headers;message 1;trailers grpc-status=0", 1, []uint32{1}, codes.OK},
+		{[]string{"-raw"}, traffic + "Many", "request;headers;rst 7|request;headers;message 1;trailers grpc-status=0", 1, []uint32{1}, codes.OK},
 		{[]string{"-raw"}, traffic + "Many", "request;headers;flood 67108864;trailers grpc-status=0", 1, nil, codes.OK},
 	} {
 		t.Run(fmt.Sprint(c.args, c.method, c.script), func(t *testing.T) {
@@ -141,10 +150,9 @@ func TestScripts(t *testing.T) {
 			if !slices.Equal(got, c.got) || ended.Code() != c.code {
 				t.Errorf("got %v %v, want %v %v\n%s", got, ended, c.got, c.code, strings.Join(lines, "\n"))
 			}
-			// grpc-go itself repeats a call the server says it never processed. So the
-			// record shows a repeat, which the adapter must not make.
+			// grpc-go itself sends a call again that the server never processed. So the record shows it when that happens.
 			calls := 1
-			if strings.Contains(c.script, "goaway 0 0") {
+			if strings.Contains(c.script, "goaway 0 0") || strings.Contains(c.script, "rst 7|") {
 				calls = 2
 			}
 			if n := count(lines, "call"); n != calls {

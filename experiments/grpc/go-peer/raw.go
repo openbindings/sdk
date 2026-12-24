@@ -19,25 +19,75 @@ import (
 )
 
 // The raw peer writes HTTP/2 frames itself, for answers grpc-go would never give. It
-// speaks just enough HTTP/2 for one client. Its log has call, data (the length and
-// end flag of each DATA frame), rst, goaway and connend events. Its x-script steps:
+// speaks just enough HTTP/2 for one client. Its log has call, in (the number of each whole
+// message), data (the length and end flag of each DATA frame), rst, goaway and connend
+// events. A script may have several parts, split by "|": the first call with this script
+// plays the first part, the next call the next one, and all further calls the last. So a
+// call that is sent again can be answered differently. The steps of x-script:
 //
 //	request             wait for the client's END_STREAM
+//	recv N              wait for N further messages
+//	gone                wait until the client resets the stream or its connection ends
 //	headers K=V ...     response headers; :status and content-type unless given
 //	message SEQ         one ordinary Item    zipped SEQ: the same, flagged compressed
 //	short               a message that announces 100 bytes and brings 10
+//	junk                a whole message that is not an Item
 //	over BYTES          a message prefix announcing this size, and nothing else
 //	flood BYTES         messages of 16 KiB past every flow-control window
 //	eos                 an empty DATA frame with END_STREAM, so no trailers
 //	trailers K=V ...    trailing headers with END_STREAM
-//	rst CODE            goaway LAST CODE    sleep MS    close
+//	rst CODE            goaway LAST CODE    sleep MS
+//	fin                 end this side of the connection, after everything written before
+//	close               close the connection
 func serveRaw(listener net.Listener) {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
 			return
 		}
-		go (&rawConn{conn: conn, ended: map[uint32]chan struct{}{}}).serve()
+		go (&rawConn{conn: conn, streams: map[uint32]*rawStream{}}).serve()
+	}
+}
+
+// played counts the calls that brought a script.
+var played = struct {
+	sync.Mutex
+	calls map[string]int
+}{calls: map[string]int{}}
+
+func part(script string) string {
+	played.Lock()
+	defer played.Unlock()
+	parts := strings.Split(script, "|")
+	at := min(played.calls[script], len(parts)-1)
+	played.calls[script]++
+	return parts[at]
+}
+
+// rawStream is what the client did on one stream.
+type rawStream struct {
+	call     int64
+	unread   []byte        // bytes after the last whole message
+	arrived  chan struct{} // one entry for each whole message
+	ended    chan struct{} // closed at END_STREAM
+	gone     chan struct{} // closed at RST_STREAM or the connection's end
+	wasReset bool
+}
+
+func (s *rawStream) take(data []byte) {
+	s.unread = append(s.unread, data...)
+	for len(s.unread) >= 5 {
+		size := int(binary.BigEndian.Uint32(s.unread[1:]))
+		if len(s.unread) < 5+size {
+			return
+		}
+		item := &pb.Item{}
+		if err := proto.Unmarshal(s.unread[5:5+size], item); err != nil {
+			log.Fatalf("the client's message: %v", err)
+		}
+		s.unread = s.unread[5+size:]
+		line("event=in", kv("id", s.call), kv("seq", item.Seq))
+		s.arrived <- struct{}{}
 	}
 }
 
@@ -47,11 +97,18 @@ type rawConn struct {
 	framer  *http2.Framer
 	encoded bytes.Buffer
 	encoder *hpack.Encoder
-	ended   map[uint32]chan struct{}
+	streams map[uint32]*rawStream // used by the reading goroutine only
 }
 
 func (c *rawConn) serve() {
 	defer c.conn.Close()
+	defer func() {
+		for _, stream := range c.streams {
+			if !stream.wasReset {
+				close(stream.gone)
+			}
+		}
+	}()
 	preface := make([]byte, len(http2.ClientPreface))
 	if _, err := io.ReadFull(c.conn, preface); err != nil || string(preface) != http2.ClientPreface {
 		return
@@ -84,12 +141,16 @@ func (c *rawConn) serve() {
 					path = field.Value
 				}
 			}
-			line("event=call", kv("id", callIDs.Add(1)), kv("stream", id), kv("method", path), kv("script", script))
-			c.ended[id] = make(chan struct{})
-			if frame.StreamEnded() {
-				close(c.ended[id])
+			stream := &rawStream{
+				call: callIDs.Add(1), arrived: make(chan struct{}, 1024),
+				ended: make(chan struct{}), gone: make(chan struct{}),
 			}
-			go c.play(id, script, c.ended[id])
+			c.streams[id] = stream
+			line("event=call", kv("id", stream.call), kv("stream", id), kv("method", path), kv("script", script))
+			if frame.StreamEnded() {
+				close(stream.ended)
+			}
+			go c.play(id, part(script), stream)
 		case *http2.DataFrame:
 			line("event=data", kv("stream", frame.StreamID), kv("size", len(frame.Data())), kv("eos", frame.StreamEnded()))
 			if n := uint32(len(frame.Data())); n > 0 {
@@ -97,11 +158,17 @@ func (c *rawConn) serve() {
 				c.write(func() error { return c.framer.WriteWindowUpdate(0, n) })
 				c.write(func() error { return c.framer.WriteWindowUpdate(id, n) })
 			}
+			stream := c.streams[frame.StreamID]
+			stream.take(frame.Data())
 			if frame.StreamEnded() {
-				close(c.ended[frame.StreamID])
+				close(stream.ended)
 			}
 		case *http2.RSTStreamFrame:
 			line("event=rst", kv("stream", frame.StreamID), kv("code", frame.ErrCode))
+			if stream := c.streams[frame.StreamID]; stream != nil && !stream.wasReset {
+				stream.wasReset = true
+				close(stream.gone)
+			}
 		case *http2.GoAwayFrame:
 			line("event=goaway", kv("code", frame.ErrCode))
 		}
@@ -138,7 +205,7 @@ func prefixed(flag byte, announced int, body []byte) []byte {
 	return append(message, body...)
 }
 
-func (c *rawConn) play(id uint32, script string, ended chan struct{}) {
+func (c *rawConn) play(id uint32, script string, stream *rawStream) {
 	for _, step := range strings.Split(script, ";") {
 		words := strings.Fields(step)
 		if len(words) == 0 {
@@ -160,7 +227,13 @@ func (c *rawConn) play(id uint32, script string, ended chan struct{}) {
 		}
 		switch words[0] {
 		case "request":
-			<-ended
+			<-stream.ended
+		case "recv":
+			for range number(1) {
+				<-stream.arrived
+			}
+		case "gone":
+			<-stream.gone
 		case "headers":
 			fields := []string{":status=200", "content-type=application/grpc"}
 			for _, field := range words[1:] {
@@ -181,6 +254,8 @@ func (c *rawConn) play(id uint32, script string, ended chan struct{}) {
 			c.data(id, prefixed(1, len(body), body), false)
 		case "short":
 			c.data(id, prefixed(0, 100, make([]byte, 10)), false)
+		case "junk":
+			c.data(id, prefixed(0, 2, []byte{0x0a, 0x05}), false)
 		case "over":
 			c.data(id, prefixed(0, number(1), nil), false)
 		case "flood":
@@ -201,13 +276,16 @@ func (c *rawConn) play(id uint32, script string, ended chan struct{}) {
 			c.write(func() error {
 				return c.framer.WriteGoAway(uint32(number(1)), http2.ErrCode(number(2)), nil)
 			})
+			line("event=at", kv("id", stream.call), kv("step", step))
 		case "sleep":
 			time.Sleep(time.Duration(number(1)) * time.Millisecond)
+		case "fin":
+			c.write(c.conn.(*countedConn).Conn.(*net.TCPConn).CloseWrite)
 		case "close":
 			_ = c.conn.Close()
 		default:
 			log.Fatalf("unknown raw step %q", step)
 		}
 	}
-	line("event=done", kv("stream", id))
+	line("event=done", kv("id", stream.call), kv("stream", id))
 }

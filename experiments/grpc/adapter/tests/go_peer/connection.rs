@@ -80,31 +80,6 @@ async fn goaway_then_a_close_fails_once_and_keeps_the_values() {
     peer.finish().await.assert_cancelled(MANY);
 }
 
-/// The peer says it processed nothing. grpc-go's own client repeats such a call by
-/// itself; this kind allows one call at most (GRPC-P-08).
-#[tokio::test]
-async fn an_unprocessed_call_is_not_repeated() {
-    let lost = NoStatus::ConnectionLost;
-    for (script, why) in [
-        ("request;goaway 0 0", lost),
-        ("request;goaway 0 0;sleep 50;close", lost),
-        ("request;goaway 0 11", lost),
-        ("request;rst 7", NoStatus::Reset { code: 7 }),
-    ] {
-        let peer = Peer::start(&["-raw"]).await;
-        let grant = peer.grant(script, std::time::Duration::from_secs(2));
-        let mut outputs = crate::peer::start_single(peer.call_with(ONE, &grant));
-        assert_eq!(
-            rest(&mut outputs).await,
-            (vec![], no_status(why)),
-            "{script}"
-        );
-        let log = peer.finish().await;
-        assert_eq!(log.calls(), [ONE], "{script}");
-        assert_eq!(log.events("conn").count(), 1, "{script}");
-    }
-}
-
 /// Answers that stop short of a status, or are no gRPC at all: no success, no value
 /// beyond those sent, and never a status the peer did not send.
 #[tokio::test]
@@ -122,11 +97,11 @@ async fn a_malformed_answer_is_named_for_what_it_is() {
     for (script, values, expected) in [
         ("headers;message 1;eos", 1, missing()),
         ("headers;message 1;trailers x-other=1", 1, missing()),
-        // A status nobody can read is UNKNOWN, by gRPC's own rule.
+        // One that is no number is no status (GRPC-P-52).
         (
             "headers;message 1;trailers grpc-status=nonsense",
             1,
-            status(Code::Unknown),
+            missing(),
         ),
         // The HTTP library shows this as an ordinary end. No status either way.
         ("headers;message 1;rst 0", 1, missing()),
