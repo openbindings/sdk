@@ -162,10 +162,11 @@ async fn an_unreadable_compression_is_never_shown_as_the_servers_status() {
     assert_eq!(got, (vec![], compressed()));
     peer.finish().await.assert_one(ONE, &[1], &[1], "OK");
 
-    let peer = Peer::start(&["-gzip-always"]).await;
+    let mut peer = Peer::start(&["-gzip-always"]).await;
     let mut outputs = peer.single(MANY, "recv 1;send 1 3000;hold");
     assert_eq!(rest(&mut outputs).await, (vec![], compressed()));
-    // The server is told: it does not hold the call for ever.
+    // The server is told, before its own shutdown could end the call.
+    peer.event("done", |_| true).await;
     peer.finish().await.assert_cancelled(MANY);
 }
 
