@@ -81,7 +81,7 @@ pub enum ReflectionVersion {
 #[non_exhaustive]
 pub enum ReflectionFailure {
     /// The server ended an info stream with this status, which it sent itself. On `v1`,
-    /// any code but `UNIMPLEMENTED` and `NOT_FOUND` lands here and never triggers `v1alpha`.
+    /// any code but `UNIMPLEMENTED` lands here and never triggers `v1alpha`.
     Status {
         /// The stream's protocol version.
         version: ReflectionVersion,
