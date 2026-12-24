@@ -8,13 +8,10 @@
 //!     cargo test --test cases -- G-079 G-080     only these
 //!
 //! A case ends as met (`ok`), not met (`FAILED`), declined or not run (both `ignored`), with
-//! the reason. Three things stand between a case and this code, and no others:
+//! the reason. Two things stand between a case and this code, and no others:
 //!
 //! - The kind's name. The adapter reads the cases' `openbindings.grpc@1` under the name of
 //!   its experiment.
-//! - Schemas given as `.proto` text, which protoc compiles first, since the adapter reads no
-//!   text. Such a case counts apart, as `met with a compiled schema`. With
-//!   `CASES_AS_WRITTEN=1` the adapter gets the text itself.
 //! - The name `$metadata` in an expression. The project's evaluator takes no such name yet, so
 //!   the host's side here (`Jsonata` in `run.rs`) hands it over under another and renames it.
 //!   The expression itself stays as it is. This concerns every `output` expression, whether or
@@ -43,7 +40,6 @@ use serde_json::Value;
 /// How a case ended.
 enum Verdict {
     Met {
-        compiled: bool,
         renamed: bool,
     },
     NotMet(Vec<String>),
@@ -103,7 +99,6 @@ fn notices_an_unknown_member(case: &Value) {
 }
 
 fn main() -> ExitCode {
-    let as_written = std::env::var_os("CASES_AS_WRITTEN").is_some();
     let mut wanted = Vec::new();
     for argument in std::env::args().skip(1) {
         assert!(
@@ -125,27 +120,27 @@ fn main() -> ExitCode {
 
     peer::built();
     let next = AtomicUsize::new(0);
-    let told = Mutex::new([0usize; 5]);
+    let told = Mutex::new([0usize; 4]);
     let under_another_name = Mutex::new(Vec::new());
     let workers = std::thread::available_parallelism().map_or(2, |many| many.get().min(8));
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
                 while let Some(case) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let verdict = verdict(case, as_written);
+                    let verdict = verdict(case);
                     let mut told = told.lock().expect("counts");
                     let title = &case.title;
                     match verdict {
-                        Verdict::Met { compiled, renamed } => {
+                        Verdict::Met { renamed } => {
                             if renamed {
                                 let mut cases = under_another_name.lock().expect("cases");
                                 cases.push(case.id.as_str());
                             }
-                            told[usize::from(compiled)] += 1;
+                            told[0] += 1;
                             println!("test {} ... ok", case.id);
                         }
                         Verdict::NotMet(why) => {
-                            told[3] += 1;
+                            told[2] += 1;
                             println!("test {} ... FAILED", case.id);
                             println!("  {}: {title} [{}]", case.id, case.rules.join(", "));
                             for line in why {
@@ -153,11 +148,11 @@ fn main() -> ExitCode {
                             }
                         }
                         Verdict::Declined(why) => {
-                            told[2] += 1;
+                            told[1] += 1;
                             println!("test {} ... ignored, DECLINED, {title}: {why}", case.id);
                         }
                         Verdict::NotRun(why) => {
-                            told[4] += 1;
+                            told[3] += 1;
                             println!("test {} ... ignored, {title}: {why}", case.id);
                         }
                     }
@@ -165,12 +160,12 @@ fn main() -> ExitCode {
             });
         }
     });
-    let [written, compiled, declined, not_met, not_run] = told.into_inner().expect("counts");
-    let total = written + compiled + declined + not_met + not_run;
+    let [met, declined, not_met, not_run] = told.into_inner().expect("counts");
+    let total = met + declined + not_met + not_run;
     assert_eq!(total, cases.len(), "a case without an end");
     println!(
-        "test result: {}. {total} cases, {written} met as written, {compiled} met with a compiled schema, \
-         {declined} declined, {not_met} not met, {not_run} not run",
+        "test result: {}. {total} cases, {met} met as written, {declined} declined, \
+         {not_met} not met, {not_run} not run",
         if not_met == 0 { "ok" } else { "FAILED" }
     );
     let mut cases = under_another_name.into_inner().expect("cases");
@@ -187,30 +182,22 @@ fn main() -> ExitCode {
     }
 }
 
-fn verdict(case: &Case, as_written: bool) -> Verdict {
-    if let Some(why) = case.not_expressible(as_written) {
+fn verdict(case: &Case) -> Verdict {
+    if let Some(why) = case.not_expressible() {
         return Verdict::NotRun(why.into());
     }
-    let compiled = match case.schema(as_written) {
-        Ok(compiled) => compiled,
-        Err(why) => return Verdict::NotRun(why),
-    };
-    let replaced = compiled.is_some() && !as_written;
     // A case of its own runtime, so that nothing of one call is left for the next.
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("a runtime")
-            .block_on(run::run(case, compiled, as_written))
+            .block_on(run::run(case))
     }));
     match ran {
         Ok((why, renamed)) if why.is_empty() => match case.declined() {
             Some(why) => Verdict::Declined(why),
-            None => Verdict::Met {
-                compiled: replaced,
-                renamed,
-            },
+            None => Verdict::Met { renamed },
         },
         Ok((why, _)) => Verdict::NotMet(why),
         Err(panic) => {

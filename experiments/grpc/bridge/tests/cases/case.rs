@@ -144,11 +144,6 @@ pub struct Asked {
     pub metadata: Vec<(String, String)>,
 }
 
-/// What these cases ask of the text itself. Compiled first, it is no longer the question.
-const ON_TEXT: [&str; 8] = [
-    "G-014", "G-050", "G-051", "G-440", "G-476", "G-479", "G-486", "G-499",
-];
-
 /// Cases that this host's evaluator declines, which GRPC-P-12 permits. Such a refusal is a path
 /// not exercised and never a pass. It has to be exactly that refusal: any other end fails, a
 /// success included, so that an entry goes when the evaluator learns the expression.
@@ -165,7 +160,7 @@ impl Case {
     }
 
     /// Why this adapter cannot be put in the position a case describes.
-    pub fn not_expressible(&self, as_written: bool) -> Option<&'static str> {
+    pub fn not_expressible(&self) -> Option<&'static str> {
         let host = &self.host;
         if host.exact_numbers == Some(false) {
             Some("it needs an implementation that cannot hold every number exactly")
@@ -175,8 +170,6 @@ impl Case {
             Some("it needs an implementation that reads a service configuration")
         } else if host.incoming_metadata.is_some() {
             Some("it needs a host that is itself called through gRPC")
-        } else if !as_written && ON_TEXT.contains(&self.id.as_str()) {
-            Some("it asks whether .proto text is taken, and the adapter reads none")
         } else {
             None
         }
@@ -187,17 +180,11 @@ impl Case {
         sources.values().map(|source| &source["data"])
     }
 
-    /// The schema a case gives as text, compiled. Read as written, text that protoc does not
-    /// take is the case's own business.
-    pub fn schema(&self, as_written: bool) -> Result<Option<Vec<u8>>, String> {
-        let Some(text) = self.sources().find_map(|data| data["content"].as_str()) else {
-            return Ok(None);
-        };
-        match compile(&BTreeMap::from([("schema.proto", text)])) {
-            Ok(set) => Ok(Some(set)),
-            Err(_) if as_written => Ok(None),
-            Err(why) => Err(format!("protoc does not take its schema: {why}")),
-        }
+    /// The schema a case gives as text, compiled for the server to compare messages under. Text
+    /// that protoc does not take has none, and no message to compare.
+    pub fn schema(&self) -> Option<Vec<u8>> {
+        let text = self.sources().find_map(|data| data["content"].as_str())?;
+        compile(&BTreeMap::from([("schema.proto", text)])).ok()
     }
 
     /// The schema a case carries as an object.
@@ -207,22 +194,13 @@ impl Case {
             .find(|content| content.is_object())
     }
 
-    /// The case's OBI under the experiment's name for the kind, with `descriptors` in place of
-    /// the schema's text.
-    pub fn document(&self, descriptors: Option<&Value>) -> Result<ConformantDocument, String> {
+    /// The case's OBI under the experiment's name for the kind.
+    pub fn document(&self) -> Result<ConformantDocument, String> {
         let mut obi = self.obi.clone();
-        for source in obi["sources"]
-            .as_object_mut()
-            .expect("sources")
-            .values_mut()
-        {
+        let sources = obi["sources"].as_object_mut().expect("sources");
+        for source in sources.values_mut() {
             assert_eq!(source["kind"], "openbindings.grpc@1");
             source["kind"] = PROTOTYPE_KIND.into();
-            if let (Some(set), Some(content)) = (descriptors, source.pointer_mut("/data/content"))
-                && content.is_string()
-            {
-                *content = set.clone();
-            }
         }
         validate_document(obi.to_string().as_bytes())
             .map_err(|error| format!("the SDK does not read the OBI: {error:?}"))?
