@@ -194,6 +194,8 @@ pub enum AdapterOutcome {
     Unresolved(ResolveError),
     /// [`GrpcBinding::authorize`] or a single-input `start` refused; nothing was sent.
     Refused(Refusal),
+    /// A second input value came for a method that takes one; nothing was sent.
+    TooManyInputs,
     /// The adapter's terminal [`Event::Failed`].
     Failed(Failure),
 }
@@ -205,6 +207,7 @@ impl fmt::Display for AdapterOutcome {
             Self::Context(_) => "the attempt's context cannot be used",
             Self::Unresolved(_) => "the adapter could not resolve the binding",
             Self::Refused(_) => "the adapter refused before dispatch",
+            Self::TooManyInputs => "the method takes one input value, and more were given",
             Self::Failed(_) => "the adapter reported an unsuccessful end",
         })
     }
@@ -253,11 +256,11 @@ impl BindingInvoker for Bridge {
             };
             let started = match interaction {
                 Interaction::Unary(call) => {
-                    let input = in_time(until, &sink, at_most_one(&mut source)).await?;
+                    let input = in_time(until, &sink, at_most_one(&mut source, &sink)).await?;
                     call.start(input.as_ref())
                 }
                 Interaction::ServerStreaming(call) => {
-                    let input = in_time(until, &sink, at_most_one(&mut source)).await?;
+                    let input = in_time(until, &sink, at_most_one(&mut source, &sink)).await?;
                     call.start(input.as_ref())
                 }
                 Interaction::ClientStreaming(call) => {
@@ -382,13 +385,15 @@ async fn in_time<T>(
 
 /// The adapter's zero-or-one input, complete only at the SDK's graceful end of
 /// input: `None` for no value, else the one value. A second value refuses the
-/// attempt before the adapter is started, so nothing is opened or sent; the adapter
-/// was not consulted, so no diagnostic is reported. Cancellation is never end of
+/// attempt before the adapter is started, so nothing is opened or sent. Cancellation is never end of
 /// input: the SDK suspends reads and drops this future, and nothing is dispatched.
-async fn at_most_one(source: &mut ProviderInput) -> Result<Option<JsonValue>, InvocationError> {
+async fn at_most_one(
+    source: &mut ProviderInput,
+    sink: &ProviderOutput,
+) -> Result<Option<JsonValue>, InvocationError> {
     let first = source.next().await;
     if first.is_some() && source.next().await.is_some() {
-        return Err(InvocationError::refused());
+        return Err(report(sink, AdapterOutcome::TooManyInputs));
     }
     source.close();
     Ok(first)
@@ -452,6 +457,7 @@ fn report(sink: &ProviderOutput, outcome: AdapterOutcome) -> InvocationError {
         AdapterOutcome::Context(_)
         | AdapterOutcome::Unresolved(_)
         | AdapterOutcome::Refused(_)
+        | AdapterOutcome::TooManyInputs
         | AdapterOutcome::Failed(Failure::Refused(_)) => InvocationError::refused(),
         AdapterOutcome::Failed(Failure::Status { .. }) => coded(STATUS),
         AdapterOutcome::Failed(Failure::Local(
