@@ -104,6 +104,10 @@ jobs:
           exit "$status"
 
   faults:
+    strategy:
+      fail-fast: false
+      matrix:
+        list: [adapter/faults.py, adapter/stream_faults.py, bridge/faults.py, bridge/case_faults.py]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -153,22 +157,12 @@ jobs:
           fi
           protoc/bin/protoc --version
           echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
-      # A crate's own list is faults.py; any other *faults.py beside it is run as well.
-      - name: Look for lists of faults
-        id: lists
+      # A list that is in no job would show nothing, and nobody would see it.
+      - name: Every list of faults has its job
         run: |
-          if ls */*faults.py; then
-            echo "found=yes" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::no faults.py on this branch: this job shows nothing"
-          fi
+          expected='adapter/faults.py adapter/stream_faults.py bridge/case_faults.py bridge/faults.py'
+          test "$(ls */*faults.py | xargs)" = "$expected"
       # Each list first runs its tests without a fault. A red one would seem to catch its
       # fault, so that fault counts as not proven, and the job fails.
       - name: Each deliberate fault fails its test
-        if: steps.lists.outputs.found == 'yes'
-        run: |
-          status=0
-          for faults in */*faults.py; do
-            (cd "$(dirname "$faults")" && python3 "$(basename "$faults")") || status=1
-          done
-          exit "$status"
+        run: cd "$(dirname '${{ matrix.list }}')" && python3 "$(basename '${{ matrix.list }}')"
