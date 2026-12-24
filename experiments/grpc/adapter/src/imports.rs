@@ -27,7 +27,12 @@ const OVER_WORK: &str = "a descriptor set whose files import too many files that
 
 /// Skips an import that names no file in the set, of which [`crate::undeclared`] leaves
 /// none, and refuses a public mark on no import and files that import one another in a cycle.
-pub(crate) fn make_direct(files: &mut [File]) -> Result<(), ResolveError> {
+/// `found` names, for each file, more files to import. They may close a cycle, which the
+/// builder does not mind once no import is public.
+pub(crate) fn make_direct(
+    files: &mut [File],
+    found: &[BTreeSet<usize>],
+) -> Result<(), ResolveError> {
     let added = {
         let by_name: HashMap<&str, usize> = (files.iter().enumerate())
             .map(|(index, file)| (file.name(), index))
@@ -72,6 +77,8 @@ pub(crate) fn make_direct(files: &mut [File]) -> Result<(), ResolveError> {
                 }
             }
             passed_on[index] = passes;
+            let found = found.get(index).into_iter().flatten().copied();
+            added[index].extend(found.filter(|&file| file != index && !seen.contains(&file)));
         }
         let imported = |file: usize| files[file].dependency.len() + added[file].len();
         let mut lookups = 0usize;
@@ -191,7 +198,7 @@ mod tests {
     }
 
     fn direct(mut files: Vec<File>) -> Result<Vec<String>, ResolveError> {
-        make_direct(&mut files)?;
+        make_direct(&mut files, &[])?;
         assert!(files.iter().all(|file| file.public_dependency.is_empty()));
         Ok((files.iter())
             .map(|file| format!("{}: {}", file.name(), file.dependency.join(" ")))
@@ -344,7 +351,7 @@ mod tests {
         for link in 1..2_000 {
             files.push(file(&format!("f{link}"), &[&format!("+f{}", link - 1)]));
         }
-        let error = make_direct(&mut files).expect_err("over the bound");
+        let error = make_direct(&mut files, &[]).expect_err("over the bound");
         assert_eq!(error, ResolveError::NotCovered(OVER_BOUND));
     }
 
@@ -366,7 +373,7 @@ mod tests {
             (0..FILES).map(chained).collect::<Vec<_>>(),
             (0..FILES).map(written_out).collect(),
         ] {
-            let error = make_direct(&mut files).expect_err("over the bound");
+            let error = make_direct(&mut files, &[]).expect_err("over the bound");
             assert_eq!(error, ResolveError::NotCovered(OVER_WORK));
         }
     }
@@ -378,11 +385,11 @@ mod tests {
             let mut marked = file("top", &["a"]);
             marked.weak_dependency = vec![place];
             let mut files = vec![marked, file("a", &["+b"]), file("b", &[])];
-            let error = make_direct(&mut files).expect_err("no such import");
+            let error = make_direct(&mut files, &[]).expect_err("no such import");
             assert!(matches!(error, ResolveError::Descriptor(_)), "{error}");
         }
         let mut marked = file("top", &["a"]);
         marked.weak_dependency = vec![0];
-        make_direct(&mut [marked, file("a", &["+b"]), file("b", &[])]).expect("a valid mark");
+        make_direct(&mut [marked, file("a", &["+b"]), file("b", &[])], &[]).expect("a valid mark");
     }
 }

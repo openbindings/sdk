@@ -641,6 +641,7 @@ fn ordered(files: &BTreeMap<String, File>) -> Result<Vec<&File>, ResolveError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Class;
 
     fn file(name: &str, imports: &[&str], padding: usize) -> Vec<u8> {
         File {
@@ -740,6 +741,29 @@ mod tests {
             read += 1;
         }
         assert!(read >= 20, "{read} sets");
+    }
+
+    /// GRPC-P-15: of a server's files, a name declared twice makes the service's methods
+    /// unusable. In `content` it is the source's data that is not valid.
+    #[test]
+    fn a_name_a_server_declares_twice_is_no_fault_of_the_source() {
+        let declares = |name: &str, imports: &[&str]| {
+            let mut file = File::decode(file(name, imports, 1).as_slice()).expect("a file");
+            file.message_type = vec![crate::editions::Message {
+                name: Some("Twice".to_owned()),
+                ..Default::default()
+            }];
+            file
+        };
+        let files = [declares("a.proto", &["b.proto"]), declares("b.proto", &[])];
+        let mut closure = Closure::default();
+        for file in &files {
+            closure.add(&file.encode_to_vec()).expect("a file");
+        }
+        let reflected = closure.pool().expect_err("declared twice");
+        assert_eq!(reflected.class(), Some(Class::Unusable), "{reflected}");
+        let embedded = descriptor::build_files(files.into()).expect_err("declared twice");
+        assert_eq!(embedded.class(), Some(Class::NotValid), "{embedded}");
     }
 
     #[test]
