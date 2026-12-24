@@ -103,6 +103,34 @@ impl fmt::Debug for Interaction {
     }
 }
 
+impl Interaction {
+    /// Whether this call may have been sent. Taken before `start`, it outlives the call.
+    pub fn sent(&self) -> Sent {
+        match self {
+            Self::Unary(Unary(target))
+            | Self::ServerStreaming(ServerStreaming(target))
+            | Self::ClientStreaming(ClientStreaming(target))
+            | Self::Bidirectional(Bidirectional(target)) => target.sent.clone(),
+        }
+    }
+}
+
+/// Whether the bound RPC may have left this side, for whoever has to decide if a call that
+/// ended badly is safe to make again. It turns true before the request is handed to the
+/// HTTP/2 connection, and never back. Reflection is not counted: a server that never got the
+/// call may still have been asked for its schema.
+#[derive(Clone, Debug, Default)]
+pub struct Sent(Arc<AtomicBool>);
+
+impl Sent {
+    /// `false` says that the call was not sent, once it is over: a start was refused, the
+    /// outputs gave their terminal event or were cancelled, or every handle is dropped.
+    /// Before that, it may still be sent.
+    pub fn may_have_been_sent(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
 /// Zero or one input value, one output value.
 pub struct Unary(Target);
 /// Zero or one input value, one output value per response message.
@@ -161,6 +189,7 @@ struct Target {
     budget: Budget,
     metadata: Vec<Metadata>,
     max_message_bytes: usize,
+    sent: Sent,
 }
 
 pub(crate) fn interaction(
@@ -183,6 +212,7 @@ pub(crate) fn interaction(
         budget,
         metadata: grant.metadata.clone(),
         max_message_bytes: grant.max_message_bytes,
+        sent: Sent::default(),
     };
     match binding.shape {
         Shape::Unary => Interaction::Unary(Unary(target)),
@@ -753,6 +783,17 @@ impl Shared {
             let _ = stop.send(());
         }
     }
+    /// Mark the call as sent, unless it has ended. A cancellation holds the same lock, so
+    /// one that came first keeps the call from being sent, and what [`Sent`] says after it
+    /// stays so. Aborting the driver alone would let a step that is running go on to send.
+    fn sends(&self, sent: &Sent) -> bool {
+        let state = self.lock();
+        let goes_on = state.terminal.is_none();
+        if goes_on {
+            sent.0.store(true, Ordering::SeqCst);
+        }
+        goes_on
+    }
     /// Record the driver's terminal unless a cancellation came first.
     fn finish(&self, terminal: Event) {
         self.lock().terminal.get_or_insert(terminal);
@@ -928,6 +969,9 @@ where
     }
     if let Some(reason) = shared.stopped(deadline) {
         return unopened(reason);
+    }
+    if !shared.sends(&target.sent) {
+        return local(LocalFailure::Cancelled);
     }
     let call = grpc.streaming(request, target.path.clone(), WireCodec);
     let mut responses = match shared.within(deadline, call).await {
@@ -1145,6 +1189,20 @@ impl Decoder for WireDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What [`Sent`] says once the call is given up has to stay so, whatever the driver was
+    /// about to do.
+    #[test]
+    fn a_call_given_up_first_is_not_sent_any_more() {
+        for given_up in [false, true] {
+            let (shared, sent) = (Shared::new(None), Sent::default());
+            if given_up {
+                shared.cancel(LocalFailure::Cancelled);
+            }
+            assert_eq!(shared.sends(&sent), !given_up);
+            assert_eq!(sent.may_have_been_sent(), !given_up);
+        }
+    }
 
     /// A server that sees the end of the input takes it for complete, so an input dropped
     /// unclosed never ends: it waits for the driver, and then aborts.

@@ -16,7 +16,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Grant, GrantError, GrpcBinding, Host, PROTOTYPE_KIND, Refusal, ResolveError, Scheme, Shape,
+    Class, Grant, GrantError, GrpcBinding, Host, PROTOTYPE_KIND, Refusal, ResolveError, Scheme,
+    Shape,
 };
 use openbindings::{ConformantDocument, Document, Edit, JsonKind, JsonRef, JsonValue};
 
@@ -993,7 +994,6 @@ fn variants_follow_the_descriptor() {
         "cross.ledger.v3.admin.Ledger/Post",
         "cross.ledger.v3/Ledger.Get",
         "cross.ledger.v3.Entry/Get",
-        ".Echo/Ping",
         "Echo/ping",
         "local.b1.Stock/Lookup",
         "local.b1.Stock/Restock",
@@ -1011,6 +1011,18 @@ fn variants_follow_the_descriptor() {
             "{selector}"
         );
     }
+    // GRPC-D-03: a selector begins with no dot, whether or not the rest names a method.
+    let dotted = edit(
+        &variants,
+        &[Edit::set_at(
+            "/bindings/get.rpc/data/selector",
+            string(".Echo/Ping"),
+        )],
+    );
+    let refused = resolve(&conformant(&dotted, "dotted"), "get.rpc").err();
+    let refused = refused.expect("refused");
+    assert!(matches!(refused, ResolveError::Selector(_)), "{refused:?}");
+    assert_eq!(refused.class(), Some(Class::NotValid));
 }
 
 #[test]

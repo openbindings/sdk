@@ -44,7 +44,8 @@ mod wire;
 pub use adapt::{EvaluationError, Evaluator};
 pub use address::{Destination, DialAddress, Host, Scheme};
 pub use call::{
-    Bidirectional, ClientStreaming, Event, Inputs, Interaction, Outputs, ServerStreaming, Unary,
+    Bidirectional, ClientStreaming, Event, Inputs, Interaction, Outputs, Sent, ServerStreaming,
+    Unary,
 };
 pub use discover::{
     Catalog, Change, Discovered, Drift, FieldChange, Names, Reflected, Side, Verdict,

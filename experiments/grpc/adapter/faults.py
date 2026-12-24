@@ -244,6 +244,41 @@ FAULTS = [
         'a_call_given_up_is_never_a_finished_input_on_several_threads_either',
         *LOOKS_COMPLETE,
     ),
+    # a call the server may have got is told to be safe to make again
+    Fault(
+        'sent-is-told-by-the-answer',
+        ['--test', 'sent'],
+        'a_call_the_server_never_answers_may_have_been_sent '
+        'a_streaming_call_is_sent_when_something_opens_it',
+        'src/call.rs',
+        '            sent.0.store(true, Ordering::SeqCst);',
+        '            let _ = sent;',
+        (
+            (
+                '            target.adapter.headers(response.metadata().as_ref());\n',
+                '            target.adapter.headers(response.metadata().as_ref());\n'
+                '            target.sent.0.store(true, Ordering::SeqCst);\n',
+            ),
+        ),
+    ),
+    Fault(
+        'connecting-counts-as-sent',
+        ['--test', 'sent'],
+        'a_call_refused_before_it_leaves_was_not_sent '
+        'a_call_that_ends_while_it_connects_was_not_sent',
+        'src/call.rs',
+        '    let connection = match shared.within(deadline, target.dial.connect()).await {',
+        '    shared.sends(&target.sent);\n'
+        '    let connection = match shared.within(deadline, target.dial.connect()).await {',
+    ),
+    Fault(
+        'given-up-is-still-sent',
+        ['--lib'],
+        'a_call_given_up_first_is_not_sent_any_more',
+        'src/call.rs',
+        '        let goes_on = state.terminal.is_none();',
+        '        let goes_on = state.terminal.is_none() || !sent.may_have_been_sent();',
+    ),
     # the request alone ends, which only the frames show
     Fault(
         'open-input-is-finished',
