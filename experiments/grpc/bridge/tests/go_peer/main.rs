@@ -106,6 +106,8 @@ fn upto(last: u32) -> Vec<u32> {
 
 const CANCELLED: &str = "ERR_CANCELLED";
 const FAILED: &str = "ERR_EXECUTION_FAILED";
+/// The server ended the call with a status other than OK (GRPC-P-51).
+const STATUS: &str = "openbindings.grpc.status";
 
 #[tokio::test]
 async fn every_shape_is_one_call_with_the_same_messages_at_both_ends() {
@@ -173,7 +175,7 @@ async fn a_late_failure_keeps_values_and_a_single_response_gives_none() {
             input.close();
         };
         let ((), got) = tokio::join!(sending, rest(&mut output));
-        assert_eq!(got, (upto(values), FAILED.into()), "{method}");
+        assert_eq!(got, (upto(values), STATUS.into()), "{method}");
         assert_eq!(failure(&control), Some(server(Code::Internal)));
         let log = peer.finish().await;
         log.assert_one(method, &[1], &upto(sent), "Internal");
@@ -197,7 +199,7 @@ async fn an_error_is_never_answered_with_a_second_call() {
             input.close();
         };
         let ((), got) = tokio::join!(sending, rest(&mut output));
-        assert_eq!(got, (vec![], FAILED.into()), "{method}");
+        assert_eq!(got, (vec![], STATUS.into()), "{method}");
         let log = peer.finish().await;
         log.assert_one(method, &[1], &[], "Unavailable");
     }
@@ -377,8 +379,12 @@ async fn a_deadline_ends_the_call_and_the_peer_knows() {
     call!(peer, MANY, script, limit, input, output, control);
     send(&mut input, [1], 0).await;
     input.close();
-    assert_eq!(rest(&mut output).await, (vec![1], FAILED.into()));
+    let (values, code) = rest(&mut output).await;
     let why = failure(&control);
+    // The server may see the timeout first, and its answer is then a status.
+    let status = why == Some(server(Code::DeadlineExceeded));
+    assert_eq!(values, [1]);
+    assert_eq!(code, if status { STATUS } else { FAILED });
     assert!(
         why.clone().is_some_and(|why| timed_out(&Err(why))),
         "{why:?}"

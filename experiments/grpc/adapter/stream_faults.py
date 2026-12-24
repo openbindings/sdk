@@ -18,9 +18,10 @@ ADAPTER = Path(__file__).resolve().parent
 CALL_RS = ADAPTER / "src/call.rs"
 LIMIT = 300  # seconds for building and running one test
 
-CALL = "    let terminal = exchange(target, messages, deadline, &events, &mut undelivered).await;\n"
+CALL = "    let mut terminal = exchange(\n"
+CALLED = "    .await;\n    shared.stop_request();\n"
 RECEIVED = "        received += 1;\n        if single {\n"
-END = "                if !single || end != End::Completed {\n"
+END = "    if !single || end != End::Completed {\n"
 ABORT = "            driver.abort();"
 STOP = "            let _ = stop.send(());\n        }\n        if let Some(driver)"
 
@@ -32,10 +33,10 @@ def before(place: str, code: str) -> list[tuple[str, str]]:
 def again(failure: str) -> list[tuple[str, str]]:
     """After this failure the RPC is opened once more, without its messages."""
     return [
+        (CALL, f"    let (again, path) = (target.dial.clone(), target.path.clone());\n{CALL}"),
         (
-            CALL,
-            f"""    let (again, path) = (target.dial.clone(), target.path.clone());
-{CALL}    if matches!(&terminal, Event::Failed({failure}))
+            CALLED,
+            f"""{CALLED}    if matches!(&terminal, Event::Failed({failure}))
         && let Ok(connection) = again.connect().await
     {{
         let mut grpc = Grpc::with_origin(connection.requests(), again.origin());
@@ -85,7 +86,7 @@ FAULTS = [
     Fault(
         "late-status-lost",
         ["outcomes::a_late_failure_keeps_the_values_already_given"],
-        before(END, "                if !single && received > 0 {\n                    return Event::Completed;\n                }\n"),
+        before(END, "    if !single && received > 0 {\n        return Event::Completed;\n    }\n"),
     ),
     # what follows a complete answer may undo it
     Fault(
@@ -138,10 +139,6 @@ FAULTS = [
             (
                 "            return Poll::Ready(Some(Outgoing::Abort));",
                 "            return Poll::Ready(None);",
-            ),
-            (
-                "                    Poll::Ready(Some(Outgoing::Abort))\n",
-                "                    Poll::Ready(None)\n",
             ),
         ],
     ),
