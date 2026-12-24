@@ -105,6 +105,24 @@ FAULTS = [
         '    // `is_end_stream` is not passed on',
         '    fn is_end_stream(&self) -> bool {\n        self.body.is_end_stream()\n    }\n    // `is_end_stream` is not passed on',
     ),
+    # a status in headers that end nothing is taken for the outcome: a failed call is a success
+    Fault(
+        'early-status-decides',
+        ['--test', 'outcomes'],
+        'a_servers_status_keeps_its_code_and_message_and_withholds_the_response',
+        'src/bound.rs',
+        '            .filter(|_| last)\n',
+        '',
+    ),
+    # the same in reflection: v1alpha is asked although the server refused
+    Fault(
+        'early-status-picks-a-version',
+        ['--test', 'outcomes'],
+        'v1alpha_is_asked_when_the_server_says_it_does_not_implement_v1',
+        'src/bound.rs',
+        '            .filter(|_| last)\n',
+        '',
+    ),
     # a compressed response decides before the status
     Fault(
         'compressed-decides',
@@ -138,6 +156,15 @@ FAULTS = [
         'src/bound.rs',
         '            self.observed.lock().broken = true;\n        }\n    }',
         '        }\n    }',
+    ),
+    # a call given up looks like an error of this side's
+    Fault(
+        'given-up-is-an-error',
+        ['--test', 'input_ends'],
+        'a_silent_server_does_not_hold_a_call_its_input_has_ended',
+        'src/connect.rs',
+        'h2::Reason::CANCEL',
+        'h2::Reason::INTERNAL_ERROR',
     ),
     # the connection outlives its call
     Fault(

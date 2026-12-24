@@ -233,8 +233,8 @@ pub enum NoStatus {
         /// The HTTP status.
         http_status: u16,
     },
-    /// The server ended the response without a `grpc-status`. A reset with `NO_ERROR`
-    /// arrives like this too.
+    /// The server ended the response without a `grpc-status`. A reset with `NO_ERROR`, or a
+    /// connection closed after a GOAWAY with it, arrives like this too.
     Missing,
 }
 
