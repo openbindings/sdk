@@ -19,7 +19,7 @@ prost-reflect = "0.16.5"
 
 [dev-dependencies]
 # Native consumer in tests/shared.rs only, at the adapter's revision.
-openbindings = { git = "https://github.com/openbindings/sdk", rev = "66da8938172255bffb37c5f169bd85c0f2575b9c" }
+openbindings = { git = "https://github.com/openbindings/sdk", rev = "aa7bffa25ac9e4bf04134110f615536666403b97" }
 prost-reflect = { version = "0.16.5", features = ["serde"] }
 
 [build-dependencies]

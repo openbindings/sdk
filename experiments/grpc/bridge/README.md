@@ -1,12 +1,12 @@
 # grpc-sdk-bridge-trial (isolated experiment)
 
 Question: can the voluntary Rust SDK invocation layer (`openbindings-invocation` at
-`66da8938`) consume the sibling adapter (`../adapter`, crate `grpc-kind-trial`) through
+`aa7bffa2`) consume the sibling adapter (`../adapter`, crate `grpc-kind-trial`) through
 its public API? The crate is `publish = false` and has its own `[workspace]`.
 
-**Answer:** yes, for everything tested except one case. Through the SDK, dropping
-unclosed input cannot mean abandonment. That case is kept as a counterexample and no new
-semantics are invented for it.
+**Answer:** yes, for everything tested. An earlier SDK revision (`66da8938`) read dropped
+input as finished input, so a call that broke off looked complete to the server. Since
+`fe6098b3` the SDK cancels the attempt instead, as the adapter does.
 
 ## What the bridge is
 
@@ -82,7 +82,7 @@ exchange end it observed (`half-closed`, `reset`, `failed`).
 | `empty_half_close_matches_direct` | Collect with zero inputs gives `{}` then Complete. Exchange gives Complete, and the server sees a half-close. |
 | `late_failure_keeps_earlier_output` | Output `a` stands, then `ERR_EXECUTION_FAILED` with the diagnostic `Status(FailedPrecondition)`, same as direct. The server reports `failed`. |
 | `cancel_and_output_drop_reset_rather_than_half_close` | `InvocationControl::cancel` gives `ERR_CANCELLED`, and dropping the SDK output also cancels. In both, the server does **not** see a half-close, matching direct `Outputs::cancel`. |
-| `dropping_unclosed_sdk_input_is_eof_not_abandonment` | **Counterexample** (below). |
+| `dropping_unclosed_input_resets_the_call_directly_and_through_the_sdk` | Direct: `Local(InputAbandoned)`. SDK: `ERR_CANCELLED`, no diagnostic. In both the server sees a reset, never a half-close. |
 
 `tests/single_input.rs` covers unary and server-streaming end of input. Each
 case runs for `lookup` and for `watch`. The synthetic peer records accepted
@@ -117,20 +117,16 @@ held first values, half-close, cancellation, drops and failures. `tests/cancel_f
 fixes one interleaving: a cancellation that completes during the bridge's first poll
 dispatches nothing.
 
-## Counterexample: input drop is not abandonment through the SDK
+## Dropped input
 
-- **Direct:** dropping unclosed adapter `Inputs` resets the RPC with
-  `Local(InputAbandoned)`, and the server does not see a half-close.
-- **Through the SDK:** `InvocationInput::drop` calls `close_input(false)`, which is the
-  same call as `close()` (`crates/openbindings-invocation/src/channel/mod.rs`,
-  `impl Drop for InvocationInput`). `ProviderInput::next` then returns `None`, the
-  graceful end of input. The provider cannot tell drop from close. So the bridge
-  half-closes, the attempt ends `Complete`, and the server sees `half-closed`.
+Only `close()` finishes input, for the adapter's `Inputs` and for the SDK's
+`InvocationInput`. Dropping either one while input is open ends the call without a
+half-close. The two report it differently:
 
-Any other bridge choice would either break `close()` or invent a policy, for example
-treating EOF before some count as abandonment. The faithful SDK equivalent of
-abandonment is cancellation: `InvocationControl::cancel` or dropping the output. That
-path is covered above and matches direct.
+- **Direct:** the terminal is `Local(InputAbandoned)`.
+- **Through the SDK:** the attempt is cancelled before the bridge learns of it. The
+  terminal is `ERR_CANCELLED` and there is no adapter diagnostic. The RPC is reset when
+  the provider future is dropped, on the next output poll or when the output is dropped.
 
 ## Other observed differences (framing, not semantics)
 

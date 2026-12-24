@@ -545,13 +545,11 @@ async fn cancel_and_output_drop_reset_rather_than_half_close() {
     drop(input);
 }
 
-/// The counterexample. The adapter distinguishes dropping unclosed input (reset,
-/// `InputAbandoned`) from closing it (half-close). The SDK does not: dropping
-/// `InvocationInput` closes input normally, so the provider sees the same graceful
-/// end of input as `close()`. The bridge can only half-close on it; refusing to would
-/// make `close()` unusable. Hosts that mean abandonment must cancel instead.
+/// Only `close` finishes input, on both sides. Dropping open adapter `Inputs` resets
+/// the RPC (`InputAbandoned`). Dropping an open SDK input cancels the attempt, which
+/// drops the adapter's handles, so the server sees a reset there too.
 #[tokio::test]
-async fn dropping_unclosed_sdk_input_is_eof_not_abandonment() {
+async fn dropping_unclosed_input_resets_the_call_directly_and_through_the_sdk() {
     let mut server = Loopback::start().await;
     let document = document(server.addr.port());
 
@@ -568,16 +566,21 @@ async fn dropping_unclosed_sdk_input_is_eof_not_abandonment() {
     assert_ne!(server.exchange_end().await, "half-closed");
 
     let invoker = DefaultOperationInvoker::new(Bridge::new(server.host()));
-    let (mut input, mut output) = invoker
+    let call = invoker
         .invoke(by_name(&document, "exchange"), CancellationToken::new())
-        .expect("admitted")
-        .split();
+        .expect("admitted");
+    let control = call.control();
+    let (mut input, mut output) = call.split();
     bounded(input.send(json(r#"{"text":"a"}"#)))
         .await
         .expect("accepted");
     assert_eq!(sdk_output(next_event(&mut output).await), expected);
     drop(input);
-    // Diverges from the direct call: success, and the server saw a half-close.
-    sdk_complete(next_event(&mut output).await);
-    assert_eq!(server.exchange_end().await, "half-closed");
+    assert_eq!(
+        encoded(&sdk_error(next_event(&mut output).await)),
+        r#"{"code":"ERR_CANCELLED"}"#
+    );
+    assert_eq!(server.exchange_end().await, "reset");
+    // The SDK settled the attempt, not the adapter, so there is no adapter outcome.
+    assert!(control.diagnostic().is_none());
 }
