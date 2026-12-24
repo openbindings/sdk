@@ -13,10 +13,6 @@ use crate::{
     imports, protojson,
 };
 
-/// prost-types drops a file's edition and features, so a caller holding its descriptors
-/// no longer has them. Callers that decode [`File`] use [`build_files`].
-const EDITIONS_LOST: &str = "a descriptor set carrying an Editions file (syntax \"editions\"), \
-     read without its features";
 /// Prototype limitation: an explicitly empty `syntax` is not decided here either way.
 const EMPTY_SYNTAX_SET: &str = "a descriptor set carrying a file with an explicitly empty syntax; \
      prost-reflect 0.16.5 cannot build it, so the whole set is withheld";
@@ -68,16 +64,16 @@ pub(crate) fn pool(content: JsonRef<'_>) -> Result<DescriptorPool, ResolveError>
     build_files(set.file)
 }
 
-/// As [`build_files`], for descriptors that are already prost-types values.
-pub(crate) fn build(set: prost_types::FileDescriptorSet) -> Result<DescriptorPool, ResolveError> {
-    let files = editions::Set::decode(set.encode_to_vec().as_slice())
-        .map_err(|error| ResolveError::Descriptor(error.to_string()))?
-        .file;
-    check_syntax(&files)?;
-    if files.iter().any(|file| file.syntax() == "editions") {
-        return Err(ResolveError::NotCovered(EDITIONS_LOST));
-    }
-    build_files(files)
+/// The files of `content` as a compiler writes them, for a test that serves them.
+#[cfg(test)]
+pub(crate) fn encoded_files(content: JsonRef<'_>) -> Result<Vec<Vec<u8>>, crate::ValueError> {
+    let set_type = (DESCRIPTOR_PROTO.get_message_by_name("google.protobuf.FileDescriptorSet"))
+        .expect("descriptor.proto declares it");
+    let set = protojson::message_from_json(set_type, content)?;
+    let files = set.get_field_by_name("file").expect("the field");
+    Ok((files.as_list().expect("a list").iter())
+        .map(|file| file.as_message().expect("a file").encode_to_vec())
+        .collect())
 }
 
 /// The pool builder, for embedded and reflected sets alike.

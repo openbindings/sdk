@@ -5,8 +5,10 @@
 //! checks named facts in protoc's bytes and that protoc rejects the 16 schemas it must). Each
 //! declares `Probe/Call`, whose request is the subject, and `Probe/Plain`, which reaches one
 //! empty message.
-use grpc_kind_trial::{Catalog, ResolveError};
-use openbindings::JsonValue;
+use std::time::Duration;
+
+use grpc_kind_trial::{Catalog, Grant, GrpcBinding, Interaction, Refusal, ResolveError};
+use openbindings::{JsonValue, validate_document};
 
 const SETS: &[(&str, &str)] = &[
     ("proto2_plain", include_str!("editions/proto2_plain.json")),
@@ -216,5 +218,45 @@ fn a_shared_json_name_is_valid_where_protoc_allows_it() {
     ] {
         let ranges = ranges(&set(head, both));
         assert_eq!(ranges.is_ok(), valid, "{head} {ranges:?}");
+    }
+}
+
+/// A method called without a value sends a message with no field set. Where such a message
+/// is not valid the call is refused, and nothing is sent (G-147, G-165).
+#[tokio::test]
+async fn no_value_is_refused_where_an_empty_message_is_not_valid() {
+    let named = |name: &str| SETS.iter().find(|set| set.0 == name).expect("a set").1;
+    let of_value = r#"{"file":[{"name":"case.proto","package":"matrix","syntax":"proto3",
+        "dependency":["google/protobuf/struct.proto"],
+        "service":[{"name":"Probe","method":[{"name":"Call",
+         "inputType":".google.protobuf.Value","outputType":".google.protobuf.Value"}]}]}]}"#;
+    for (content, valid) in [
+        (named("proto2_plain"), true),
+        (named("proto2_required"), false),
+        (named("edition2023_required"), false),
+        (of_value, false),
+    ] {
+        // Port 9 is never dialed: a valid call is dropped before its driver runs.
+        let document = format!(
+            r#"{{"openbindings":"0.2.0","operations":{{"o":{{}}}},"sources":{{"s":{{"kind":"local.grpc.ac13","data":{{"location":"grpc://127.0.0.1:9","content":{content}}}}}}},"bindings":{{"b":{{"operation":"o","source":"s","data":{{"selector":"matrix.Probe/Call"}}}}}}}}"#
+        );
+        let document = validate_document(document.as_bytes())
+            .expect("a supported version")
+            .conformant()
+            .expect("a conformant OBI");
+        let binding = GrpcBinding::resolve(&document.binding("b").expect("the binding"));
+        let destination: std::net::SocketAddr = "127.0.0.1:9".parse().expect("an address");
+        let grant = Grant::new(destination, Duration::from_secs(1)).expect("a grant");
+        let Interaction::Unary(call) =
+            (binding.expect("resolved").authorize(&grant)).expect("authorized")
+        else {
+            panic!("Call is unary");
+        };
+        let started = call.start(None).map(drop);
+        assert_eq!(started.is_ok(), valid, "{content}: {started:?}");
+        assert!(
+            valid || matches!(started, Err(Refusal::Input(_))),
+            "{started:?}"
+        );
     }
 }

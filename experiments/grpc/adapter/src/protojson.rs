@@ -71,7 +71,6 @@ pub(crate) fn input_message(
 
 /// GRPC-P-33: the message a unary or server-streaming method sends for no input value has no
 /// field set, and is refused where such a message is not valid.
-#[cfg_attr(not(test), allow(dead_code))] // The call path takes it up with area 1's merge.
 pub(crate) fn no_input(descriptor: &MessageDescriptor) -> Result<DynamicMessage, ValueError> {
     if descriptor.full_name() == VALUE {
         return Err(ValueError::new("a google.protobuf.Value needs a value"));

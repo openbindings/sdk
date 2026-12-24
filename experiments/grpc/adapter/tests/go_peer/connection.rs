@@ -1,6 +1,8 @@
 //! The connection goes away, or the peer's frames are not what gRPC promises. Always
 //! one call, no value that was not sent, and never a success.
-use grpc_kind_trial::{Code, ConnectFailure, LocalFailure, MessageBound, NoStatus, SendError};
+use grpc_kind_trial::{
+    Code, ConnectFailure, Failure, LocalFailure, MessageBound, NoStatus, Refusal, SendError,
+};
 
 use crate::peer::{
     MANY, ODD_ONE, ONE, Peer, bounded, item, local, no_status, output, rest, status,
@@ -55,8 +57,8 @@ async fn a_refused_connection_sent_nothing() {
     let call = peer.call(ONE, "recv 1");
     assert!(peer.finish().await.calls().is_empty());
     let got = rest(&mut crate::peer::start_single(call)).await;
-    let unreachable = LocalFailure::NotConnected(ConnectFailure::Unreachable);
-    assert_eq!(got, (vec![], local(unreachable)));
+    let unreachable = Refusal::NotConnected(ConnectFailure::Unreachable);
+    assert_eq!(got, (vec![], Err(Failure::Refused(unreachable))));
 }
 
 /// A server that shuts down in good order lets the call finish on its connection.

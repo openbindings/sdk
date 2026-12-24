@@ -79,9 +79,6 @@ type Override = (&'static str, Option<&'static str>);
 enum Expect {
     /// Both paths resolve and `Lookup` completes on each.
     Resolves,
-    /// The embedded path resolves and completes. Reflection reads files into types that
-    /// have no edition, and withholds the set.
-    ReflectionLosesFeatures,
     /// `NotCovered`, naming this, on both paths: a prototype limitation.
     Limitation(&'static str),
     /// `Descriptor`, naming this file and value, on both paths: invalid content.
@@ -112,12 +109,12 @@ const CASES: &[(&str, &[Override], Expect)] = &[
     (
         "an Editions rider, unreachable",
         &[("a.proto", Some("editions"))],
-        Expect::ReflectionLosesFeatures,
+        Expect::Resolves,
     ),
     (
         "an Editions bound file",
         &[("stock.proto", Some("editions"))],
-        Expect::ReflectionLosesFeatures,
+        Expect::Resolves,
     ),
     (
         "an explicitly empty syntax",
@@ -394,13 +391,11 @@ async fn declared_syntax_is_decided_once_for_both_paths_and_refusal_sends_nothin
         )
         .await;
         // Same outcome; reflection ran once; the bound method was not called.
-        if !matches!(expect, Expect::ReflectionLosesFeatures) {
-            assert_eq!(
-                from_content.as_ref().err(),
-                from_reflection.as_ref().err(),
-                "{why}"
-            );
-        }
+        assert_eq!(
+            from_content.as_ref().err(),
+            from_reflection.as_ref().err(),
+            "{why}"
+        );
         assert_eq!(probe.seen(), (1, 0), "{why}");
         match expect {
             Expect::Resolves => {
@@ -415,21 +410,6 @@ async fn declared_syntax_is_decided_once_for_both_paths_and_refusal_sends_nothin
                     );
                 }
                 assert_eq!(probe.seen(), (1, 2), "{why}");
-            }
-            Expect::ReflectionLosesFeatures => {
-                let error = from_reflection.expect_err("refused");
-                assert!(
-                    matches!(&error, ResolveError::NotCovered(form) if form.contains("without its features")),
-                    "{why}: {error:?}"
-                );
-                let binding = from_content.unwrap_or_else(|error| panic!("{why}: {error}"));
-                let seen = lookup(&binding, &grant).await;
-                assert_eq!(
-                    seen.last().map(String::as_str),
-                    Some("Completed"),
-                    "{why}: {seen:?}"
-                );
-                assert_eq!(probe.seen(), (1, 1), "{why}");
             }
             Expect::Limitation(mention) => {
                 let error = from_content.expect_err("refused");

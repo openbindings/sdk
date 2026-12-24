@@ -201,7 +201,7 @@ fn start_single(target: Target, input: Option<&JsonValue>) -> Result<Outputs, Re
         (request, input) => {
             let request = request.unwrap_or_else(|| target.request.clone());
             let message = match input {
-                None => DynamicMessage::new(request),
+                None => protojson::no_input(&request).map_err(Refusal::Input)?,
                 Some(value) => message(&request, value, target.max_message_bytes)
                     .map_err(|unsent| unsent.refusal())?,
             };
