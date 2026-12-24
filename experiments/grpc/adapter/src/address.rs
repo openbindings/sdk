@@ -161,7 +161,8 @@ fn host_name(host: &str) -> Result<Host, String> {
     let label = |l: &str| {
         !l.is_empty()
             && l.len() <= 63
-            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && l.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
             && !l.starts_with('-')
             && !l.ends_with('-')
     };

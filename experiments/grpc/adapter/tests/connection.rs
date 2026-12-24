@@ -5,7 +5,7 @@ use std::{net::SocketAddr, time::Duration};
 
 use grpc_kind_trial::{
     Event, Failure, Grant, GrpcBinding, Interaction, LocalFailure, Outputs, ReflectionFailure,
-    ResolveError,
+    Refusal, ResolveError,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use tokio::{
@@ -133,15 +133,19 @@ async fn a_call_that_ends_leaves_no_connection_whatever_ends_it() {
             let want = match ending {
                 Ending::Cancel => {
                     outputs.cancel();
-                    Some(LocalFailure::Cancelled)
+                    Some(Failure::Local(LocalFailure::Cancelled))
                 }
                 Ending::Drop => None,
-                Ending::Deadline => Some(LocalFailure::DeadlineElapsed),
+                // Before the handshake is over, no RPC is open.
+                Ending::Deadline if scheme == "grpcs" => {
+                    Some(Failure::Refused(Refusal::DeadlineElapsed))
+                }
+                Ending::Deadline => Some(Failure::Local(LocalFailure::DeadlineElapsed)),
             };
             if let Some(want) = want {
                 let event = timeout(PATIENCE, outputs.next()).await.expect("in time");
                 assert!(
-                    matches!(&event, Event::Failed(Failure::Local(got)) if *got == want),
+                    matches!(&event, Event::Failed(got) if *got == want),
                     "{case}: {event:?}"
                 );
             } else {

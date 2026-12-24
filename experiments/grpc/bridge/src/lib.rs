@@ -41,6 +41,7 @@ use openbindings_invocation::{
     InvocationError, ProviderInput, ProviderIo, ProviderOutput,
 };
 pub use pull::{PullProblem, Puller};
+use tokio::time::{Instant, timeout_at};
 
 /// The kind's identifier for a call that the server ended with a status other than `OK`.
 pub const STATUS: &str = "openbindings.grpc.status";
@@ -87,9 +88,14 @@ impl Bridge {
         if let Some(challenge) = needs.challenge(&location) {
             return Err(Stop::Needs(challenge));
         }
-        Ok(match resolved {
-            Some(resolved) => Decided::Embedded(resolved, grant),
-            None => Decided::Reflect(grant.authorize_reflection()),
+        let grant = match resolved {
+            Some(_) => grant,
+            None => grant.authorize_reflection(),
+        };
+        Ok(Decided {
+            resolved,
+            grant,
+            timed: supplied.timeout.is_some(),
         })
     }
 
@@ -97,27 +103,40 @@ impl Bridge {
         &self,
         binding: &Binding,
         context: Option<&Context>,
-    ) -> Result<Interaction, Stop> {
-        let (resolved, grant) = match self.decide(binding, context).await? {
-            Decided::Embedded(resolved, grant) => (resolved, grant),
-            Decided::Reflect(grant) => {
-                // Reflection has its own deadline. The call's starts at its dispatch, so
-                // that waiting for the caller's input is not charged to the call.
-                let resolved = GrpcBinding::resolve_reflecting(binding, &grant).await;
-                let resolved = resolved.map_err(AdapterOutcome::Unresolved)?;
-                (resolved, grant)
+    ) -> Result<(Interaction, Option<Instant>), Stop> {
+        let begun = Instant::now();
+        let Decided {
+            resolved,
+            grant,
+            timed,
+        } = self.decide(binding, context).await?;
+        // The caller's own time covers the whole invocation, reflection and waiting for
+        // input included (GRPC-P-58). The host's deadline alone is for each RPC, so that a
+        // caller who is slow to give input is not cut off.
+        let until = timed.then(|| begun + grant.deadline());
+        let resolved = match (resolved, until) {
+            (Some(resolved), _) => Ok(resolved),
+            (None, Some(until)) => {
+                GrpcBinding::resolve_reflecting_until(binding, &grant, until).await
             }
+            (None, None) => GrpcBinding::resolve_reflecting(binding, &grant).await,
         };
-        Ok(resolved
-            .authorize(&grant)
-            .map_err(AdapterOutcome::Refused)?)
+        let resolved = resolved.map_err(AdapterOutcome::Unresolved)?;
+        let interaction = match until {
+            Some(until) => resolved.authorize_until(&grant, until),
+            None => resolved.authorize(&grant),
+        };
+        Ok((interaction.map_err(AdapterOutcome::Refused)?, until))
     }
 }
 
-/// An attempt that lacks nothing. The schema is in the source or has to be asked for.
-enum Decided {
-    Embedded(GrpcBinding, Grant),
-    Reflect(Grant),
+/// An attempt that lacks nothing.
+struct Decided {
+    /// `None` if the server has to be asked for the schema, which `grant` then allows.
+    resolved: Option<GrpcBinding>,
+    grant: Grant,
+    /// Whether the caller said how long the invocation may take.
+    timed: bool,
 }
 
 /// Why nothing of the bound method was sent.
@@ -195,17 +214,28 @@ impl BindingInvoker for Bridge {
                 .binding(&request.binding)
                 .ok_or_else(InvocationError::binding_not_found)?;
             let interaction = self.interaction(&binding, request.context.as_ref()).await;
-            let interaction = interaction.map_err(|stop| match stop {
+            let (interaction, until) = interaction.map_err(|stop| match stop {
                 Stop::Needs(challenge) => InvocationError::challenge(challenge),
                 Stop::Outcome(outcome) => report(&sink, outcome),
             })?;
             let started = match interaction {
-                Interaction::Unary(call) => call.start(at_most_one(&mut source).await?.as_ref()),
+                Interaction::Unary(call) => {
+                    let input = in_time(until, &sink, at_most_one(&mut source)).await?;
+                    call.start(input.as_ref())
+                }
                 Interaction::ServerStreaming(call) => {
-                    call.start(at_most_one(&mut source).await?.as_ref())
+                    let input = in_time(until, &sink, at_most_one(&mut source)).await?;
+                    call.start(input.as_ref())
                 }
                 Interaction::ClientStreaming(call) => {
-                    let (inputs, outputs) = call.start();
+                    let (mut inputs, outputs) = call.start();
+                    // Nothing is opened before the first value, so nothing in the adapter
+                    // watches the time until then.
+                    match in_time(until, &sink, async { Ok(source.next().await) }).await? {
+                        // A refused value surfaces on outputs.
+                        Some(value) => drop(inputs.send(&value).await),
+                        None => drop(inputs.close()),
+                    }
                     return exchange(inputs, outputs, source, &mut sink).await;
                 }
                 Interaction::Bidirectional(call) => {
@@ -253,11 +283,15 @@ impl BindingInvoker for Bridge {
                 .binding(&request.binding)
                 .ok_or_else(InvocationError::binding_not_found)?;
             match self.decide(&binding, request.context.as_ref()).await {
-                Ok(Decided::Embedded(resolved, grant)) => match resolved.authorize(&grant) {
+                Ok(Decided {
+                    resolved: Some(resolved),
+                    grant,
+                    ..
+                }) => match resolved.authorize(&grant) {
                     Ok(_) => Ok(None),
                     Err(_) => Err(InvocationError::refused()),
                 },
-                Ok(Decided::Reflect(_)) => Ok(None),
+                Ok(_) => Ok(None),
                 Err(Stop::Needs(challenge)) => Ok(Some(challenge)),
                 Err(Stop::Outcome(_)) => Err(InvocationError::refused()),
             }
@@ -275,6 +309,23 @@ impl BindingInvoker for Bridge {
 async fn already_available(source: &mut ProviderInput) -> Poll<Option<JsonValue>> {
     let mut next = pin!(source.next());
     poll_fn(|cx| Poll::Ready(next.as_mut().poll(cx))).await
+}
+
+/// Wait for the caller's input no longer than the caller's own time. Nothing was opened,
+/// so the end of it is a refusal.
+async fn in_time<T>(
+    until: Option<Instant>,
+    sink: &ProviderOutput,
+    input: impl Future<Output = Result<T, InvocationError>>,
+) -> Result<T, InvocationError> {
+    let Some(until) = until else {
+        return input.await;
+    };
+    let given = timeout_at(until, input).await;
+    given.unwrap_or_else(|_| {
+        let late = AdapterOutcome::Refused(Refusal::DeadlineElapsed);
+        Err(report(sink, late))
+    })
 }
 
 /// The adapter's zero-or-one input, complete only at the SDK's graceful end of
@@ -349,9 +400,7 @@ fn report(sink: &ProviderOutput, outcome: AdapterOutcome) -> InvocationError {
         AdapterOutcome::Context(_)
         | AdapterOutcome::Unresolved(_)
         | AdapterOutcome::Refused(_)
-        | AdapterOutcome::Failed(
-            Failure::Refused(_) | Failure::Local(LocalFailure::NotConnected(_)),
-        ) => InvocationError::refused(),
+        | AdapterOutcome::Failed(Failure::Refused(_)) => InvocationError::refused(),
         AdapterOutcome::Failed(Failure::Status { .. }) => coded(STATUS),
         AdapterOutcome::Failed(Failure::Local(
             LocalFailure::ResponseDecode(_)

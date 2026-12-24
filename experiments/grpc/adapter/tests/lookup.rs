@@ -594,7 +594,8 @@ async fn a_server_that_does_not_answer_holds_neither_the_call_nor_a_connection()
     let (binding, short) = reflected(&peer, "U", SHORT).await;
     let events = call(&binding, &short, WITH_P).await;
     let late = Failure::Local(LocalFailure::DeadlineElapsed);
-    assert_eq!(*failure(&events), late, "going");
+    let refused = Failure::Refused(Refusal::DeadlineElapsed);
+    assert_eq!(*failure(&events), refused, "going (G-392)");
     assert_eq!(peer.seen(), ["p.v1.P"], "and no call");
     peer.closed().await;
 

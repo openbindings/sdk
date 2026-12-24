@@ -450,7 +450,13 @@ async fn a_spent_attempt_still_refuses_an_over_bound_input_by_its_size() {
 
     // Control: within the bound, the spent instant is what stops the call.
     let event = lookup_sku(within, "tea").await;
-    assert!(deadline_elapsed(&event), "{event:?}");
+    assert!(
+        matches!(
+            event,
+            Event::Failed(Failure::Refused(Refusal::DeadlineElapsed))
+        ),
+        "{event:?}"
+    );
     sleep(SETTLE).await;
     assert_eq!(
         server.traffic(),

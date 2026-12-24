@@ -302,7 +302,9 @@ impl<'a> Report<'a> {
             live,
             only,
             offers,
-            root: json!({"schemas": offered}),
+            // Written as an OBI: only there is an entry of `schemas` a schema that a
+            // reference can reach. A comparison with any other root never finishes.
+            root: json!({"openbindings": "0.2.0", "operations": {}, "schemas": offered}),
             held,
             unfinished: BTreeSet::new(),
             differing: BTreeSet::new(),

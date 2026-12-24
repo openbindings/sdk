@@ -406,6 +406,14 @@ fn completed(event: &Event) -> bool {
     matches!(event, Event::Completed)
 }
 
+/// The deadline passed before the call was opened.
+fn refused_late(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Failed(Failure::Refused(Refusal::DeadlineElapsed))
+    )
+}
+
 fn deadline_elapsed(event: &Event) -> bool {
     matches!(
         event,
@@ -515,7 +523,7 @@ async fn a_spent_attempt_is_never_dispatched_and_never_extended() {
     // This ends no earlier than either attempt's instant.
     sleep(DEADLINE).await;
     let outcome = lookup(lookup_call).await;
-    assert!(deadline_elapsed(&outcome), "{outcome:?}");
+    assert!(refused_late(&outcome), "{outcome:?}");
     // Lazy dispatch at the first input draws on the same instant: waiting for input counts.
     let Interaction::ClientStreaming(call) = collect_call else {
         panic!("Collect is client-streaming");
@@ -524,7 +532,7 @@ async fn a_spent_attempt_is_never_dispatched_and_never_extended() {
     inputs.send(&json(r#"{"text":"a"}"#)).await.expect("queued");
     inputs.close().expect("closed");
     let outcome = terminal(outputs).await;
-    assert!(deadline_elapsed(&outcome), "{outcome:?}");
+    assert!(refused_late(&outcome), "{outcome:?}");
     assert_eq!(server.calls.count(), 0, "neither call was dispatched");
 
     // Authorizing the same binding again is another invocation, with a whole deadline from dispatch.
@@ -532,6 +540,44 @@ async fn a_spent_attempt_is_never_dispatched_and_never_extended() {
     assert!(completed(&outcome), "{outcome:?}");
     assert_eq!(server.calls.count(), 1);
     assert!(whole(server.calls.timeout(0), DEADLINE));
+}
+
+/// A host that resolves and authorizes separately bounds both with one instant, whatever
+/// the grant's own deadline is (GRPC-P-58).
+#[tokio::test]
+async fn one_instant_bounds_a_separate_resolution_and_call() {
+    const REFLECTION: Duration = Duration::from_millis(500);
+    const SPAN: Duration = Duration::from_secs(3);
+    let server = Loopback::start(Version::Serve(REFLECTION), Version::Absent).await;
+    let (document, grant) = (
+        server.location_only(),
+        consent(server.addr, Duration::from_secs(60)),
+    );
+    let binding = document.binding("lookup.rpc").expect("binding key");
+
+    let deadline = Instant::now() + SPAN;
+    let resolved = GrpcBinding::resolve_reflecting_until(&binding, &grant, deadline)
+        .await
+        .expect("reflected");
+    let call = resolved.authorize_until(&grant, deadline);
+    let outcome = lookup(call.expect("authorized")).await;
+    assert!(completed(&outcome), "{outcome:?}");
+    let left = server.calls.timeout(0);
+    assert!(left <= SPAN - REFLECTION + ROUNDING, "{left:?}");
+
+    // Once it has passed, the call is refused unsent.
+    let spent = resolved.authorize_until(&grant, Instant::now());
+    let outcome = lookup(spent.expect("authorized")).await;
+    assert!(refused_late(&outcome), "{outcome:?}");
+    assert_eq!(server.calls.count(), 1);
+
+    // It bounds reflection as well.
+    let soon = Instant::now() + REFLECTION / 2;
+    let late = GrpcBinding::resolve_reflecting_until(&binding, &grant, soon).await;
+    assert_eq!(
+        late.expect_err("expired"),
+        ResolveError::Reflection(ReflectionFailure::DeadlineElapsed)
+    );
 }
 
 #[tokio::test]

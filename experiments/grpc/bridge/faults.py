@@ -2,7 +2,7 @@
 """Deliberate faults in the bridge and its puller, run as ../adapter/faults.py runs the
 adapter's. Run the ordinary tests first.
 
-    python3 bridge_faults.py [NAME ...]        all of them, or only those named
+    python3 faults.py [NAME ...]        all of them, or only those named
 """
 import sys
 from pathlib import Path
@@ -62,8 +62,17 @@ faults.FAULTS = [
             REFLECTION,
             SERVED,
             "src/lib.rs",
-            "Failure::Refused(_) | Failure::Local(LocalFailure::NotConnected(_)),",
-            "Failure::Refused(_),",
+            "| AdapterOutcome::Failed(Failure::Refused(_)) => InvocationError::refused(),",
+            "=> InvocationError::refused(),",
+        ),
+        # the call gets the full time again after reflection
+        (
+            "time-renewed",
+            REFLECTION,
+            "the_callers_time_covers_reflection_input_and_the_call",
+            "src/lib.rs",
+            "Some(until) => resolved.authorize_until(&grant, until),",
+            "Some(_) => resolved.authorize(&grant),",
         ),
         (
             "gap-hidden",
