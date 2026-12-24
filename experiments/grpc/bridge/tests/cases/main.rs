@@ -8,13 +8,16 @@
 //!     cargo test --test cases -- G-079 G-080     only these
 //!
 //! A case ends as met (`ok`), not met (`FAILED`), declined or not run (both `ignored`), with
-//! the reason. Two things stand between a case and this code, and no others:
+//! the reason. Three things stand between a case and this code, and no others:
 //!
 //! - The kind's name. The adapter reads the cases' `openbindings.grpc@1` under the name of
 //!   its experiment.
 //! - Schemas given as `.proto` text, which protoc compiles first, since the adapter reads no
 //!   text. Such a case counts apart, as `met with a compiled schema`. With
 //!   `CASES_AS_WRITTEN=1` the adapter gets the text itself.
+//! - The name `$metadata` in an expression. The project's evaluator takes no such name yet, so
+//!   the host's side here (`Jsonata` in `run.rs`) hands it over under another and renames it.
+//!   The expression itself stays as it is.
 //!
 //! Every name in a case leads to the server on 127.0.0.1 through the host's own list of
 //! addresses. Nothing is looked up and nothing leaves this computer.
