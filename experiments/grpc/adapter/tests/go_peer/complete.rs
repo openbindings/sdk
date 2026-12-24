@@ -162,6 +162,22 @@ async fn a_timeout_after_a_complete_answer_changes_nothing() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The timeout ends a stream that is not complete, and only then does the caller read.
+/// Whatever it still gets are the first values, without a gap, and then the failure.
+#[tokio::test]
+async fn unread_values_of_an_unfinished_answer_have_no_gap() {
+    let mut peer = raw().await;
+    let script = "request;headers;message 1;message 2;message 3;message 4;gone";
+    let (_, mut outputs) = begin(&peer, MANY, script, SHORT).await;
+    sleep(3 * SHORT).await;
+    let (values, ended) = rest(&mut outputs).await;
+    println!("caller: {values:?} of 4, {ended:?}");
+    assert!([1, 2, 3, 4].starts_with(&values), "{values:?}");
+    assert_eq!(ended, local(LocalFailure::DeadlineElapsed));
+    peer.event("done", |_| true).await;
+    assert_eq!(peer.finish().await.calls(), [MANY]);
+}
+
 /// G-362 to G-364: a GOAWAY that covers the call ends nothing, before the answer, between
 /// two values, and while the caller still sends.
 #[tokio::test]

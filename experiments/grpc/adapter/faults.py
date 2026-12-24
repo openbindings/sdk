@@ -5,6 +5,8 @@ fails proves nothing here.
 
     python3 faults.py [NAME ...]        all of them, or only those named
 
+Without names it goes on with stream_faults.py, the faults for the tests against the Go peer.
+
 Ends with 0 only if every fault was caught.
 """
 import re
@@ -12,6 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import NamedTuple
+
+import stream_faults
 
 ADAPTER = Path(__file__).resolve().parent
 LIMIT = 300  # seconds for building and running one test
@@ -411,6 +415,8 @@ def main() -> int:
         missed += why is not None
         print(f"{'MISSED' if why else 'caught'}  {fault.name}: {why or fault.test}", flush=True)
     print(f"{missed} missed")
+    if not wanted:
+        missed += stream_faults.main()
     return int(missed > 0)
 
 

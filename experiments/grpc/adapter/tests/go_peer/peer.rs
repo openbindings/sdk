@@ -55,8 +55,11 @@ fn built() -> &'static Path {
             return path.into();
         }
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../go-peer");
-        let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("trafficpeer-{}", env!("CARGO_CRATE_NAME")));
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "trafficpeer-{}{}",
+            env!("CARGO_CRATE_NAME"),
+            std::env::consts::EXE_SUFFIX
+        ));
         let status = Command::new("go")
             .args(["build", "-o"])
             .arg(&path)
@@ -100,8 +103,12 @@ impl Peer {
         if let Ok(lie) = std::env::var("TRAFFIC_PEER_LIE") {
             command.args(["-lie", &lie]);
         }
+        command.env_clear();
+        // Windows opens no socket without it.
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            command.env("SystemRoot", root);
+        }
         let mut child = command
-            .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
