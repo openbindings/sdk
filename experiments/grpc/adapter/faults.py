@@ -704,7 +704,7 @@ FAULTS = [
         'an_endless_stream_without_a_value_ends_at_the_deadline_or_when_cancelled',
         'src/call.rs',
         '            Ok(Ok(None)) => continue,',
-        '            Ok(Ok(None)) => while let Ok(Some(_)) = responses.message().await {},',
+        '            Ok(Ok(None)) => { while let Ok(Some(_)) = responses.message().await {} continue; }',
     ),
     Fault(
         'reflected-features-lost',
@@ -1088,6 +1088,8 @@ def caught(fault: Fault) -> str | None:
     if run.returncode and not unmoved:
         return None
     output = (run.stdout + run.stderr).splitlines()
+    if 'could not compile' in run.stderr:
+        return '\n'.join(['it does not compile, so it proves nothing', *output[-40:]])
     return "\n".join([f"{', '.join(unmoved)} did not run and fail", *output[-40:]])
 
 

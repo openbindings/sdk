@@ -199,6 +199,8 @@ fn class(told: &AdapterOutcome) -> Option<&'static str> {
     let class = match told {
         // The bridge refused the context before it asked the adapter.
         AdapterOutcome::Context(_) => Some(Class::CannotBeSent),
+        // GRPC-P-26: the second value cannot be sent.
+        AdapterOutcome::TooManyInputs => Some(Class::CannotBeSent),
         AdapterOutcome::Unresolved(why) => why.class(),
         AdapterOutcome::Refused(why)
         | AdapterOutcome::Failed(grpc_kind_trial::Failure::Refused(why)) => why.class(),
