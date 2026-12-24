@@ -52,7 +52,8 @@ import (
 //	{"same": {"path": P, "a": HEX, "b": HEX}}   two requests of the method with this path
 //
 // Stdout: ready, then conn, open, message, halfClose, reset, goaway, connEnd, reflection,
-// asked, received, same and bye. Stdin's end stops the server.
+// asked, received, same and bye, as they come from the client, and resets where the server
+// resets a stream itself. Stdin's end stops the server.
 
 // plan is the first line of stdin.
 type plan struct {
@@ -592,6 +593,7 @@ func (s *caseStream) do(does serverStep) {
 		}
 		c.write(func() error { return c.framer.WriteGoAway(last, errorCode(does.Goaway.Code), nil) })
 	case does.Reset != nil:
+		tell("resets", map[string]any{"stream": s.id, "code": *does.Reset})
 		c.write(func() error { return c.framer.WriteRSTStream(s.id, errorCode(*does.Reset)) })
 	case does.Lost:
 		c.lost()

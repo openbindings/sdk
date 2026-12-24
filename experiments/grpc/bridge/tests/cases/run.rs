@@ -80,6 +80,12 @@ impl<F: Future<Output = Ended>> Watch<F> {
             .last()
             .is_some_and(|rpc| rpc.messages.len() >= given && (rpc.half_closed || !closed))
     }
+
+    /// Whether the server has the client's reset.
+    fn given_up(&self) -> bool {
+        let open = self.server.rpcs();
+        open.last().is_some_and(|rpc| rpc.reset.is_some())
+    }
 }
 
 /// What was not as the case expects, nothing if it is met, and whether the evaluator was
@@ -118,7 +124,7 @@ async fn take_steps(case: &Case, evaluator: &Arc<Jsonata>) -> Vec<String> {
     };
     let mut wrong = Vec::new();
     let (mut given, mut closed, mut early) = (0, false, None);
-    let mut together = false;
+    let (mut together, mut gone) = (false, false);
     for (at, step) in case.steps.iter().enumerate() {
         match step {
             Step::Input(text) => {
@@ -142,10 +148,12 @@ async fn take_steps(case: &Case, evaluator: &Arc<Jsonata>) -> Vec<String> {
             Step::BreakOff(done) => {
                 assert!(done);
                 input = None;
+                gone = true;
             }
             Step::Abandon(done) => {
                 assert!(done);
                 control.cancel();
+                gone = true;
             }
             Step::ElapseMs(time) => {
                 let time = Duration::from_millis(*time) + MARGIN;
@@ -212,6 +220,10 @@ async fn take_steps(case: &Case, evaluator: &Arc<Jsonata>) -> Vec<String> {
                     // Whole, so that no part of it is acted on before the rest is there.
                     watch.server.tell(&json!({"together": true}));
                     together = true;
+                }
+                if gone {
+                    // The call may have ended here before its reset is out, so that is no sign.
+                    watch.until(BEFORE, Watch::given_up).await;
                 }
                 watch.server.tell(&json!({"server": does}));
                 if case.host.response_received && does.get("status").is_some() {

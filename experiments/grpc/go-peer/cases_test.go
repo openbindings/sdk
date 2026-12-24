@@ -192,6 +192,11 @@ func TestCaseSteps(t *testing.T) {
 				t.Errorf("message %v", message)
 			}
 			server.event("halfClose")
+			if c.name == "reset" {
+				if own := server.event("resets"); own["code"] != "INTERNAL_ERROR" {
+					t.Errorf("its own reset %v", own)
+				}
+			}
 			if c.name == "at once" {
 				if read := server.event("received"); read["received"] != true {
 					t.Errorf("read %v", read)
