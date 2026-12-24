@@ -95,7 +95,7 @@
     "range": {"file": [
       {"name": "item.proto", "package": "local.b1", "syntax": "proto2",
        "messageType": [
-         {"name": "Item", "field": [{"name": "sku", "number": 1, "label": "LABEL_REQUIRED", "type": "TYPE_STRING", "jsonName": "sku"}]}]},
+         {"name": "Item", "options": {"messageSetWireFormat": true}, "field": [{"name": "sku", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "sku"}]}]},
       {"name": "stock.proto", "package": "local.b1", "syntax": "proto3", "dependency": ["item.proto"],
        "messageType": [
          {"name": "StockLevel"},
