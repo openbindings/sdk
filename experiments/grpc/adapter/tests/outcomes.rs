@@ -328,6 +328,33 @@ fn without_a_status() -> Vec<(&'static str, Answer, NoStatus)> {
             http(200, html),
             NoStatus::NotGrpc { http_status: 200 },
         ),
+        (
+            "HTTP 503 with trailers that have none",
+            Answer {
+                status: 503,
+                headers: html,
+                then: Then::Trailers(b"not gRPC", &[("x-other", b"1")]),
+            },
+            NoStatus::NotGrpc { http_status: 503 },
+        ),
+        (
+            "HTTP 503 to a request the server reads no further",
+            Answer {
+                status: 503,
+                headers: html,
+                then: Then::Reset(b"not gRPC", Reason::NO_ERROR),
+            },
+            NoStatus::NotGrpc { http_status: 503 },
+        ),
+        (
+            "HTTP 503 in a gRPC answer without one",
+            Answer {
+                status: 503,
+                headers: &[("content-type", b"application/grpc")],
+                then: Then::End(b""),
+            },
+            NoStatus::NotGrpc { http_status: 503 },
+        ),
     ]
 }
 
@@ -372,7 +399,7 @@ async fn an_end_without_a_status_is_never_a_version_signal() {
         );
         count += 1;
     }
-    assert_eq!(count, 9);
+    assert_eq!(count, 12);
 }
 
 #[tokio::test]
@@ -468,7 +495,26 @@ async fn v1alpha_is_asked_when_the_server_says_it_does_not_implement_v1() {
 
 #[tokio::test]
 async fn a_servers_status_keeps_its_code_and_message_and_withholds_the_response() {
-    let cases: [(&str, Answer, Code, Option<&str>); 7] = [
+    // A status counts in the block that ends the stream, whatever the HTTP status is and
+    // whatever came before it (GRPC-P-52).
+    let ended = |status, headers, body| Answer {
+        status,
+        headers,
+        then: Then::Trailers(body, &[("grpc-status", b"7")]),
+    };
+    let html: Fields = &[("content-type", b"text/html")];
+    let denied = |case, answer| (case, answer, Code::PermissionDenied, None);
+    let cases: [(&str, Answer, Code, Option<&str>); 11] = [
+        denied("after HTTP 503", ended(503, html, b"")),
+        denied(
+            "after a page with HTTP 503",
+            ended(503, html, b"<h1>not gRPC</h1>"),
+        ),
+        denied("after a page with HTTP 200", ended(200, html, SEVEN)),
+        denied(
+            "after HTTP 503 in a gRPC answer",
+            ended(503, &[("content-type", b"application/grpc")], SEVEN),
+        ),
         (
             "after OK in headers that end nothing",
             Answer {
@@ -614,6 +660,58 @@ async fn a_response_this_side_cannot_read_is_its_own_failure() {
     );
 }
 
+/// Not a message of the method's, so no value, though the status says that all is well.
+#[tokio::test]
+async fn a_page_before_an_ok_is_no_response() {
+    for (body, want) in [
+        (SEVEN, LocalFailure::ResponseMalformed),
+        (b"", LocalFailure::ResponseCardinality { received: 0 }),
+    ] {
+        let answer = Answer {
+            status: 200,
+            headers: &[("content-type", b"text/html")],
+            then: Then::Trailers(body, &[("grpc-status", b"0")]),
+        };
+        let (addr, _) = peer(answer).await;
+        let events = call(addr).await;
+        assert!(
+            matches!(events.as_slice(), [Event::Failed(Failure::Local(got))] if *got == want),
+            "{events:?}"
+        );
+    }
+}
+
+/// More metadata than this side takes. The limit is this side's own, and the reason says so.
+#[tokio::test]
+async fn too_much_metadata_is_told_as_this_sides_limit() {
+    static LETTERS: [u8; 100_000] = [b'a'; 100_000];
+    static SOME: [(&str, &[u8]); 2] = [
+        ("content-type", b"application/grpc"),
+        ("x-much", LETTERS.split_at(20_000).0),
+    ];
+    static MUCH: [(&str, &[u8]); 2] = [("content-type", b"application/grpc"), ("x-much", &LETTERS)];
+    let ok: Fields = &[("grpc-status", b"0")];
+    let headers = |headers| Answer {
+        status: 200,
+        headers,
+        then: Then::Trailers(SEVEN, ok),
+    };
+    for (case, answer) in [
+        ("20 kB before a good answer", headers(&SOME)),
+        ("100 kB before a good answer", headers(&MUCH)),
+        ("100 kB of trailers", grpc(Then::Trailers(SEVEN, &MUCH))),
+    ] {
+        let (addr, _) = peer(answer).await;
+        let events = call(addr).await;
+        let [Event::Failed(Failure::NoStatus(why))] = events.as_slice() else {
+            panic!("{case}: {events:?}");
+        };
+        let said = why.to_string();
+        assert!(said.contains("this side"), "{case}: {said}");
+        assert!(said.contains("metadata"), "{case}: {said}");
+    }
+}
+
 /// Waiting for the status has an end too, whatever the server goes on sending.
 #[tokio::test]
 async fn an_endless_single_response_ends_at_the_deadline() {
@@ -625,6 +723,14 @@ async fn an_endless_single_response_ends_at_the_deadline() {
         let events = collect(addr, SHORT).await;
         assert!(elapsed(&events), "{case}: {events:?}");
     }
+    let page = Answer {
+        status: 503,
+        headers: &[("content-type", b"text/html")],
+        then: Then::Endless(b"<h1>"),
+    };
+    let (addr, _) = peer(page).await;
+    let events = collect(addr, SHORT).await;
+    assert!(elapsed(&events), "a page: {events:?}");
 }
 
 /// The events of one client-streaming call whose input stays open.

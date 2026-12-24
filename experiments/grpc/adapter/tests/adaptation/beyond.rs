@@ -177,6 +177,40 @@ async fn a_slow_reader_still_slows_the_server() {
     assert_eq!(more.calls.len(), 1);
 }
 
+/// What had arrived when the time was over is still the caller's (GRPC-P-47), one value when
+/// the one before it is taken. All of them at once would hold a caller who sees none of it
+/// for as long as the server likes.
+#[tokio::test]
+async fn what_arrived_before_the_deadline_is_adapted_when_it_is_taken() {
+    const SENT: usize = 100;
+    let deadline = Duration::from_secs(2);
+    let mut peer = Peer::start().await;
+    let (grant, evaluator) = evaluating(peer.addr, deadline);
+    for _ in 0..SENT {
+        peer.does(Step::Message(A.to_vec()));
+    }
+    let call = call(&peer, "W", r#""output":"s""#, &grant).await;
+    let mut outputs = start(call, "{}").expect("sent");
+    peer.until("the end of the call", |seen| seen.reset.is_some())
+        .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    for taken in 0..SENT {
+        // One waits in the channel and one, from before the deadline, for its place there.
+        let ahead = evaluator.evaluations() - taken;
+        assert!(ahead <= 2, "{ahead} ahead of the {taken} taken");
+        let event = next(&mut outputs).await;
+        assert!(matches!(&event, Event::Output(value) if value.text() == r#""a""#));
+    }
+    let end = next(&mut outputs).await;
+    assert!(
+        matches!(
+            end,
+            Event::Failed(Failure::Local(LocalFailure::DeadlineElapsed))
+        ),
+        "{end:?}"
+    );
+}
+
 /// A stream whose every message gives no value waits for nobody, and still ends in time or
 /// when the caller says so.
 #[tokio::test]

@@ -675,7 +675,7 @@ impl std::error::Error for GrantError {}
 
 #[cfg(test)]
 mod tests {
-    use super::ServerText;
+    use super::{Class, ReflectionFailure, ResolveError, ServerText, ValueError};
 
     fn text(sent: &[u8]) -> ServerText {
         ServerText::from_wire(sent).expect("text")
@@ -701,6 +701,29 @@ mod tests {
         let long = text(&[b'x'; 5000]).to_string();
         assert_eq!(long, format!("{}... (5000 bytes in all)", "x".repeat(1024)));
         assert_eq!(text(&[b'x'; 1024]).to_string(), "x".repeat(1024));
+    }
+
+    /// Names from a schema or a message, whoever wrote it, stand in these.
+    #[test]
+    fn a_name_in_an_error_is_shown_like_a_servers_text() {
+        let name = format!("a\u{1b}[31m\r\n{}", "x".repeat(5000));
+        let (text, same) = (|| name.clone(), "a\\u{1b}[31m\\u{d}\\u{a}xxx");
+        let reflected = |failure: ReflectionFailure| failure.to_string();
+        for said in [
+            ResolveError::Descriptor(text()).to_string(),
+            ResolveError::SchemaRange(Class::Unusable, text()).to_string(),
+            ResolveError::Slot(text()).to_string(),
+            reflected(ReflectionFailure::Descriptor(text())),
+            reflected(ReflectionFailure::ConflictingFile(text())),
+            reflected(ReflectionFailure::ImportCycle(text())),
+            ValueError::new(text()).to_string(),
+        ] {
+            assert!(said.contains(same), "{said:.100}");
+            assert!(said.len() < 1200, "{} bytes", said.len());
+        }
+        // What is quoted already is not escaped twice.
+        let quoted = ResolveError::Descriptor(r#"file "a\u{1b}""#.into()).to_string();
+        assert_eq!(quoted, r#"content: file "a\u{1b}""#);
     }
 
     #[test]

@@ -258,3 +258,36 @@ impl http_body::Body for Sent {
         self.0.is_end_stream()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{future::poll_fn, pin::pin};
+
+    use super::*;
+    use crate::address::{DialAddress, Scheme};
+
+    /// Whoever allows only this computer allows `localhost`, so nobody else is asked where it
+    /// is: a hosts file or a name server can say what it likes (RFC 6761, 6.3).
+    #[tokio::test]
+    async fn localhost_is_this_computer_and_is_not_looked_up() {
+        for name in ["localhost", "LocalHost"] {
+            let location = DialAddress::parse(&format!("grpc://{name}:50051")).expect("a location");
+            assert_eq!(location.scheme(), Some(Scheme::Plaintext));
+            let dial = Dial {
+                to: location.destination().clone(),
+                addresses: None,
+                tls: None,
+            };
+            let mut addresses = pin!(dial.addresses());
+            // A lookup is never there at once.
+            let first = poll_fn(|cx| Poll::Ready(addresses.as_mut().poll(cx))).await;
+            let Poll::Ready(Ok(addresses)) = first else {
+                panic!("{name} is looked up");
+            };
+            assert_eq!(addresses.len(), 2);
+            for address in addresses {
+                assert!(address.ip().is_loopback() && address.port() == 50051);
+            }
+        }
+    }
+}
