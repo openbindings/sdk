@@ -268,7 +268,7 @@ async fn look_up_and_drive(
             let messages = tokio_stream::once(Outgoing::Message(message));
             drive(target, messages, events, shared).await;
         }
-        Err(unsent) => shared.finish(Event::Failed(unsent.failure())),
+        Err(unsent) => shared.finish(refused(unsent.refusal())),
     }
 }
 
@@ -462,20 +462,14 @@ impl Unsent {
     /// As the first value: nothing is dispatched.
     fn refusal(&self) -> Refusal {
         match self {
+            // No judgment of the value.
+            _ if self.is_late() => Refusal::DeadlineElapsed,
             Self::Value(error) => Refusal::Input(error.clone()),
             Self::Bound(bound) => Refusal::InputBound(*bound),
             Self::Lookup(error) => Refusal::InputLookup(error.clone()),
         }
     }
-    /// The terminal that goes with [`Self::refusal`]. A deadline that passed while the
-    /// server was asked is no judgment of the value.
-    fn failure(&self) -> Failure {
-        if self.is_late() {
-            Failure::Local(LocalFailure::DeadlineElapsed)
-        } else {
-            Failure::Refused(self.refusal())
-        }
-    }
+    /// Whether the deadline passed while the server was asked.
     fn is_late(&self) -> bool {
         let late = ResolveError::Reflection(ReflectionFailure::DeadlineElapsed);
         matches!(self, Self::Lookup(error) if **error == late)
@@ -537,7 +531,7 @@ impl Inputs {
                 self.state = InputState::Done;
                 return match message {
                     Err(unsent) => {
-                        let _ = launch.events.try_send(Event::Failed(unsent.failure()));
+                        let _ = launch.events.try_send(refused(unsent.refusal()));
                         Err(unsent.refused())
                     }
                     Ok(message) => match launch.start(&self.shared, Some(message), false) {
@@ -742,7 +736,7 @@ where
     let Some(deadline) = shared.deadline(target.budget) else {
         // The instant has passed: nothing is opened or sent, and the budget is not
         // renewed for the call.
-        shared.finish(local(LocalFailure::DeadlineElapsed));
+        shared.finish(refused(Refusal::DeadlineElapsed));
         return;
     };
     let mut undelivered = Vec::new();
@@ -780,12 +774,12 @@ where
     let single = matches!(target.shape, Shape::Unary | Shape::ClientStreaming);
     let connection = match timeout_at(deadline, target.dial.connect()).await {
         Ok(Ok(connection)) => connection,
-        Ok(Err(why)) => return local(LocalFailure::NotConnected(why)),
-        Err(_) => return local(LocalFailure::DeadlineElapsed),
+        Ok(Err(why)) => return refused(Refusal::NotConnected(why)),
+        Err(_) => return refused(Refusal::DeadlineElapsed),
     };
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
-        return local(LocalFailure::DeadlineElapsed);
+        return refused(Refusal::DeadlineElapsed);
     }
     let mut request = Request::new(messages);
     // The time left rides as grpc-timeout, and the same instant bounds the RPC locally.
@@ -802,8 +796,8 @@ where
         .max_encoding_message_size(target.max_message_bytes);
     match timeout_at(deadline, grpc.ready()).await {
         Ok(Ok(())) => {}
-        Ok(Err(_)) => return local(LocalFailure::NotConnected(ConnectFailure::Closed)),
-        Err(_) => return local(LocalFailure::DeadlineElapsed),
+        Ok(Err(_)) => return refused(Refusal::NotConnected(ConnectFailure::Closed)),
+        Err(_) => return refused(Refusal::DeadlineElapsed),
     }
     let call = grpc.streaming(request, target.path.clone(), WireCodec);
     let mut responses = match timeout_at(deadline, call).await {
@@ -931,6 +925,11 @@ fn ended(end: End) -> Event {
         End::Compressed => local(LocalFailure::ResponseCompressed),
         End::Malformed => local(LocalFailure::ResponseMalformed),
     }
+}
+
+/// How an invocation ends that opened no RPC.
+fn refused(refusal: Refusal) -> Event {
+    Event::Failed(Failure::Refused(refusal))
 }
 
 fn local(failure: LocalFailure) -> Event {

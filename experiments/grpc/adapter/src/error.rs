@@ -333,15 +333,15 @@ impl fmt::Debug for ServerText {
     }
 }
 
-/// A refusal before dispatch: no RPC was opened and nothing was sent.
+/// A refusal: the bound RPC was not opened, and no input was sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Refusal {
     /// A bare `host:port` makes no security claim and the host elected none.
     TransportElectionRequired,
     /// The grant contradicts the location or itself about TLS: it elects plaintext for a
-    /// `grpcs://` location or beside its own TLS material, or replaces a `grpcs://`
-    /// location with a `grpc://` target.
+    /// `grpcs://` location or beside its own election of TLS, or replaces a `grpcs://`
+    /// location with a `grpc://` target without one.
     TransportConflict,
     /// The host's default trust, needed for TLS without a CA in the grant, cannot be used.
     TrustUnavailable(String),
@@ -364,6 +364,10 @@ pub enum Refusal {
     /// The binding's schema was reflected under another grant. A reflected schema is
     /// used only with the grant, or a clone of it, whose context fetched it.
     ReflectedUnderAnotherGrant,
+    /// No connection was made.
+    NotConnected(ConnectFailure),
+    /// The deadline passed before the bound RPC was opened (GRPC-P-58).
+    DeadlineElapsed,
 }
 
 impl fmt::Display for Refusal {
@@ -390,6 +394,8 @@ impl fmt::Display for Refusal {
             Self::ReflectedUnderAnotherGrant => {
                 f.write_str("the schema was reflected under another grant; reflect under this one")
             }
+            Self::NotConnected(why) => write!(f, "not connected: {why}"),
+            Self::DeadlineElapsed => f.write_str("the deadline elapsed before the RPC was opened"),
         }
     }
 }
@@ -399,7 +405,7 @@ impl std::error::Error for Refusal {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Failure {
-    /// Nothing was dispatched (client-streaming and bidirectional first input).
+    /// The bound RPC was not opened.
     Refused(Refusal),
     /// A non-OK final status that the server itself sent (GRPC-P-06). The code decides;
     /// the message is a local diagnostic.
@@ -431,7 +437,8 @@ pub enum LocalFailure {
     /// A later input value names a type or an extension that the reflected schema lacks,
     /// and asking the server for it failed; the RPC was cancelled.
     InputLookup(Box<ResolveError>),
-    /// The host's deadline elapsed; the RPC was cancelled.
+    /// The host's deadline elapsed once the RPC was open; it was cancelled, and what the
+    /// server did is unknown.
     DeadlineElapsed,
     /// A response message did not unmarshal against its descriptor (GRPC-P-05).
     ResponseDecode(ValueError),
@@ -451,8 +458,6 @@ pub enum LocalFailure {
     ResponseCompressed,
     /// The response does not follow gRPC's message framing; the RPC was ended locally.
     ResponseMalformed,
-    /// No connection was made. The RPC was not sent.
-    NotConnected(ConnectFailure),
 }
 
 /// A value that has no image on the other side of the ProtoJSON correspondence.

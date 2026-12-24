@@ -151,14 +151,16 @@ These are the prototype's choices, open to change.
 5. **Target point.** The location's host and port must equal the one destination the
    grant authorizes, an address or a DNS name, or the call is refused as
    `DestinationMismatch`. `Grant::replacing(target, ..)` sends to its own target instead of
-   the location, for the call and for reflection. The kind text leaves open what a
-   `grpcs://` location then requires. Here it still requires TLS: a bare target gets it and
-   a `grpc://` target is refused (`effective_scheme` in `src/host.rs`, and nowhere else). A name never stands for the address it resolves to, nor the
+   the location, for the call and for reflection. The target needs a scheme. The kind text
+   leaves open what a `grpcs://` location then requires. Here it still requires TLS: a
+   `grpc://` target is refused, unless the grant elects TLS (`effective_scheme` in
+   `src/host.rs`, and nowhere else). A name never stands for the address it resolves to, nor the
    reverse. A granted name is looked up at dispatch, within the deadline, and its addresses
    are tried in order, the next after 250 ms or a failure.
-6. **Transport point.** `grpcs://` is always TLS. A CA, a client identity, a server name or
-   `elect_tls()` makes `grpc://` and a bare address TLS too. An election of plaintext beside any of these
-   is refused as `TransportConflict`. Without them a bare address needs the election; `grpc://` does not.
+6. **Transport point.** `grpcs://` is always TLS. A client identity, a server name or
+   `elect_tls()` makes `grpc://` and a bare address TLS too. A CA does not: whom to trust is
+   the host's own setting. An election of plaintext beside any election of TLS is refused as
+   `TransportConflict`. Without either, a bare address is refused and `grpc://` is plaintext.
    Transport is decided before the destination, in one synchronous step before anything is
    dialed, shared by the call and reflection. A TLS failure ends the call; nothing is sent
    in plaintext after it. Without a CA the operating system's trust decides, as in `ob`.
@@ -169,8 +171,11 @@ These are the prototype's choices, open to change.
 8. **Deadline is required.** It runs from dispatch, rides as `grpc-timeout` and is also
    enforced locally. Expiry cancels the RPC, unless its whole answer had arrived: that answer
    stands, however late the caller reads it. Under `attempt` with a location-only source,
-   one instant fixed at the first poll covers both reflection and the call. If it has
-   passed, the call is not dispatched and ends as a local `DeadlineElapsed`.
+   one instant fixed at the first poll covers both reflection and the call. A host that does
+   the two separately gives both the same instant with `resolve_reflecting_until` and
+   `authorize_until`. If it passes before the RPC is opened, the call is refused
+   (`Refusal::DeadlineElapsed`), as it is when no connection is made. After that it is a
+   local failure, and what the server did is unknown.
 9. **Metadata.** Only explicitly granted entries are sent: key grammar enforced,
    `grpc-` refused, binary only under `-bin`. Transport-owned keys (such as `te`,
    `content-type`, `connection` and `host`) and values that are empty, not printable ASCII or

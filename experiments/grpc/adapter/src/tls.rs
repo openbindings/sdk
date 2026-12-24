@@ -40,9 +40,10 @@ pub(crate) struct Tls {
 }
 
 impl Material {
-    /// Whether the grant asks for TLS by itself, whatever the location says.
+    /// Whether the grant asks for TLS by itself, whatever the location says. Whom to trust
+    /// is the host's own setting and asks for nothing (GRPC-P-49).
     pub(crate) fn elects(&self) -> bool {
-        self.elected || self.roots.is_some() || self.identity.is_some() || self.name.is_some()
+        self.elected || self.identity.is_some() || self.name.is_some()
     }
 
     pub(crate) fn trust(&mut self, pem: &[u8]) -> Result<(), String> {

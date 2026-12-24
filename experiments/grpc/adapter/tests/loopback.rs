@@ -12,8 +12,9 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Bidirectional, ClientStreaming, Code, Event, Failure, Grant, GrantError, GrpcBinding,
-    Interaction, LocalFailure, Refusal, ResolveError, SendError, ServerStreaming, Shape, Unary,
+    Bidirectional, ClientStreaming, Code, DialAddress, Event, Failure, Grant, GrantError,
+    GrpcBinding, Interaction, LocalFailure, Refusal, ResolveError, SendError, ServerStreaming,
+    Shape, Unary,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use tokio::{net::TcpListener, sync::mpsc};
@@ -654,6 +655,17 @@ fn source_and_binding_data_outside_this_reading_are_refused() {
         let document = single(&source, binding_data);
         let error = resolve(&document, "b").unwrap_err();
         assert!(expected(&error), "{source} {binding_data}: {error}");
+    }
+}
+
+/// G-385: DNS itself does not forbid the underscore, and hosts that have one exist.
+#[test]
+fn a_host_name_may_hold_an_underscore() {
+    for host in ["my_service", "_grpc.my_service.example"] {
+        let location = format!("grpc://{host}:50051");
+        let address = DialAddress::parse(&location).expect("a dial address");
+        assert_eq!(address.destination().to_string(), format!("{host}:50051"));
+        Grant::replacing(&location, Duration::from_secs(1)).expect("a target");
     }
 }
 
