@@ -126,6 +126,8 @@ enum Answer {
     Note,
     /// The whole answer, with status OK.
     Whole,
+    /// A reset instead of an answer, by which a server says that it did nothing.
+    Refused,
 }
 
 struct Peer {
@@ -157,7 +159,11 @@ async fn peer(answer: Answer) -> Peer {
         let rpc = tokio::spawn(async move {
             let mut request = request.into_body();
             request.data().await.expect("a message").expect("readable");
-            let mut stream = (answer != Answer::Nothing).then(|| {
+            if answer == Answer::Refused {
+                respond.send_reset(h2::Reason::REFUSED_STREAM);
+            }
+            let answers = !matches!(answer, Answer::Nothing | Answer::Refused);
+            let mut stream = answers.then(|| {
                 let mut head = Response::new(());
                 let grpc = HeaderValue::from_static("application/grpc");
                 head.headers_mut().insert("content-type", grpc);
@@ -325,6 +331,37 @@ async fn an_answer_does_not_finish_an_input_that_is_still_open() {
         .expect("the connection is given up")
         .expect("the peer runs");
     assert_eq!(ends, [CANCEL]);
+}
+
+/// A stream the server has reset takes no more frames, no reset either (RFC 9113, 5.1). So a
+/// server that refuses a call just before the caller gives it up sees no CANCEL, but the end of
+/// the connection. The caller's end is the same, and nothing looks finished.
+#[tokio::test]
+async fn a_call_the_server_refused_first_gets_no_reset_of_ours() {
+    for dropped in [false, true] {
+        let peer = peer(Answer::Refused).await;
+        let (mut inputs, mut outputs) = start(peer.addr, LONG);
+        let first = json(r#"{"text":"x"}"#);
+        inputs.send(&first).await.expect("sent");
+        (timeout(PATIENCE, peer.answered).await)
+            .expect("in time")
+            .expect("the peer runs");
+        // For the reset to arrive, on a connection of this computer.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if !dropped {
+            outputs.cancel();
+            let end = last(&mut outputs).await;
+            assert!(
+                matches!(end, Event::Failed(Failure::Local(LocalFailure::Cancelled))),
+                "{end:?}"
+            );
+        }
+        drop(outputs);
+        let ends = (timeout(PATIENCE, peer.ends).await)
+            .expect("the connection is given up")
+            .expect("the peer runs");
+        assert_eq!(ends, [], "dropped: {dropped}");
+    }
 }
 
 /// The other side of it: this record does see an input that the caller finished.
