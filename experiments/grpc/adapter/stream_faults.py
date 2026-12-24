@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deliberate faults for the tests against the Go peer (tests/go_peer, tests/slow_reader.rs):
 in the adapter as in faults.py, and in the peer, which then misbehaves. Each named test must
-run and fail. Run the ordinary tests first: a test that already fails proves nothing here.
+run and fail. One that does not pass without a fault is not tried, and its fault is not proven.
 
     python3 stream_faults.py [NAME ...]        all of them, or only those named
 
@@ -13,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import NamedTuple
+
+from faults import green
 
 ADAPTER = Path(__file__).resolve().parent
 CALL_RS = ADAPTER / "src/call.rs"
@@ -185,8 +187,8 @@ def run(target: str, test: str, lie: str) -> str | None:
     return "\n".join([f"{test} did not run and fail", *output[-40:]])
 
 
-def missed(fault: Fault) -> list[str]:
-    """Why each of its tests that did not catch the fault did not."""
+def missed(fault: Fault, tests: list[str]) -> list[str]:
+    """Why each of these tests that did not catch the fault did not."""
     original = CALL_RS.read_bytes()
     text = original.decode()
     for old, new in fault.edits:
@@ -196,7 +198,7 @@ def missed(fault: Fault) -> list[str]:
     try:
         if fault.edits:
             CALL_RS.write_text(text, newline="")
-        return [why for test in fault.tests if (why := run(fault.target, test, fault.lie))]
+        return [why for test in tests if (why := run(fault.target, test, fault.lie))]
     finally:
         if fault.edits:
             CALL_RS.write_bytes(original)
@@ -207,16 +209,22 @@ def main() -> int:
     unknown = {*wanted} - {fault.name for fault in FAULTS}
     if unknown:
         sys.exit(f"no such fault: {', '.join(sorted(unknown))}")
-    count = 0
+    os.environ.pop("TRAFFIC_PEER_LIE", None)
+    count = unproven = 0
     for fault in FAULTS:
         if wanted and fault.name not in wanted:
             continue
-        reasons = missed(fault)
+        tests = [test for test in fault.tests if green(["--test", fault.target], test)]
+        red = [test for test in fault.tests if test not in tests]
+        reasons = missed(fault, tests)
         count += bool(reasons)
-        said = "\n".join(reasons or fault.tests)
-        print(f"{'MISSED' if reasons else 'caught'}  {fault.name}: {said}", flush=True)
-    print(f"{count} missed")
-    return int(count > 0)
+        unproven += bool(red)
+        state = "MISSED" if reasons else "NOT PROVEN" if red else "caught"
+        caught = [f"{test} caught it" for test in tests] if red else tests
+        said = ", ".join([*(reasons or caught), *(f"{test} does not pass without a fault" for test in red)])
+        print(f"{state}  {fault.name}: {said}", flush=True)
+    print(f"{count} missed, {unproven} not proven")
+    return int(count + unproven > 0)
 
 
 if __name__ == "__main__":
