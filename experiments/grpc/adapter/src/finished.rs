@@ -340,6 +340,22 @@ mod tests {
 
     const FIELD: &str = r#"name: "a" number: 5 label: LABEL_OPTIONAL type: TYPE_INT32"#;
 
+    /// So a field of the file has presence, as protobuf's C++ and Go libraries read it (G-502).
+    #[test]
+    fn a_file_with_an_empty_syntax_is_proto2() {
+        let message = format!(r#"message_type {{ name: "M" field {{ {FIELD} }} }}"#);
+        for (syntax, presence) in [("", true), ("proto2", true), ("proto3", false)] {
+            let pool = build(&format!(r#"syntax: "{syntax}" {message}"#)).expect("the set builds");
+            let message = pool.get_message_by_name("t.M").expect("declared");
+            let field = message.get_field(5).expect("declared");
+            assert_eq!(field.supports_presence(), presence, "{syntax:?}");
+        }
+        assert_eq!(
+            class(&format!(r#"syntax: "proto4" {message}"#), "U"),
+            Some(Class::NotValid)
+        );
+    }
+
     /// protoc refuses each of these to an author, and none leaves two meanings.
     #[test]
     fn what_only_a_compiler_checks_does_not_refuse_a_set() {

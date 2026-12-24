@@ -238,8 +238,6 @@ All of these are refused before dispatch unless noted:
 - Location-only sources through `resolve`. Reflection needs `resolve_reflecting` or
   `attempt` (decision 11).
 - Proxies; connection reuse between calls.
-- Any descriptor set carrying a file with an explicitly empty `syntax`. The whole set is
-  withheld, because prost-reflect 0.16.5 cannot build it.
 - `.proto` text over 1 MiB, with brackets more than 100 deep, or with more fields times number
   ranges in one message than 20 million. `tests/text/cases.txt` names the few texts that protoc
   takes and this adapter refuses, each as `differs:`.

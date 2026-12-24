@@ -13,10 +13,6 @@ use crate::{
     finished, imports, proto_text, protojson, undeclared,
 };
 
-/// Prototype limitation: an explicitly empty `syntax` is not decided here either way.
-const EMPTY_SYNTAX_SET: &str = "a descriptor set carrying a file with an explicitly empty syntax; \
-     prost-reflect 0.16.5 cannot build it, so the whole set is withheld";
-
 /// The files under `google/protobuf/` that protobuf v35.0 distributes with its compiler
 /// (GRPC-D-11). `tests/oracle/README.md` says how the copy was made.
 static BUNDLED: &[u8] = include_bytes!("google_protobuf.binpb");
@@ -94,7 +90,7 @@ pub(crate) fn encoded_files(content: JsonRef<'_>) -> Result<Vec<Vec<u8>>, crate:
 
 /// The pool builder, for embedded and reflected sets alike.
 pub(crate) fn build_files(mut file: Vec<File>) -> Result<DescriptorPool, ResolveError> {
-    check_syntax(&file)?;
+    check_syntax(&mut file)?;
     add_bundled(&mut file);
     let found = undeclared::set_aside(&mut file)?;
     let not_from_zero = finished::settle(&mut file)?;
@@ -146,14 +142,13 @@ fn add_bundled(files: &mut Vec<File>) {
 /// Every file's `syntax`, before the pool builder sees the set. prost-reflect 0.16.5
 /// builds an absent, `"proto2"` or `"proto3"` syntax and panics on any other value
 /// instead of returning its `UnknownSyntax` error: the error's label indexes the file
-/// it has not added yet. A value `descriptor.proto` does not define is invalid content
-/// and outranks a limitation found in another file of the same set.
-fn check_syntax(files: &[File]) -> Result<(), ResolveError> {
-    let mut limitation = None;
+/// it has not added yet. An empty one counts as absent, and a value `descriptor.proto` does
+/// not define is invalid content (GRPC-D-09).
+fn check_syntax(files: &mut [File]) -> Result<(), ResolveError> {
     for file in files {
         match file.syntax.as_deref() {
             None | Some("proto2" | "proto3" | "editions") => {}
-            Some("") => limitation = limitation.or(Some(EMPTY_SYNTAX_SET)),
+            Some("") => file.syntax = None,
             Some(other) => {
                 return Err(ResolveError::Descriptor(format!(
                     "file {:?} declares syntax {other:?}; descriptor.proto defines \"proto2\", \"proto3\" and \"editions\"",
@@ -162,7 +157,7 @@ fn check_syntax(files: &[File]) -> Result<(), ResolveError> {
             }
         }
     }
-    limitation.map_or(Ok(()), |form| Err(ResolveError::NotCovered(form)))
+    Ok(())
 }
 
 /// GRPC-D-03 grammar: `<fully-qualified-service>/<method>`, split at its one `/`.

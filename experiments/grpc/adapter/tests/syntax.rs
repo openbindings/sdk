@@ -81,8 +81,6 @@ type Override = (&'static str, Option<&'static str>);
 enum Expect {
     /// Both paths resolve and `Lookup` completes on each.
     Resolves,
-    /// `NotCovered`, naming this, on both paths: a prototype limitation.
-    Limitation(&'static str),
     /// `Descriptor`, naming this file and value, on both paths: invalid content.
     Invalid(&'static str, &'static str),
 }
@@ -119,9 +117,14 @@ const CASES: &[(&str, &[Override], Expect)] = &[
         Expect::Resolves,
     ),
     (
-        "an explicitly empty syntax",
+        "an empty syntax reads as proto2",
         &[("a.proto", Some(""))],
-        Expect::Limitation("explicitly empty"),
+        Expect::Resolves,
+    ),
+    (
+        "an empty syntax on the bound file",
+        &[("stock.proto", Some(""))],
+        Expect::Resolves,
     ),
     (
         "a value descriptor.proto does not define",
@@ -134,7 +137,7 @@ const CASES: &[(&str, &[Override], Expect)] = &[
         Expect::Invalid("b.proto", "Proto3"),
     ),
     (
-        "invalid content outranks a limitation in another file",
+        "a value it does not define beside an Editions file",
         &[("a.proto", Some("editions")), ("b.proto", Some("proto4"))],
         Expect::Invalid("b.proto", "proto4"),
     ),
@@ -421,19 +424,6 @@ async fn declared_syntax_is_decided_once_for_both_paths_and_refusal_sends_nothin
                     );
                 }
                 assert_eq!(probe.seen(), (1, 2), "{why}");
-            }
-            Expect::Limitation(mention) => {
-                let error = from_content.expect_err("refused");
-                assert!(
-                    matches!(&error, ResolveError::NotCovered(form) if form.contains(mention)),
-                    "{why}: {error:?}"
-                );
-                assert!(
-                    error
-                        .to_string()
-                        .starts_with("not covered by this prototype: "),
-                    "{why}: {error}"
-                );
             }
             Expect::Invalid(file, value) => {
                 let error = from_content.expect_err("refused");

@@ -1102,6 +1102,15 @@ FAULTS = [
         '&& rewritten.text.contains("message_set_wire_format")',
         '&& false && rewritten.text.contains("message_set_wire_format")',
     ),
+    # an empty syntax goes to the library, which panics
+    Fault(
+        'empty-syntax',
+        ['--lib'],
+        'a_file_with_an_empty_syntax_is_proto2',
+        'src/descriptor.rs',
+        '            Some("") => file.syntax = None,\n',
+        '            Some("") => {}\n',
+    ),
     # a field with another wire type refuses the message
     Fault(
         'wire-type',
