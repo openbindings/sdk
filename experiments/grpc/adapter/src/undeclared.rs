@@ -5,9 +5,9 @@
 //! takes only the methods that need it. So [`set_aside`] drops such imports, and each message
 //! that names such a type is marked, which [`crate::editions::uncovered`] reads.
 //!
-//! The name decides, not the import: a type another file of the set declares is found there,
-//! as when a server registers a file under another path than its importers use. A type declared
-//! in a file that is not imported, with no import missing, stays for the library to refuse.
+//! The name decides, not the import: a type any file of the set declares is found there, as
+//! when a server registers a file under another path than its importers use. For a full name,
+//! as compilers write it, the import is added. What a relative one means rests on the imports.
 use std::collections::{BTreeSet, HashMap};
 
 use crate::editions::{Features, Field, File, INCOMPLETE, Message, MessageOptions};
@@ -34,19 +34,18 @@ pub(crate) fn set_aside(files: &mut [File]) {
     let names: Vec<String> = files.iter().map(|file| file.name().to_owned()).collect();
     let places: BTreeSet<&str> = names.iter().map(String::as_str).collect();
     for (place, file) in files.iter_mut().enumerate() {
-        let imports_missing = drop_imports(file, &places);
+        drop_imports(file, &places);
         let mut references = References {
             declared: &declared,
             used: BTreeSet::new(),
         };
         references.check_file(file);
-        if imports_missing {
-            for used in references.used {
-                if used != place && !file.dependency.contains(&names[used]) {
-                    file.dependency.push(names[used].clone());
-                }
-            }
-        }
+        let imported: BTreeSet<&str> = file.dependency.iter().map(String::as_str).collect();
+        let added: Vec<String> = (references.used.into_iter())
+            .filter(|&used| used != place && !imported.contains(names[used].as_str()))
+            .map(|used| names[used].clone())
+            .collect();
+        file.dependency.extend(added);
     }
 }
 
@@ -69,9 +68,9 @@ fn declare(message: &Message, scope: &str, place: usize, declared: &mut Declared
     declared.insert(name, place);
 }
 
-/// Drops each import that names no file, and says whether there was one. The marks on the
-/// imports after it move up. A mark on no import stays one, to be refused as such.
-fn drop_imports(file: &mut File, names: &BTreeSet<&str>) -> bool {
+/// Drops each import that names no file. The marks on the imports after it move up. A mark on
+/// no import stays one, to be refused as such.
+fn drop_imports(file: &mut File, names: &BTreeSet<&str>) {
     let mut place = 0;
     let places: Vec<Option<i32>> = (file.dependency.iter())
         .map(|import| {
@@ -94,12 +93,11 @@ fn drop_imports(file: &mut File, names: &BTreeSet<&str>) -> bool {
     moved(&mut file.public_dependency);
     moved(&mut file.weak_dependency);
     file.dependency.retain(|name| names.contains(name.as_str()));
-    gone > 0
 }
 
 struct References<'a> {
     declared: &'a Declared,
-    /// The places of the files that declare what was found.
+    /// The places of the files that declare what a full name found.
     used: BTreeSet<usize>,
 }
 
@@ -174,20 +172,14 @@ impl References<'_> {
         let Some(name) = name.filter(|name| !name.is_empty()) else {
             return true;
         };
-        let found = if name.starts_with('.') {
-            self.declared.get(name)
-        } else {
-            let mut scope = Some(scope);
-            loop {
-                let Some(within) = scope else { break None };
-                if let Some(place) = self.declared.get(&format!("{within}.{name}")) {
-                    break Some(place);
-                }
-                scope = within.rfind('.').map(|dot| &within[..dot]);
-            }
-        };
-        self.used.extend(found);
-        found.is_some()
+        if name.starts_with('.') {
+            let found = self.declared.get(name);
+            self.used.extend(found);
+            return found.is_some();
+        }
+        let outward = |within: &&str| within.rfind('.').map(|dot| &scope[..dot]);
+        std::iter::successors(Some(scope), outward)
+            .any(|within| self.declared.contains_key(&format!("{within}.{name}")))
     }
 }
 
@@ -209,8 +201,8 @@ mod tests {
     use crate::{ResolveError, descriptor, protojson};
 
     /// `near.proto` imports a file that is not there and declares `Fine`, `Holder` and `Maps`,
-    /// of which the last two name `.gone.Type`, and `Found`, which names a type `far.proto`
-    /// declares under a path nothing imports. `Asker` takes what each method is called after.
+    /// of which the last two name `.gone.Type`, and `Found`, which names a type of a file that
+    /// nothing imports. `Asker` takes what each method is called after.
     fn pool() -> DescriptorPool {
         let field = |name: &str, number: u32, label: &str, of: &str| {
             format!(
@@ -237,7 +229,10 @@ mod tests {
                 "extendee":".gone.Options"}}],
               "service":[{{"name":"Asker","method":[{methods}]}}]}},
              {{"name":"moved/far.proto","package":"far","syntax":"proto3",
-              "messageType":[{{"name":"Type","field":[{text}]}}]}}]}}"#,
+              "messageType":[{{"name":"Type","field":[{text}]}}]}},
+             {{"name":"none.proto","package":"none","syntax":"proto3",
+              "service":[{{"name":"Asker","method":[{unimported}]}}]}}]}}"#,
+            unimported = method("Found", ".far.Type"),
             gone = field("held", 2, "OPTIONAL", ".gone.Type"),
             holder = field("holder", 1, "REPEATED", ".near.Holder"),
             map = field("byKey", 1, "REPEATED", ".near.Maps.ByKeyEntry"),
@@ -278,6 +273,9 @@ mod tests {
                 assert!(matches!(error, ResolveError::SchemaRange(_)), "{error}");
             }
         }
+        // Of a file with no import at all.
+        let method = descriptor::method(&pool, "none.Asker/Found").expect("declared");
+        assert_eq!(descriptor::check_range(&method), Ok(()));
     }
 
     /// The method that takes an `Any` is usable, so what the `Any` holds is checked by itself.

@@ -664,8 +664,8 @@ FAULTS = [
         ['--lib'],
         'an_undeclared_type_refuses_the_methods_that_need_it_and_no_other',
         'src/undeclared.rs',
-        'if imports_missing {',
-        'if false && imports_missing {',
+        '        file.dependency.extend(added);\n',
+        '',
     ),
     # a field with another wire type refuses the message
     Fault(

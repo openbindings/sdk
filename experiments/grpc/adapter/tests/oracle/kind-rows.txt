@@ -252,6 +252,9 @@ G-456	s44	t.v1.S/U	json	{"m":"a,,b"}	refused
 G-463	s44	t.v1.S/U	json	{"m": "foo-bar"}	refused
 G-464	s44	t.v1.S/U	json	{"m": "a b"}	refused
 G-465	s44	t.v1.S/U	json	{"m": "a..b"}	refused
+G-470	s44	t.v1.S/U	json	{"m":"*"}	0a030a012a
+G-470	s44	t.v1.S/U	wire		{}
+G-472	s44	t.v1.S/U	json	{"m":"a.*"}	refused
 G-180	s28	t.v1.S/U	json	{}	
 G-180	s28	t.v1.S/U	wire		{}
 G-181	s28	t.v1.S/U	json	{}	
@@ -343,3 +346,5 @@ G-457	s44	t.v1.S/U	json	{}
 G-457	s44	t.v1.S/U	wire	0a050a01610a00	refused
 G-466	s44	t.v1.S/U	json	{}	
 G-466	s44	t.v1.S/U	wire	0a090a07666f6f2d626172	refused
+G-471	s44	t.v1.S/U	json	{}	
+G-471	s44	t.v1.S/U	wire	0a030a012a	{"m":"*"}

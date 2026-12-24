@@ -290,11 +290,13 @@ impl Serialize for Printed<'_> {
     }
 }
 
-/// GRPC-P-64: whether `path` is names of ASCII letters, digits and underscores, joined by dots.
+/// GRPC-P-64: whether `path` is names of ASCII letters, digits and underscores, joined by dots,
+/// or `*`, which stands for every field.
 fn is_path(path: &str) -> bool {
-    path.split('.').all(|name| {
-        !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    })
+    path == "*"
+        || path.split('.').all(|name| {
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
 }
 
 /// GRPC-P-64: whether a path has a JSON form. The library refuses the others whose change of
@@ -3616,7 +3618,7 @@ mod value_gaps {
             "unit_.cost",
             "unit..cost",
             "unit-cost",
-            "*",
+            "unit.*",
         ] {
             assert!(!comes_back(lost), "{lost:?}");
         }

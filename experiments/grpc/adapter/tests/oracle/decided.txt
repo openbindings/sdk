@@ -95,7 +95,6 @@ vals.p3.Times	json	{"at":"1970-01-01T24:00:00Z"}	refused
 # GRPC-P-64: a FieldMask path that does not come back unchanged, or is no names joined by dots.
 vals.p3.Times	json	{"mask":"foo_bar"}	refused
 vals.p3.Times	json	{"mask":"a,,b"}	refused
-vals.p3.Times	json	{"mask":"*"}	refused
 vals.p3.Times	wire	1a080a06666f6f426172	refused
 
 # GRPC-P-46: a Value with nothing set, at any depth. C++ leaves it out, or ends the process.
