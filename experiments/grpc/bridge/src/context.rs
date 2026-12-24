@@ -47,12 +47,14 @@ pub enum Reflection {
 pub type Answer = Pin<Box<dyn Future<Output = bool> + Send>>;
 
 type Asked = dyn Fn(&str) -> Answer + Send + Sync;
+type Addresses = dyn Fn(&Destination) -> Option<SocketAddr> + Send + Sync;
 
 /// The host's limits and rules for every attempt. It holds no metadata: that belongs to
 /// one attempt and arrives with it.
 #[derive(Clone)]
 pub struct Host {
     reach: Reach,
+    addresses: Option<Arc<Addresses>>,
     deadline: Duration,
     max_message_bytes: Option<usize>,
     reflection: Reflection,
@@ -86,6 +88,7 @@ impl Host {
     pub fn new(reach: Reach, deadline: Duration) -> Self {
         Self {
             reach,
+            addresses: None,
             deadline,
             max_message_bytes: None,
             reflection: Reflection::default(),
@@ -94,6 +97,17 @@ impl Host {
             identities: Vec::new(),
             evaluator: None,
         }
+    }
+    /// Let calls go to the destinations that `address_of` has an address for, and to no
+    /// others, in place of what `reach` allows. Nothing is looked up. Only the connection
+    /// goes to that address: TLS, credentials and consent stay those of the destination.
+    #[must_use]
+    pub fn with_addresses(
+        mut self,
+        address_of: impl Fn(&Destination) -> Option<SocketAddr> + Send + Sync + 'static,
+    ) -> Self {
+        self.addresses = Some(Arc::new(address_of));
+        self
     }
     /// When a server may be asked for its schema; [`Reflection::Ask`] otherwise.
     #[must_use]
@@ -174,17 +188,26 @@ impl Host {
             .timeout
             .map_or(self.deadline, |asked| asked.min(self.deadline));
         let refused = |error: GrantError| Problem::Context(error.to_string());
-        let allowed = match self.reach {
-            Reach::Only(address) => Local::Address(address),
-            Reach::AnyLoopback => loopback(&target.address).ok_or_else(|| {
-                Problem::Refused(Refusal::DestinationNotAuthorized(format!(
-                    "{} is not a loopback address, and this host allows no other",
-                    target.address.destination()
-                )))
+        let destination = target.address.destination();
+        let not_authorized = |why: &str| {
+            Problem::Refused(Refusal::DestinationNotAuthorized(format!(
+                "{destination} {why}"
+            )))
+        };
+        let allowed = match (&self.addresses, self.reach) {
+            (Some(address_of), _) if address_of(destination).is_some() => place(&target.address),
+            (Some(_), _) => {
+                return Err(not_authorized(
+                    "is not one that this host has an address for",
+                ));
+            }
+            (None, Reach::Only(address)) => Place::Address(address),
+            (None, Reach::AnyLoopback) => loopback(&target.address).ok_or_else(|| {
+                not_authorized("is not a loopback address, and this host allows no other")
             })?,
         };
         let mut grant = match (&supplied.server, allowed) {
-            (Some(replaced), Local::Address(address))
+            (Some(replaced), Place::Address(address))
                 if *replaced.destination() != Destination::from(address) =>
             {
                 return Err(Problem::Refused(Refusal::DestinationMismatch {
@@ -194,10 +217,13 @@ impl Host {
             }
             (Some(replaced), _) => Grant::replacing(replaced.as_str(), deadline),
             // The adapter refuses a source that names another address.
-            (None, Local::Address(address)) => Grant::new(address, deadline),
-            (None, Local::Name(name, port)) => Grant::named(&name, port, deadline),
+            (None, Place::Address(address)) => Grant::new(address, deadline),
+            (None, Place::Name(name, port)) => Grant::named(&name, port, deadline),
         }
         .map_err(refused)?;
+        if let Some(address_of) = self.addresses.clone() {
+            grant = grant.with_addresses(move |to| address_of(to));
+        }
         if let Some(limit) = self.max_message_bytes {
             grant = grant.with_max_message_bytes(limit);
         }
@@ -259,22 +285,26 @@ pub(crate) struct Target {
     elsewhere: bool,
 }
 
-enum Local {
+enum Place {
     Address(SocketAddr),
     Name(String, u16),
 }
 
+fn place(address: &DialAddress) -> Place {
+    match address.host() {
+        Name::Ip(ip) => Place::Address(SocketAddr::new(*ip, address.port())),
+        Name::Dns(name) => Place::Name(name.clone(), address.port()),
+    }
+}
+
 /// The place on this computer that an address names. `localhost` is never looked up
 /// anywhere else (RFC 6761 section 6.3).
-fn loopback(address: &DialAddress) -> Option<Local> {
-    let port = address.port();
-    match address.host() {
-        Name::Ip(ip) if ip.is_loopback() => Some(Local::Address(SocketAddr::new(*ip, port))),
-        Name::Dns(name) if name.eq_ignore_ascii_case("localhost") => {
-            Some(Local::Name(name.clone(), port))
-        }
-        _ => None,
-    }
+fn loopback(address: &DialAddress) -> Option<Place> {
+    let local = match address.host() {
+        Name::Ip(ip) => ip.is_loopback(),
+        Name::Dns(name) => name.eq_ignore_ascii_case("localhost"),
+    };
+    local.then(|| place(address))
 }
 
 /// Why an attempt stops before the adapter is asked for anything.

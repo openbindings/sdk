@@ -46,6 +46,15 @@ faults.FAULTS = [
             "self.reflection == Reflection::SameServer && !target.elsewhere",
             "self.reflection == Reflection::SameServer",
         ),
+        # a host's list of addresses does not say which destinations are allowed
+        (
+            "unlisted-destination",
+            REFLECTION,
+            "a_host_can_say_where_destinations_are_reached",
+            "src/context.rs",
+            "if address_of(destination).is_some() =>",
+            "if address_of(destination).is_some() || true =>",
+        ),
         (
             "credential-elsewhere",
             REFLECTION,

@@ -553,6 +553,71 @@ async fn another_server_is_asked_about_and_gets_no_credential_of_the_first() {
     assert_eq!(peer.seen.counts(), (0, 0, 0, 0));
 }
 
+/// A host can say where destinations are reached. It is then the list of those allowed, for
+/// a source and for a server that context puts in its place, and what belongs to each stays
+/// with its name.
+#[tokio::test]
+async fn a_host_can_say_where_destinations_are_reached() {
+    let (peer, other) = (Peer::reflecting().await, Peer::reflecting().await);
+    let here = [
+        ("api.example.com:50051", peer.address),
+        ("192.0.2.1:50051", other.address),
+    ];
+    let (agrees, questions) = asked(true, Reflection::SameServer);
+    let host = under(agrees.with_addresses(move |to| {
+        let to = to.to_string();
+        here.into_iter()
+            .find(|(name, _)| *name == to)
+            .map(|(_, at)| at)
+    }));
+    let credentials = r#""credentials":{
+        "grpc://api.example.com:50051":{"authorization":"alice"},
+        "grpc://192.0.2.1:50051":{"authorization":"bob"}}"#;
+    let own = format!("{{{credentials}}}");
+    let replaced = |to: &str| format!(r#"{{"server":{{"baseUrl":"grpc://{to}"}},{credentials}}}"#);
+    for fixture in [EMBEDDED, LOCATION_ONLY] {
+        let named = document(fixture, "grpc://api.example.com:50051");
+        let ask = request(&named, "lookup", Some(&own));
+        let got = call(&host, ask, TEA).await;
+        assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
+        let ask = request(&named, "lookup", Some(&replaced("192.0.2.1:50051")));
+        let got = call(&host, ask, TEA).await;
+        assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
+    }
+    assert_eq!(peer.seen.calls.entries(), ["alice", "alice"]);
+    assert_eq!(other.seen.calls.entries(), ["bob", "bob"]);
+    // The host is asked by the destination's own name, and not for the source's server.
+    assert_eq!(*questions.lock().unwrap(), ["grpc://192.0.2.1:50051"]);
+
+    // Not on the list: another name, another port, and a server that listens right here.
+    let before = (peer.seen.counts(), other.seen.counts());
+    let listening = peer.address.to_string();
+    for unknown in ["other.example.com:50051", "api.example.com:443", &listening] {
+        for fixture in [EMBEDDED, LOCATION_ONLY] {
+            let source = document(fixture, &format!("grpc://{unknown}"));
+            let known = document(fixture, "grpc://api.example.com:50051");
+            for ask in [
+                request(&source, "lookup", Some(&own)),
+                request(&known, "lookup", Some(&replaced(unknown))),
+            ] {
+                let got = call(&host, ask, TEA).await;
+                assert_eq!(got.code(), "ERR_REFUSED", "{unknown}: {got:?}");
+                assert!(
+                    matches!(
+                        got.account,
+                        Some(AdapterOutcome::Refused(Refusal::DestinationNotAuthorized(
+                            _
+                        )))
+                    ),
+                    "{unknown}: {got:?}"
+                );
+            }
+        }
+    }
+    assert_eq!((peer.seen.counts(), other.seen.counts()), before);
+    assert_eq!(questions.lock().unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn consent_reaches_the_same_results_as_an_embedded_schema_in_all_four_shapes() {
     let peer = Peer::reflecting().await;

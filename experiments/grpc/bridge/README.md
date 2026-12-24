@@ -14,6 +14,7 @@ so the context of one caller or registration cannot reach another.
 | Host setting | Meaning |
 | --- | --- |
 | `Reach::Only(address)`, `Reach::AnyLoopback` | Where calls may go, also when context names another address |
+| `with_addresses(address_of)` | In place of `Reach`: calls go to the destinations that have an address here, and to no others. Only the connection goes there. TLS, credentials and consent stay those of the destination |
 | `deadline`, `with_max_message_bytes` | The longest time of one RPC, and the largest message |
 | `with_reflection(rule)` | `Reflection::SameServer` lets the server that the source names be asked for its schema with no question. The default, `Reflection::Ask`, lets none |
 | `asking(f)` | Whom to ask about a server the rule does not cover, by its address. Without it the answer is no |
