@@ -6,7 +6,7 @@
 //
 //	ready     addr, go, grpc, descriptors (the FileDescriptorSet as ProtoJSON)
 //	conn      a connection was accepted; connend: it ended
-//	call      id, method, authority, keys, trial, bin, script, accept, left_ms
+//	call      id, method, authority, keys, trial, bin, script, left_ms
 //	in, out   id, n, seq, size, text: one message received, or handed to grpc-go
 //	eof       id, n: the client's half-close was read
 //	at        id, step: a step that waits has begun
@@ -56,6 +56,7 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/encoding"
 	"google.golang.org/grpc/encoding/gzip"
 	"google.golang.org/grpc/keepalive"
@@ -85,6 +86,7 @@ var (
 	gzipped   = flag.Bool("gzip-always", false, "compress every response, whatever the client accepts")
 	age       = flag.Duration("age", 0, "MaxConnectionAge: GOAWAY after this time")
 	grace     = flag.Duration("grace", 0, "MaxConnectionAgeGrace: close this long after the GOAWAY")
+	certs     = flag.String("tls", "", "a folder with server.pem and server-key.pem: serve TLS")
 	raw       = flag.Bool("raw", false, "answer with hand-written HTTP/2 frames instead of grpc-go")
 
 	out   sync.Mutex
@@ -132,6 +134,13 @@ func main() {
 		// The older option: grpc-go then compresses without looking at what the
 		// client said it accepts. Real servers are still configured this way.
 		options = append(options, grpc.RPCCompressor(grpc.NewGZIPCompressor()))
+	}
+	if *certs != "" {
+		identity, err := credentials.NewServerTLSFromFile(*certs+"/server.pem", *certs+"/server-key.pem")
+		if err != nil {
+			log.Fatal(err)
+		}
+		options = append(options, grpc.Creds(identity))
 	}
 	server := grpc.NewServer(options...)
 	traffic := &traffic{server: server}
@@ -533,11 +542,10 @@ func (hook) HandleRPC(ctx context.Context, event stats.RPCStats) {
 			left = fmt.Sprint(time.Until(deadline).Milliseconds())
 		}
 		get := func(key string) string { return strings.Join(event.Header.Get(key), ",") }
-		accept, _ := grpc.ClientSupportedCompressors(ctx)
 		line("event=call", "id="+id, "method="+event.FullMethod, kv("authority", get(":authority")),
 			kv("keys", strings.Join(slices.Sorted(maps.Keys(event.Header)), ",")),
 			kv("trial", get("x-trial")), kv("bin", base64.StdEncoding.EncodeToString([]byte(get("x-trial-bin")))),
-			kv("script", get("x-script")), kv("accept", strings.Join(accept, ",")), kv("left_ms", left))
+			kv("script", get("x-script")), kv("left_ms", left))
 	case *stats.End:
 		line("event=end", "id="+id, kv("code", status.Code(event.Error)))
 	}

@@ -206,7 +206,7 @@ async fn a_deadline_ends_a_still_reader_and_frees_its_memory() {
     assert_eq!(values, (2..2 + count).collect::<Vec<_>>());
     assert!(matches!(
         ended,
-        Err(Failure::Local(LocalFailure::DeadlineElapsed) | Failure::Status(_))
+        Err(Failure::Local(LocalFailure::DeadlineElapsed) | Failure::Status { .. })
     ));
     drop(outputs);
     let log = peer.finish().await;

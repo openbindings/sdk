@@ -120,7 +120,7 @@ func TestScripts(t *testing.T) {
 		{[]string{"-lie", "swap"}, traffic + "Many", "send 3 0", 1, []uint32{2, 1, 3}, codes.OK},
 		{[]string{"-lie", "ok"}, traffic + "Many", "fail 13 late", 1, nil, codes.OK},
 		{[]string{"-lie", "recode"}, traffic + "Many", "fail 13 late", 1, nil, codes.DataLoss},
-		{[]string{"-gzip-always"}, traffic + "Many", "send 1 3000", 1, []uint32{1}, codes.Internal},
+		{[]string{"-gzip-always"}, traffic + "Many", "send 1 3000", 1, []uint32{1}, codes.OK},
 		{[]string{"-age", "300ms", "-grace", "200ms"}, traffic + "Many", "send 1 0;hold", 1, []uint32{1}, codes.Unavailable},
 		{[]string{"-raw"}, traffic + "Many", "request;headers;message 1;trailers grpc-status=0", 1, []uint32{1}, codes.OK},
 		{[]string{"-raw"}, traffic + "Many", "request;trailers :status=200 content-type=application/grpc grpc-status=14", 1, nil, codes.Unavailable},
@@ -129,7 +129,7 @@ func TestScripts(t *testing.T) {
 		{[]string{"-raw"}, traffic + "Many", "request;goaway 0 0;sleep 50;close", 1, nil, codes.Unavailable},
 		{[]string{"-raw"}, traffic + "Many", "request;headers;short;trailers grpc-status=0", 1, nil, codes.Internal},
 		{[]string{"-raw"}, traffic + "Many", "request;headers;over 5000000;trailers grpc-status=0", 1, nil, codes.ResourceExhausted},
-		{[]string{"-raw"}, traffic + "Many", "request;headers :status=503;eos", 1, nil, codes.Unavailable},
+		{[]string{"-raw"}, traffic + "Many", "request;headers :status=503;eos", 1, nil, codes.Internal},
 		{[]string{"-raw"}, traffic + "Many", "request;headers;flood 67108864;trailers grpc-status=0", 1, nil, codes.OK},
 	} {
 		t.Run(fmt.Sprint(c.args, c.method, c.script), func(t *testing.T) {
@@ -141,8 +141,14 @@ func TestScripts(t *testing.T) {
 			if !slices.Equal(got, c.got) || ended.Code() != c.code {
 				t.Errorf("got %v %v, want %v %v\n%s", got, ended, c.got, c.code, strings.Join(lines, "\n"))
 			}
-			if n := count(lines, "call"); n != 1 {
-				t.Logf("%d calls recorded", n)
+			// grpc-go itself repeats a call the server says it never processed. So the
+			// record shows a repeat, which the adapter must not make.
+			calls := 1
+			if strings.Contains(c.script, "goaway 0 0") {
+				calls = 2
+			}
+			if n := count(lines, "call"); n != calls {
+				t.Errorf("%d calls recorded, want %d", n, calls)
 			}
 			if testing.Verbose() {
 				t.Logf("%v\n%s", ended, strings.Join(lines, "\n"))

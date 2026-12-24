@@ -6,7 +6,7 @@ mod peer;
 
 use std::{future::Future, time::Duration};
 
-use grpc_kind_trial::{Code, Failure, LocalFailure, LoopbackGrant};
+use grpc_kind_trial::{Code, Failure, Grant, LocalFailure, NoStatus};
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge};
 use openbindings_invocation::{
     CancellationToken, DefaultOperationInvoker, InvocationControl, InvocationError,
@@ -51,8 +51,17 @@ async fn rest<F: Future<Output = Ended>>(output: &mut InvocationOutput<F>) -> (V
 
 fn failure(control: &InvocationControl) -> Option<Failure> {
     match control.diagnostic()?.downcast_ref::<AdapterOutcome>()? {
+        AdapterOutcome::Failed(Failure::Status { code, .. }) => Some(server(*code)),
         AdapterOutcome::Failed(failure) => Some(failure.clone()),
         other => panic!("expected a failed call, got {other:?}"),
+    }
+}
+
+/// The server's own status, without its message.
+fn server(code: Code) -> Failure {
+    Failure::Status {
+        code,
+        message: None,
     }
 }
 
@@ -76,7 +85,7 @@ macro_rules! call {
         )
     };
     ($peer:expr, $method:expr, $grant:expr, grant, $input:ident, $output:ident, $control:ident) => {
-        let grant: LoopbackGrant = $grant;
+        let grant: Grant = $grant;
         let invoker = DefaultOperationInvoker::new(Bridge::new(grant));
         let request = OperationRequest::operation($peer.document(true), name($method));
         let call = invoker
@@ -163,7 +172,7 @@ async fn a_late_failure_keeps_values_and_a_single_response_gives_none() {
         };
         let ((), got) = tokio::join!(sending, rest(&mut output));
         assert_eq!(got, (upto(values), FAILED.into()), "{method}");
-        assert_eq!(failure(&control), Some(Failure::Status(Code::Internal)));
+        assert_eq!(failure(&control), Some(server(Code::Internal)));
         let log = peer.finish().await;
         log.assert_one(method, &[1], &upto(sent), "Internal");
     }
@@ -190,6 +199,27 @@ async fn an_error_is_never_answered_with_a_second_call() {
         let log = peer.finish().await;
         log.assert_one(method, &[1], &[], "Unavailable");
     }
+}
+
+/// The portable outcome claims no cause. The adapter's own account beside it tells a
+/// lost connection, whose outcome is unknown, from a status the server sent.
+#[tokio::test]
+async fn a_lost_connection_does_not_look_like_the_servers_answer() {
+    let peer = Peer::start(&[]).await;
+    call!(
+        peer,
+        MANY,
+        "recv 1;send 2 0;sleep 100;cut",
+        input,
+        output,
+        control
+    );
+    send(&mut input, [1], 0).await;
+    input.close();
+    assert_eq!(rest(&mut output).await, (vec![1, 2], FAILED.into()));
+    let lost = Some(Failure::NoStatus(NoStatus::ConnectionLost));
+    assert_eq!(failure(&control), lost);
+    assert_eq!(peer.finish().await.calls(), [MANY]);
 }
 
 /// A dropped open input is a reset at the peer. A closed one is a normal end.
@@ -349,7 +379,7 @@ async fn a_deadline_ends_the_call_and_the_peer_knows() {
     let why = failure(&control);
     assert!(
         why == Some(Failure::Local(LocalFailure::DeadlineElapsed))
-            || why == Some(Failure::Status(Code::DeadlineExceeded)),
+            || why == Some(server(Code::DeadlineExceeded)),
         "{why:?}"
     );
     peer.event("done", |_| true).await;

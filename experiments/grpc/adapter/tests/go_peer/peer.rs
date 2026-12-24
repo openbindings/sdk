@@ -19,8 +19,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Bidirectional, ClientStreaming, Event, Failure, GrpcBinding, Inputs, Interaction, LocalFailure,
-    LoopbackGrant, Outputs, PROTOTYPE_KIND,
+    Bidirectional, ClientStreaming, Event, Failure, Grant, GrpcBinding, Inputs, Interaction,
+    LocalFailure, NoStatus, Outputs, PROTOTYPE_KIND,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use tokio::{sync::mpsc, time::sleep};
@@ -86,7 +86,12 @@ pub struct Peer {
     seen: Vec<Record>,
     pub addr: SocketAddr,
     descriptors: String,
+    tls: bool,
 }
+
+/// The public test certificates of the adapter's own TLS tests.
+pub const CERTIFICATES: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../adapter/tests/fixtures/tls");
 
 impl Peer {
     pub async fn start(args: &[&str]) -> Self {
@@ -112,6 +117,7 @@ impl Peer {
             seen: Vec::new(),
             addr: SocketAddr::from(([127, 0, 0, 1], 0)),
             descriptors: String::new(),
+            tls: args.contains(&"-tls"),
         };
         // A thread, so reading never waits for the runtime that drives the client.
         let stdout = stdout.expect("piped stdout");
@@ -239,6 +245,7 @@ impl Peer {
         } else {
             String::new()
         };
+        let scheme = if self.tls { "grpcs" } else { "grpc" };
         let operations = methods.map(|method| format!(r#""{}":{{}}"#, name(method)));
         let bindings = methods.map(|method| {
             let (name, selector) = (name(method), &method[1..]);
@@ -248,7 +255,7 @@ impl Peer {
         });
         let text = format!(
             r#"{{"openbindings":"0.2.0","operations":{{{}}},
-                "sources":{{"rpc":{{"kind":"{PROTOTYPE_KIND}","data":{{"location":"grpc://{}"{content}}}}}}},
+                "sources":{{"rpc":{{"kind":"{PROTOTYPE_KIND}","data":{{"location":"{scheme}://{}"{content}}}}}}},
                 "bindings":{{{}}}}}"#,
             operations.join(","),
             self.addr,
@@ -261,14 +268,18 @@ impl Peer {
     }
 
     /// The peer's grant with this script, for one call.
-    pub fn grant(&self, script: &str, deadline: Duration) -> LoopbackGrant {
-        LoopbackGrant::new(self.addr, deadline)
-            .expect("loopback grant")
-            .with_metadata("x-script", script)
-            .expect("metadata")
+    pub fn grant(&self, script: &str, deadline: Duration) -> Grant {
+        let grant = Grant::new(self.addr, deadline)
+            .and_then(|grant| grant.with_metadata("x-script", script))
+            .expect("a grant");
+        if !self.tls {
+            return grant;
+        }
+        let ca = std::fs::read(Path::new(CERTIFICATES).join("ca.pem")).expect("the test CA");
+        grant.with_tls_ca(&ca).expect("a grant for TLS")
     }
 
-    pub fn call_with(&self, method: &str, grant: &LoopbackGrant) -> Interaction {
+    pub fn call_with(&self, method: &str, grant: &Grant) -> Interaction {
         let document = self.document(true);
         GrpcBinding::resolve(&document.binding(&name(method)).expect("binding key"))
             .expect("the binding resolves")
@@ -385,22 +396,26 @@ pub async fn rest(outputs: &mut Outputs) -> (Vec<u32>, Result<(), Failure>) {
         match next(outputs).await {
             Event::Output(value) => numbers.push(seq(&value)),
             Event::Completed => return (numbers, Ok(())),
+            // The server's message is compared where a test is about it.
+            Event::Failed(Failure::Status { code, .. }) => return (numbers, status(code)),
             Event::Failed(failure) => return (numbers, Err(failure)),
         }
     }
 }
 
 pub fn status(code: grpc_kind_trial::Code) -> Result<(), Failure> {
-    Err(Failure::Status(code))
+    Err(Failure::Status {
+        code,
+        message: None,
+    })
 }
 
 pub fn local(failure: LocalFailure) -> Result<(), Failure> {
     Err(Failure::Local(failure))
 }
 
-/// A failure the adapter says it found itself, whatever its class.
-pub fn is_local(ended: &Result<(), Failure>) -> bool {
-    matches!(ended, Err(Failure::Local(_)))
+pub fn no_status(why: NoStatus) -> Result<(), Failure> {
+    Err(Failure::NoStatus(why))
 }
 
 /// The peer's complete record.

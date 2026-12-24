@@ -5,8 +5,8 @@ use base64_free::encode;
 use grpc_kind_trial::{Code, Outputs};
 
 use crate::peer::{
-    DEADLINE, GATHER, MANY, ONE, Peer, TALK, bounded, item, next, output, rest, start_gather,
-    start_single, start_talk, status,
+    CERTIFICATES, DEADLINE, GATHER, MANY, ONE, Peer, TALK, bounded, item, next, output, rest,
+    start_gather, start_single, start_talk, status,
 };
 
 const FIFTY: u32 = 50;
@@ -230,6 +230,18 @@ async fn metadata_and_deadline_arrive_as_granted_and_nothing_else_does() {
     assert!(extra.iter().all(|key| protocol.contains(key)), "{extra:?}");
 }
 
+/// The same over TLS, with the certificate checked against the test authority.
+#[tokio::test]
+async fn every_shape_works_over_tls() {
+    for method in [ONE, MANY, GATHER, TALK] {
+        let peer = Peer::start(&["-tls", CERTIFICATES]).await;
+        let call = peer.call(method, "recv all;send 1 0");
+        let (mut outputs, _input) = begin(method, call).await;
+        assert_eq!(rest(&mut outputs).await, (vec![1], Ok(())), "{method}");
+        peer.finish().await.assert_one(method, &[1], &[1], "OK");
+    }
+}
+
 /// The adapter offers no compression, so a server that asks what is accepted sends
 /// plain messages.
 #[tokio::test]
@@ -239,8 +251,11 @@ async fn a_server_that_wants_to_compress_sends_plain_messages() {
     assert_eq!(rest(&mut outputs).await, (vec![1, 2, 3], Ok(())));
     let log = peer.finish().await;
     log.assert_one(MANY, &[1], &[1, 2, 3], "OK");
-    assert_eq!(log.events("call").next().expect("a call")["accept"], "");
-    assert_ne!(log.events("gzip").next().expect("asked")["error"], "<nil>");
+    let refused = &log.events("gzip").next().expect("asked")["error"];
+    assert!(
+        refused.contains("unable to set send compressor"),
+        "{refused}"
+    );
 }
 
 /// A terminal repeats and opens nothing.
@@ -254,7 +269,10 @@ async fn asking_again_after_the_end_opens_nothing() {
         assert!(
             matches!(
                 event,
-                grpc_kind_trial::Event::Failed(grpc_kind_trial::Failure::Status(Code::NotFound))
+                grpc_kind_trial::Event::Failed(grpc_kind_trial::Failure::Status {
+                    code: Code::NotFound,
+                    ..
+                })
             ),
             "{event:?}"
         );

@@ -2,7 +2,7 @@
 //! the server's status is told as the server gave it.
 use std::time::Duration;
 
-use grpc_kind_trial::{Code, LocalFailure, SendError};
+use grpc_kind_trial::{Code, Event, Failure, LocalFailure, SendError};
 use tokio::time::sleep;
 
 use crate::peer::{
@@ -152,34 +152,39 @@ async fn every_status_arrives_as_the_server_gave_it() {
     assert_eq!(peer.finish().await.calls(), [ONE; 17]);
 }
 
-/// The server compresses although the caller offered nothing. Reading that is beyond
-/// this adapter, and saying so is its own finding: the server sent OK.
+/// The server compresses although the caller offered nothing. This side does not read
+/// that, and says so as its own finding: the server sent OK.
 #[tokio::test]
-#[ignore = "defect S1: reported as the server's UNIMPLEMENTED"]
 async fn an_unreadable_compression_is_never_shown_as_the_servers_status() {
+    let compressed = || local(LocalFailure::ResponseCompressed);
     let peer = Peer::start(&["-gzip-always"]).await;
-    let (values, ended) = rest(&mut peer.single(ONE, "recv 1;send 1 3000")).await;
-    assert!(values.is_empty());
-    assert!(crate::peer::is_local(&ended), "{ended:?}");
-    peer.finish().await.assert_one(ONE, &[1], &[1], "OK");
-}
-
-/// What holds of the same server whatever the failure is called: no value, one call.
-#[tokio::test]
-async fn an_unreadable_compression_fails_once_without_a_value() {
-    let peer = Peer::start(&["-gzip-always"]).await;
-    let (values, ended) = rest(&mut peer.single(ONE, "recv 1;send 1 3000")).await;
-    println!("caller: {ended:?}");
-    assert!(values.is_empty() && ended.is_err());
+    let got = rest(&mut peer.single(ONE, "recv 1;send 1 3000")).await;
+    assert_eq!(got, (vec![], compressed()));
     peer.finish().await.assert_one(ONE, &[1], &[1], "OK");
 
     let peer = Peer::start(&["-gzip-always"]).await;
     let mut outputs = peer.single(MANY, "recv 1;send 1 3000;hold");
-    let (values, ended) = rest(&mut outputs).await;
-    println!("caller: {ended:?}");
-    assert!(values.is_empty() && ended.is_err());
+    assert_eq!(rest(&mut outputs).await, (vec![], compressed()));
     // The server is told: it does not hold the call for ever.
     peer.finish().await.assert_cancelled(MANY);
+}
+
+/// The message is a diagnostic beside the code, decoded as the server wrote it.
+#[tokio::test]
+async fn the_servers_message_arrives_as_it_was_written() {
+    let peer = Peer::start(&[]).await;
+    let mut outputs = peer.single(ONE, "recv 1;fail 9 100% (details follow)");
+    match crate::peer::next(&mut outputs).await {
+        Event::Failed(Failure::Status { code, message }) => {
+            assert_eq!(code, Code::FailedPrecondition);
+            let message = message.expect("a message");
+            assert_eq!(message.as_untrusted_str(), "100% (details follow)");
+        }
+        other => panic!("{other:?}"),
+    }
+    peer.finish()
+        .await
+        .assert_one(ONE, &[1], &[], "FailedPrecondition");
 }
 
 /// Values given before the failure are the ones the peer sent, one at a time.
