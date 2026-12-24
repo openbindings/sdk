@@ -236,6 +236,15 @@ FAULTS = [
         '                self.absent.insert(name);\n',
         '                return Err(ReflectionFailure::Protocol("an import is missing").into());\n',
     ),
+    # what a server's files get wrong is held against the source's data
+    Fault(
+        'reflected-defect-is-the-sources',
+        ['--lib'],
+        'a_name_a_server_declares_twice_is_no_fault_of_the_source',
+        'src/reflect.rs',
+        'ResolveError::Descriptor(why) => ReflectionFailure::Descriptor(why).into(),',
+        'ResolveError::Descriptor(why) => ResolveError::Descriptor(why),',
+    ),
     Fault(
         'ended-stream-is-asked-again',
         ['--test', 'reflection'],
