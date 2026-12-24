@@ -1,5 +1,7 @@
-//! The kind's own rows, made by `rows.py` from `adaptation.json` at commit 836f6eb of the
+//! The kind's own rows, made by `rows.py` from `adaptation.json` at commit d687146 of the
 //! draft of the kind's specification.
+use std::time::Duration;
+
 use grpc_kind_trial::{
     EvaluationError, Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure,
     Outputs, Refusal, ResolveError,
@@ -52,6 +54,8 @@ fn fields(value: JsonRef<'_>) -> Vec<(String, Vec<u8>)> {
 
 /// Reads the outputs as they come, which also opens a bidirectional call.
 struct Reader {
+    /// Whether the caller takes nothing for now.
+    held: watch::Sender<bool>,
     values: watch::Receiver<Vec<JsonValue>>,
     end: JoinHandle<Event>,
 }
@@ -59,15 +63,23 @@ struct Reader {
 impl Reader {
     fn start(mut outputs: Outputs) -> Self {
         let (given, values) = watch::channel(Vec::new());
+        let (held, mut hold) = watch::channel(false);
         let end = tokio::spawn(async move {
             loop {
-                match outputs.next().await {
-                    Event::Output(value) => given.send_modify(|values| values.push(value)),
-                    end => return end,
+                // A wait that began before the hold gives way to it.
+                let event = tokio::select! {
+                    biased;
+                    Ok(_) = hold.wait_for(|held| *held) => None,
+                    event = outputs.next() => Some(event),
+                };
+                match event {
+                    None => drop(hold.wait_for(|held| !held).await),
+                    Some(Event::Output(value)) => given.send_modify(|values| values.push(value)),
+                    Some(end) => return end,
                 }
             }
         });
-        Self { values, end }
+        Self { held, values, end }
     }
 }
 
@@ -222,6 +234,14 @@ async fn run(row: JsonRef<'_>, set: &JsonValue) {
                 let given = timeout(PATIENCE, given).await;
                 assert!(given.is_ok(), "{id}: not given in time");
             }
+        } else if let Some(hold) = step.get("hold") {
+            let reader = reader.as_ref().expect("started");
+            if hold.text() == "false" {
+                // Such a row is about an answer that is there, status and all.
+                peer.until(&id, |seen| seen.ended).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            reader.held.send_replace(hold.text() == "true");
         } else {
             panic!("{id}: a step this runner does not know: {}", step.text());
         }
@@ -309,6 +329,6 @@ async fn the_kinds_rows_hold() {
             wrong.push(id);
         }
     }
-    assert_eq!(count, 72);
+    assert_eq!(count, 74);
     assert!(wrong.is_empty(), "{wrong:?}, each said above");
 }
