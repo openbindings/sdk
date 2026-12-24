@@ -1,21 +1,23 @@
-//! What one attempt may use: the host's own limits, the context supplied with this
-//! attempt, and what the source leaves open. Nothing is kept between attempts, so the
+//! What one attempt may use: the host's own limits and rules, the context supplied with
+//! this attempt, and what the source leaves open. Nothing is kept between attempts, so the
 //! context of one caller or registration cannot reach another.
 //!
-//! The JSON shape of context is this trial's own. The candidate text leaves it to the
-//! implementation (section 9.3, "Carriage").
-use std::{fmt, net::SocketAddr, time::Duration};
+//! The JSON form of context is the kind's (GRPC-P-56). What a caller cannot say there, such
+//! as whom to trust or which server may be asked for its schema, is the host's.
+use std::{fmt, future::Future, net::SocketAddr, pin::Pin, sync::Arc, time::Duration};
 
 use base64::{
     Engine as _,
     alphabet::STANDARD,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-use grpc_kind_trial::{DialAddress, Grant, GrantError, Host as Name, Refusal};
+use grpc_kind_trial::{
+    Destination, DialAddress, Evaluator, Grant, GrantError, Host as Name, Refusal, Scheme,
+};
 use openbindings::{Binding, JsonRef, JsonValue};
 use openbindings_context::{Context, ContextChallenge};
 
-/// gRPC writes `-bin` values in base64 and requires readers to accept both paddings.
+/// Base64 as ProtoJSON reads it: either alphabet, padded or not.
 const BASE64: GeneralPurpose = GeneralPurpose::new(
     &STANDARD,
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
@@ -24,31 +26,59 @@ const BASE64: GeneralPurpose = GeneralPurpose::new(
 /// Where a host lets calls go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
-    /// This one address, whatever a source names.
+    /// This one address, whatever a source or a context names.
     Only(SocketAddr),
-    /// The address the source names, if it is a loopback address or `localhost`.
+    /// The address named, if it is a loopback address or `localhost`.
     AnyLoopback,
 }
 
-/// Whether a server may be asked for its schema before anybody agreed to it. This is a
-/// host's rule. The kind has none.
+/// Whether a server may be asked for its schema with nobody asked first. This is a host's
+/// rule. The kind has none, and a caller's context cannot change it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Reflection {
-    /// Never. The attempt reports the need.
+    /// Never.
     #[default]
     Ask,
-    /// Yes, if it is the server that the calls go to. Any other is asked about.
+    /// Yes, if it is the server that the source names. Any other is asked about.
     SameServer,
 }
 
+/// A host's answer to a question, when it has one.
+pub type Answer = Pin<Box<dyn Future<Output = bool> + Send>>;
+
+type Asked = dyn Fn(&str) -> Answer + Send + Sync;
+
 /// The host's limits and rules for every attempt. It holds no metadata: that belongs to
 /// one attempt and arrives with it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone)]
 pub struct Host {
     reach: Reach,
     deadline: Duration,
     max_message_bytes: Option<usize>,
     reflection: Reflection,
+    ask: Option<Arc<Asked>>,
+    trust: Option<Arc<[u8]>>,
+    identities: Vec<Identity>,
+    evaluator: Option<Arc<dyn Evaluator>>,
+}
+
+/// A client certificate with its key, in PEM, for one server.
+#[derive(Clone)]
+struct Identity {
+    server: Destination,
+    chain: Arc<[u8]>,
+    key: Arc<[u8]>,
+}
+
+// An identity holds a private key.
+impl fmt::Debug for Host {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Host")
+            .field("reach", &self.reach)
+            .field("deadline", &self.deadline)
+            .field("reflection", &self.reflection)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Host {
@@ -59,6 +89,10 @@ impl Host {
             deadline,
             max_message_bytes: None,
             reflection: Reflection::default(),
+            ask: None,
+            trust: None,
+            identities: Vec::new(),
+            evaluator: None,
         }
     }
     /// When a server may be asked for its schema; [`Reflection::Ask`] otherwise.
@@ -67,9 +101,19 @@ impl Host {
         self.reflection = rule;
         self
     }
-    /// Whether the server that the calls go to may be asked without a question.
-    pub(crate) fn reflects_unasked(&self) -> bool {
-        self.reflection == Reflection::SameServer
+    /// Whom to ask about a server that the rule does not cover, named as
+    /// `grpc://host:port` or `grpcs://host:port`. Without this the answer is no.
+    #[must_use]
+    pub fn asking(mut self, ask: impl Fn(&str) -> Answer + Send + Sync + 'static) -> Self {
+        self.ask = Some(Arc::new(ask));
+        self
+    }
+    /// What evaluates the expressions of bindings. Without it, a binding that has one is
+    /// refused.
+    #[must_use]
+    pub fn with_evaluator(mut self, evaluator: Arc<dyn Evaluator>) -> Self {
+        self.evaluator = Some(evaluator);
+        self
     }
     /// Bound each message; the adapter's own bound otherwise.
     #[must_use]
@@ -77,55 +121,142 @@ impl Host {
         self.max_message_bytes = Some(limit);
         self
     }
+    /// Trust the certificate authorities in `pem`, and no others; the computer's own
+    /// otherwise.
+    pub fn with_trust(mut self, pem: &[u8]) -> Result<Self, GrantError> {
+        trial_grant()?.with_tls_ca(pem)?;
+        self.trust = Some(pem.into());
+        Ok(self)
+    }
+    /// Hold a client certificate for `server`, a `host:port`. It is presented only to that
+    /// server, and only to an attempt whose context asks for it (GRPC-P-49).
+    pub fn with_client_certificate(
+        mut self,
+        server: &str,
+        chain: &[u8],
+        key: &[u8],
+    ) -> Result<Self, GrantError> {
+        trial_grant()?.with_client_identity(chain, key)?;
+        let server = DialAddress::parse(server).map_err(GrantError::Destination)?;
+        self.identities.push(Identity {
+            server: server.destination().clone(),
+            chain: chain.into(),
+            key: key.into(),
+        });
+        Ok(self)
+    }
 
-    /// The grant for one attempt, without consent to reflection.
-    pub(crate) fn grant(&self, location: &str, supplied: &Supplied) -> Result<Grant, Problem> {
+    /// Whether `target` may be asked for its schema. Asks whoever answers for the host if
+    /// its rule does not say.
+    pub(crate) async fn lets_reflect(&self, target: &Target) -> bool {
+        match (self.unasked(target), &self.ask) {
+            (true, _) => true,
+            (false, Some(ask)) => ask(&target.server).await,
+            (false, None) => false,
+        }
+    }
+    /// Whether [`Self::lets_reflect`] could say yes. Asks nobody.
+    pub(crate) fn could_reflect(&self, target: &Target) -> bool {
+        self.unasked(target) || self.ask.is_some()
+    }
+    fn unasked(&self, target: &Target) -> bool {
+        self.reflection == Reflection::SameServer && !target.elsewhere
+    }
+
+    /// The grant for one attempt, without consent to reflection, and where it leads.
+    pub(crate) fn grant(
+        &self,
+        source: &DialAddress,
+        supplied: &Supplied,
+    ) -> Result<(Grant, Target), Problem> {
+        let target = supplied.target(source);
         let deadline = supplied
             .timeout
             .map_or(self.deadline, |asked| asked.min(self.deadline));
         let refused = |error: GrantError| Problem::Context(error.to_string());
-        let mut grant = match self.reach {
-            Reach::Only(address) => Grant::new(address, deadline),
-            Reach::AnyLoopback => match loopback(location) {
-                Some(Local::Address(address)) => Grant::new(address, deadline),
-                Some(Local::Name(name, port)) => Grant::named(&name, port, deadline),
-                None => {
-                    return Err(Problem::Refused(Refusal::DestinationNotAuthorized(
-                        format!(
-                            "{location:?} is not a loopback address, and this host allows no other"
-                        ),
-                    )));
-                }
-            },
+        let allowed = match self.reach {
+            Reach::Only(address) => Local::Address(address),
+            Reach::AnyLoopback => loopback(&target.address).ok_or_else(|| {
+                Problem::Refused(Refusal::DestinationNotAuthorized(format!(
+                    "{} is not a loopback address, and this host allows no other",
+                    target.address.destination()
+                )))
+            })?,
+        };
+        let mut grant = match (&supplied.server, allowed) {
+            (Some(replaced), Local::Address(address))
+                if *replaced.destination() != Destination::from(address) =>
+            {
+                return Err(Problem::Refused(Refusal::DestinationMismatch {
+                    location: replaced.as_str().to_owned(),
+                    authorized: address.into(),
+                }));
+            }
+            (Some(replaced), _) => Grant::replacing(replaced.as_str(), deadline),
+            // The adapter refuses a source that names another address.
+            (None, Local::Address(address)) => Grant::new(address, deadline),
+            (None, Local::Name(name, port)) => Grant::named(&name, port, deadline),
         }
         .map_err(refused)?;
         if let Some(limit) = self.max_message_bytes {
             grant = grant.with_max_message_bytes(limit);
         }
-        match supplied.transport {
-            Some(Transport::Plaintext) => grant = grant.elect_plaintext(),
-            Some(Transport::Tls) => grant = grant.elect_tls(),
-            None => {}
+        if let Some(evaluator) = &self.evaluator {
+            grant = grant.with_evaluator(evaluator.clone());
         }
-        if let Some(ca) = &supplied.tls.ca {
-            grant = grant.with_tls_ca(ca.as_bytes()).map_err(refused)?;
+        if let Some(pem) = &self.trust {
+            grant = grant.with_tls_ca(pem).map_err(refused)?;
         }
-        if let Some((chain, key)) = &supplied.tls.identity {
-            let identified = grant.with_client_identity(chain.as_bytes(), key.as_bytes());
-            grant = identified.map_err(refused)?;
+        if let Some(transport) = &supplied.transport {
+            grant = match transport.tls {
+                Some(true) => grant.elect_tls(),
+                Some(false) => grant.elect_plaintext(),
+                None => grant,
+            };
+            if let Some(name) = &transport.server_name {
+                grant = grant.with_server_name(name).map_err(refused)?;
+            }
+            if transport.client_certificate {
+                let held = self.identities.iter();
+                let mut held = held.filter(|held| held.server == *target.address.destination());
+                let Some(Identity { chain, key, .. }) = held.next() else {
+                    return Err(Problem::Context(format!(
+                        "this host holds no client certificate for {}",
+                        target.address.destination()
+                    )));
+                };
+                grant = grant.with_client_identity(chain, key).map_err(refused)?;
+            }
         }
-        if let Some(name) = &supplied.tls.server_name {
-            grant = grant.with_server_name(name).map_err(refused)?;
-        }
-        for (key, value) in &supplied.metadata {
+        for (key, value) in supplied.placed(&target)? {
             grant = match value {
-                Value::Text(text) => grant.with_metadata(key, text),
-                Value::Bytes(bytes) => grant.with_binary_metadata(key, bytes),
+                Value::Text(text) => grant.with_metadata(&key, &text),
+                Value::Bytes(bytes) => grant.with_binary_metadata(&key, &bytes),
             }
             .map_err(refused)?;
         }
-        Ok(grant)
+        Ok((grant, target))
     }
+}
+
+/// A grant that is only used to check what a host is given.
+fn trial_grant() -> Result<Grant, GrantError> {
+    Grant::new(
+        SocketAddr::from(([127, 0, 0, 1], 1)),
+        Duration::from_secs(1),
+    )
+}
+
+/// The effective target of one attempt.
+pub(crate) struct Target {
+    address: DialAddress,
+    /// As the kind writes a destination: `grpc://` or `grpcs://`, by what is used and not
+    /// by what the address says. Only if that is known.
+    server: String,
+    /// Whether nothing says yet if TLS is used (GRPC-P-57).
+    pub(crate) unsettled: bool,
+    /// Whether it is another server than the source names.
+    elsewhere: bool,
 }
 
 enum Local {
@@ -133,12 +264,11 @@ enum Local {
     Name(String, u16),
 }
 
-/// The place on this computer that a location names. `localhost` is never looked up
+/// The place on this computer that an address names. `localhost` is never looked up
 /// anywhere else (RFC 6761 section 6.3).
-fn loopback(location: &str) -> Option<Local> {
-    let location = DialAddress::parse(location).ok()?;
-    let port = location.port();
-    match location.host() {
+fn loopback(address: &DialAddress) -> Option<Local> {
+    let port = address.port();
+    match address.host() {
         Name::Ip(ip) if ip.is_loopback() => Some(Local::Address(SocketAddr::new(*ip, port))),
         Name::Dns(name) if name.eq_ignore_ascii_case("localhost") => {
             Some(Local::Name(name.clone(), port))
@@ -155,38 +285,33 @@ pub(crate) enum Problem {
     Refused(Refusal),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Transport {
-    Plaintext,
-    Tls,
-}
-
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Value {
     Text(String),
     Bytes(Vec<u8>),
 }
 
-/// What TLS is checked and answered with, as PEM text.
+/// GRPC-P-49.
 #[derive(Clone, Default)]
-struct Tls {
-    ca: Option<String>,
-    identity: Option<(String, String)>,
+struct Transport {
+    tls: Option<bool>,
     server_name: Option<String>,
+    client_certificate: bool,
 }
 
-/// The context of one attempt, read. A member this trial does not know is refused,
-/// never ignored: a caller who set it expects it to matter.
+/// The context of one attempt, read by GRPC-P-56: what is not in the form its table gives
+/// is refused, and a member that the table does not name is left alone.
 #[derive(Clone, Default)]
 pub(crate) struct Supplied {
-    pub(crate) transport: Option<Transport>,
-    pub(crate) reflection: Option<bool>,
+    server: Option<DialAddress>,
+    transport: Option<Transport>,
+    /// By destination, as written. Only the target's own is read.
+    credentials: Vec<(String, JsonValue)>,
     metadata: Vec<(String, Value)>,
     pub(crate) timeout: Option<Duration>,
-    tls: Tls,
 }
 
-// Metadata values can be credentials, and a client's key is one.
+// Credentials, and metadata that can be one.
 impl fmt::Debug for Supplied {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Supplied").finish_non_exhaustive()
@@ -201,87 +326,170 @@ impl Supplied {
         };
         let members = context.value().value().view().members();
         for member in members.into_iter().flatten() {
-            let name = member.name.as_str();
-            match name.as_deref() {
-                Some("transport") => {
-                    supplied.transport = Some(match member.value.as_str().as_deref() {
-                        Some("plaintext") => Transport::Plaintext,
-                        Some("tls") => Transport::Tls,
-                        _ => return Err(wrong("transport", "\"plaintext\" or \"tls\"")),
+            let value = member.value;
+            match member.name.as_str().as_deref() {
+                Some("server") => supplied.server = Some(server(value)?),
+                Some("transport") => supplied.transport = Some(transport(value)?),
+                Some("credentials") => {
+                    let members = value
+                        .members()
+                        .ok_or_else(|| wrong("credentials", "an object keyed by destination"))?;
+                    // A name that is not text is no destination either.
+                    let read = members.filter_map(|member| {
+                        Some((member.name.as_str()?.into_owned(), member.value.to_owned()))
                     });
+                    supplied.credentials = read.collect();
                 }
-                Some("reflection") => {
-                    let given = member.value.as_bool();
-                    supplied.reflection =
-                        Some(given.ok_or_else(|| wrong("reflection", "true or false"))?);
+                Some("metadata") => supplied.metadata = metadata("metadata", value)?,
+                Some("timeout") => {
+                    let given = value.as_str().and_then(|text| duration(&text));
+                    supplied.timeout =
+                        Some(given.ok_or_else(|| {
+                            wrong("timeout", "a time above zero, such as \"2.5s\"")
+                        })?);
                 }
-                Some("timeoutMillis") => {
-                    let millis = member.value.text().parse().ok().filter(|n| *n > 0);
-                    let millis = millis.ok_or_else(|| {
-                        wrong("timeoutMillis", "a whole number of milliseconds above 0")
-                    })?;
-                    supplied.timeout = Some(Duration::from_millis(millis));
-                }
-                Some("metadata") => supplied.metadata = metadata(member.value)?,
-                Some("tls") => supplied.tls = tls(member.value)?,
-                _ => {
-                    return Err(Problem::Context(format!(
-                        "context member {} is not one that gRPC calls take here: transport, tls, metadata, timeoutMillis or reflection",
-                        member.name.text()
-                    )));
-                }
+                _ => {}
             }
         }
         Ok(supplied)
     }
 
-    /// Whether this context says by itself how to connect. A server name or an identity
-    /// elects TLS, and a CA only says whom to trust (GRPC-P-49).
-    pub(crate) fn settles_transport(&self) -> bool {
-        self.transport.is_some() || self.tls.identity.is_some() || self.tls.server_name.is_some()
+    fn target(&self, source: &DialAddress) -> Target {
+        let address = self.server.as_ref().unwrap_or(source);
+        let transport = self.transport.as_ref();
+        // GRPC-P-02 and GRPC-P-49. What cannot go together the adapter refuses.
+        let secure = transport.map(|transport| transport.tls.unwrap_or(true));
+        let secure = match (secure, address.scheme()) {
+            (Some(secure), _) => Some(secure),
+            (None, Some(scheme)) => Some(scheme == Scheme::Tls),
+            (None, None) => None,
+        };
+        let scheme = if secure == Some(true) {
+            "grpcs"
+        } else {
+            "grpc"
+        };
+        Target {
+            server: format!("{scheme}://{}", written(address)),
+            unsettled: secure.is_none(),
+            elsewhere: address.destination() != source.destination(),
+            address: address.clone(),
+        }
+    }
+
+    /// The metadata that goes to `target`: its own credentials, then `metadata`
+    /// (GRPC-P-65).
+    fn placed(&self, target: &Target) -> Result<Vec<(String, Value)>, Problem> {
+        let mut own = (self.credentials.iter())
+            .filter(|(key, _)| !target.unsettled && key.eq_ignore_ascii_case(&target.server));
+        let mut placed = match own.next() {
+            Some((_, value)) => metadata("credentials", value.view())?,
+            None => Vec::new(),
+        };
+        if own.next().is_some() {
+            return Err(Problem::Context(format!(
+                "context has credentials for {} twice",
+                target.server
+            )));
+        }
+        let twice = (self.metadata.iter())
+            .find(|(name, _)| placed.iter().any(|(credential, _)| credential == name));
+        if let Some((name, _)) = twice {
+            return Err(Problem::Context(format!(
+                "context has {name:?} in credentials and in metadata"
+            )));
+        }
+        placed.extend(self.metadata.iter().cloned());
+        Ok(placed)
     }
 }
 
-/// `{"ca", "clientCertificate", "clientKey", "serverName"}`, all optional, the two for
-/// the client together.
-fn tls(value: JsonRef<'_>) -> Result<Tls, Problem> {
+/// The `host:port` of an address as it is written there.
+fn written(address: &DialAddress) -> &str {
+    let text = address.as_str();
+    text.split_once("://").map_or(text, |(_, rest)| rest)
+}
+
+/// GRPC-P-48.
+fn server(value: JsonRef<'_>) -> Result<DialAddress, Problem> {
     let shape = || {
         wrong(
-            "tls",
-            "an object with any of ca, clientCertificate with clientKey, and serverName, as text",
+            "server",
+            "{\"baseUrl\": \"grpc://host:port\"}, or with grpcs://",
         )
     };
-    let mut tls = Tls::default();
-    let (mut chain, mut key) = (None, None);
-    for member in value.members().ok_or_else(shape)? {
-        let text = member.value.as_str().ok_or_else(shape)?.into_owned();
-        *match member.name.as_str().as_deref() {
-            Some("ca") => &mut tls.ca,
-            Some("clientCertificate") => &mut chain,
-            Some("clientKey") => &mut key,
-            Some("serverName") => &mut tls.server_name,
-            _ => return Err(shape()),
-        } = Some(text);
+    let mut members = value.members().ok_or_else(shape)?;
+    let member = members.next().ok_or_else(shape)?;
+    if member.name.as_str().as_deref() != Some("baseUrl") || members.next().is_some() {
+        return Err(shape());
     }
-    tls.identity = match (chain, key) {
-        (Some(chain), Some(key)) => Some((chain, key)),
-        (None, None) => None,
-        _ => return Err(shape()),
+    let text = member.value.as_str().ok_or_else(shape)?;
+    let address = DialAddress::parse(&text).ok();
+    let address = address.filter(|address| address.scheme().is_some());
+    address.ok_or_else(shape)
+}
+
+fn transport(value: JsonRef<'_>) -> Result<Transport, Problem> {
+    let shape = || {
+        wrong(
+            "transport",
+            "an object with tls (true or false), serverName (text) or clientCertificate (true)",
+        )
     };
-    Ok(tls)
+    let mut transport = Transport::default();
+    let mut empty = true;
+    for member in value.members().ok_or_else(shape)? {
+        empty = false;
+        match member.name.as_str().as_deref() {
+            Some("tls") => transport.tls = Some(member.value.as_bool().ok_or_else(shape)?),
+            Some("serverName") => {
+                let name = member.value.as_str().ok_or_else(shape)?;
+                transport.server_name = Some(name.into_owned());
+            }
+            Some("clientCertificate") if member.value.as_bool() == Some(true) => {
+                transport.client_certificate = true;
+            }
+            _ => return Err(shape()),
+        }
+    }
+    let secured = transport.client_certificate || transport.server_name.is_some();
+    match (empty, transport.tls) {
+        (true, _) => Err(shape()),
+        (_, Some(false)) if secured => Err(Problem::Context(
+            "context asks for no TLS and for something only TLS has".into(),
+        )),
+        _ => Ok(transport),
+    }
 }
 
 fn wrong(member: &str, expected: &str) -> Problem {
     Problem::Context(format!("context member {member:?} must be {expected}"))
 }
 
-/// `{"key": "value"}`, or an array of values for a key sent more than once. Values of
-/// `-bin` keys are base64, as gRPC itself writes them.
-fn metadata(value: JsonRef<'_>) -> Result<Vec<(String, Value)>, Problem> {
+/// A time above zero as ProtoJSON writes a `Duration`, with the same upper bound.
+fn duration(text: &str) -> Option<Duration> {
+    let number = text.strip_suffix('s')?;
+    let (whole, fraction) = match number.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (number, None),
+    };
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    if !digits(whole) || fraction.is_some_and(|f| !digits(f) || f.len() > 9) {
+        return None;
+    }
+    let seconds = whole.parse().ok().filter(|s| *s <= 315_576_000_000u64)?;
+    let nanos = format!("{:0<9}", fraction.unwrap_or_default());
+    let time = Duration::new(seconds, nanos.parse().ok()?);
+    (!time.is_zero()).then_some(time)
+}
+
+/// GRPC-P-54, as far as JSON has it: the adapter checks names and characters. Nothing here
+/// repeats a value, which can be a credential.
+fn metadata(member: &str, value: JsonRef<'_>) -> Result<Vec<(String, Value)>, Problem> {
     let shape = || {
         wrong(
-            "metadata",
-            "an object of strings, or of arrays of strings for repeated keys",
+            member,
+            "an object of strings, or of arrays of strings for repeated names",
         )
     };
     let mut entries = Vec::new();
@@ -290,7 +498,8 @@ fn metadata(value: JsonRef<'_>) -> Result<Vec<(String, Value)>, Problem> {
         let one = |value: JsonRef<'_>| {
             let text = value.as_str().ok_or_else(shape)?;
             Ok(if key.ends_with("-bin") {
-                let bytes = BASE64.decode(text.as_bytes());
+                let text = text.replace('-', "+").replace('_', "/");
+                let bytes = BASE64.decode(text);
                 Value::Bytes(bytes.map_err(|_| {
                     Problem::Context(format!("the value for metadata key {key:?} is not base64"))
                 })?)
@@ -300,8 +509,12 @@ fn metadata(value: JsonRef<'_>) -> Result<Vec<(String, Value)>, Problem> {
         };
         match member.value.elements() {
             Some(values) => {
+                let before = entries.len();
                 for value in values {
                     entries.push((key.clone(), one(value)?));
+                }
+                if entries.len() == before {
+                    return Err(shape());
                 }
             }
             None => entries.push((key.clone(), one(member.value)?)),
@@ -310,61 +523,213 @@ fn metadata(value: JsonRef<'_>) -> Result<Vec<(String, Value)>, Problem> {
     Ok(entries)
 }
 
-/// The source's `location` as written. `None` leaves the finding to the adapter.
-pub(crate) fn location(binding: &Binding) -> Option<String> {
+/// The source's `location`. `None` leaves the finding to the adapter.
+pub(crate) fn location(binding: &Binding) -> Option<DialAddress> {
     let data = binding.source().data()?;
     let location = data.get("location")?.as_str()?;
-    Some(location.into_owned())
+    DialAddress::parse(&location).ok()
 }
 
-/// What a call cannot do without, and only the caller or host can say.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Needs {
-    pub(crate) transport: bool,
-    pub(crate) reflection: bool,
+/// The one thing a call cannot do without and only context can say (GRPC-P-57). Each
+/// choice is complete, so that a tool can offer them as they are.
+pub(crate) fn challenge(location: &DialAddress) -> ContextChallenge {
+    let location = location.as_str();
+    let text = serde_json::json!({
+        "message": format!("{location} does not say whether the server uses TLS."),
+        "schema": {
+            "type": "object",
+            "anyOf": [
+                {
+                    "title": "The server uses TLS",
+                    "type": "object",
+                    "properties": {"transport": {
+                        "type": "object",
+                        "properties": {"tls": {"const": true}},
+                        "required": ["tls"]
+                    }},
+                    "required": ["transport"]
+                },
+                {
+                    "title": "No TLS: the call and its metadata are sent unencrypted",
+                    "type": "object",
+                    "properties": {"transport": {
+                        "type": "object",
+                        "properties": {"tls": {"const": false}},
+                        "required": ["tls"]
+                    }},
+                    "required": ["transport"]
+                },
+                {
+                    "title": "Another address",
+                    "type": "object",
+                    "properties": {"server": {
+                        "type": "object",
+                        "properties": {"baseUrl": {
+                            "type": "string",
+                            "description": "grpcs://host:port with TLS, grpc://host:port without"
+                        }},
+                        "required": ["baseUrl"]
+                    }},
+                    "required": ["server"]
+                }
+            ]
+        }
+    });
+    let value = JsonValue::parse(text.to_string()).expect("JSON");
+    ContextChallenge::try_from(value).expect("a message and an object schema")
 }
 
-impl Needs {
-    /// One challenge for everything that is missing, so that nobody is asked twice.
-    pub(crate) fn challenge(self, location: &str) -> Option<ContextChallenge> {
-        let mut reasons = Vec::new();
-        let mut properties = Vec::new();
-        let mut required = Vec::new();
-        if self.transport {
-            reasons.push(format!(
-                "{location} does not say whether the server uses TLS."
-            ));
-            required.push(r#""transport""#);
-            properties.push(format!(
-                r#""transport":{{"enum":["plaintext","tls"],"description":{}}}"#,
-                quoted("plaintext sends the call and its metadata unencrypted.")
-            ));
-        }
-        if self.reflection {
-            reasons.push(format!(
-                "The source holds no schema. {location} can be asked for it with gRPC Server Reflection."
-            ));
-            required.push(r#""reflection""#);
-            properties.push(format!(
-                r#""reflection":{{"type":"boolean","description":{}}}"#,
-                quoted("true asks the server for its schema before the call. The question carries the same metadata as the call.")
-            ));
-        }
-        if required.is_empty() {
-            return None;
-        }
-        let text = format!(
-            r#"{{"message":{},"schema":{{"type":"object","properties":{{{}}},"required":[{}]}}}}"#,
-            quoted(&reasons.join(" ")),
-            properties.join(","),
-            required.join(",")
-        );
-        let value = JsonValue::parse(text).expect("composed from quoted strings");
-        Some(ContextChallenge::try_from(value).expect("a message and an object schema"))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn supplied(context: &str) -> Result<Supplied, Problem> {
+        let value = JsonValue::parse(context).expect("test JSON");
+        Supplied::read(Some(&Context::try_from(value).expect("an object")))
     }
-}
 
-fn quoted(text: &str) -> String {
-    let value = JsonValue::string(text).expect("Rust text is a JSON string");
-    value.text().into_owned()
+    /// The server a context leads to, with the names and values it is sent.
+    fn sent(location: &str, context: &str) -> Result<(String, String), Problem> {
+        let supplied = supplied(context)?;
+        let target = supplied.target(&DialAddress::parse(location).expect("a location"));
+        let placed = supplied.placed(&target)?.into_iter();
+        let placed: Vec<_> = placed
+            .map(|(name, value)| match value {
+                Value::Text(text) => format!("{name}={text}"),
+                Value::Bytes(bytes) => format!("{name}={bytes:?}"),
+            })
+            .collect();
+        Ok((target.server, placed.join(" ")))
+    }
+
+    /// The rows of the kind's own cases, G-333 to G-361, G-449 and G-450, that reading a
+    /// context decides.
+    #[test]
+    fn a_context_that_is_not_in_its_form_cannot_be_sent() {
+        for context in [
+            r#"{"server":{"baseUrl":"b.example.com:443"}}"#,
+            r#"{"server":{"baseUrl":"grpcs://b.example.com:443/"}}"#,
+            r#"{"server":{"baseUrl":"grpcs://b.example.com:443","x":1}}"#,
+            r#"{"server":{"url":"grpcs://api.example.com:443"}}"#,
+            r#"{"server":"grpcs://api.example.com:443"}"#,
+            r#"{"server":{}}"#,
+            r#"{"transport":{}}"#,
+            r#"{"transport":"tls"}"#,
+            r#"{"transport":{"tls":"yes"}}"#,
+            r#"{"transport":{"clientCertificate":false}}"#,
+            r#"{"transport":{"tls":false,"serverName":"a.example"}}"#,
+            r#"{"transport":{"tls":false,"clientCertificate":true}}"#,
+            r#"{"transport":{"tls":true,"ca":"x"}}"#,
+            r#"{"credentials":[]}"#,
+            r#"{"metadata":{"x-tag":[]}}"#,
+            r#"{"metadata":{"x-tag":5}}"#,
+            r#"{"metadata":{"x-tag":[["a"]]}}"#,
+            r#"{"metadata":{"trace-bin":"*"}}"#,
+            r#"{"timeout":5}"#,
+            r#"{"timeout":null}"#,
+        ] {
+            assert!(supplied(context).is_err(), "{context}");
+        }
+        assert!(supplied(r#"{"reflection":true,"apiKey":"for another kind"}"#).is_ok());
+    }
+
+    #[test]
+    fn a_timeout_is_a_duration_above_zero() {
+        for text in [
+            "0s",
+            "0.000s",
+            "-1s",
+            "+1s",
+            "5",
+            "s",
+            ".5s",
+            "1.s",
+            "1.0000000001s",
+            "1e3s",
+            " 1s",
+            "315576000001s",
+        ] {
+            assert_eq!(duration(text), None, "{text}");
+        }
+        assert_eq!(duration("1.5s"), Some(Duration::from_millis(1500)));
+        assert_eq!(duration("0.000000001s"), Some(Duration::from_nanos(1)));
+        assert_eq!(
+            duration("315576000000s"),
+            Some(Duration::from_secs(315_576_000_000))
+        );
+    }
+
+    #[test]
+    fn credentials_go_to_their_own_destination_alone() {
+        const API: &str = "grpcs://api.example.com:443";
+        const BARE: &str = "api.example.com:50051";
+        let both = r#"{"grpcs://api.example.com:443":{"authorization":"one"},"grpcs://b.example.com:8443":{"authorization":"b"}}"#;
+        for (location, context, server, metadata) in [
+            (API, format!(r#"{{"credentials":{both}}}"#), API, "authorization=one"),
+            (
+                API,
+                format!(r#"{{"credentials":{both},"metadata":{{"x-tag":["a","b"]}}}}"#),
+                API,
+                "authorization=one x-tag=a x-tag=b",
+            ),
+            (
+                API,
+                format!(r#"{{"credentials":{both},"server":{{"baseUrl":"grpcs://b.example.com:8443"}}}}"#),
+                "grpcs://b.example.com:8443",
+                "authorization=b",
+            ),
+            (
+                API,
+                format!(r#"{{"credentials":{both},"server":{{"baseUrl":"grpcs://c.example.com:443"}}}}"#),
+                "grpcs://c.example.com:443",
+                "",
+            ),
+            (
+                API,
+                r#"{"credentials":{"GRPCS://API.example.com:443":{"authorization":"one"}}}"#.into(),
+                API,
+                "authorization=one",
+            ),
+            // What does not go to the target is not read, and so not checked.
+            (
+                API,
+                r#"{"credentials":{"https://api.example.com":"k","api.example.com:443":{"a":"k"},"grpcs://b.example.com:443":{"a":5}}}"#.into(),
+                API,
+                "",
+            ),
+            // By what is used, and not by what the address says.
+            (
+                BARE,
+                r#"{"transport":{"tls":false},"credentials":{"grpcs://api.example.com:50051":{"a":"k"}}}"#.into(),
+                "grpc://api.example.com:50051",
+                "",
+            ),
+            (
+                BARE,
+                r#"{"transport":{"serverName":"x.example"},"credentials":{"grpcs://api.example.com:50051":{"a":"k"}}}"#.into(),
+                "grpcs://api.example.com:50051",
+                "a=k",
+            ),
+            (
+                BARE,
+                r#"{"metadata":{"trace-bin":"_-8"}}"#.into(),
+                "grpc://api.example.com:50051",
+                "trace-bin=[255, 239]",
+            ),
+        ] {
+            let expected = (server.to_owned(), metadata.to_owned());
+            assert_eq!(sent(location, &context), Ok(expected), "{context}");
+        }
+        for context in [
+            r#"{"credentials":{"grpcs://api.example.com:443":{"authorization":"one"}},"metadata":{"authorization":"two"}}"#,
+            r#"{"credentials":{"grpcs://api.example.com:443":{"authorization":{"token":"one"}}}}"#,
+            r#"{"credentials":{"grpcs://api.example.com:443":"one"}}"#,
+            r#"{"credentials":{"grpcs://api.example.com:443":{"a":"one"},"GRPCS://API.example.com:443":{"b":"one"}}}"#,
+        ] {
+            let Err(Problem::Context(why)) = sent(API, context) else {
+                panic!("{context}");
+            };
+            assert!(!why.contains("one"), "{why}");
+        }
+    }
 }

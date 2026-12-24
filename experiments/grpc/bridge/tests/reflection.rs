@@ -14,8 +14,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Code, ConnectFailure, Failure, GrpcBinding, ReflectionFailure, ReflectionVersion, Refusal,
-    ResolveError,
+    Code, ConnectFailure, EvaluationError, Evaluator, Failure, GrpcBinding, ReflectionFailure,
+    ReflectionVersion, Refusal, ResolveError,
 };
 use grpc_sdk_bridge_trial::{
     AdapterOutcome, Bridge, Host, PullProblem, Puller, Reach, Reflection, STATUS,
@@ -27,7 +27,7 @@ use openbindings_invocation::{
     InvocationOutput, OperationRequest, OutputEvent,
 };
 use openbindings_source_pull::{
-    PullError, PullOutcome, PullRequest, PullResult, SourcePullerExt as _,
+    PullError, PullFailure, PullOutcome, PullRequest, PullResult, SourcePullerExt as _,
 };
 use prost_types::FileDescriptorSet;
 use tokio::{
@@ -278,8 +278,15 @@ fn schema() -> FileDescriptorSet {
 // ---------------------------------------------------------------------------
 // Calls
 
+/// A host that lets any server on this computer be asked for its schema.
+fn agreeing(deadline: Duration) -> Host {
+    Host::new(Reach::AnyLoopback, deadline).asking(|_| Box::pin(std::future::ready(true)))
+}
 fn invoker(deadline: Duration) -> DefaultOperationInvoker<Bridge> {
-    DefaultOperationInvoker::new(Bridge::new(Host::new(Reach::AnyLoopback, deadline)))
+    under(agreeing(deadline))
+}
+fn under(host: Host) -> DefaultOperationInvoker<Bridge> {
+    DefaultOperationInvoker::new(Bridge::new(host))
 }
 
 async fn bounded<F: Future>(future: F) -> F::Output {
@@ -395,83 +402,155 @@ fn at(value: &JsonValue, pointer: &str) -> String {
 // ---------------------------------------------------------------------------
 // Consent
 
+/// A host that answers questions, and what it was asked.
+fn asked(answer: bool, rule: Reflection) -> (Host, Arc<Mutex<Vec<String>>>) {
+    let questions = Arc::new(Mutex::new(Vec::new()));
+    let log = questions.clone();
+    let host = Host::new(Reach::AnyLoopback, DEADLINE)
+        .with_reflection(rule)
+        .asking(move |server| {
+            log.lock().unwrap().push(server.to_owned());
+            Box::pin(std::future::ready(answer))
+        });
+    (host, questions)
+}
+
+fn not_agreed(got: &Got) -> bool {
+    got.code() == "ERR_REFUSED"
+        && matches!(
+            got.account,
+            Some(AdapterOutcome::Unresolved(
+                ResolveError::ReflectionNotAuthorized(_)
+            ))
+        )
+}
+
+/// Where the host says nothing, no server is asked. A caller cannot agree in its place.
 #[tokio::test]
-async fn a_missing_schema_is_a_need_the_call_reports_before_it_dials() {
+async fn a_server_is_not_asked_for_its_schema_unless_the_host_agrees() {
     let peer = Peer::reflecting().await;
     let document = plaintext(LOCATION_ONLY, &peer);
-    let got = call(&peer.invoker(), request(&document, "lookup", None), TEA).await;
-    let challenge = got.challenge();
-    assert_eq!(at(&challenge, "/schema/required"), r#"["reflection"]"#);
+    let silent = Host::new(Reach::AnyLoopback, DEADLINE);
+    for context in [None, Some(r#"{"reflection":true}"#)] {
+        let ask = request(&document, "lookup", context);
+        let got = call(&under(silent.clone()), ask, TEA).await;
+        assert!(not_agreed(&got), "{got:?}");
+    }
+    let (declines, questions) = asked(false, Reflection::Ask);
+    let ask = request(&document, "lookup", None);
+    let got = call(&under(declines), ask, TEA).await;
+    assert!(not_agreed(&got), "{got:?}");
     assert_eq!(
-        at(&challenge, "/schema/properties/reflection/type"),
-        r#""boolean""#
+        *questions.lock().unwrap(),
+        [format!("grpc://{}", peer.address)]
     );
-    assert!(at(&challenge, "/message").contains("Server Reflection"));
-    assert_eq!(got.account, None);
-
-    // The advisory question gets the same answer, and costs nothing either.
-    let bridge = Bridge::new(Host::new(Reach::AnyLoopback, DEADLINE));
-    let ask = BindingRequest::new(document.clone(), "lookup.rpc");
-    let preflight = bridge
-        .preflight(ask, CancellationToken::new())
-        .expect("admitted");
-    let predicted = bounded(preflight).await.expect("answers").expect("a need");
-    assert_eq!(predicted.value().value().text(), challenge.text());
-
-    // "No" is an answer. It is a refusal, not another question.
-    let declined = request(&document, "lookup", Some(r#"{"reflection":false}"#));
-    let got = call(&peer.invoker(), declined, TEA).await;
-    assert_eq!(got.code(), "ERR_REFUSED");
+    // A pull is no different.
+    let puller = Puller::new(silent.clone());
+    let source = address_only(&format!("grpc://{}", peer.address));
+    let pulled = puller.pull_source(PullRequest::new(source, "rpc"), CancellationToken::new());
     assert!(matches!(
-        got.account,
-        Some(AdapterOutcome::Unresolved(
-            ResolveError::ReflectionNotAuthorized(_)
-        ))
+        bounded(pulled).await,
+        Err(PullError::Provider(PullFailure::Operational(
+            PullProblem::Schema(ResolveError::ReflectionNotAuthorized(_))
+        )))
     ));
+    // The advisory question knows it, and asks nobody.
+    let (agrees, questions) = asked(true, Reflection::Ask);
+    for (host, fine) in [(silent, false), (agrees, true)] {
+        let bridge = Bridge::new(host);
+        let ask = BindingRequest::new(document.clone(), "lookup.rpc");
+        let preflight = bridge.preflight(ask, CancellationToken::new());
+        let predicted = bounded(preflight.expect("admitted")).await;
+        assert_eq!(matches!(predicted, Ok(None)), fine, "{predicted:?}");
+    }
+    assert_eq!(questions.lock().unwrap().len(), 0);
     assert_eq!(peer.seen.counts(), (0, 0, 0, 0));
 }
 
-/// A host can let the call's own server be asked without a question. The schema is asked
-/// for where the call goes and with what the call carries, and nowhere else.
+/// A host can let the server that the source names be asked without a question. The schema
+/// is asked for where the call goes and with what the call carries, and nowhere else.
 #[tokio::test]
 async fn a_host_can_allow_the_calls_own_server_to_be_asked() {
     let (peer, other) = (Peer::reflecting().await, Peer::reflecting().await);
-    let allowing =
-        |reach| DefaultOperationInvoker::new(Bridge::new(allow(Host::new(reach, DEADLINE))));
     let document = plaintext(LOCATION_ONLY, &peer);
-    let alice = Some(r#"{"metadata":{"authorization":"alice"}}"#);
-    let invoker = allowing(Reach::AnyLoopback);
-    let got = call(&invoker, request(&document, "lookup", alice), TEA).await;
+    let alice = format!(
+        r#"{{"credentials":{{"grpc://{}":{{"authorization":"alice"}}}}}}"#,
+        peer.address
+    );
+    let (host, questions) = asked(false, Reflection::SameServer);
+    let own = under(host.clone());
+    let got = call(&own, request(&document, "lookup", Some(&alice)), TEA).await;
     assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
     assert_eq!(peer.seen.v1.entries(), ["alice"]);
     assert_eq!(peer.seen.calls.entries(), ["alice"]);
 
     // The host's calls go to one server, and the source names another. Neither hears of
     // the credential.
-    let elsewhere = allowing(Reach::Only(other.address));
-    let got = call(&elsewhere, request(&document, "lookup", alice), TEA).await;
+    let elsewhere = Host::new(Reach::Only(other.address), DEADLINE);
+    let elsewhere = under(elsewhere.with_reflection(Reflection::SameServer));
+    let got = call(&elsewhere, request(&document, "lookup", Some(&alice)), TEA).await;
     assert_eq!(got.code(), "ERR_REFUSED");
     assert_eq!(peer.seen.v1.count(), 1);
     assert_eq!(other.seen.counts(), (0, 0, 0, 0));
 
-    // "No" still counts, and a bare address is still a question.
-    let declined = request(&document, "lookup", Some(r#"{"reflection":false}"#));
-    assert_eq!(call(&invoker, declined, TEA).await.code(), "ERR_REFUSED");
-    let bare = self::document(LOCATION_ONLY, &peer.address.to_string());
-    let got = call(&invoker, request(&bare, "lookup", None), TEA).await;
-    let needs = at(&got.challenge(), "/schema/required");
-    assert_eq!(needs, r#"["transport"]"#);
-
     // A pull asks the server that the source's calls go to, by the same rule.
     let request = PullRequest::new(address_only(&format!("grpc://{}", peer.address)), "rpc");
-    let puller = Puller::new(allow(Host::new(Reach::AnyLoopback, DEADLINE)));
-    let pulled = bounded(puller.pull_source(request, CancellationToken::new())).await;
+    let pulled = Puller::new(host);
+    let pulled = bounded(pulled.pull_source(request, CancellationToken::new())).await;
     assert!(matches!(pulled, Ok(PullOutcome::Pulled(_))));
     assert_eq!((peer.seen.v1.count(), peer.seen.calls.count()), (2, 1));
+    assert_eq!(questions.lock().unwrap().len(), 0);
 }
 
-fn allow(host: Host) -> Host {
-    host.with_reflection(Reflection::SameServer)
+/// Context sends the call to another server than the source names. The rule does not cover
+/// that one, and each server gets its own credentials or none.
+#[tokio::test]
+async fn another_server_is_asked_about_and_gets_no_credential_of_the_first() {
+    let (peer, other) = (Peer::reflecting().await, Peer::reflecting().await);
+    let document = plaintext(LOCATION_ONLY, &peer);
+    let target = format!("grpc://{}", other.address);
+    let context = |own: &str| {
+        format!(
+            r#"{{"server":{{"baseUrl":"{target}"}},"credentials":{{"grpc://{}":{{"authorization":"alice"}}{own}}}}}"#,
+            peer.address
+        )
+    };
+    let (declines, questions) = asked(false, Reflection::SameServer);
+    let ask = request(&document, "lookup", Some(&context("")));
+    let got = call(&under(declines), ask, TEA).await;
+    assert!(not_agreed(&got), "{got:?}");
+    assert_eq!(*questions.lock().unwrap(), [target.as_str()]);
+    assert_eq!(other.seen.counts(), (0, 0, 0, 0));
+
+    let (agrees, _) = asked(true, Reflection::SameServer);
+    let agrees = under(agrees);
+    let bob = format!(r#","{target}":{{"authorization":"bob"}}"#);
+    for (own, seen) in [("", ""), (bob.as_str(), "bob")] {
+        let ask = request(&document, "lookup", Some(&context(own)));
+        let got = call(&agrees, ask, TEA).await;
+        assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
+        assert_eq!(other.seen.v1.entries().last().unwrap(), seen);
+        assert_eq!(other.seen.calls.entries().last().unwrap(), seen);
+    }
+    // Only one address is allowed, and context names another.
+    let only = under(Host::new(Reach::Only(peer.address), DEADLINE));
+    let ask = request(&document, "lookup", Some(&context("")));
+    let got = call(&only, ask, TEA).await;
+    assert!(
+        matches!(
+            got.account,
+            Some(AdapterOutcome::Refused(Refusal::DestinationMismatch { .. }))
+        ),
+        "{got:?}"
+    );
+    // A source with a schema needs no question, wherever its call goes.
+    let embedded = plaintext(EMBEDDED, &peer);
+    let silent = under(Host::new(Reach::AnyLoopback, DEADLINE));
+    let ask = request(&embedded, "lookup", Some(&context("")));
+    let got = call(&silent, ask, TEA).await;
+    assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
+    assert_eq!(other.seen.calls.entries(), ["", "bob", ""]);
+    assert_eq!(peer.seen.counts(), (0, 0, 0, 0));
 }
 
 #[tokio::test]
@@ -485,10 +564,9 @@ async fn consent_reaches_the_same_results_as_an_embedded_schema_in_all_four_shap
         ("exchange", NOTES, NOTES),
     ];
     for (at, (operation, inputs, expected)) in rows.into_iter().enumerate() {
-        let consent = Some(r#"{"reflection":true}"#);
         let got = call(
             &peer.invoker(),
-            request(&reflected, operation, consent),
+            request(&reflected, operation, None),
             inputs,
         )
         .await;
@@ -502,28 +580,30 @@ async fn consent_reaches_the_same_results_as_an_embedded_schema_in_all_four_shap
 }
 
 #[tokio::test]
-async fn a_bare_address_and_a_missing_schema_are_one_question() {
+async fn a_bare_address_is_the_one_question_for_the_caller() {
     let peer = Peer::reflecting().await;
     let document = document(LOCATION_ONLY, &peer.address.to_string());
-    let got = call(&peer.invoker(), request(&document, "lookup", None), TEA).await;
+    let (host, questions) = asked(true, Reflection::Ask);
+    let invoker = under(host.clone());
+    let got = call(&invoker, request(&document, "lookup", None), TEA).await;
     let challenge = got.challenge();
-    assert_eq!(
-        at(&challenge, "/schema/required"),
-        r#"["transport","reflection"]"#
-    );
-    // Each part is asked for alone when only it is missing.
-    let half = request(&document, "lookup", Some(r#"{"reflection":true}"#));
-    let challenge = call(&peer.invoker(), half, TEA).await.challenge();
-    assert_eq!(at(&challenge, "/schema/required"), r#"["transport"]"#);
+    assert_eq!(got.account, None);
+    assert!(at(&challenge, "/message").contains("TLS"));
+    // The advisory question gets the same answer, and costs nothing either.
+    let bridge = Bridge::new(host);
+    let ask = BindingRequest::new(document.clone(), "lookup.rpc");
+    let preflight = bridge
+        .preflight(ask, CancellationToken::new())
+        .expect("admitted");
+    let predicted = bounded(preflight).await.expect("answers").expect("a need");
+    assert_eq!(predicted.value().value().text(), challenge.text());
+    // The host is not bothered about a call that cannot be made yet.
+    assert_eq!(questions.lock().unwrap().len(), 0);
     assert_eq!(peer.seen.counts(), (0, 0, 0, 0));
 
     // This server has no TLS. Electing it never becomes plaintext.
-    let tls = request(
-        &document,
-        "lookup",
-        Some(r#"{"transport":"tls","reflection":true}"#),
-    );
-    let got = call(&peer.invoker(), tls, TEA).await;
+    let tls = request(&document, "lookup", Some(r#"{"transport":{"tls":true}}"#));
+    let got = call(&invoker, tls, TEA).await;
     assert_eq!(got.code(), "ERR_REFUSED");
     let not_connected = ReflectionFailure::NotConnected(ConnectFailure::Tls);
     assert_eq!(
@@ -535,73 +615,101 @@ async fn a_bare_address_and_a_missing_schema_are_one_question() {
     let (_, v1, v1alpha, calls) = peer.seen.counts();
     assert_eq!((v1, v1alpha, calls), (0, 0, 0));
 
-    let both = request(
-        &document,
-        "lookup",
-        Some(r#"{"transport":"plaintext","reflection":true}"#),
-    );
-    let got = call(&peer.invoker(), both, TEA).await;
-    assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
+    // Every choice the question offers, but TLS, leads to an answer here.
+    let address = format!(r#"{{"server":{{"baseUrl":"grpc://{}"}}}}"#, peer.address);
+    for context in [r#"{"transport":{"tls":false}}"#, &address] {
+        let got = call(&invoker, request(&document, "lookup", Some(context)), TEA).await;
+        assert_eq!(got, Got::values(&[r#"{"count":7}"#]), "{context}");
+    }
 }
 
-/// What TLS needs comes with the attempt, as a credential does.
+/// An input that cannot be sent is refused, whatever the call lacks as well. Asking for
+/// context first would only lead to the refusal (GRPC-P-53).
 #[tokio::test]
-async fn tls_material_in_the_context_is_used_for_reflection_and_the_call() {
-    let peer = Peer::mutual().await;
-    let document = document(LOCATION_ONLY, &format!("localhost:{}", peer.address.port()));
-    let context = |ca: &str, identity: bool| {
-        let text = |pem: &str| JsonValue::string(pem).unwrap().text().into_owned();
-        let identity = identity.then(|| {
-            let (chain, key) = (text(CLIENT), text(CLIENT_KEY));
-            format!(r#","clientCertificate":{chain},"clientKey":{key}"#)
-        });
-        let identity = identity.unwrap_or_default();
-        let ca = text(ca);
-        format!(r#"{{"transport":"tls","reflection":true,"tls":{{"ca":{ca}{identity}}}}}"#)
-    };
-    let lookup = async |context: &str| {
-        let ask = request(&document, "lookup", Some(context));
-        call(&peer.invoker(), ask, TEA).await
-    };
-    let got = lookup(&context(CA, true)).await;
-    assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
-    let (_, v1, _, calls) = peer.seen.counts();
-    assert_eq!((v1, calls), (1, 1));
-
-    // Another authority, or no client certificate: nothing of the call is sent.
-    for (context, why) in [
-        (context(OTHER_CA, true), Some(ConnectFailure::Certificate)),
-        (context(CA, false), None),
-    ] {
-        let got = lookup(&context).await;
-        assert_eq!(got.code(), "ERR_REFUSED", "{:?}", got.account);
-        if let Some(why) = why {
-            let failure = ReflectionFailure::NotConnected(why);
-            let expected = AdapterOutcome::Unresolved(ResolveError::Reflection(failure));
-            assert_eq!(got.account, Some(expected));
+async fn an_input_that_cannot_be_sent_outranks_the_question() {
+    let peer = Peer::reflecting().await;
+    let address = peer.address.to_string();
+    let embedded = document(EMBEDDED, &address);
+    for operation in ["lookup", "watch", "collect", "exchange"] {
+        let ask = || request(&embedded, operation, None);
+        let got = call(&peer.invoker(), ask(), &[r#"{"no such":1}"#]).await;
+        assert_eq!(got.code(), "ERR_REFUSED", "{operation}: {got:?}");
+        assert!(
+            matches!(
+                got.account,
+                Some(AdapterOutcome::Refused(Refusal::Input(_)))
+            ),
+            "{operation}: {got:?}"
+        );
+        // Nothing is wrong with these, so the question stands.
+        for inputs in [&[][..], &["{}"][..]] {
+            call(&peer.invoker(), ask(), inputs).await.challenge();
         }
     }
-    // A server name elects TLS too, so the bare address is no question. The name is what
-    // the certificate is checked against.
-    let (ca, other) = (context(CA, true), "other.example");
-    let named = ca.replacen(
-        r#""tls":{"#,
-        &format!(r#""tls":{{"serverName":"{other}","#),
-        1,
-    );
-    let bare = self::document(LOCATION_ONLY, &peer.address.to_string());
-    let got = call(&peer.invoker(), request(&bare, "lookup", Some(&named)), TEA).await;
-    let mismatch = ReflectionFailure::NotConnected(ConnectFailure::CertificateName);
-    let expected = AdapterOutcome::Unresolved(ResolveError::Reflection(mismatch));
-    assert_eq!(got.account, Some(expected));
-    let alone = r#"{"reflection":true,"tls":{"serverName":"localhost"}}"#;
-    let got = call(&peer.invoker(), request(&bare, "lookup", Some(alone)), TEA).await;
-    assert_eq!(got.code(), "ERR_REFUSED", "never a question about TLS");
-    // Half an identity is a mistake to name, never a call without one.
-    let got = lookup(r#"{"reflection":true,"tls":{"clientKey":"x"}}"#).await;
-    assert!(matches!(got.account, Some(AdapterOutcome::Context(_))));
+    // Nobody can tell yet without a schema.
+    let reflected = document(LOCATION_ONLY, &address);
+    let ask = request(&reflected, "lookup", None);
+    call(&peer.invoker(), ask, &[r#"{"no such":1}"#])
+        .await
+        .challenge();
+    assert_eq!(peer.seen.counts(), (0, 0, 0, 0));
+}
+
+/// Whom to trust and the client's key are the host's. Context only asks for the
+/// certificate, and the host presents it to the one server it holds it for.
+#[tokio::test]
+async fn tls_material_of_the_host_is_used_for_reflection_and_the_call() {
+    let peer = Peer::mutual().await;
+    let name = format!("localhost:{}", peer.address.port());
+    let document = document(LOCATION_ONLY, &name);
+    let trusting = |ca: &str| agreeing(DEADLINE).with_trust(ca.as_bytes()).expect("a CA");
+    let holding = |host: Host, server: &str| {
+        let held = host.with_client_certificate(server, CLIENT.as_bytes(), CLIENT_KEY.as_bytes());
+        held.expect("an identity")
+    };
+    let lookup = async |host: Host, transport: &str| {
+        let context = format!(r#"{{"transport":{transport}}}"#);
+        let ask = request(&document, "lookup", Some(&context));
+        call(&under(host), ask, TEA).await
+    };
+    let both = r#"{"tls":true,"clientCertificate":true}"#;
+    let got = lookup(holding(trusting(CA), &name), both).await;
+    assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
+    // Asking for the certificate asks for TLS (GRPC-P-49).
+    let alone = r#"{"clientCertificate":true}"#;
+    let got = lookup(holding(trusting(CA), &name), alone).await;
+    assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
     let (_, v1, _, calls) = peer.seen.counts();
-    assert_eq!((v1, calls), (1, 1));
+    assert_eq!((v1, calls), (2, 2));
+
+    // Not asked for, held for another server, or not held: none is presented. This server
+    // takes nobody without one.
+    let got = lookup(holding(trusting(CA), &name), r#"{"tls":true}"#).await;
+    assert_eq!(got.code(), "ERR_REFUSED", "{got:?}");
+    for host in [holding(trusting(CA), "localhost:1"), trusting(CA)] {
+        let got = lookup(host, both).await;
+        let Some(AdapterOutcome::Context(why)) = got.account else {
+            panic!("{got:?}");
+        };
+        assert!(why.contains(&name), "{why}");
+    }
+    // Another authority, and another name than the certificate has.
+    for (ca, transport, why) in [
+        (OTHER_CA, both, ConnectFailure::Certificate),
+        (
+            CA,
+            r#"{"serverName":"other.example","clientCertificate":true}"#,
+            ConnectFailure::CertificateName,
+        ),
+    ] {
+        let got = lookup(holding(trusting(ca), &name), transport).await;
+        assert_eq!(got.code(), "ERR_REFUSED");
+        let failure = ReflectionFailure::NotConnected(why);
+        let expected = AdapterOutcome::Unresolved(ResolveError::Reflection(failure));
+        assert_eq!(got.account, Some(expected));
+    }
+    let (_, v1, _, calls) = peer.seen.counts();
+    assert_eq!((v1, calls), (2, 2));
 }
 
 /// "The server said no", "it was never asked" and "nobody knows" are three answers.
@@ -651,12 +759,71 @@ async fn a_refusal_no_connection_and_no_answer_are_told_apart() {
     assert!(failed, "{:?}", got.account);
 }
 
+/// Stands in for JSONata: this shows only that the host's evaluator is the one that is used.
+struct Fixed;
+impl Evaluator for Fixed {
+    fn check(&self, expression: &str) -> Result<(), EvaluationError> {
+        match expression {
+            "tea" | "count" => Ok(()),
+            _ => Err(EvaluationError::Syntax),
+        }
+    }
+    fn evaluate(
+        &self,
+        expression: &str,
+        value: Option<&JsonValue>,
+        _: Option<&JsonValue>,
+    ) -> Result<Option<JsonValue>, EvaluationError> {
+        Ok(match expression {
+            "tea" => Some(json(TEA[0])),
+            _ => value.and_then(|value| Some(value.get("count")?.to_owned())),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_bindings_expressions_are_evaluated_by_the_host_or_not_at_all() {
+    let peer = Peer::reflecting().await;
+    let selector = r#""selector": "local.b1.Stock/Lookup""#;
+    let expressed = |fixture: &str, more: &str| {
+        assert!(fixture.contains(selector));
+        plaintext(
+            &fixture.replacen(selector, &format!("{selector}, {more}"), 1),
+            &peer,
+        )
+    };
+    let evaluating = under(agreeing(DEADLINE).with_evaluator(Arc::new(Fixed)));
+    let both = r#""input": "tea", "output": "count""#;
+    for fixture in [EMBEDDED, LOCATION_ONLY] {
+        let document = expressed(fixture, both);
+        let ask = request(&document, "lookup", None);
+        let got = call(&evaluating, ask, &[r#"{"any":"thing"}"#]).await;
+        assert_eq!(got, Got::values(&["7"]));
+        // A member map needs no evaluator.
+        let mapped = expressed(fixture, r#""input": {"sku": "name"}"#);
+        let ask = request(&mapped, "lookup", None);
+        let got = call(&peer.invoker(), ask, &[r#"{"name":"tea"}"#]).await;
+        assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
+    }
+    let before = peer.seen.counts();
+    for (invoker, more) in [
+        (&peer.invoker(), both),
+        (&evaluating, r#""output": "not one""#),
+        (&evaluating, r#""input": {"no_such_field": "name"}"#),
+    ] {
+        let ask = request(&expressed(EMBEDDED, more), "lookup", None);
+        let got = call(invoker, ask, TEA).await;
+        assert_eq!(got.code(), "ERR_REFUSED", "{more}");
+    }
+    assert_eq!(peer.seen.counts(), before);
+}
+
 // ---------------------------------------------------------------------------
 // Fallback
 
 #[tokio::test]
 async fn v1alpha_is_asked_only_after_unimplemented() {
-    let consent = Some(r#"{"reflection":true,"metadata":{"authorization":"alice"}}"#);
+    let consent = Some(r#"{"metadata":{"authorization":"alice"}}"#);
     for v1 in [Serve::Absent, Serve::Reject(Code::Unimplemented)] {
         let peer = Peer::start(v1, Serve::Reflect).await;
         let document = plaintext(LOCATION_ONLY, &peer);
@@ -689,31 +856,28 @@ async fn v1alpha_is_asked_only_after_unimplemented() {
 // ---------------------------------------------------------------------------
 // Isolation
 
-/// Two registrations name the same server and share one bridge. Alice consented and
-/// Bob did not; later both do. No credential, consent or schema crosses over.
+/// Registrations name the same server and share one bridge. No credential and no schema
+/// crosses over.
 #[tokio::test]
 async fn the_context_of_one_registration_never_reaches_another() {
     let peer = Peer::reflecting().await;
     let invoker = peer.invoker();
     let document = plaintext(LOCATION_ONLY, &peer);
-    let alice = r#"{"reflection":true,"metadata":{"authorization":"alice"}}"#;
-    let bob = r#"{"metadata":{"authorization":"bob"}}"#;
+    // Bob's context is one that is refused, while Alice's call runs.
+    let alice = r#"{"metadata":{"authorization":"alice"}}"#;
+    let bob = r#"{"metadata":{"authorization":"bob","x-tag":5}}"#;
     let (first, second) = tokio::join!(
         call(&invoker, request(&document, "lookup", Some(alice)), TEA),
         call(&invoker, request(&document, "lookup", Some(bob)), TEA),
     );
     assert_eq!(first, Got::values(&[r#"{"count":7}"#]));
-    let question = second.challenge();
-    assert!(!question.text().contains("alice") && !question.text().contains("bob"));
+    assert_eq!(second.code(), "ERR_REFUSED");
+    assert!(!format!("{second:?}").contains("alice"));
     assert_eq!(peer.seen.v1.entries(), ["alice"]);
     assert_eq!(peer.seen.calls.entries(), ["alice"]);
-    // Alice's own next attempt starts from nothing as well.
-    call(&invoker, request(&document, "lookup", None), TEA)
-        .await
-        .challenge();
 
-    let bob = r#"{"reflection":true,"metadata":{"authorization":"bob"}}"#;
-    let anybody = r#"{"reflection":true}"#;
+    let bob = r#"{"metadata":{"authorization":"bob"}}"#;
+    let anybody = "{}";
     let calls = (0..24).map(|n| {
         let context = [alice, bob, anybody][n % 3];
         call(&invoker, request(&document, "watch", Some(context)), TEA)
@@ -739,8 +903,7 @@ async fn the_context_of_one_registration_never_reaches_another() {
 async fn metadata_goes_out_as_supplied_or_not_at_all() {
     let peer = Peer::reflecting().await;
     let document = plaintext(LOCATION_ONLY, &peer);
-    let context =
-        r#"{"reflection":true,"metadata":{"authorization":["one","two"],"trace-bin":"AAH/"}}"#;
+    let context = r#"{"metadata":{"authorization":["one","two"],"trace-bin":"AAH/"}}"#;
     call(
         &peer.invoker(),
         request(&document, "lookup", Some(context)),
@@ -753,25 +916,13 @@ async fn metadata_goes_out_as_supplied_or_not_at_all() {
 
     let before = peer.seen.counts();
     for (context, word) in [
-        (
-            r#"{"metadata":{"Authorization":"x"},"reflection":true}"#,
-            "grammar",
-        ),
-        (
-            r#"{"metadata":{"grpc-timeout":"1S"},"reflection":true}"#,
-            "grpc-",
-        ),
-        (
-            r#"{"metadata":{"trace-bin":"not base64"},"reflection":true}"#,
-            "base64",
-        ),
-        (r#"{"metadata":{"n":1},"reflection":true}"#, "strings"),
-        (r#"{"timeoutMillis":0,"reflection":true}"#, "above 0"),
-        (
-            r#"{"transport":"PLAINTEXT","reflection":true}"#,
-            "plaintext",
-        ),
-        (r#"{"apiKey":"x","reflection":true}"#, "apiKey"),
+        (r#"{"metadata":{"Authorization":"x"}}"#, "grammar"),
+        (r#"{"metadata":{"grpc-timeout":"1S"}}"#, "grpc-"),
+        (r#"{"metadata":{"trace-bin":"not base64"}}"#, "base64"),
+        (r#"{"metadata":{"n":1}}"#, "strings"),
+        (r#"{"timeout":"0s"}"#, "above zero"),
+        (r#"{"transport":"plaintext"}"#, "tls"),
+        (r#"{"server":{"baseUrl":"127.0.0.1:1"}}"#, "grpcs://"),
     ] {
         let got = call(
             &peer.invoker(),
@@ -811,7 +962,7 @@ async fn waiting_for_input_does_not_spend_the_calls_deadline() {
     let deadline = Duration::from_millis(600);
     for fixture in [EMBEDDED, LOCATION_ONLY] {
         let document = plaintext(fixture, &peer);
-        let consent = request(&document, "lookup", Some(r#"{"reflection":true}"#));
+        let consent = request(&document, "lookup", None);
         let invoker = invoker(deadline);
         let (mut input, mut output) = invoker
             .invoke(consent, CancellationToken::new())
@@ -832,7 +983,7 @@ async fn waiting_for_input_does_not_spend_the_calls_deadline() {
 async fn the_callers_time_covers_reflection_input_and_the_call() {
     let peer = Peer::reflecting().await;
     let time = Duration::from_millis(1200);
-    let context = Some(r#"{"reflection":true,"timeoutMillis":1200}"#);
+    let context = Some(r#"{"timeout":"1.2s"}"#);
     // Input that never comes: the call is refused in time and never opened.
     for operation in ["lookup", "collect"] {
         let document = plaintext(LOCATION_ONLY, &peer);
@@ -905,10 +1056,7 @@ async fn cancelling_during_reflection_makes_no_call() {
     let document = document(LOCATION_ONLY, &format!("grpc://{address}"));
     let invoker = invoker(DEADLINE);
     let call = invoker
-        .invoke(
-            request(&document, "lookup", Some(r#"{"reflection":true}"#)),
-            CancellationToken::new(),
-        )
+        .invoke(request(&document, "lookup", None), CancellationToken::new())
         .expect("admitted");
     let control = call.control();
     let (_input, mut output) = call.split();
@@ -931,11 +1079,18 @@ async fn pull(
     document: &ConformantDocument,
     context: Option<&str>,
 ) -> Result<PullOutcome<(PullResult, ConformantDocument)>, PullError<PullProblem>> {
+    pull_by(&Puller::new(agreeing(DEADLINE)), document, context).await
+}
+
+async fn pull_by(
+    puller: &Puller,
+    document: &ConformantDocument,
+    context: Option<&str>,
+) -> Result<PullOutcome<(PullResult, ConformantDocument)>, PullError<PullProblem>> {
     let mut request = PullRequest::new(document.clone(), "rpc");
     if let Some(text) = context {
         request = request.with_context(Context::try_from(json(text)).expect("context"));
     }
-    let puller = Puller::new(Host::new(Reach::AnyLoopback, DEADLINE));
     bounded(puller.pull_source(request, CancellationToken::new())).await
 }
 
@@ -955,16 +1110,13 @@ async fn an_address_is_enough_to_pull_from_and_call() {
     let peer = Peer::reflecting().await;
     let document = address_only(&peer.address.to_string());
     let Ok(PullOutcome::Challenge(asked)) = pull(&document, None).await else {
-        panic!("a schema was read without consent");
+        panic!("a server was asked before anybody said how");
     };
     let asked = asked.challenge().value().value().to_owned();
-    assert_eq!(
-        at(&asked, "/schema/required"),
-        r#"["transport","reflection"]"#
-    );
+    assert!(at(&asked, "/message").contains("TLS"), "{asked:?}");
     assert_eq!(peer.seen.counts(), (0, 0, 0, 0));
 
-    let context = r#"{"transport":"plaintext","reflection":true,"metadata":{"authorization":"a"}}"#;
+    let context = r#"{"transport":{"tls":false},"metadata":{"authorization":"a"}}"#;
     let pulled = pull(&document, Some(context)).await;
     let Ok(PullOutcome::Pulled((result, after))) = pulled else {
         panic!("no report");
@@ -1010,9 +1162,8 @@ async fn drift_that_no_schema_shows_is_a_notice() {
     let got = call(&peer.invoker(), request(&document, "lookup", None), TEA).await;
     assert_eq!(got, Got::values(&["{}"]));
 
-    let Ok(PullOutcome::Pulled((result, after))) =
-        pull(&document, Some(r#"{"reflection":true}"#)).await
-    else {
+    let puller = Puller::new(agreeing(DEADLINE)).comparing();
+    let Ok(PullOutcome::Pulled((result, after))) = pull_by(&puller, &document, None).await else {
         panic!("no report");
     };
     let row = |name: &str| {
@@ -1038,7 +1189,7 @@ async fn drift_that_no_schema_shows_is_a_notice() {
 /// it does not list. The first is a gap that the report names, the second no offer.
 #[tokio::test]
 async fn only_what_the_server_lists_is_offered_and_a_gap_is_named() {
-    let context = Some(r#"{"reflection":true}"#);
+    let context = None;
     let peer = Peer::start(Serve::List(&["t.Ghost", "local.b1.Stock"]), Serve::Absent).await;
     let ghost = LOCATION_ONLY.replacen("local.b1.Stock/Lookup", "t.Ghost/Do", 1);
     let document = plaintext(&ghost, &peer);

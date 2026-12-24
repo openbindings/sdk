@@ -308,7 +308,7 @@ fn context(more: &str) -> Context {
     let text = format!(r#"{{"metadata":{{"{key}":"{value}"}}{more}}}"#);
     Context::try_from(json(&text)).expect("context")
 }
-const PLAINTEXT: &str = r#","transport":"plaintext""#;
+const PLAINTEXT: &str = r#","transport":{"tls":false}"#;
 fn token() -> Vec<Option<String>> {
     vec![Some(CREDENTIAL.1.to_owned())]
 }
