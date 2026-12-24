@@ -175,6 +175,21 @@ faults.FAULTS = [
             "(text.split(','))",
             "std::iter::once(text)",
         ),
+        # the runner's own: the server resets before a caller that has gone is heard of
+        (
+            "caller-gone-unheard",
+            "G-378",
+            "tests/cases/run.rs",
+            "                if gone {\n"
+            "                    // The call may have ended here before its reset is out, so that is no sign.\n"
+            "                    watch.until(BEFORE, Watch::given_up).await;\n"
+            "                }\n"
+            "                watch.server.tell(&json!({\"server\": does}));\n",
+            "                watch.server.tell(&json!({\"server\": does}));\n"
+            "                if gone {\n"
+            "                    std::thread::sleep(Duration::from_millis(300));\n"
+            "                }\n",
+        ),
     ]
 ]
 
