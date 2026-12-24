@@ -14,8 +14,8 @@ const WIDE: &[u8] = &[
     0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 4, 0x7f, 0xff, 0xff, 0xff, //
     0, 0, 4, 8, 0, 0, 0, 0, 0, 0x7f, 0xff, 0, 0,
 ];
-/// More than the socket buffers between the two hold.
-const LARGE: usize = 32 * 1024 * 1024;
+/// More than the socket buffers between the two hold, and less than the SDK reads as JSON.
+const LARGE: usize = 16 * 1024 * 1024;
 
 fn open_files() -> usize {
     std::fs::read_dir("/dev/fd").expect("open files").count()

@@ -163,10 +163,12 @@ These are the prototype's choices, open to change.
    dialed, shared by the call and reflection. A TLS failure ends the call; nothing is sent
    in plaintext after it. Without a CA the operating system's trust decides, as in `ob`.
    The authority sent is the target's host and port, whatever name is verified.
-7. **Single-response kinds.** The value is held and delivered only on final status `OK`.
-   Zero or more than one response message is a local `ResponseCardinality` failure.
+7. **Single-response kinds.** The message is held until the final status and is read only on
+   `OK`. Any other status decides, also over a message that cannot be read, and zero or more
+   than one message is then a local `ResponseCardinality` failure.
 8. **Deadline is required.** It runs from dispatch, rides as `grpc-timeout` and is also
-   enforced locally. Expiry cancels the RPC. Under `attempt` with a location-only source,
+   enforced locally. Expiry cancels the RPC, unless its whole answer had arrived: that answer
+   stands, however late the caller reads it. Under `attempt` with a location-only source,
    one instant fixed at the first poll covers both reflection and the call. If it has
    passed, the call is not dispatched and ends as a local `DeadlineElapsed`.
 9. **Metadata.** Only explicitly granted entries are sent: key grammar enforced,

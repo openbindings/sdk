@@ -46,7 +46,7 @@ use tonic::{
 };
 
 use crate::{
-    bound::{self, End, Observed},
+    bound::{self, End, Observed, PREFIX},
     budget::Budget,
     connect::Dial,
     error::{
@@ -61,6 +61,9 @@ use crate::{
 
 const INPUT_BUFFER: usize = 1;
 const OUTPUT_BUFFER: usize = 1;
+/// The most of an answer that waits unread: hyper's receive window for one stream, and one
+/// HTTP/2 frame that tonic holds.
+const UNREAD: usize = 2 * 1024 * 1024 + 16 * 1024;
 
 /// One observable step of an invocation's output side.
 #[derive(Clone, Debug)]
@@ -742,32 +745,34 @@ where
         shared.finish(local(LocalFailure::DeadlineElapsed));
         return;
     };
-    let mut undelivered = None;
+    let mut undelivered = Vec::new();
     let terminal = exchange(target, messages, deadline, &events, &mut undelivered).await;
     // Recorded before the last delivery, so a handle dropped from here on cannot
     // replace it. The caller reads it once this sender drops.
     shared.finish(terminal);
-    if let Some(value) = undelivered {
-        let _ = events.send(Event::Output(value)).await;
+    for value in undelivered {
+        if events.send(Event::Output(value)).await.is_err() {
+            return;
+        }
     }
 }
 
 /// Connects, sends the one RPC and reads it to its end. The connection is this RPC's
 /// alone and is given up on return, before the last value waits for the caller.
 ///
-/// Every wait on the peer is bounded by `deadline`. A wait on the caller is bounded
-/// by the same instant, but on expiry the peer's terminal stands if it has already
-/// arrived. `undelivered` then holds the output in hand, which arrived before it.
+/// Every wait on the peer is bounded by `deadline`. A wait on the caller is bounded by
+/// the same instant, but an answer that is complete by then stands (GRPC-P-52).
+/// `undelivered` then holds the outputs the caller has yet to take, which precede it.
 ///
-/// A single-response kind never waits on the caller. Its one value is held until the
-/// final status and handed over through `undelivered` only on `OK` (§9.2), so no
-/// failure ever follows it; any other terminal discards it.
+/// A single-response kind never waits on the caller. Its message is held until the final
+/// status and is read only on `OK` (GRPC-P-46, GRPC-P-47), so no failure ever follows its
+/// value, and any other status decides whatever the message was.
 async fn exchange<S>(
     target: Target,
     messages: S,
     deadline: Instant,
     events: &mpsc::Sender<Event>,
-    undelivered: &mut Option<JsonValue>,
+    undelivered: &mut Vec<JsonValue>,
 ) -> Event
 where
     S: Stream<Item = Outgoing> + Send + 'static,
@@ -790,7 +795,8 @@ where
     }
     // tonic still enforces the bound in both directions; the watch records what the
     // server sent, which alone says how the RPC ended (`bound.rs`).
-    let (transport, observed) = bound::watch(connection.requests(), target.max_message_bytes);
+    let (transport, observed) =
+        bound::watch(connection.requests(), target.max_message_bytes, single);
     let mut grpc = Grpc::with_origin(transport, target.dial.origin())
         .max_decoding_message_size(target.max_message_bytes)
         .max_encoding_message_size(target.max_message_bytes);
@@ -799,7 +805,7 @@ where
         Ok(Err(_)) => return local(LocalFailure::NotConnected(ConnectFailure::Closed)),
         Err(_) => return local(LocalFailure::DeadlineElapsed),
     }
-    let call = grpc.streaming(request, target.path, WireCodec);
+    let call = grpc.streaming(request, target.path.clone(), WireCodec);
     let mut responses = match timeout_at(deadline, call).await {
         Ok(Ok(response)) => response.into_inner(),
         Ok(Err(_)) => return ended(observed.failure(0)),
@@ -813,71 +819,105 @@ where
         };
         let wire = match next {
             Ok(Some(wire)) => wire,
-            Ok(None) => match observed.end(received) {
-                End::Completed if single && received == 0 => {
+            end => {
+                let end = match end {
+                    Ok(_) => observed.end(received),
+                    Err(_) => observed.failure(received),
+                };
+                if !single || end != End::Completed {
+                    return ended(end);
+                }
+                let (Some(wire), 1) = (held, received) else {
                     return local(LocalFailure::ResponseCardinality { received });
-                }
-                End::Completed => {
-                    *undelivered = held;
-                    return Event::Completed;
-                }
-                end => return ended(end),
-            },
-            Err(_) => return ended(observed.failure(received)),
-        };
-        received += 1;
-        if single && received > 1 {
-            return local(LocalFailure::ResponseCardinality { received });
-        }
-        let response = match &target.response_lookup {
-            None => target.response.clone(),
-            Some(lookup) => {
-                let needs = |response: &_| lookup::needed_by_response(response, &wire);
-                match lookup.complete(&target.response, deadline, needs).await {
-                    Ok(response) => response,
-                    Err(ResolveError::Reflection(ReflectionFailure::DeadlineElapsed)) => {
-                        return local(LocalFailure::DeadlineElapsed);
+                };
+                return match read(&target, wire, deadline).await {
+                    Ok(value) => {
+                        undelivered.push(value);
+                        Event::Completed
                     }
-                    Err(error) => return local(LocalFailure::ResponseLookup(Box::new(error))),
-                }
+                    Err(failure) => local(failure),
+                };
             }
         };
-        let value = match protojson::json_from_message(&response, wire) {
-            Ok(value) => value,
-            Err(error) => return local(LocalFailure::ResponseDecode(error)),
-        };
+        received += 1;
         if single {
-            held = Some(value);
+            // Further messages are only counted. The status is still to come, but a
+            // server that never stops sending must not outlast the deadline.
+            if received > 1 && Instant::now() >= deadline {
+                return local(LocalFailure::DeadlineElapsed);
+            }
+            held.get_or_insert(wire);
             continue;
         }
+        let value = match read(&target, wire, deadline).await {
+            Ok(value) => value,
+            Err(failure) => return local(failure),
+        };
         match timeout_at(deadline, events.reserve()).await {
             Ok(Ok(permit)) => permit.send(Event::Output(value)),
             Ok(Err(_)) => return local(LocalFailure::Cancelled),
             Err(_) => {
-                return match arrived_terminal(&mut responses, &observed, received).await {
-                    Some(terminal) => {
-                        *undelivered = Some(value);
-                        terminal
-                    }
-                    None => local(LocalFailure::DeadlineElapsed),
+                let Some((rest, end)) = arrived(&mut responses, &observed, received).await else {
+                    return local(LocalFailure::DeadlineElapsed);
                 };
+                undelivered.push(value);
+                for wire in rest {
+                    match read(&target, wire, deadline).await {
+                        Ok(value) => undelivered.push(value),
+                        Err(failure) => return local(failure),
+                    }
+                }
+                return ended(end);
             }
         }
     }
 }
 
-/// The peer's terminal if it can be read without waiting. A further response
-/// message is not read on: past the deadline it is discarded, as at any deadline.
-async fn arrived_terminal(
+/// A response message as its value. The server is asked first for what the schema lacks.
+async fn read(target: &Target, wire: Bytes, deadline: Instant) -> Result<JsonValue, LocalFailure> {
+    let response = match &target.response_lookup {
+        None => target.response.clone(),
+        Some(lookup) => {
+            let needs = |response: &_| lookup::needed_by_response(response, &wire);
+            match lookup.complete(&target.response, deadline, needs).await {
+                Ok(response) => response,
+                Err(ResolveError::Reflection(ReflectionFailure::DeadlineElapsed)) => {
+                    return Err(LocalFailure::DeadlineElapsed);
+                }
+                Err(error) => return Err(LocalFailure::ResponseLookup(Box::new(error))),
+            }
+        }
+    };
+    protojson::json_from_message(&response, wire).map_err(LocalFailure::ResponseDecode)
+}
+
+/// The rest of the answer, if all of it can be read without waiting: its messages and how
+/// it ended. `None` if it was not complete when the deadline passed. More than
+/// [`UNREAD`] cannot have arrived by then.
+async fn arrived(
     responses: &mut Streaming<Bytes>,
     observed: &Observed,
     received: usize,
-) -> Option<Event> {
-    let mut next = pin!(responses.message());
-    match poll_fn(|cx| Poll::Ready(next.as_mut().poll(cx))).await {
-        Poll::Ready(Ok(None)) => Some(ended(observed.end(received))),
-        Poll::Ready(Err(_)) => Some(ended(observed.failure(received))),
-        Poll::Ready(Ok(Some(_))) | Poll::Pending => None,
+) -> Option<(Vec<Bytes>, End)> {
+    let mut rest = Vec::new();
+    let mut size = 0;
+    loop {
+        // Outside tokio's budget, which could make an answer that is here look late.
+        let mut next = pin!(tokio::task::unconstrained(responses.message()));
+        let next = poll_fn(|cx| Poll::Ready(next.as_mut().poll(cx))).await;
+        let received = received + rest.len();
+        match next {
+            Poll::Ready(Ok(Some(wire))) => {
+                size += PREFIX + wire.len();
+                rest.push(wire);
+                if size > UNREAD {
+                    return None;
+                }
+            }
+            Poll::Ready(Ok(None)) => return Some((rest, observed.end(received))),
+            Poll::Ready(Err(_)) => return Some((rest, observed.failure(received))),
+            Poll::Pending => return None,
+        }
     }
 }
 

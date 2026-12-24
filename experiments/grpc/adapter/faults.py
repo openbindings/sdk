@@ -93,16 +93,43 @@ FAULTS = [
         ['--test', 'outcomes'],
         'a_servers_status_keeps_its_code_and_message_and_withholds_the_response',
         'src/call.rs',
-        '        if single {\n            held = Some(value);\n            continue;\n        }\n',
-        '',
+        'if !single || end != End::Completed {',
+        'if !single {',
+    ),
+    # tonic skips a body that is over from the start, and nobody sees that it is
+    Fault(
+        'empty-end-unseen',
+        ['--test', 'outcomes'],
+        'an_end_the_server_gave_no_status_for_is_never_shown_as_one',
+        'src/bound.rs',
+        '    // `is_end_stream` is not passed on',
+        '    fn is_end_stream(&self) -> bool {\n        self.body.is_end_stream()\n    }\n    // `is_end_stream` is not passed on',
+    ),
+    # a compressed response decides before the status
+    Fault(
+        'compressed-decides',
+        ['--test', 'outcomes'],
+        'a_response_this_side_cannot_read_is_its_own_failure',
+        'src/bound.rs',
+        '                    self.unread(None);\n                    self.withheld = self.single;',
+        '                    self.unread(None);',
+    ),
+    # an answer that arrived in time is lost to a caller who reads it later
+    Fault(
+        'late-reader-loses',
+        ['--test', 'outcomes'],
+        'an_answer_complete_before_the_deadline_stands_when_read_after_it',
+        'src/call.rs',
+        'if size > UNREAD {',
+        'if size > 0 {',
     ),
     Fault(
         'half-a-message',
         ['--test', 'outcomes'],
         'a_response_this_side_cannot_read_is_its_own_failure',
         'src/bound.rs',
-        '            self.observed.lock().partial = true;',
-        '',
+        '            self.observed.lock().broken = true;\n        }\n    }',
+        '        }\n    }',
     ),
     # the connection outlives its call
     Fault(

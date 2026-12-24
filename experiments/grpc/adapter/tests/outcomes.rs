@@ -5,13 +5,14 @@
 //! response is delivered only with the server's `OK`. `G-` numbers are the kind's
 //! conformance cases. Loopback 127.0.0.1 only.
 use std::{
+    future::poll_fn,
     net::SocketAddr,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use grpc_kind_trial::{
-    Code, Event, Failure, Grant, GrpcBinding, Interaction, LocalFailure, NoStatus,
+    Code, Event, Failure, Grant, GrpcBinding, Interaction, LocalFailure, NoStatus, Outputs,
     ReflectionFailure, ReflectionVersion, ResolveError,
 };
 use h2::Reason;
@@ -28,6 +29,12 @@ const V1: &str = "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo";
 const V1ALPHA: &str = "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo";
 /// `StockLevel { count: 7 }` in one uncompressed frame.
 const SEVEN: &[u8] = &[0, 0, 0, 0, 2, 8, 7];
+/// Three of them, with the counts 1, 2 and 3.
+const THREE: &[u8] = &[
+    0, 0, 0, 0, 2, 8, 1, 0, 0, 0, 0, 2, 8, 2, 0, 0, 0, 0, 2, 8, 3,
+];
+const SHORT: Duration = Duration::from_millis(300);
+static ZEROS: Bytes = Bytes::from_static(&[0; 16 * 1024]);
 
 type Fields = &'static [(&'static str, &'static [u8])];
 
@@ -46,6 +53,10 @@ enum Then {
     Vanish,
     /// Close the connection as `Vanish` does, but announce it with GOAWAY.
     GoAway(Reason),
+    /// This body, and nothing after it. The stream stays open.
+    Hang(&'static [u8]),
+    /// This body, then zeros for as long as somebody reads them.
+    Endless(&'static [u8]),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -130,6 +141,26 @@ async fn serve(socket: tokio::net::TcpStream, answer: Answer, log: Arc<Mutex<Vec
                 let _ = timeout(Duration::from_millis(50), connection.accept()).await;
                 return;
             }
+            Then::Hang(data) => {
+                send(data, false);
+                tokio::spawn(async move {
+                    let _ = poll_fn(|cx| stream.poll_reset(cx)).await;
+                });
+            }
+            Then::Endless(data) => {
+                send(data, false);
+                tokio::spawn(async move {
+                    loop {
+                        stream.reserve_capacity(ZEROS.len());
+                        let Some(Ok(size)) = poll_fn(|cx| stream.poll_capacity(cx)).await else {
+                            return;
+                        };
+                        if stream.send_data(ZEROS.slice(..size), false).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
             Then::Vanish | Then::GoAway(_) => unreachable!("the connection is gone"),
         }
         drop(body);
@@ -157,7 +188,10 @@ async fn call(addr: SocketAddr) -> Vec<Event> {
     let Interaction::Unary(call) = binding.authorize(&grant(addr)).expect("authorized") else {
         panic!("Lookup is unary");
     };
-    let mut outputs = call.start(Some(&input)).expect("dispatched");
+    all(call.start(Some(&input)).expect("dispatched")).await
+}
+
+async fn all(mut outputs: Outputs) -> Vec<Event> {
     let mut events = Vec::new();
     loop {
         let event = timeout(WAIT, outputs.next()).await.expect("in time");
@@ -454,7 +488,8 @@ async fn a_servers_status_keeps_its_code_and_message_and_withholds_the_response(
 #[tokio::test]
 async fn a_response_this_side_cannot_read_is_its_own_failure() {
     let ok: Fields = &[("grpc-status", b"0")];
-    let rows: [(&str, &[u8], LocalFailure); 3] = [
+    let cardinality = |received| LocalFailure::ResponseCardinality { received };
+    let rows: [(&str, &[u8], LocalFailure); 6] = [
         (
             "compressed",
             &[1, 0, 0, 0, 2, 8, 7],
@@ -470,14 +505,145 @@ async fn a_response_this_side_cannot_read_is_its_own_failure() {
             &[0, 0, 0, 0, 2, 8],
             LocalFailure::ResponseMalformed,
         ),
+        ("none", b"", cardinality(0)),
+        ("three", THREE, cardinality(3)),
+        (
+            "a compressed one after another",
+            &[0, 0, 0, 0, 2, 8, 7, 1, 0, 0, 0, 1, 0],
+            LocalFailure::ResponseCompressed,
+        ),
     ];
     for (case, data, want) in rows {
         let (addr, _) = peer(grpc(Then::Trailers(data, ok))).await;
-        let events = call(addr).await;
-        assert!(
-            matches!(events.as_slice(), [Event::Failed(Failure::Local(got))] if *got == want),
-            "{case}: {events:?}"
-        );
+        for events in [call(addr).await, collect(addr, WAIT).await] {
+            assert!(
+                matches!(events.as_slice(), [Event::Failed(Failure::Local(got))] if *got == want),
+                "{case}: {events:?}"
+            );
+        }
+        // The same response before another status: the status decides (G-410, G-411).
+        let (addr, _) = peer(grpc(Then::Trailers(data, NOT_FOUND))).await;
+        for events in [call(addr).await, collect(addr, WAIT).await] {
+            assert!(
+                matches!(
+                    events.as_slice(),
+                    [Event::Failed(Failure::Status {
+                        code: Code::NotFound,
+                        ..
+                    })]
+                ),
+                "{case}, then an error: {events:?}"
+            );
+        }
+    }
+    // Bytes that are no `StockLevel`.
+    let unread = &[0, 0, 0, 0, 1, 0xff];
+    let (addr, _) = peer(grpc(Then::Trailers(unread, ok))).await;
+    let events = call(addr).await;
+    assert!(
+        matches!(
+            events.as_slice(),
+            [Event::Failed(Failure::Local(LocalFailure::ResponseDecode(
+                _
+            )))]
+        ),
+        "{events:?}"
+    );
+    let (addr, _) = peer(grpc(Then::Trailers(unread, NOT_FOUND))).await;
+    let events = call(addr).await;
+    assert!(
+        matches!(events.as_slice(), [Event::Failed(Failure::Status { .. })]),
+        "{events:?}"
+    );
+}
+
+/// Waiting for the status has an end too, whatever the server goes on sending.
+#[tokio::test]
+async fn an_endless_single_response_ends_at_the_deadline() {
+    for (case, data) in [
+        ("one compressed message", &[1, 0xff, 0xff, 0xff, 0xff][..]),
+        ("empty messages", SEVEN),
+    ] {
+        let (addr, _) = peer(grpc(Then::Endless(data))).await;
+        let events = collect(addr, SHORT).await;
+        assert!(elapsed(&events), "{case}: {events:?}");
+    }
+}
+
+/// The events of one client-streaming call whose input stays open.
+async fn collect(addr: SocketAddr, deadline: Duration) -> Vec<Event> {
+    let document = document(EMBEDDED, addr);
+    let binding =
+        GrpcBinding::resolve(&document.binding("collect.rpc").expect("binding")).expect("resolves");
+    let grant = Grant::new(addr, deadline).expect("grant");
+    let Interaction::ClientStreaming(call) = binding.authorize(&grant).expect("authorized") else {
+        panic!("Collect is client-streaming");
+    };
+    let (mut inputs, outputs) = call.start();
+    let note = JsonValue::parse(r#"{"text":"tea"}"#).expect("test JSON");
+    inputs.send(&note).await.expect("sent");
+    all(outputs).await
+}
+
+fn elapsed(events: &[Event]) -> bool {
+    matches!(
+        events,
+        [Event::Failed(Failure::Local(LocalFailure::DeadlineElapsed))]
+    )
+}
+
+/// The events of one server-streaming call that nobody reads until its deadline is over.
+async fn read_late(addr: SocketAddr) -> Vec<Event> {
+    let document = document(EMBEDDED, addr);
+    let binding =
+        GrpcBinding::resolve(&document.binding("watch.rpc").expect("binding")).expect("resolves");
+    let grant = Grant::new(addr, SHORT).expect("grant");
+    let Interaction::ServerStreaming(call) = binding.authorize(&grant).expect("authorized") else {
+        panic!("Watch is server-streaming");
+    };
+    let outputs = call.start(None).expect("dispatched");
+    tokio::time::sleep(2 * SHORT).await;
+    all(outputs).await
+}
+
+/// G-370, for a caller that is slow to read. What was not complete by then is over.
+#[tokio::test]
+async fn an_answer_complete_before_the_deadline_stands_when_read_after_it() {
+    let all_three = |events: &[Event]| {
+        events.len() == 4
+            && (1..).zip(&events[..3]).all(|(count, event)| {
+                let want = JsonValue::parse(format!(r#"{{"count":{count}}}"#)).expect("test JSON");
+                matches!(event, Event::Output(value) if value.semantic_eq(&want) == Some(true))
+            })
+    };
+
+    let (addr, _) = peer(grpc(Then::Trailers(THREE, &[("grpc-status", b"0")]))).await;
+    let events = read_late(addr).await;
+    assert!(all_three(&events), "{events:?}");
+    assert!(
+        matches!(events.last(), Some(Event::Completed)),
+        "{events:?}"
+    );
+
+    let (addr, _) = peer(grpc(Then::Trailers(THREE, NOT_FOUND))).await;
+    let events = read_late(addr).await;
+    assert!(all_three(&events), "{events:?}");
+    let last = events.last();
+    assert!(
+        matches!(
+            last,
+            Some(Event::Failed(Failure::Status {
+                code: Code::NotFound,
+                ..
+            }))
+        ),
+        "{events:?}"
+    );
+
+    for then in [Then::Hang(THREE), Then::Endless(THREE)] {
+        let (addr, _) = peer(grpc(then)).await;
+        let events = read_late(addr).await;
+        assert!(elapsed(&events[events.len() - 1..]), "{then:?}: {events:?}");
     }
 }
 
