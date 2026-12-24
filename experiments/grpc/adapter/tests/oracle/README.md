@@ -7,7 +7,7 @@
 | `cases.txt` | A message type, a direction, and a JSON value or the hexadecimal of an encoded message |
 | `oracle.cc`, `go/` | One program each for protobuf C++ 33.4 and protobuf Go 1.36.12, reading the same two files |
 | `answers.txt` | What was said: the bytes, the JSON value, `refused`, or `aborts` when the process ended. **C++ only so far**: `go/` has been written and not yet run |
-| `kind-rows.txt` | The rows of the kind's own corpus on schemas, input and output, made by `kind_rows.py CONFORMANCE` from revision `d80a8b8` of its draft |
+| `kind-rows.txt` | The rows of the kind's own corpus on schemas, input and output, made by `kind_rows.py CONFORMANCE` from revision `d687146` of its draft |
 | `decided.txt` | The answer this adapter gives where it departs from `answers.txt`, and why |
 
 `src/protojson_oracle.rs` runs every case. To make the answers again, from this directory:

@@ -22,6 +22,7 @@ use tokio::time::{Instant, timeout_at};
 use crate::{
     error::{ReflectionFailure, ResolveError},
     reflect::{Access, Ask, Closure, MAX_FILES, Session, Stopped, Work},
+    wire,
 };
 
 const ANY: &str = "google.protobuf.Any";
@@ -304,7 +305,7 @@ pub(crate) fn needed_by_response(root: &MessageDescriptor, wire: &Bytes) -> BTre
     // Each payload of an `Any` decodes by itself, so they wait here and not on the stack.
     let mut pending = vec![(root.clone(), wire.clone())];
     while let Some((message, wire)) = pending.pop() {
-        if let Ok(message) = DynamicMessage::decode(message, wire) {
+        if let Ok(message) = wire::decode(message, wire) {
             message_needs(&message, &mut pending, &mut needs);
         }
     }

@@ -10,7 +10,7 @@ use prost_reflect::{DescriptorPool, Kind, MessageDescriptor, MethodDescriptor};
 use crate::{
     editions::{self, File},
     error::ResolveError,
-    imports, protojson,
+    imports, protojson, undeclared,
 };
 
 /// Prototype limitation: an explicitly empty `syntax` is not decided here either way.
@@ -80,9 +80,8 @@ pub(crate) fn encoded_files(content: JsonRef<'_>) -> Result<Vec<Vec<u8>>, crate:
 pub(crate) fn build_files(mut file: Vec<File>) -> Result<DescriptorPool, ResolveError> {
     check_syntax(&file)?;
     add_bundled(&mut file);
-    let names = file.iter().map(|file| file.name().to_owned()).collect();
-    file.iter_mut()
-        .try_for_each(|file| editions::lower(file, &names))?;
+    file.iter_mut().try_for_each(editions::lower)?;
+    undeclared::set_aside(&mut file);
     imports::make_direct(&mut file)?;
     DescriptorPool::decode(editions::Set { file }.encode_to_vec().as_slice())
         .map_err(|error| ResolveError::Descriptor(error.to_string()))

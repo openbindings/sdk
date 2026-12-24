@@ -92,9 +92,10 @@ vals.p3.Times	json	{"at":"1970-02-30T00:00:00Z"}	refused
 vals.p3.Times	json	{"at":"1972-06-30T23:59:60Z"}	refused
 vals.p3.Times	json	{"at":"1970-01-01T24:00:00Z"}	refused
 
-# GRPC-P-64: a FieldMask path that does not come back unchanged.
+# GRPC-P-64: a FieldMask path that does not come back unchanged, or is no names joined by dots.
 vals.p3.Times	json	{"mask":"foo_bar"}	refused
 vals.p3.Times	json	{"mask":"a,,b"}	refused
+vals.p3.Times	json	{"mask":"*"}	refused
 vals.p3.Times	wire	1a080a06666f6f426172	refused
 
 # GRPC-P-46: a Value with nothing set, at any depth. C++ leaves it out, or ends the process.
@@ -125,17 +126,3 @@ vals.p3.Numbers	wire	2dffff7f7f	{"f":3.4028235e+38}
 # OPEN, prost-reflect: it reads no number but 0 for google.protobuf.NullValue, whose only name is that of 0.
 vals.p3.Free	json	{"nothing":1}	refused
 vals.p3.Free	json	{"nothing":5}	refused
-
-# OPEN, prost-reflect: a field number the schema has, with another wire type. Protobuf takes it for an
-# unknown field and reads on. The library refuses the message.
-vals.p2.Grouped	wire	0a030a0161	refused
-vals.e23.Delimited	wire	12030a0161	refused
-vals.p3.Names	wire	0801	refused
-vals.p3.Names	wire	0d00000000	refused
-
-# OPEN, prost-reflect: a number a closed enum does not declare, sent after a value it does declare for the
-# same field or oneof. The library has let go of the first value when the adapter sees the second.
-vals.p2.Enums	wire	08010809	{}
-vals.p2.Enums	wire	3201742809	{}
-vals.e23.Enums	wire	2a01742009	{}
-vals.mixed.Bag	wire	1a0408010809	{"old":{}}

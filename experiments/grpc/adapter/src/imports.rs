@@ -25,7 +25,7 @@ const OVER_BOUND: &str = "a descriptor set whose public imports, written out as 
      exceed this adapter's bound";
 const OVER_WORK: &str = "a descriptor set whose files import too many files that import many";
 
-/// Skips an import that names no file in the set, of which [`crate::editions::lower`] leaves
+/// Skips an import that names no file in the set, of which [`crate::undeclared`] leaves
 /// none, and refuses a public mark on no import and files that import one another in a cycle.
 pub(crate) fn make_direct(files: &mut [File]) -> Result<(), ResolveError> {
     let added = {
@@ -268,10 +268,11 @@ mod tests {
         }
     }
 
-    /// `middle` imports a file the set lacks, before the one it passes on to `top`. Its own
-    /// method is refused, and `top` still finds what `middle` made visible.
+    /// `middle` imports a file the set lacks, before the one it passes on to `top`. The method
+    /// that needs a type of the first is refused, and `top` still finds what `middle` made
+    /// visible.
     #[test]
-    fn a_missing_file_refuses_only_the_methods_that_need_its_importer() {
+    fn a_missing_file_refuses_only_the_methods_that_need_its_types() {
         let declaring = |mut file: File, message: &str, of: &str| {
             file.message_type = vec![Message {
                 name: Some(message.into()),
@@ -311,7 +312,7 @@ mod tests {
         assert_eq!(usable("TopService/Get"), Ok(()));
         for selector in ["MiddleService/Get", "OtherService/Get"] {
             let error = usable(selector).expect_err(selector);
-            assert!(error.to_string().contains("import"), "{error}");
+            assert!(error.to_string().contains("declares"), "{error}");
         }
     }
 

@@ -700,22 +700,50 @@ FAULTS = [
         '            check_weak_places(file)?;',
         '            let _ = check_weak_places(file);',
     ),
-    # a file with a missing import refuses the whole set, or is used as if whole
+    # a type nothing declares is used as if it were bytes, in a method and in an Any
     Fault(
-        'missing-import',
+        'undeclared-used',
         ['--lib'],
-        'a_missing_file_refuses_only_the_methods_that_need_its_importer',
-        'src/editions.rs',
-        '        withhold(file, names);\n',
+        'an_undeclared_type_refuses_the_methods_that_need_it_and_no_other',
+        'src/undeclared.rs',
+        '                marked = true;\n',
         '',
     ),
+    # a map to such a type
     Fault(
-        'missing-import-used',
+        'undeclared-in-a-map',
         ['--lib'],
-        'a_missing_file_refuses_only_the_methods_that_need_its_importer',
-        'src/editions.rs',
-        '        mark = Some(INCOMPLETE);\n',
-        '',
+        'a_message_that_names_an_undeclared_type_is_not_packed_either',
+        'src/undeclared.rs',
+        'marked |= self.check_message(nested, &scope) && entry;',
+        'let _ = self.check_message(nested, &scope) && entry;',
+    ),
+    # a type declared under another path than its importer names is not found
+    Fault(
+        'registered-path',
+        ['--lib'],
+        'an_undeclared_type_refuses_the_methods_that_need_it_and_no_other',
+        'src/undeclared.rs',
+        'if imports_missing {',
+        'if false && imports_missing {',
+    ),
+    # a field with another wire type refuses the message
+    Fault(
+        'wire-type',
+        ['--lib'],
+        'what_protobuf_does_not_know_is_passed_over',
+        'src/wire.rs',
+        'Some(field) if !field.takes(wire_type) => Kept::Nothing,',
+        'Some(field) if !field.takes(wire_type) => Kept::Whole,',
+    ),
+    # an undeclared number of a closed enum replaces the one before it
+    Fault(
+        'undeclared-number',
+        ['--lib'],
+        'what_protobuf_does_not_know_is_passed_over',
+        'src/wire.rs',
+        'Some(field) if !field.declares(value) => {',
+        'Some(field) if false && !field.declares(value) => {',
     ),
     # one JSON name on two fields refuses a set protoc allows
     Fault(
@@ -732,8 +760,8 @@ FAULTS = [
         ['--lib'],
         'the_adapter_answers_as_protobuf_does',
         'src/protojson.rs',
-        '            || editions::implicit(&field) && is_zero(value)\n',
-        '',
+        'if editions::implicit(&field) && is_zero(value) {',
+        'if false && editions::implicit(&field) && is_zero(value) {',
     ),
     # the bundled google.protobuf files are not added
     Fault(
@@ -813,8 +841,8 @@ FAULTS = [
         ['--lib'],
         'the_kinds_own_value_rows_pass',
         'src/protojson.rs',
-        '                        let key = map_key_number(&name)\n',
-        '                        let key = exact_numeral(&name)\n',
+        'let key = map_key_number(integral, &name).map_err',
+        'let key = exact_numeral(&name).map_err',
     ),
     # an Any without a type needs one
     Fault(
@@ -841,6 +869,15 @@ FAULTS = [
         'src/protojson.rs',
         'mask.paths.iter().find(|path| !comes_back(path))',
         'mask.paths.iter().find(|_| false)',
+    ),
+    # any text between two commas is a path
+    Fault(
+        'mask-path',
+        ['--lib'],
+        'the_kinds_own_value_rows_pass',
+        'src/protojson.rs',
+        '!text.split(\',\').all(is_path)',
+        'text.split(\',\').any(str::is_empty)',
     ),
     # digits below a nanosecond are cut off, and nanoseconds out of range become seconds
     Fault(
