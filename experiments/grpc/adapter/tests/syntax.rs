@@ -21,7 +21,9 @@ use std::{
     time::Duration,
 };
 
-use grpc_kind_trial::{Event, Grant, GrpcBinding, Interaction, Refusal, ResolveError};
+use grpc_kind_trial::{
+    Class, Event, Grant, GrpcBinding, Interaction, ReflectionFailure, Refusal, ResolveError,
+};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost::Message as _;
 use prost_types::FileDescriptorProto;
@@ -391,11 +393,20 @@ async fn declared_syntax_is_decided_once_for_both_paths_and_refusal_sends_nothin
         )
         .await;
         // Same outcome; reflection ran once; the bound method was not called.
-        assert_eq!(
-            from_content.as_ref().err(),
-            from_reflection.as_ref().err(),
-            "{why}"
-        );
+        if let (Err(ResolveError::Descriptor(content)), Err(reflected)) =
+            (&from_content, &from_reflection)
+        {
+            // GRPC-P-15: the same defect, once of the source's data and once of a server.
+            let defect = ReflectionFailure::Descriptor(content.clone());
+            assert_eq!(*reflected, ResolveError::Reflection(defect), "{why}");
+            assert_eq!(reflected.class(), Some(Class::Unusable), "{why}");
+        } else {
+            assert_eq!(
+                from_content.as_ref().err(),
+                from_reflection.as_ref().err(),
+                "{why}"
+            );
+        }
         assert_eq!(probe.seen(), (1, 0), "{why}");
         match expect {
             Expect::Resolves => {
@@ -426,6 +437,7 @@ async fn declared_syntax_is_decided_once_for_both_paths_and_refusal_sends_nothin
             }
             Expect::Invalid(file, value) => {
                 let error = from_content.expect_err("refused");
+                assert_eq!(error.class(), Some(Class::NotValid), "{why}");
                 assert!(
                     matches!(&error, ResolveError::Descriptor(text) if text.contains(file) && text.contains(value)),
                     "{why}: {error:?}"

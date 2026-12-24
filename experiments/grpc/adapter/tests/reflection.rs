@@ -712,9 +712,8 @@ async fn selectors_fail_as_they_do_against_the_provided_descriptor() {
         ("local.b1.Absent/Lookup", 1),
         // Byte-exact: no case folding.
         ("local.b1.stock/Lookup", 1),
-        // No declared name begins with a dot: decided without dialing.
-        (".local.b1.Stock/Lookup", 0),
         // Grammar, checked before dialing.
+        (".local.b1.Stock/Lookup", 0),
         ("local.b1.Stock.Lookup", 0),
         ("local.b1.Stock/Lookup/x", 0),
     ] {

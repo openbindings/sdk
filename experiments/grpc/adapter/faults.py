@@ -278,6 +278,15 @@ FAULTS = [
         '                self.absent.insert(name);\n',
         '                return Err(ReflectionFailure::Protocol("an import is missing").into());\n',
     ),
+    # a selector written as descriptors write names is only not found
+    Fault(
+        'dotted-selector-is-unknown',
+        ['--test', 'loopback'],
+        'unknown_or_malformed_selectors_are_refused',
+        'src/descriptor.rs',
+        "                && !service.starts_with('.')\n",
+        '',
+    ),
     # what a server's files get wrong is held against the source's data
     Fault(
         'reflected-defect-is-the-sources',

@@ -387,11 +387,6 @@ impl Reflection {
         grant: &Grant,
     ) -> Result<Self, ResolveError> {
         let (service, _) = descriptor::split(selector)?;
-        if service.starts_with('.') {
-            // No declared full name begins with a dot, so the exact match `bind` applies
-            // cannot succeed; nothing is dialed to learn that.
-            return Err(ResolveError::UnknownSelector(selector.to_owned()));
-        }
         Ok(Self {
             access: Access::authorize(location, grant)?,
             schema: Schema {

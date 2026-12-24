@@ -424,7 +424,8 @@ const SELECTORS: &[(&str, &str, Sel)] = &[
     ("SEL-109", r#"["local.b1.Stock/Lookup"]"#, Sel::NotString),
     ("SEL-201", r#""local.b1.stock/Lookup""#, Sel::Unresolved),
     ("SEL-202", r#""local.b1.Stock/lookup""#, Sel::Unresolved),
-    ("SEL-203", r#"".local.b1.Stock/Lookup""#, Sel::Unresolved),
+    // GRPC-D-03: a leading dot is not part of the form.
+    ("SEL-203", r#"".local.b1.Stock/Lookup""#, Sel::Malformed),
     ("SEL-204", r#""Stock/Lookup""#, Sel::Unresolved),
     ("SEL-205", r#""b1.Stock/Lookup""#, Sel::Unresolved),
     ("SEL-206", r#""local.b1.Stock/Missing""#, Sel::Unresolved),
@@ -859,7 +860,7 @@ fn draft2_data_cases() {
         (
             "bnd-leading-dot",
             Data::Set(r#"{"selector": ".local.b1.Stock/Lookup"}"#),
-            refused("selector_unresolved"),
+            refused("selector_malformed"),
         ),
         (
             "bnd-case-mismatch",

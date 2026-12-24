@@ -141,7 +141,11 @@ pub(crate) fn split(selector: &str) -> Result<(&str, &str), ResolveError> {
     selector
         .split_once('/')
         .filter(|(service, method)| {
-            !service.is_empty() && !method.is_empty() && !method.contains('/')
+            // Descriptors write a full name with a dot before it. The selector does not.
+            !service.is_empty()
+                && !service.starts_with('.')
+                && !method.is_empty()
+                && !method.contains('/')
         })
         .ok_or_else(|| {
             ResolveError::Selector(format!(

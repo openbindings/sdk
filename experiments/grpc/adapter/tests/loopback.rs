@@ -509,7 +509,7 @@ fn unknown_or_malformed_selectors_are_refused() {
     for (selector, unknown) in [
         ("local.b1.Stock/Missing", true),
         ("local.b1.stock/Lookup", true), // byte-exact: no case folding
-        (".local.b1.Stock/Lookup", true), // byte-exact: no leading-dot form
+        (".local.b1.Stock/Lookup", false), // GRPC-D-03: no leading dot
         ("local.b1.Stock.Lookup", false),
         ("local.b1.Stock/Lookup/x", false),
         ("/Lookup", false),
@@ -521,7 +521,9 @@ fn unknown_or_malformed_selectors_are_refused() {
         let error = resolve(&document, "lookup.rpc").unwrap_err();
         if unknown {
             assert_eq!(error, ResolveError::UnknownSelector(selector.into()));
+            assert_eq!(error.class(), Some(Class::Unusable), "{selector}");
         } else {
+            assert_eq!(error.class(), Some(Class::NotValid), "{selector}");
             assert!(
                 matches!(error, ResolveError::Selector(_)),
                 "{selector}: {error}"

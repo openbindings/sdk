@@ -149,9 +149,12 @@ impl Stock for StockService {
     }
 }
 
-/// How the scripted reflection service answers the follow-up request for `b.proto`.
+/// How the scripted reflection service answers. Up to its last request, which is the
+/// follow-up for `b.proto` unless said otherwise, it answers in full.
 #[derive(Clone, Copy)]
 enum Last {
+    /// The same status, for the bound service itself.
+    RangeAtOnce,
     /// A genuine `OUT_OF_RANGE` stream status.
     Range,
     /// An ordinary answer that only the client's bound refuses.
@@ -178,6 +181,9 @@ impl ServerReflection for Scripted {
         tokio::spawn(async move {
             while let Ok(Some(ask)) = asks.message().await {
                 let reply = match (ask.message_request, last) {
+                    (Some(MessageRequest::FileContainingSymbol(_)), Last::RangeAtOnce) => {
+                        Err(Status::out_of_range("synthetic"))
+                    }
                     (Some(MessageRequest::FileContainingSymbol(_)), _) => Ok(answer(importer())),
                     (Some(MessageRequest::FileByFilename(_)), Last::Range) => {
                         Err(Status::out_of_range("synthetic"))
@@ -563,7 +569,7 @@ async fn an_over_bound_response_is_local_and_a_sent_out_of_range_stays_the_serve
 
 #[tokio::test]
 async fn an_over_bound_reflection_answer_is_local_and_a_sent_out_of_range_stays_the_sources() {
-    // Control: the first answer fits under the bound in both cases.
+    // Control: the first answer fits under the bound.
     assert!(answer(importer()).encoded_len() <= BOUND);
 
     let big = Loopback::start(Last::Big).await;
@@ -584,7 +590,8 @@ async fn an_over_bound_reflection_answer_is_local_and_a_sent_out_of_range_stays_
         "one connection, one v1 stream: no v1alpha, no call"
     );
 
-    let range = Loopback::start(Last::Range).await;
+    // For an import the same status only means that the import is not given (GRPC-P-17).
+    let range = Loopback::start(Last::RangeAtOnce).await;
     let error = reflect(&range, &range.bounded().authorize_reflection())
         .await
         .expect_err("the source's status");
