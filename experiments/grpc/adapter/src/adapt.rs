@@ -21,6 +21,7 @@ use prost_reflect::MessageDescriptor;
 use tonic::codegen::http::{HeaderMap, HeaderName, HeaderValue};
 
 use crate::{
+    editions,
     error::{Refusal, ResolveError, ValueError},
     host::{self, Grant},
     lookup::Need,
@@ -215,7 +216,7 @@ fn extension(slot: &str) -> Option<&str> {
 
 /// The field or extension of `request` that a member called `slot` sets (GRPC-P-63).
 fn number(request: &MessageDescriptor, slot: &str) -> Result<u32, String> {
-    let mut named = (request.fields()).filter(|field| field.json_name() == slot);
+    let mut named = (request.fields()).filter(|field| editions::json_name(field).0 == slot);
     match (named.next(), named.next()) {
         (Some(_), Some(_)) => return Err(format!("the slot {slot:?} of input fits two fields")),
         (Some(field), None) => return Ok(field.number()),

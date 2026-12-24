@@ -464,6 +464,15 @@ FAULTS = [
         '        adaptation.fits(&method.input())?;\n',
         '',
     ),
+    # the pool holds a second field of one JSON name under another
+    Fault(
+        'shared-json-name-missed',
+        ['--test', 'adaptation'],
+        'the_kinds_rows_hold',
+        'src/adapt.rs',
+        'editions::json_name(field).0 == slot',
+        'field.json_name() == slot',
+    ),
     Fault(
         'two-slots-one-field',
         ['--test', 'adaptation'],
