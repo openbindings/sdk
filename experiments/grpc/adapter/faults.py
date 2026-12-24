@@ -157,6 +157,15 @@ FAULTS = [
         '            self.observed.lock().broken = true;\n        }\n    }',
         '        }\n    }',
     ),
+    # a limit of this side's library is blamed on the server
+    Fault(
+        'own-limit-is-the-servers',
+        ['--test', 'tiny_frames'],
+        'the_adapter_says_why_such_a_call_is_lost',
+        'src/bound.rs',
+        'Some(Reason::ENHANCE_YOUR_CALM) if error.is_library()',
+        'Some(Reason::ENHANCE_YOUR_CALM) if false',
+    ),
     # a call given up looks like an error of this side's
     Fault(
         'given-up-is-an-error',

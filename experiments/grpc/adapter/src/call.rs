@@ -560,6 +560,8 @@ impl Inputs {
         }
         if let InputState::Open { messages, .. } = &self.state {
             return match message {
+                // The driver may not have stopped yet.
+                Ok(_) if *self.shared.over.borrow() => Err(SendError::Ended),
                 Ok(message) => messages.send(message).await.map_err(|_| SendError::Ended),
                 Err(unsent) => {
                     // Dispatched. Whether the RPC is open yet, the driver knows.

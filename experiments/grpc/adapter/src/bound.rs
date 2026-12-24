@@ -32,6 +32,7 @@ use std::{
     task::{Context, Poll, ready},
 };
 
+use h2::Reason;
 use http_body::{Body, Frame};
 use prost::bytes::Bytes;
 use tonic::{
@@ -181,6 +182,7 @@ fn broken(error: &(dyn Error + 'static)) -> NoStatus {
                 Some(reason) if error.is_reset() && error.is_remote() => NoStatus::Reset {
                     code: reason.into(),
                 },
+                Some(Reason::ENHANCE_YOUR_CALM) if error.is_library() => NoStatus::SmallFrames,
                 _ if error.is_library() => NoStatus::Protocol,
                 // A failed read or write, or the server closing the whole connection.
                 _ => NoStatus::ConnectionLost,

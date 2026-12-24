@@ -39,10 +39,10 @@ async fn before_headers() {
         peer.at("hold").await;
         outputs.cancel();
         assert_caller_cancelled(&mut outputs).await;
-        // The other handle may still take a value, as `send` only queues one. The peer's
-        // record says whether it was sent.
-        let late = bounded("a late send", inputs.send(&item(2, 0))).await;
-        assert!(matches!(late, Ok(()) | Err(SendError::Ended)), "{late:?}");
+        assert_eq!(
+            bounded("a late send", inputs.send(&item(2, 0))).await,
+            Err(SendError::Ended)
+        );
         peer.event("done", |_| true).await;
         let log = peer.finish().await;
         log.assert_cancelled(method);
