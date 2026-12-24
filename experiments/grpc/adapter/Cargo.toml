@@ -41,7 +41,7 @@ tonic-reflection = { version = "0.14.9", default-features = false }
 [dev-dependencies]
 # The project's own contained JSONata evaluator, unmodified, as a host would supply it.
 openbindings-jsonata = { git = "https://github.com/openbindings/openapi", rev = "c51ecf8f5ea3184ef18955ea4afc3412327869ae" }
-tokio = { version = "1.54.1", features = ["macros", "net", "rt"] }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt", "rt-multi-thread"] }
 tokio-stream = { version = "0.1.19", features = ["net"] }
 # Its default server and channel: the synthetic peers, and tonic's own client as reference.
 tonic = { version = "0.14.9", features = ["tls-connect-info"] }
