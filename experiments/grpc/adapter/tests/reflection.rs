@@ -672,11 +672,14 @@ async fn selectors_fail_as_they_do_against_the_provided_descriptor() {
     let server = Loopback::upstream(Serve::Reflect, Serve::Reflect).await;
     let port = server.addr.port();
     let consent = reflecting(server.addr);
+    // tonic ends the stream with NOT_FOUND where the protocol has an error response for it,
+    // and also for what it does not support. That is no answer (GRPC-P-17, G-430), and no
+    // reason to fall back.
+    let unanswered = status(ReflectionVersion::V1, Code::NotFound);
     // (selector, v1 streams it opens)
     for (selector, streams) in [
         // The service's file is reflected; the method is not in it.
         ("local.b1.Stock/Missing", 1),
-        // NOT_FOUND for the service symbol, with no fallback.
         ("local.b1.Absent/Lookup", 1),
         // Byte-exact: no case folding.
         ("local.b1.stock/Lookup", 1),
@@ -694,7 +697,9 @@ async fn selectors_fail_as_they_do_against_the_provided_descriptor() {
         let reflected = reflect(&location_only(port, &edit), "lookup.rpc", &consent)
             .await
             .expect_err("refused");
-        assert_eq!(reflected, provided, "{selector}");
+        let absent = ["local.b1.Absent/Lookup", "local.b1.stock/Lookup"].contains(&selector);
+        let want = if absent { &unanswered } else { &provided };
+        assert_eq!(reflected, *want, "{selector}");
         assert_eq!(server.probe.streams(), (before + streams, 0), "{selector}");
     }
     assert_eq!(server.probe.calls(), 0);

@@ -194,18 +194,13 @@ impl Session<'_> {
                     return Err(ReflectionFailure::DeadlineElapsed.into());
                 }
                 let opened = open(version, connection, self.access, left, ask).await;
-                self.stream.insert(opened.or_else(|end| {
-                    // An answer all the same, when the server found nothing.
-                    ended(version, end).map(InfoStream::over)
-                })?)
+                self.stream
+                    .insert(opened.map_err(|end| ended(version, end))?)
             }
         };
-        if let Some(answer) = stream.over.take() {
-            return Ok(answer);
-        }
         let answer = match stream.answers.next().await {
-            None => return ended(version, stream.observed.end(stream.answered)),
-            Some(Err(_)) => return ended(version, stream.observed.failure(stream.answered)),
+            None => return Err(ended(version, stream.observed.end(stream.answered))),
+            Some(Err(_)) => return Err(ended(version, stream.observed.failure(stream.answered))),
             Some(Ok(answer)) => answer,
         };
         // Bounded by the requests, and saturating all the same: it could only stick past
@@ -220,17 +215,17 @@ impl Session<'_> {
     }
 }
 
-/// What the end of an info stream means to the one waiting for an answer. Only what the
-/// server said can be `NOT_FOUND` or select the other version, never what a client library
-/// makes of a failure. HTTP 404 is the server's own, and the only HTTP status that gRPC
+/// What the end of an info stream means to the one waiting for an answer. No end is an
+/// answer: a status, `NOT_FOUND` too, may come from something in front of the server
+/// (GRPC-P-17). Only what was received can select the other version, never what a client
+/// library makes of a failure. HTTP 404 is the server's own, and the only HTTP status that gRPC
 /// maps to `UNIMPLEMENTED` (GRPC-P-01).
-fn ended(version: ReflectionVersion, end: End) -> Result<Answer, Stopped> {
-    Err(match end {
+fn ended(version: ReflectionVersion, end: End) -> Stopped {
+    match end {
         End::Status(Code::Unimplemented, _)
         | End::NoStatus(NoStatus::NotGrpc { http_status: 404 }) => {
-            return Err(Stopped::Unimplemented);
+            return Stopped::Unimplemented;
         }
-        End::Status(Code::NotFound, _) => return Ok(Answer::NotFound),
         End::Status(code, _) => ReflectionFailure::Status { version, code },
         End::NoStatus(why) => ReflectionFailure::NoStatus { version, why },
         End::Bound(bound) => ReflectionFailure::MessageBound(bound),
@@ -238,7 +233,7 @@ fn ended(version: ReflectionVersion, end: End) -> Result<Answer, Stopped> {
         End::Compressed => ReflectionFailure::Protocol("an answer is compressed"),
         End::Malformed => ReflectionFailure::Protocol("an answer cannot be read"),
     }
-    .into())
+    .into()
 }
 
 /// One reflection request, in the two forms sent.
@@ -257,7 +252,7 @@ pub(crate) enum Ask {
 pub(crate) enum Answer {
     /// Encoded file descriptors.
     Files(Vec<Vec<u8>>),
-    /// The server has nothing under the name asked for, said in either way it can be.
+    /// The server's answer that it has nothing under the name asked for.
     NotFound,
     /// An error response. [`Session::ask`] never returns it.
     Error(Code),
@@ -273,20 +268,6 @@ struct InfoStream {
     /// Answers tonic has yielded: the position the watch's record is read at.
     answered: usize,
     observed: Observed,
-    /// The last answer of a stream that ended as it opened.
-    over: Option<Answer>,
-}
-
-impl InfoStream {
-    fn over(answer: Answer) -> Self {
-        Self {
-            asks: mpsc::channel(1).0,
-            answers: Box::pin(tokio_stream::empty()),
-            answered: 0,
-            observed: Observed::default(),
-            over: Some(answer),
-        }
-    }
 }
 
 /// Open one `ServerReflectionInfo` stream with `first` already queued. The two
@@ -358,7 +339,6 @@ macro_rules! open_session {
                 answers: Box::pin(answers),
                 answered: 0,
                 observed,
-                over: None,
             })
         }
     };

@@ -153,6 +153,7 @@ jobs:
           fi
           protoc/bin/protoc --version
           echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
+      # A crate's own list is faults.py; any other *faults.py beside it is run as well.
       - name: Look for lists of faults
         id: lists
         run: |
@@ -166,8 +167,8 @@ jobs:
         if: steps.lists.outputs.found == 'yes'
         run: |
           status=0
-          for faults in */*faults.py; do
-            (cd "$(dirname "$faults")" && cargo test --locked --no-fail-fast) || status=1
+          for crate in $(dirname */*faults.py | sort -u); do
+            (cd "$crate" && cargo test --locked --no-fail-fast) || status=1
           done
           exit "$status"
       - name: Each deliberate fault fails its test

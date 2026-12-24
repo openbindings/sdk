@@ -755,8 +755,9 @@ where
 /// alone and is given up on return, before the last value waits for the caller.
 ///
 /// Every wait on the peer is bounded by `deadline`. A wait on the caller is bounded by
-/// the same instant, but an answer that is complete by then stands (GRPC-P-52).
-/// `undelivered` then holds the outputs the caller has yet to take, which precede it.
+/// the same instant, but what has arrived by then stands: every whole message as a value
+/// (GRPC-P-47), and the status if the answer is complete (GRPC-P-52). `undelivered` then
+/// holds the outputs the caller has yet to take, which precede the terminal.
 ///
 /// A single-response kind never waits on the caller. Its message is held until the final
 /// status and is read only on `OK` (GRPC-P-46, GRPC-P-47), so no failure ever follows its
@@ -851,9 +852,7 @@ where
             Ok(Ok(permit)) => permit.send(Event::Output(value)),
             Ok(Err(_)) => return local(LocalFailure::Cancelled),
             Err(_) => {
-                let Some((rest, end)) = arrived(&mut responses, &observed, received).await else {
-                    return local(LocalFailure::DeadlineElapsed);
-                };
+                let (rest, end) = arrived(&mut responses, &observed, received).await;
                 undelivered.push(value);
                 for wire in rest {
                     match read(&target, wire, deadline).await {
@@ -861,7 +860,7 @@ where
                         Err(failure) => return local(failure),
                     }
                 }
-                return ended(end);
+                return end.map_or(local(LocalFailure::DeadlineElapsed), ended);
             }
         }
     }
@@ -885,14 +884,14 @@ async fn read(target: &Target, wire: Bytes, deadline: Instant) -> Result<JsonVal
     protojson::json_from_message(&response, wire).map_err(LocalFailure::ResponseDecode)
 }
 
-/// The rest of the answer, if all of it can be read without waiting: its messages and how
-/// it ended. `None` if it was not complete when the deadline passed. More than
-/// [`UNREAD`] cannot have arrived by then.
+/// What can be read of the answer without waiting: its whole messages, and how it ended,
+/// or `None` if it was not complete when the deadline passed. More than [`UNREAD`] cannot
+/// have arrived by then.
 async fn arrived(
     responses: &mut Streaming<Bytes>,
     observed: &Observed,
     received: usize,
-) -> Option<(Vec<Bytes>, End)> {
+) -> (Vec<Bytes>, Option<End>) {
     let mut rest = Vec::new();
     let mut size = 0;
     loop {
@@ -905,12 +904,12 @@ async fn arrived(
                 size += PREFIX + wire.len();
                 rest.push(wire);
                 if size > UNREAD {
-                    return None;
+                    return (rest, None);
                 }
             }
-            Poll::Ready(Ok(None)) => return Some((rest, observed.end(received))),
-            Poll::Ready(Err(_)) => return Some((rest, observed.failure(received))),
-            Poll::Pending => return None,
+            Poll::Ready(Ok(None)) => return (rest, Some(observed.end(received))),
+            Poll::Ready(Err(_)) => return (rest, Some(observed.failure(received))),
+            Poll::Pending => return (rest, None),
         }
     }
 }
