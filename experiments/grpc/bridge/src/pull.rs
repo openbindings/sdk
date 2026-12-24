@@ -753,6 +753,9 @@ fn losses(offered: &Projection) -> Value {
             "integer-text" => {
                 "64-bit integers are strings, and the schema does not limit their text"
             }
+            "json-name-shared" => {
+                "An earlier field has the same JSON name, so no input can set either by it"
+            }
             "map-key-form" => "The schema does not limit the text of map keys",
             "oneof-exclusivity" => {
                 "The schema does not say that only one field of a oneof can be set"

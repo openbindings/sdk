@@ -466,7 +466,17 @@ impl Work for Listing {
         for name in names.into_iter().collect::<BTreeSet<_>>() {
             // One file can declare several services.
             if !closure.services.contains(&name) {
-                closure.fetch(session, Ask::Symbol(name.clone())).await?;
+                match closure.fetch(session, Ask::Symbol(name.clone())).await {
+                    Ok(_) => {}
+                    // tonic's server ends the stream instead of answering. For a call that
+                    // is no answer (GRPC-P-17). For a list it is a gap to name, and the
+                    // other services are still worth asking about.
+                    Err(Stopped::Failed(ResolveError::Reflection(ReflectionFailure::Status {
+                        code: Code::NotFound,
+                        ..
+                    }))) => session.stream = None,
+                    Err(stopped) => return Err(stopped),
+                }
             }
             let known = closure.services.contains(&name);
             let names = if known {

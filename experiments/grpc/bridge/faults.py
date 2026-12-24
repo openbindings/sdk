@@ -90,6 +90,15 @@ faults.FAULTS = [
             "if judged == Judged::Different {",
             "if false {",
         ),
+        # an enum is taken for what the lowered file's syntax says
+        (
+            "edition-ignored",
+            ["--test", "pull"],
+            "every_edition_is_offered_with_what_its_features_say",
+            "src/schema.rs",
+            "if Catalog::is_closed(enumeration) {",
+            'if enumeration.parent_file().file_descriptor_proto().syntax() != "proto3" {',
+        ),
     ]
 ]
 

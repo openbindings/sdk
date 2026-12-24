@@ -353,24 +353,78 @@ async fn each_form_of_a_value_has_its_schema() {
     assert_eq!(pull(&pulled.document).await.statuses(), ["current"; 4]);
 }
 
+/// Compilers allow it in proto2 and refuse it in proto3.
 #[tokio::test]
-async fn two_fields_with_one_json_name_refuse_the_method_plainly() {
-    let mut set = wide();
-    let line = &mut set["file"][0]["messageType"][1]["field"];
-    let (mut one, mut two) = (field("a_b", 2, "TYPE_BOOL"), field("aB", 3, "TYPE_BOOL"));
-    one["jsonName"] = json!("aB");
-    two["jsonName"] = json!("aB");
-    line.as_array_mut().unwrap().extend([one, two]);
-    let outcome = attempt(&bare(&set), "").await;
-    // Whichever finds it first, the pool builder or this puller, nothing is guessed.
-    match outcome {
-        Ok(pulled) => {
-            assert_eq!(pulled.additions, json!({}));
-            assert_eq!(pulled.report["omitted"][0]["reasonCode"], "json-name-taken");
-        }
-        Err(PullError::Provider(PullFailure::Operational(PullProblem::Schema(_)))) => {}
-        Err(error) => panic!("{error:?}"),
+async fn two_fields_with_one_json_name_are_said_plainly() {
+    let set = |syntax: &str| {
+        let mut set = wide();
+        set["file"][0]["syntax"] = json!(syntax);
+        let (mut one, mut two) = (field("a_b", 2, "TYPE_BOOL"), field("aB", 3, "TYPE_STRING"));
+        one["jsonName"] = json!("aB");
+        two["jsonName"] = json!("aB");
+        let line = set["file"][0]["messageType"][1]["field"].as_array_mut();
+        line.unwrap().extend([one, two]);
+        bare(&set)
+    };
+    let pulled = pull(&set("proto2")).await;
+    assert_eq!(
+        pulled.additions["schemas"]["w.Line"]["properties"]["aB"],
+        json!({"anyOf": [{"type": "boolean"}, {"type": "string"}]})
+    );
+    let lossy = pulled.report["added"][0]["lossy"].to_string();
+    assert!(lossy.contains("json-name-shared"), "{lossy}");
+    assert!(lossy.contains("w.Line.aB"), "{lossy}");
+    assert!(matches!(
+        attempt(&set("proto3"), "").await,
+        Err(PullError::Provider(PullFailure::Operational(
+            PullProblem::Schema(_)
+        )))
+    ));
+}
+
+/// What a compiler wrote. The edition decides what its enums hold, and a required field, a
+/// group and an extension each have their place in the schema.
+#[tokio::test]
+async fn every_edition_is_offered_with_what_its_features_say() {
+    let offered = |set: &'static str| async move {
+        let set: Value = serde_json::from_str(set).expect("a set");
+        pull(&bare(&set)).await.additions
+    };
+    macro_rules! set {
+        ($name:literal) => {
+            include_str!(concat!("../../adapter/tests/editions/", $name, ".json"))
+        };
     }
+    let closed = json!({"type": "string", "enum": ["KIND_UNSPECIFIED"]});
+    let additions = offered(set!("edition2023_features")).await;
+    assert_eq!(additions["schemas"]["matrix.Kind"], closed);
+
+    let mut open: Value = serde_json::from_str(set!("edition2023_features")).unwrap();
+    open["file"][0]["enumType"][0]["options"] = json!({});
+    let additions = pull(&bare(&open)).await.additions;
+    assert_eq!(
+        additions["schemas"]["matrix.Kind"]["anyOf"][1]["type"],
+        "integer"
+    );
+
+    for (set, required) in [
+        (set!("edition2023_required"), true),
+        (set!("proto2_required"), true),
+        (set!("edition2024_default"), false),
+        (set!("edition2023_delimited"), false),
+        (set!("proto2_group"), false),
+        (set!("proto2_extension"), true),
+        (set!("mixed_2023_root"), false),
+        (set!("mixed_2024_rider"), false),
+    ] {
+        let additions = offered(set).await;
+        let methods = additions["operations"].as_object().expect("operations");
+        assert!(methods.contains_key("matrix.Probe.Call"), "{methods:?}");
+        let schemas = additions["schemas"].to_string();
+        assert_eq!(schemas.contains("\"required\":["), required, "{schemas}");
+    }
+    let extended = offered(set!("proto2_extension")).await["schemas"].to_string();
+    assert!(extended.contains("\"[matrix."), "{extended}");
 }
 
 #[tokio::test]
