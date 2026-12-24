@@ -651,7 +651,13 @@ mod tests {
                 Err(ReflectionFailure::ClosureBound { limit: MAX_FILES }.into())
             );
             let pool = closure.pool().expect("a pool");
-            assert_eq!(pool.files().len(), MAX_FILES);
+            // The bundled files are in every pool.
+            let bundled =
+                |file: &prost_reflect::FileDescriptor| file.name().starts_with("google/protobuf/");
+            assert_eq!(
+                pool.files().filter(|file| !bundled(file)).count(),
+                MAX_FILES
+            );
         };
         std::thread::Builder::new()
             .stack_size(1024 * 1024)
