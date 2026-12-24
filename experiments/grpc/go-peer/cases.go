@@ -624,6 +624,15 @@ func (s *caseStream) do(does serverStep) {
 			http = *does.HTTP
 		}
 		s.headers(true, answered(http, end...)...) // trailers only
+	case does.Metadata != nil: // the response headers, which do not end the stream
+		if s.begun {
+			log.Fatal("response headers twice")
+		}
+		http := 200
+		if does.HTTP != nil {
+			http = *does.HTTP
+		}
+		s.headers(false, answered(http, pairs(does.Metadata)...)...)
 	case does.HTTP != nil && s.begun: // the end, without a grpc-status
 		if *does.HTTP != 200 {
 			log.Fatal("another HTTP status after the response headers")
@@ -633,11 +642,6 @@ func (s *caseStream) do(does serverStep) {
 		s.headers(true, answered(200)...)
 	case does.HTTP != nil: // an answer that is not gRPC's, as an intermediary gives
 		s.headers(true, [2]string{":status", strconv.Itoa(*does.HTTP)})
-	case does.Metadata != nil:
-		if s.begun {
-			log.Fatal("response headers twice")
-		}
-		s.headers(false, answered(200, pairs(does.Metadata)...)...)
 	case does.Message != nil:
 		s.message(unhex(*does.Message))
 	default:

@@ -130,6 +130,9 @@ func TestCaseSteps(t *testing.T) {
 		{"one value", []string{answer, `{"status":0}`}, []uint32{7}, codes.OK},
 		{"trailers only", []string{`{"status":9,"message":"caf\u00e9 100%"}`}, nil, codes.FailedPrecondition},
 		{"HTTP status beside a gRPC one", []string{`{"http":503,"status":7}`}, nil, codes.PermissionDenied},
+		{"HTTP status in headers of their own", []string{
+			`{"http":503,"metadata":[["x-a","b"]]}`, `{"status":7}`,
+		}, nil, codes.PermissionDenied},
 		{"HTTP status alone", []string{`{"http":404}`}, nil, codes.Unimplemented},
 		{"no status", []string{answer, `{"http":200}`}, []uint32{7}, codes.Internal},
 		{"reset", []string{answer, `{"reset":"INTERNAL_ERROR"}`}, []uint32{7}, codes.Internal},
