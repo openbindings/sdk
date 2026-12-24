@@ -536,7 +536,7 @@ fn malformed_descriptor_content_is_refused() {
             r#""syntax": "proto3""#,
             r#""syntax": "proto3", "bogus": true"#,
         ),
-        // A bracket-keyed extension member.
+        // A bracketed member of a message that takes no custom options.
         (
             r#""syntax": "proto3""#,
             r#""syntax": "proto3", "[local.b1.ext]": 1"#,
@@ -562,13 +562,13 @@ fn the_schema_range_applies_to_the_bound_closure_only() {
         1,
         &[
             (
-                r#""label": "LABEL_OPTIONAL", "type": "TYPE_STRING", "jsonName": "sku""#,
-                r#""label": "LABEL_REQUIRED", "type": "TYPE_STRING", "jsonName": "sku""#,
+                r#""name": "Item","#,
+                r#""name": "Item", "options": {"messageSetWireFormat": true},"#,
             ),
             (r#""syntax": "proto3""#, r#""syntax": "proto2""#),
         ],
     );
-    // Item now has a required field: bindings whose closure reaches it refuse...
+    // Item is now a message set: bindings whose closure reaches it refuse...
     for key in ["lookup.rpc", "watch.rpc"] {
         let error = resolve(&document, key).unwrap_err();
         assert!(

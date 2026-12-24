@@ -11,11 +11,16 @@
 //! | `repeated_field_encoding` | `packed`, always written |
 //! | `message_encoding` | `DELIMITED` is a group |
 //! | `enum_type` | kept on the enum, see [`closed`] |
-//! | `json_format` | kept on the message or enum, see [`json_format`] |
+//! | `json_format` | nothing: it governs what a compiler checks, not what ProtoJSON does |
 //! | `utf8_validation` | nothing: text that is not UTF-8 has no JSON value either way |
 //!
 //! What only a compiler enforces (naming style, symbol visibility, option imports) has
 //! no part in a call and is not read.
+//!
+//! Two more things the library refuses or misreads are settled on the way: fields that
+//! share a JSON name ([`json_name`]) and message sets ([`uncovered`]).
+use std::collections::HashSet;
+
 use prost_reflect::{EnumDescriptor, FieldDescriptor, MessageDescriptor};
 
 use crate::error::ResolveError;
@@ -30,7 +35,8 @@ const LEGACY_REQUIRED: i32 = 3;
 const CLOSED: i32 = 2;
 const PACKED: i32 = 1;
 const DELIMITED: i32 = 2;
-pub(crate) const JSON_ALLOW: i32 = 1;
+const JSON_ALLOW: i32 = 1;
+const JSON_UNKNOWN: i32 = 0;
 
 const LABEL_REQUIRED: i32 = 2;
 const LABEL_REPEATED: i32 = 3;
@@ -105,6 +111,8 @@ pub(crate) struct Message {
 
 #[derive(Clone, Copy, PartialEq, prost::Message)]
 pub(crate) struct MessageOptions {
+    #[prost(bool, optional, tag = "1")]
+    pub message_set_wire_format: Option<bool>,
     #[prost(bool, optional, tag = "7")]
     pub map_entry: Option<bool>,
     #[prost(message, optional, tag = "12")]
@@ -199,8 +207,8 @@ pub(crate) struct Features {
 
 impl Features {
     /// `edition_defaults` in `descriptor.proto`. An edition this adapter does not know is
-    /// read by the last one it knows, with no JSON form, so that only a method reaching
-    /// it is refused.
+    /// read by the last one it knows and marked by an unknown `json_format`, so that only a
+    /// method reaching it is refused.
     fn of_edition(edition: i32) -> Self {
         let features = |presence, open, packed, json| Self {
             field_presence: Some(presence),
@@ -213,7 +221,7 @@ impl Features {
             EDITION_PROTO2 => features(1, CLOSED, 2, 2),
             EDITION_PROTO3 => features(IMPLICIT, 1, PACKED, JSON_ALLOW),
             EDITION_2023 | EDITION_2024 => features(1, 1, PACKED, JSON_ALLOW),
-            _ => features(1, 1, PACKED, 0),
+            _ => features(1, 1, PACKED, JSON_UNKNOWN),
         }
     }
 
@@ -306,7 +314,13 @@ fn lower_message(message: &mut Message, scope: &str, outer: Inherited) -> Result
         let own = oneof.options.take().and_then(|options| options.features);
         oneofs.push(inherit(features, own)?);
     }
+    let mut json_names = HashSet::new();
     for field in &mut message.field {
+        // protoc allows this with a warning in proto2 and `LEGACY_BEST_EFFORT`. The
+        // library refuses the whole set, so the later field is set apart.
+        while field.json_name.is_some() && !json_names.insert(field.json_name.clone()) {
+            field.json_name = Some(format!("{SHARED}{}", field.json_name()));
+        }
         let oneof = (field.oneof_index)
             .and_then(|index| oneofs.get(usize::try_from(index).ok()?))
             .copied();
@@ -408,16 +422,34 @@ pub(crate) fn closed(enumeration: &EnumDescriptor) -> bool {
     }
 }
 
-/// The resolved `json_format` of an Editions message or enum; `None` in other files.
-pub(crate) fn json_format(message: &MessageDescriptor) -> Option<i32> {
-    (read::<MessageOptions>(message.options()).features)
-        .map(|features| features.json_format.unwrap_or_default())
+/// Set before the JSON name of a field that shares it with an earlier one.
+const SHARED: char = '\0';
+
+/// The JSON name of `field` as its schema has it, and whether an earlier field has it too.
+pub(crate) fn json_name(field: &FieldDescriptor) -> (&str, bool) {
+    let lowered = field.json_name();
+    let name = lowered.trim_start_matches(SHARED);
+    (name, name.len() < lowered.len())
 }
 
-/// As [`json_format`].
-pub(crate) fn enum_json_format(enumeration: &EnumDescriptor) -> Option<i32> {
-    (read::<EnumOptions>(enumeration.options()).features)
-        .map(|features| features.json_format.unwrap_or_default())
+const LATER_EDITION: &str = "is of an edition whose features this adapter does not know";
+
+/// Why a message in a bound closure cannot be sent or read here, if it cannot.
+pub(crate) fn uncovered(message: &MessageDescriptor) -> Option<&'static str> {
+    let options = read::<MessageOptions>(message.options());
+    if options.message_set_wire_format() {
+        return Some("is a message set, whose encoding prost-reflect does not have");
+    }
+    later(options.features).then_some(LATER_EDITION)
+}
+
+/// As [`uncovered`].
+pub(crate) fn uncovered_enum(enumeration: &EnumDescriptor) -> Option<&'static str> {
+    later(read::<EnumOptions>(enumeration.options()).features).then_some(LATER_EDITION)
+}
+
+fn later(features: Option<Features>) -> bool {
+    features.is_some_and(|features| features.json_format == Some(JSON_UNKNOWN))
 }
 
 /// The library keeps options as their bytes and has no name for `features`.

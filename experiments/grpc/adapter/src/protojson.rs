@@ -21,7 +21,7 @@ use std::{borrow::Cow, collections::HashSet, fmt, ops::RangeInclusive};
 use openbindings::{JsonKind, JsonLimits, JsonMember, JsonRef, JsonValue};
 use prost::bytes::Bytes;
 use prost_reflect::{
-    Cardinality, DeserializeOptions, DynamicMessage, FieldDescriptor, Kind, MapKey,
+    Cardinality, DeserializeOptions, DynamicMessage, EnumDescriptor, FieldDescriptor, Kind, MapKey,
     MessageDescriptor, ReflectMessage as _, SerializeOptions, Syntax, Value,
 };
 use serde::{
@@ -31,7 +31,7 @@ use serde::{
     ser::{Error as _, SerializeMap as _},
 };
 
-use crate::{editions, error::ValueError};
+use crate::{descriptor, editions, error::ValueError};
 
 // Implementation bound, matching protobuf's default parser recursion limit.
 const MAX_NESTING: usize = 100;
@@ -69,6 +69,18 @@ pub(crate) fn input_message(
     message_from_json(descriptor.clone(), value.view())
 }
 
+/// GRPC-P-33: the message a unary or server-streaming method sends for no input value has no
+/// field set, and is refused where such a message is not valid.
+#[cfg_attr(not(test), allow(dead_code))] // The call path takes it up with area 1's merge.
+pub(crate) fn no_input(descriptor: &MessageDescriptor) -> Result<DynamicMessage, ValueError> {
+    if descriptor.full_name() == VALUE {
+        return Err(ValueError::new("a google.protobuf.Value needs a value"));
+    }
+    let mut message = DynamicMessage::new(descriptor.clone());
+    settle(&mut message, Settle::Sent).map_err(ValueError::new)?;
+    Ok(message)
+}
+
 /// Decode one response message and render it as a caller-facing value.
 pub(crate) fn json_from_message(
     descriptor: &MessageDescriptor,
@@ -104,39 +116,34 @@ enum Settle {
 /// bounded by the depth a message is read at.
 fn settle(message: &mut DynamicMessage, side: Settle) -> Result<(), String> {
     let descriptor = message.descriptor();
-    // A proto3 file has neither required nor lowered fields.
-    if descriptor.parent_file().syntax() != Syntax::Proto3 {
-        let missing = (descriptor.fields())
-            .find(|field| field.cardinality() == Cardinality::Required && !message.has_field(field))
-            .filter(|_| side != Settle::Payload);
+    let mut unset: Vec<FieldDescriptor> = Vec::new();
+    for (field, value) in message.fields_mut() {
+        if !settle_value(&field.kind(), value, side)?
+            || editions::implicit(&field) && is_zero(value)
+        {
+            unset.push(field);
+        }
+    }
+    for field in unset {
+        message.clear_field(&field);
+    }
+    let mut unset = Vec::new();
+    for (extension, value) in message.extensions_mut() {
+        if !settle_value(&extension.kind(), value, side)? {
+            unset.push(extension);
+        }
+    }
+    for extension in unset {
+        message.clear_extension(&extension);
+    }
+    // No proto3 field is required, and most messages are proto3.
+    if side != Settle::Payload && descriptor.parent_file().syntax() != Syntax::Proto3 {
+        let missing = (descriptor.fields()).find(|field| {
+            field.cardinality() == Cardinality::Required && !message.has_field(field)
+        });
         if let Some(field) = missing {
             return Err(format!("{} is required and not set", field.full_name()));
         }
-        let zeros: Vec<_> = (message.fields())
-            .filter(|(field, value)| editions::implicit(field) && is_zero(value))
-            .map(|(field, _)| field)
-            .collect();
-        for field in zeros {
-            message.clear_field(&field);
-        }
-    }
-    let mut undeclared = Vec::new();
-    for (field, value) in message.fields_mut() {
-        if !settle_value(&field.kind(), value, side)? {
-            undeclared.push(field);
-        }
-    }
-    for field in undeclared {
-        message.clear_field(&field);
-    }
-    let mut undeclared = Vec::new();
-    for (extension, value) in message.extensions_mut() {
-        if !settle_value(&extension.kind(), value, side)? {
-            undeclared.push(extension);
-        }
-    }
-    for extension in undeclared {
-        message.clear_extension(&extension);
     }
     Ok(())
 }
@@ -184,7 +191,7 @@ fn declared(kind: &Kind, side: Settle) -> Option<impl Fn(&Value) -> bool> {
     (side != Settle::Sent && editions::closed(declaring)).then_some(declares)
 }
 
-/// The default an absent field without presence reads as. Negative zero is another value.
+/// The default an absent field without presence reads as.
 fn is_zero(value: &Value) -> bool {
     match value {
         Value::Bool(value) => !value,
@@ -192,8 +199,8 @@ fn is_zero(value: &Value) -> bool {
         Value::I64(value) => *value == 0,
         Value::U32(value) => *value == 0,
         Value::U64(value) => *value == 0,
-        Value::F32(value) => value.to_bits() == 0,
-        Value::F64(value) => value.to_bits() == 0,
+        Value::F32(value) => *value == 0.0,
+        Value::F64(value) => *value == 0.0,
         Value::String(value) => value.is_empty(),
         Value::Bytes(value) => value.is_empty(),
         Value::Message(_) | Value::List(_) | Value::Map(_) => false,
@@ -284,7 +291,16 @@ fn print_fields<M: serde::ser::SerializeMap>(
     members: &mut M,
 ) -> Result<(), M::Error> {
     for (field, value) in message.fields() {
-        members.serialize_entry(field.json_name(), &PrintedValue(value, &field.kind()))?;
+        let (name, shared) = editions::json_name(&field);
+        let namesakes =
+            || (message.fields()).filter(|(other, _)| editions::json_name(other).0 == name);
+        if shared && namesakes().count() > 1 {
+            return Err(M::Error::custom(format_args!(
+                "two fields of {} have the JSON name {name:?}",
+                message.descriptor().full_name()
+            )));
+        }
+        members.serialize_entry(name, &PrintedValue(value, &field.kind()))?;
     }
     for (extension, value) in message.extensions() {
         members.serialize_entry(
@@ -299,6 +315,9 @@ fn print_fields<M: serde::ser::SerializeMap>(
 /// values bounds an `Any` within an `Any`.
 fn print_any<S: Serializer>(any: &DynamicMessage, serializer: S) -> Result<S::Ok, S::Error> {
     let raw: prost_types::Any = any.transcode_to().map_err(S::Error::custom)?;
+    if raw.type_url.is_empty() && raw.value.is_empty() {
+        return serializer.serialize_map(Some(0))?.end();
+    }
     let descriptor = (raw.type_url.rsplit_once('/'))
         .and_then(|(_, name)| any.descriptor().parent_pool().get_message_by_name(name))
         .ok_or_else(|| {
@@ -473,7 +492,7 @@ enum Slot {
     Opaque,
     Integer(Integral),
     /// An enum: a JSON number is its int32 number; a string is a name, not read here.
-    Enum,
+    Enum(EnumDescriptor),
     /// A float or double: a number, quoted or not, is read at this width.
     Real(Width),
     Message(MessageDescriptor),
@@ -514,7 +533,7 @@ impl Slot {
                 Self::Opaque
             }
             Kind::Message(message) => Self::Message(message),
-            Kind::Enum(_) => Self::Enum,
+            Kind::Enum(declaring) => Self::Enum(declaring),
             Kind::Float => Self::Real(Width::F32),
             Kind::Double => Self::Real(Width::F64),
             other => Integral::of(&other).map_or(Self::Opaque, Self::Integer),
@@ -601,6 +620,15 @@ impl Slot {
 /// The field a member name stands for: its JSON name, then its name in the schema.
 fn declared_field(message: &MessageDescriptor, name: &str) -> Option<FieldDescriptor> {
     (message.get_field_by_json_name(name)).or_else(|| message.get_field_by_name(name))
+}
+
+/// Whether null is a value of such a field rather than its absence.
+fn takes_null(kind: &Kind) -> bool {
+    match kind {
+        Kind::Message(message) => message.full_name() == VALUE,
+        Kind::Enum(declaring) => declaring.full_name() == "google.protobuf.NullValue",
+        _ => false,
+    }
 }
 
 /// Why a value has no exact image in an integral field.
@@ -727,8 +755,9 @@ fn exact_numeral(text: &str) -> Result<i128, Inexact> {
 /// in singular, repeated, map-value and map-key positions, integral wrappers, enum
 /// numbers, and messages embedded in `Any` ([`Slot::object`]). Integral map keys that
 /// name the same integer twice are refused as well, since one would silently replace
-/// the other. For the same reason a field given under both its names is refused. Iterative:
-/// input depth costs no stack.
+/// the other. For the same reason a field given under both its names is refused; a null
+/// that leaves it unset does not count (GRPC-P-35). So is a number a closed enum does not
+/// declare (GRPC-P-36). Iterative: input depth costs no stack.
 fn check_members(root: Slot, value: JsonRef<'_>) -> Result<(), String> {
     let mut pending = vec![(root, value)];
     while let Some((slot, value)) = pending.pop() {
@@ -738,11 +767,20 @@ fn check_members(root: Slot, value: JsonRef<'_>) -> Result<(), String> {
             return Err(refusal(format_args!("{} field", integral.name()), why));
         }
         match (&slot, value.kind()) {
-            (Slot::Enum, JsonKind::Number) => {
-                if let Some(Err(why)) = exact_in(Integral::I32, value) {
-                    return Err(refusal("enum field", why));
+            (Slot::Enum(declaring), JsonKind::Number) => match exact_in(Integral::I32, value) {
+                Some(Err(why)) => return Err(refusal("enum field", why)),
+                Some(Ok(number)) => {
+                    let declared = i32::try_from(number)
+                        .is_ok_and(|number| declaring.get_value(number).is_some());
+                    if !declared && editions::closed(declaring) {
+                        return Err(format!(
+                            "{} is closed and does not declare {number}",
+                            declaring.full_name()
+                        ));
+                    }
                 }
-            }
+                None => {}
+            },
             (Slot::Message(_) | Slot::Map(..), JsonKind::Object) => {
                 let object = slot.object(value);
                 let mut keys = HashSet::new();
@@ -761,6 +799,7 @@ fn check_members(root: Slot, value: JsonRef<'_>) -> Result<(), String> {
                     }
                     if let Slot::Message(message) = &object
                         && let Some(field) = declared_field(message, &name)
+                        && (value.kind() != JsonKind::Null || takes_null(&field.kind()))
                         && !fields.insert(field.number())
                     {
                         return Err(format!("{} is given twice", field.full_name()));
@@ -832,7 +871,7 @@ impl<'de> de::Deserializer<'de> for ValueDe<'_> {
         // integer, never as binary64 or as text the parser would read again. So does
         // an enum number (`-0` as 0); an enum string is a name.
         let integral = match (&self.slot, value.kind()) {
-            (Slot::Enum, JsonKind::Number) => Some(Integral::I32),
+            (Slot::Enum(_), JsonKind::Number) => Some(Integral::I32),
             _ => self.slot.scalar(),
         };
         if let Some(integral) = integral {
@@ -1014,10 +1053,18 @@ impl<'de, 'a, I: Iterator<Item = JsonMember<'a>>> MapAccess<'de> for Members<'a,
         &mut self,
         seed: K,
     ) -> Result<Option<K::Value>, DeError> {
-        let Some(JsonMember { name, value }) = self.members.next() else {
-            return Ok(None);
+        let (name, value) = loop {
+            let Some(JsonMember { name, value }) = self.members.next() else {
+                return Ok(None);
+            };
+            let name = name.as_str().ok_or_else(DeError::unpaired)?;
+            if let Slot::Message(message) = &self.slot
+                && descriptor::is_custom_option(message, &name)
+            {
+                continue;
+            }
+            break (name, value);
         };
-        let name = name.as_str().ok_or_else(DeError::unpaired)?;
         self.value = Some((value, self.slot.member(&name)));
         // An integral map key crosses as its plain numeral (`1e2` as `100`).
         let name = match self.slot.key() {

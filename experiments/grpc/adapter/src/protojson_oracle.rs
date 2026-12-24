@@ -8,15 +8,21 @@
 //! Where the two agree the adapter answers the same, unless [`DECIDED`] says otherwise and
 //! why. Where they differ, [`DECIDED`] has to say which answer is right.
 #![cfg(test)]
+use std::collections::HashMap;
+
 use openbindings::{JsonKind, JsonRef, JsonValue};
 use prost::Message as _;
-use prost_reflect::DescriptorPool;
+use prost_reflect::{DescriptorPool, MessageDescriptor};
 
 use crate::{descriptor, editions, protojson};
 
 const SET: &[u8] = include_bytes!("../tests/oracle/set.binpb");
 const ANSWERS: &str = include_str!("../tests/oracle/answers.txt");
 const DECIDED: &str = include_str!("../tests/oracle/decided.txt");
+/// The input and output rows of the kind's own corpus, by `kind_rows.py`.
+const KIND_ROWS: &str = include_str!("../tests/oracle/kind-rows.txt");
+/// Rows this adapter does not pass, and why.
+const GAPS: &[(&str, &str)] = &[("G-169", "message sets")];
 
 fn pool() -> DescriptorPool {
     let set = editions::Set::decode(SET).expect("a descriptor set");
@@ -24,19 +30,21 @@ fn pool() -> DescriptorPool {
 }
 
 /// The encoded message a JSON value becomes, or the JSON value of an encoded message.
-fn answer(pool: &DescriptorPool, name: &str, direction: &str, payload: &str) -> String {
-    let message = pool.get_message_by_name(name).expect(name);
+fn answer(message: &MessageDescriptor, direction: &str, payload: &str) -> String {
     let answer = match direction {
+        "none" => protojson::no_input(message)
+            .map(|message| hex(&message.encode_to_vec()))
+            .map_err(|error| error.to_string()),
         "json" => {
             // C++ and Go read text; what the SDK does not even parse is refused before.
             JsonValue::parse(payload)
                 .map_err(|error| error.to_string())
                 .and_then(|value| {
-                    protojson::input_message(&message, &value).map_err(|error| error.to_string())
+                    protojson::input_message(message, &value).map_err(|error| error.to_string())
                 })
                 .map(|message| hex(&message.encode_to_vec()))
         }
-        _ => protojson::json_from_message(&message, unhex(payload).into())
+        _ => protojson::json_from_message(message, unhex(payload).into())
             .map(|value| canonical(value.view()))
             .map_err(|error| error.to_string()),
     };
@@ -73,7 +81,8 @@ fn canonical(value: JsonRef<'_>) -> String {
             let number: f64 = (value.number_text().expect("a number"))
                 .parse()
                 .expect("f64");
-            format!("{number:?}")
+            // Negative zero is zero (GRPC-P-45).
+            format!("{:?}", number + 0.0)
         }
         JsonKind::String => format!("{:?}", value.as_str().expect("text")),
         _ => value.text().into_owned(),
@@ -83,7 +92,7 @@ fn canonical(value: JsonRef<'_>) -> String {
 /// An oracle's answer in the form of [`answer`].
 fn read(direction: &str, given: &str) -> String {
     match (direction, given) {
-        (_, "refused" | "aborts") | ("json", _) => given.to_owned(),
+        (_, "refused" | "aborts") | ("json" | "none", _) => given.to_owned(),
         _ => canonical(JsonValue::parse(given).expect("oracle JSON").view()),
     }
 }
@@ -91,7 +100,7 @@ fn read(direction: &str, given: &str) -> String {
 #[test]
 fn the_adapter_answers_as_protobuf_does() {
     let pool = pool();
-    let mut decided: std::collections::HashMap<&str, &str> = (DECIDED.lines())
+    let mut decided: HashMap<&str, &str> = (DECIDED.lines())
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(|line| line.rsplit_once('\t').expect("a case and its answer"))
         .collect();
@@ -103,7 +112,8 @@ fn the_adapter_answers_as_protobuf_does() {
         cases += 1;
         let case = format!("{name}\t{direction}\t{payload}");
         let (cpp, go) = (read(direction, cpp), read(direction, go));
-        let ours = answer(&pool, name, direction, payload);
+        let message = pool.get_message_by_name(name).expect(name);
+        let ours = answer(&message, direction, payload);
         let expected = match decided.remove(case.as_str()) {
             Some(answer) => {
                 let answer = read(direction, answer);
@@ -133,4 +143,46 @@ fn the_adapter_answers_as_protobuf_does() {
         wrong.len(),
         wrong.join("\n")
     );
+}
+
+/// The same values and messages, by the method each row binds, with the closure check in front.
+#[test]
+fn the_kinds_own_value_rows_pass() {
+    let mut pools = HashMap::new();
+    let mut wrong = Vec::new();
+    let mut rows = 0;
+    for line in KIND_ROWS.lines() {
+        let columns: Vec<&str> = line.split('\t').collect();
+        if let ["set", name, form, content] = columns[..] {
+            let pool = match form {
+                "json" => descriptor::pool(JsonValue::parse(content).expect("JSON").view()),
+                _ => editions::Set::decode(unhex(content).as_slice())
+                    .map(|set| descriptor::build_files(set.file))
+                    .expect("a descriptor set"),
+            };
+            pools.insert(name, pool.unwrap_or_else(|error| panic!("{name}: {error}")));
+            continue;
+        }
+        let [id, set, selector, direction, payload, expected] = columns[..] else {
+            panic!("{line:?}");
+        };
+        rows += 1;
+        let method = descriptor::method(&pools[set], selector).expect(selector);
+        let message = match direction {
+            "wire" => method.output(),
+            _ => method.input(),
+        };
+        let ours = match descriptor::check_range(&method) {
+            Ok(()) => answer(&message, direction, payload),
+            Err(error) => error.to_string(),
+        };
+        let passes = ours == read(direction, expected);
+        if passes == GAPS.iter().any(|(gap, _)| *gap == id) {
+            wrong.push(format!(
+                "{id} {direction} {payload}\n  ours {ours}\n  want {expected}"
+            ));
+        }
+    }
+    assert!(rows > 150, "{rows} rows");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

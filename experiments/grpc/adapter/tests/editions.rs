@@ -1,115 +1,88 @@
-//! Every syntax protoc emits, by the bound method's own closure.
+//! Descriptor sets in every syntax, as protoc writes them and as it never would.
 //!
 //! `tests/editions` holds descriptor sets in canonical JSON, compiled by protoc 33.4 from the
 //! schemas in `matrix.py` (`matrix.py make --protoc $(command -v protoc) --out DIR`, which also
 //! checks named facts in protoc's bytes and that protoc rejects the 16 schemas it must). Each
 //! declares `Probe/Call`, whose request is the subject, and `Probe/Plain`, which reaches one
-//! empty message and stays in range whatever `Call` does.
+//! empty message.
 use grpc_kind_trial::{Catalog, ResolveError};
 use openbindings::JsonValue;
 
-/// `None`: `Call` is in range. Otherwise what its refusal says.
-const SETS: &[(&str, &str, Option<&str>)] = &[
-    (
-        "proto2_plain",
-        include_str!("editions/proto2_plain.json"),
-        None,
-    ),
+const SETS: &[(&str, &str)] = &[
+    ("proto2_plain", include_str!("editions/proto2_plain.json")),
     (
         "proto2_required",
         include_str!("editions/proto2_required.json"),
-        Some("required presence"),
     ),
-    (
-        "proto2_group",
-        include_str!("editions/proto2_group.json"),
-        Some("is a group"),
-    ),
+    ("proto2_group", include_str!("editions/proto2_group.json")),
     (
         "proto2_outside",
         include_str!("editions/proto2_outside.json"),
-        None,
     ),
     (
         "proto2_extension",
         include_str!("editions/proto2_extension.json"),
-        None,
     ),
     (
         "proto3_optional",
         include_str!("editions/proto3_optional.json"),
-        None,
     ),
     // Custom options stripped, with protoc's own descriptor.proto still in the set.
     (
         "proto3_options",
         include_str!("editions/proto3_options.json"),
-        None,
     ),
     (
         "edition2023_default",
         include_str!("editions/edition2023_default.json"),
-        None,
     ),
     (
         "edition2023_features",
         include_str!("editions/edition2023_features.json"),
-        None,
     ),
     (
         "edition2023_required",
         include_str!("editions/edition2023_required.json"),
-        Some("required presence"),
     ),
     (
         "edition2023_delimited",
         include_str!("editions/edition2023_delimited.json"),
-        Some("is a group"),
     ),
     (
         "edition2023_json_legacy",
         include_str!("editions/edition2023_json_legacy.json"),
-        Some("JSON form"),
     ),
     (
         "edition2024_default",
         include_str!("editions/edition2024_default.json"),
-        None,
     ),
     (
         "edition2024_visibility",
         include_str!("editions/edition2024_visibility.json"),
-        None,
     ),
     (
         "mixed_proto3_proto2",
         include_str!("editions/mixed_proto3_proto2.json"),
-        Some("required presence"),
     ),
     (
         "mixed_2023_rider",
         include_str!("editions/mixed_2023_rider.json"),
-        None,
     ),
     (
         "mixed_2024_rider",
         include_str!("editions/mixed_2024_rider.json"),
-        None,
     ),
     (
         "mixed_2023_root",
         include_str!("editions/mixed_2023_root.json"),
-        Some("required presence"),
     ),
     (
         "public_one_hop",
         include_str!("editions/public_one_hop.json"),
-        None,
     ),
     (
         "public_two_hop",
         include_str!("editions/public_two_hop.json"),
-        None,
     ),
 ];
 
@@ -124,32 +97,15 @@ fn ranges(content: &str) -> Result<Ranges, ResolveError> {
     )
 }
 
+/// Required fields, groups and `LEGACY_BEST_EFFORT` are in range (GRPC-P-16).
 #[test]
-fn a_set_builds_and_only_the_bound_closure_is_judged() {
+fn every_set_protoc_makes_builds_with_both_methods_in_range() {
+    let in_range = |name: &str| (format!("matrix.Probe/{name}"), Ok(()));
     let mut wrong = Vec::new();
-    for (name, content, refused) in SETS {
-        let ranges = match ranges(content) {
-            Ok(ranges) => ranges,
-            Err(error) => {
-                wrong.push(format!("{name}: the set is refused: {error}"));
-                continue;
-            }
-        };
-        let [(call, call_range), (plain, plain_range)] = ranges.as_slice() else {
-            panic!("{name}: {ranges:?}");
-        };
-        assert_eq!(
-            (call.as_str(), plain.as_str()),
-            ("matrix.Probe/Call", "matrix.Probe/Plain")
-        );
-        assert_eq!(plain_range, &Ok(()), "{name}");
-        let as_expected = match (refused, call_range) {
-            (None, Ok(())) => true,
-            (Some(why), Err(ResolveError::SchemaRange(text))) => text.contains(why),
-            _ => false,
-        };
-        if !as_expected {
-            wrong.push(format!("{name}: {call_range:?}"));
+    for (name, content) in SETS {
+        let ranges = ranges(content);
+        if ranges != Ok(vec![in_range("Call"), in_range("Plain")]) {
+            wrong.push(format!("{name}: {ranges:?}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -221,8 +177,27 @@ fn a_later_edition_is_out_of_range_and_does_not_withhold_the_set() {
     let ranges = ranges(&later).expect("the set builds");
     for (method, range) in ranges {
         assert!(
-            matches!(&range, Err(ResolveError::SchemaRange(text)) if text.contains("JSON form")),
+            matches!(&range, Err(ResolveError::SchemaRange(text)) if text.contains("edition")),
             "{method}: {range:?}"
         );
     }
+}
+
+/// Message sets are not covered yet. That refuses the method reaching one and no other.
+#[test]
+fn one_message_out_of_range_leaves_the_other_methods() {
+    let set = set(
+        "",
+        r#""label":"LABEL_OPTIONAL"}]},{"name":"Bag","options":{"messageSetWireFormat":true},"field":[{"name":"n","number":1,"type":"TYPE_INT32","label":"LABEL_OPTIONAL""#,
+    )
+    .replace(
+        r#""inputType":".matrix.Ask""#,
+        r#""inputType":".matrix.Bag""#,
+    );
+    let ranges = ranges(&set).expect("the set builds");
+    assert!(
+        matches!(&ranges[0].1, Err(ResolveError::SchemaRange(text)) if text.contains("message set")),
+        "{ranges:?}"
+    );
+    assert_eq!(ranges[1].1, Ok(()));
 }

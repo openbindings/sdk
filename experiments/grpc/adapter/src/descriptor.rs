@@ -3,9 +3,9 @@
 //! the bound closure.
 use std::{collections::HashSet, sync::LazyLock};
 
-use openbindings::{JsonKind, JsonRef};
+use openbindings::JsonRef;
 use prost::Message as _;
-use prost_reflect::{Cardinality, DescriptorPool, Kind, MethodDescriptor};
+use prost_reflect::{DescriptorPool, Kind, MessageDescriptor, MethodDescriptor};
 
 use crate::{
     editions::{self, File},
@@ -21,18 +21,33 @@ const EDITIONS_LOST: &str = "a descriptor set carrying an Editions file (syntax 
 const EMPTY_SYNTAX_SET: &str = "a descriptor set carrying a file with an explicitly empty syntax; \
      prost-reflect 0.16.5 cannot build it, so the whole set is withheld";
 
-/// `descriptor.proto` as protoc 33.4 compiles it. The copy in prost-reflect 0.16.5 is older
-/// and refuses the members a compiler writes for edition 2024.
-static DESCRIPTOR_PROTO: LazyLock<DescriptorPool> = LazyLock::new(|| {
-    DescriptorPool::decode(include_bytes!("descriptor_proto.binpb").as_slice())
-        .expect("the descriptor.proto in this crate builds")
+/// The files under `google/protobuf/` that protobuf distributes, `descriptor.proto` of
+/// v35.0 among them. `tests/oracle/README.md` says how the copy was made.
+static BUNDLED: &[u8] = include_bytes!("google_protobuf.binpb");
+
+/// The bundled files, imports first.
+static BUNDLED_FILES: LazyLock<Vec<File>> = LazyLock::new(|| {
+    editions::Set::decode(BUNDLED)
+        .expect("the bundled files decode")
+        .file
 });
 
-/// GRPC-D-01 object carriage: a `google.protobuf.FileDescriptorSet` in canonical JSON.
-/// Unknown members are refused by the parser's default options; bracket-keyed
-/// extension members are refused here, before parsing.
+/// The bundled files as a pool, for reading `content`. The `descriptor.proto` inside
+/// prost-reflect 0.16.5 is older and refuses members a compiler writes for edition 2024.
+static DESCRIPTOR_PROTO: LazyLock<DescriptorPool> =
+    LazyLock::new(|| DescriptorPool::decode(BUNDLED).expect("the bundled files build"));
+
+/// Whether a member `[name]` of `message` is a custom option in `content`, which GRPC-D-09
+/// ignores whatever its value: an extension of an options message or of `features`.
+pub(crate) fn is_custom_option(message: &MessageDescriptor, name: &str) -> bool {
+    name.starts_with('[')
+        && *message.parent_pool() == *DESCRIPTOR_PROTO
+        && message.extension_ranges().next().is_some()
+}
+
+/// GRPC-D-09: object `content`, a `google.protobuf.FileDescriptorSet` in ProtoJSON. Unknown
+/// members are refused by the parser's default options, but for custom options.
 pub(crate) fn pool(content: JsonRef<'_>) -> Result<DescriptorPool, ResolveError> {
-    refuse_extension_members(content)?;
     let set_type = (DESCRIPTOR_PROTO.get_message_by_name("google.protobuf.FileDescriptorSet"))
         .expect("descriptor.proto declares it");
     let set = protojson::message_from_json(set_type, content).map_err(|error| {
@@ -60,10 +75,37 @@ pub(crate) fn build(set: prost_types::FileDescriptorSet) -> Result<DescriptorPoo
 /// The pool builder, for embedded and reflected sets alike.
 pub(crate) fn build_files(mut file: Vec<File>) -> Result<DescriptorPool, ResolveError> {
     check_syntax(&file)?;
+    add_bundled(&mut file);
     file.iter_mut().try_for_each(editions::lower)?;
     imports::make_direct(&mut file)?;
     DescriptorPool::decode(editions::Set { file }.encode_to_vec().as_slice())
         .map_err(|error| ResolveError::Descriptor(error.to_string()))
+}
+
+/// Adds the bundled files a set lacks: those it imports (GRPC-D-09), and those whose types
+/// an `Any` may name without an import (GRPC-P-39). What the set declares stands, under any
+/// file name, and a bundled file that would declare it again stays out with those that
+/// import it.
+fn add_bundled(files: &mut Vec<File>) {
+    let types = |file: &File| -> Vec<String> {
+        let messages = file.message_type.iter().map(|message| message.name());
+        let enums = file.enum_type.iter().map(|enumeration| enumeration.name());
+        (messages.chain(enums))
+            .map(|name| format!("{}.{name}", file.package()))
+            .collect()
+    };
+    let mut names: HashSet<String> = files.iter().map(|file| file.name().to_owned()).collect();
+    let mut declared: HashSet<String> = files.iter().flat_map(types).collect();
+    for file in &*BUNDLED_FILES {
+        if !names.contains(file.name())
+            && file.dependency.iter().all(|import| names.contains(import))
+            && !types(file).iter().any(|name| declared.contains(name))
+        {
+            names.insert(file.name().to_owned());
+            declared.extend(types(file));
+            files.push(file.clone());
+        }
+    }
 }
 
 /// Every file's `syntax`, before the pool builder sees the set. prost-reflect 0.16.5
@@ -86,32 +128,6 @@ fn check_syntax(files: &[File]) -> Result<(), ResolveError> {
         }
     }
     limitation.map_or(Ok(()), |form| Err(ResolveError::NotCovered(form)))
-}
-
-fn refuse_extension_members(root: JsonRef<'_>) -> Result<(), ResolveError> {
-    let mut pending = vec![root];
-    while let Some(value) = pending.pop() {
-        match value.kind() {
-            JsonKind::Object => {
-                for member in value.members().expect("object members") {
-                    if member
-                        .name
-                        .as_str()
-                        .is_some_and(|name| name.starts_with('['))
-                    {
-                        return Err(ResolveError::Descriptor(format!(
-                            "extension member {} is refused; carry option-stripped descriptors",
-                            member.name.text()
-                        )));
-                    }
-                    pending.push(member.value);
-                }
-            }
-            JsonKind::Array => pending.extend(value.elements().expect("array elements")),
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
 /// GRPC-D-03 grammar: `<fully-qualified-service>/<method>`, split at its one `/`.
@@ -146,47 +162,29 @@ pub(crate) fn method(
         .ok_or_else(|| ResolveError::UnknownSelector(selector.to_owned()))
 }
 
-/// The accepted schema range, evaluated over the bound method's transitive message
-/// closure only. Files outside it never refuse the binding.
+/// GRPC-P-16, evaluated over the bound method's closure only: every message and enum the
+/// schema language has is accepted. What remains is what this adapter does not cover yet.
 pub(crate) fn check_range(method: &MethodDescriptor) -> Result<(), ResolveError> {
+    let refuse = |name: &str, why: Option<&str>| match why {
+        None => Ok(()),
+        Some(why) => Err(ResolveError::SchemaRange(format!("{name} {why}"))),
+    };
     let mut seen = HashSet::new();
     let mut pending = vec![method.input(), method.output()];
     while let Some(message) = pending.pop() {
         if !seen.insert(message.full_name().to_owned()) {
             continue;
         }
-        check_json_format(message.full_name(), editions::json_format(&message))?;
+        refuse(message.full_name(), editions::uncovered(&message))?;
         for field in message.fields() {
-            if field.is_group() {
-                return Err(ResolveError::SchemaRange(format!(
-                    "{} is a group",
-                    field.full_name()
-                )));
-            }
-            if field.cardinality() == Cardinality::Required {
-                return Err(ResolveError::SchemaRange(format!(
-                    "{} has required presence",
-                    field.full_name()
-                )));
-            }
             match field.kind() {
                 Kind::Message(nested) => pending.push(nested),
                 Kind::Enum(declared) => {
-                    check_json_format(declared.full_name(), editions::enum_json_format(&declared))?;
+                    refuse(declared.full_name(), editions::uncovered_enum(&declared))?;
                 }
                 _ => {}
             }
         }
     }
     Ok(())
-}
-
-/// `None` is a type outside Editions files, which carry no such setting.
-fn check_json_format(name: &str, format: Option<i32>) -> Result<(), ResolveError> {
-    match format {
-        None | Some(editions::JSON_ALLOW) => Ok(()),
-        Some(_) => Err(ResolveError::SchemaRange(format!(
-            "{name} is declared in an Editions file that does not give it a JSON form"
-        ))),
-    }
 }
