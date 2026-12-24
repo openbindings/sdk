@@ -43,6 +43,10 @@ const SETS: &[(&str, &str)] = &[
         include_str!("editions/edition2023_features.json"),
     ),
     (
+        "edition2023_file_features",
+        include_str!("editions/edition2023_file_features.json"),
+    ),
+    (
         "edition2023_required",
         include_str!("editions/edition2023_required.json"),
     ),

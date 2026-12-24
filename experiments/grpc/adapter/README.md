@@ -242,8 +242,7 @@ All of these are refused before dispatch unless noted:
 - A number other than 0 for a `google.protobuf.NullValue`.
 - Custom options are dropped from a set, whatever their value.
 - **Wider than its cause:** a carried set that prost-reflect's pool builder rejects,
-  such as one that declares a name twice, or names a type of a file it has and does not
-  import, refuses every binding of that source.
+  such as one that declares a name twice, refuses every binding of that source.
   The candidate's smallest-unit confinement is not implemented for that case.
 - A stream reset with `NO_ERROR` is reported as a missing status, because hyper hands it
   on as an ordinary end.

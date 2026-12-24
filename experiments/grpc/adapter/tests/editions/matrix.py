@@ -132,6 +132,21 @@ message Ask {
          "matrix.Ask.implicit features.field_presence = 2",
          "matrix.Ask.expanded features.repeated_field_encoding = 2",
          "matrix.Ask.loose features.utf8_validation = 3"], IN, LIBRARY),
+    "edition2023_file_features": Case(
+        {"case.proto": case(E23, """option features.field_presence = IMPLICIT;
+option features.enum_type = CLOSED;
+option features.repeated_field_encoding = EXPANDED;
+option features.message_encoding = DELIMITED;
+enum Kind { KIND_ONE = 1; }
+message Inner { string id = 1; }
+message Ask {
+  string implicit = 1;
+  repeated Kind kinds = 2;
+  Inner inner = 3;
+}""")},
+        ["case.proto features.field_presence = 2", "case.proto features.enum_type = 2",
+         "case.proto features.repeated_field_encoding = 2", "case.proto features.message_encoding = 2"],
+        OUT, BOTH),
     "edition2023_required": Case(
         {"case.proto": case(E23, "message Ask { string id = 1 [features.field_presence = LEGACY_REQUIRED]; }")},
         ["matrix.Ask.id features.field_presence = 3"], OUT, BOTH),

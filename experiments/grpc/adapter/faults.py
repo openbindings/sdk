@@ -741,8 +741,8 @@ FAULTS = [
         ['--lib'],
         'an_undeclared_type_refuses_the_methods_that_need_it_and_no_other',
         'src/undeclared.rs',
-        'if imports_missing {',
-        'if false && imports_missing {',
+        '        file.dependency.extend(added);\n',
+        '',
     ),
     # a field with another wire type refuses the message
     Fault(
@@ -871,14 +871,6 @@ FAULTS = [
         '            JsonKind::Object if false && self.is_empty_any() =>',
     ),
     # a FieldMask path is changed on the way
-    Fault(
-        'mask-in',
-        ['--lib'],
-        'the_kinds_own_value_rows_pass',
-        'src/protojson.rs',
-        '            if text.contains(\'_\') {',
-        '            if false && text.contains(\'_\') {',
-    ),
     Fault(
         'mask-out',
         ['--lib'],

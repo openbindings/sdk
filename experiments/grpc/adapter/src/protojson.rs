@@ -290,18 +290,19 @@ impl Serialize for Printed<'_> {
     }
 }
 
-/// GRPC-P-64: whether `path` is names of ASCII letters, digits and underscores, joined by dots.
+/// GRPC-P-64: whether `path` is names of ASCII letters, digits and underscores, joined by dots,
+/// or `*`, which stands for every field.
 fn is_path(path: &str) -> bool {
-    path.split('.').all(|name| {
-        !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    })
+    path == "*"
+        || path.split('.').all(|name| {
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
 }
 
-/// GRPC-P-64: whether a `snake_case` path is itself again after `lowerCamelCase`.
+/// GRPC-P-64: whether a path has a JSON form. The library refuses the others whose change of
+/// case does not come back, and loses an underscore at the end of a name.
 fn comes_back(path: &str) -> bool {
-    is_path(path)
-        && !path.contains(|c: char| c.is_ascii_uppercase())
-        && (path.split('_').skip(1)).all(|part| part.starts_with(|c: char| c.is_ascii_lowercase()))
+    is_path(path) && !path.split('.').any(|name| name.ends_with('_'))
 }
 
 /// The types with a JSON form of their own, which an `Any` carries in a `value` member.
@@ -914,13 +915,8 @@ fn check_text(name: &str, text: &str) -> Result<(), String> {
                 return Err(format!("{text:?} is a leap second"));
             }
         }
-        "google.protobuf.FieldMask" => {
-            if text.contains('_') {
-                return Err("a FieldMask path is written in lowerCamelCase".to_owned());
-            }
-            if !text.is_empty() && !text.split(',').all(is_path) {
-                return Err(format!("{text:?} is no list of FieldMask paths"));
-            }
+        "google.protobuf.FieldMask" if !text.is_empty() && !text.split(',').all(is_path) => {
+            return Err(format!("{text:?} is no list of FieldMask paths"));
         }
         _ => {}
     }
@@ -3616,6 +3612,16 @@ mod value_gaps {
         let wire = b"\x0a\x0b\x0a\x09unit_cost";
         assert_sent(&update, r#"{"mask":"unitCost"}"#, wire);
         assert_answered(&update, wire, "mask", "unitCost");
+        for lost in [
+            "",
+            "unit_cost_",
+            "unit_.cost",
+            "unit..cost",
+            "unit-cost",
+            "unit.*",
+        ] {
+            assert!(!comes_back(lost), "{lost:?}");
+        }
     }
 }
 
