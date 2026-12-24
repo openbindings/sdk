@@ -6,6 +6,10 @@ server writes down what it saw: each call, each message, how the call ended. Wit
 writes HTTP/2 frames by hand, for answers grpc-go would never give. [main.go](main.go) and
 [raw.go](raw.go) list the scripts and the events.
 
+With `-cases` it serves one of the kind's conformance cases, over TLS or not: the test tells
+it the case on standard input, and it does each step in frames of its own. It answers
+reflection from the case's schema. [cases.go](cases.go) lists what it takes and writes.
+
 It listens on 127.0.0.1 only and ends when its standard input ends, or after two minutes.
 
 ```sh

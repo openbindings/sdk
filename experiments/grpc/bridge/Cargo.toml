@@ -30,8 +30,11 @@ tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
 # How a caller ended its input (`../adapter/tests/input_end`). Both are already in the graph.
 h2 = "0.4"
 http-body = "1"
+# The evaluator a host supplies, for the kind's cases.
+openbindings-jsonata = { git = "https://github.com/openbindings/openapi", rev = "c51ecf8f5ea3184ef18955ea4afc3412327869ae" }
 prost = "0.14.6"
 prost-types = "0.14.6"
+serde = { version = "1", features = ["derive"] }
 tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls = "0.26.6"
 tokio-stream = { version = "0.1.19", features = ["net"] }
@@ -39,6 +42,11 @@ tonic = { version = "0.14.9", features = ["tls-connect-info"] }
 tonic-prost = "0.14.9"
 # The synthetic reflection servers only.
 tonic-reflection = "0.14.9"
+
+# The kind's conformance cases, each a test of its own (tests/cases/README.md).
+[[test]]
+name = "cases"
+harness = false
 
 [build-dependencies]
 tonic-prost-build = "0.14.9"
