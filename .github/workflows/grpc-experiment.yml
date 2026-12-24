@@ -57,7 +57,11 @@ jobs:
           curl --fail --silent --show-error --location --retry 3 --output "$file" \
             "https://github.com/protocolbuffers/protobuf/releases/download/v33.4/$file"
           echo "$sum  $file" | sha256sum --check --strict
-          unzip -q "$file" -d protoc
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z x -oprotoc "$file"
+          else
+            unzip -q "$file" -d protoc
+          fi
           protoc/bin/protoc --version
           echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
       # Every step below runs for every crate, also after a failure.
@@ -116,7 +120,11 @@ jobs:
           curl --fail --silent --show-error --location --retry 3 --output "$file" \
             "https://github.com/protocolbuffers/protobuf/releases/download/v33.4/$file"
           echo "$sum  $file" | sha256sum --check --strict
-          unzip -q "$file" -d protoc
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z x -oprotoc "$file"
+          else
+            unzip -q "$file" -d protoc
+          fi
           protoc/bin/protoc --version
           echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
       # A test that fails anyway would seem to catch its fault.
