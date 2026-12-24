@@ -50,7 +50,7 @@ enum Verdict {
 
 /// The cases, by file, with how many each has to hold.
 const FILES: [(&str, usize, &str); 6] = [
-    ("data", 160, include_str!("kind/data.json")),
+    ("data", 161, include_str!("kind/data.json")),
     ("input", 93, include_str!("kind/input.json")),
     ("output", 48, include_str!("kind/output.json")),
     ("exchange", 95, include_str!("kind/exchange.json")),
