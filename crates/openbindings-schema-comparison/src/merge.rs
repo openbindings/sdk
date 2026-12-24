@@ -57,10 +57,12 @@ fn all_of_inner(
     // A singleton can carry its mark through the unwrap. Enum reduction
     // still applies inside its body.
     if siblings.is_empty() && branches.len() == 1 {
-        let mut branch = branches
-            .pop()
-            .expect("sole branch")
-            .owned(depth + 1, attempt)?;
+        let branch = branches.pop().expect("sole branch");
+        // Without an enum to reduce, a shared target stays shared.
+        if !matches!(branch.body(), Value::Object(map) if get(map, "enum").is_some()) {
+            return Ok(branch);
+        }
+        let mut branch = branch.owned(depth + 1, attempt)?;
         if let Value::Object(map) = body_mut(&mut branch) {
             deduplicate_enum(map, depth + 1, attempt)?;
         }

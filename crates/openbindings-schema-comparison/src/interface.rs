@@ -435,10 +435,7 @@ pub fn check_interface_with_control(
                 // Only the final reason, its decision or a failure location escapes this slot.
                 // Scratch and intermediate diagnostics have already been dropped.
                 let retained = match &result {
-                    Ok(comparison) => comparison
-                        .reason()
-                        .map_or(0, str::len)
-                        .saturating_add(comparison.decision().map_or(0, Decision::retained_bytes)),
+                    Ok(comparison) => comparison.retained_bytes(),
                     Err(failure) => failure.retained_bytes(),
                 };
                 attempt.retain(retained)?;
