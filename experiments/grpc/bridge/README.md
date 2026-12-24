@@ -7,9 +7,9 @@ roles at `aa7bffa2`: `Bridge` is a `BindingInvoker`, `Puller` is a `SourcePuller
 
 ## Host and context
 
-`Host::new(reach, deadline)` holds the host's limits and nothing else: where calls may go
+`Host::new(reach, deadline)` holds the host's limits and rules: where calls may go
 (`Reach::Only(address)` or `Reach::AnyLoopback`), how long one may take, and optionally the size
-of a message. It holds no credential and no consent. Those belong to one attempt, arrive as its
+of a message. It holds no credential. Those belong to one attempt, arrive as its
 context and go with it, so the context of one caller or registration cannot reach another.
 
 | Context member | Meaning |
@@ -26,6 +26,10 @@ JSON form yet, so this one is the trial's own.
 What a call lacks is reported as one `CONTEXT_REQUIRED` with a message and a schema, before
 anything is dialed. It asks for `transport` when the source names a bare `host:port`, and for
 `reflection` when the source holds no schema. `handle_preflight` gives the same answer.
+
+The question about reflection is the host's rule and no part of the kind.
+`Host::with_reflection(Reflection::SameServer)` lets the server that the calls go to be asked
+without it. The default, `Reflection::Ask`, always asks.
 
 Reflection asks `grpc.reflection.v1`, and `v1alpha` only if the server ends `v1` with
 `UNIMPLEMENTED`. It carries the attempt's own metadata. A source with a schema is never reflected.

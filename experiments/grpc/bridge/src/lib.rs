@@ -28,7 +28,7 @@ use std::{
     task::Poll,
 };
 
-pub use context::{Host, Reach};
+pub use context::{Host, Reach, Reflection};
 use context::{Needs, Problem, Supplied};
 use grpc_kind_trial::{
     Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, Outputs, PROTOTYPE_KIND,
@@ -79,7 +79,10 @@ impl Bridge {
         };
         let needs = Needs {
             transport: !location.contains("://") && !supplied.settles_transport(),
-            reflection: resolved.is_none() && supplied.reflection.is_none(),
+            // Reflection goes where the call goes (GRPC-P-18), so it is the same server.
+            reflection: resolved.is_none()
+                && supplied.reflection.is_none()
+                && !self.host.reflects_unasked(),
         };
         if let Some(challenge) = needs.challenge(&location) {
             return Err(Stop::Needs(challenge));

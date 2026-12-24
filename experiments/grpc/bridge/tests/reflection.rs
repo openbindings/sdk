@@ -17,7 +17,9 @@ use grpc_kind_trial::{
     Code, ConnectFailure, Failure, GrpcBinding, LocalFailure, ReflectionFailure, ReflectionVersion,
     ResolveError,
 };
-use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, PullProblem, Puller, Reach, STATUS};
+use grpc_sdk_bridge_trial::{
+    AdapterOutcome, Bridge, Host, PullProblem, Puller, Reach, Reflection, STATUS,
+};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use openbindings_context::Context;
 use openbindings_invocation::{
@@ -427,6 +429,49 @@ async fn a_missing_schema_is_a_need_the_call_reports_before_it_dials() {
         ))
     ));
     assert_eq!(peer.seen.counts(), (0, 0, 0, 0));
+}
+
+/// A host can let the call's own server be asked without a question. The schema is asked
+/// for where the call goes and with what the call carries, and nowhere else.
+#[tokio::test]
+async fn a_host_can_allow_the_calls_own_server_to_be_asked() {
+    let (peer, other) = (Peer::reflecting().await, Peer::reflecting().await);
+    let allowing =
+        |reach| DefaultOperationInvoker::new(Bridge::new(allow(Host::new(reach, DEADLINE))));
+    let document = plaintext(LOCATION_ONLY, &peer);
+    let alice = Some(r#"{"metadata":{"authorization":"alice"}}"#);
+    let invoker = allowing(Reach::AnyLoopback);
+    let got = call(&invoker, request(&document, "lookup", alice), TEA).await;
+    assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
+    assert_eq!(peer.seen.v1.entries(), ["alice"]);
+    assert_eq!(peer.seen.calls.entries(), ["alice"]);
+
+    // The host's calls go to one server, and the source names another. Neither hears of
+    // the credential.
+    let elsewhere = allowing(Reach::Only(other.address));
+    let got = call(&elsewhere, request(&document, "lookup", alice), TEA).await;
+    assert_eq!(got.code(), "ERR_REFUSED");
+    assert_eq!(peer.seen.v1.count(), 1);
+    assert_eq!(other.seen.counts(), (0, 0, 0, 0));
+
+    // "No" still counts, and a bare address is still a question.
+    let declined = request(&document, "lookup", Some(r#"{"reflection":false}"#));
+    assert_eq!(call(&invoker, declined, TEA).await.code(), "ERR_REFUSED");
+    let bare = self::document(LOCATION_ONLY, &peer.address.to_string());
+    let got = call(&invoker, request(&bare, "lookup", None), TEA).await;
+    let needs = at(&got.challenge(), "/schema/required");
+    assert_eq!(needs, r#"["transport"]"#);
+
+    // A pull asks the server that the source's calls go to, by the same rule.
+    let request = PullRequest::new(address_only(&format!("grpc://{}", peer.address)), "rpc");
+    let puller = Puller::new(allow(Host::new(Reach::AnyLoopback, DEADLINE)));
+    let pulled = bounded(puller.pull_source(request, CancellationToken::new())).await;
+    assert!(matches!(pulled, Ok(PullOutcome::Pulled(_))));
+    assert_eq!((peer.seen.v1.count(), peer.seen.calls.count()), (2, 1));
+}
+
+fn allow(host: Host) -> Host {
+    host.with_reflection(Reflection::SameServer)
 }
 
 #[tokio::test]

@@ -144,7 +144,8 @@ impl Puller {
                     "the source holds no schema, and reflection was refused",
                 )));
             }
-            (_, given) => given == Some(true),
+            // The source's own address, which is where its calls go.
+            (_, given) => given == Some(true) || self.host.reflects_unasked(),
         };
         let grant = self.host.grant(&location, &supplied)?;
         let needs = Needs {

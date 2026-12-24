@@ -30,13 +30,25 @@ pub enum Reach {
     AnyLoopback,
 }
 
-/// The host's limits for every attempt. It holds no metadata and no consent: both
-/// belong to one attempt and arrive with it.
+/// Whether a server may be asked for its schema before anybody agreed to it. This is a
+/// host's rule. The kind has none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reflection {
+    /// Never. The attempt reports the need.
+    #[default]
+    Ask,
+    /// Yes, if it is the server that the calls go to. Any other is asked about.
+    SameServer,
+}
+
+/// The host's limits and rules for every attempt. It holds no metadata: that belongs to
+/// one attempt and arrives with it.
 #[derive(Clone, Copy, Debug)]
 pub struct Host {
     reach: Reach,
     deadline: Duration,
     max_message_bytes: Option<usize>,
+    reflection: Reflection,
 }
 
 impl Host {
@@ -46,7 +58,18 @@ impl Host {
             reach,
             deadline,
             max_message_bytes: None,
+            reflection: Reflection::default(),
         }
+    }
+    /// When a server may be asked for its schema; [`Reflection::Ask`] otherwise.
+    #[must_use]
+    pub fn with_reflection(mut self, rule: Reflection) -> Self {
+        self.reflection = rule;
+        self
+    }
+    /// Whether the server that the calls go to may be asked without a question.
+    pub(crate) fn reflects_unasked(&self) -> bool {
+        self.reflection == Reflection::SameServer
     }
     /// Bound each message; the adapter's own bound otherwise.
     #[must_use]
