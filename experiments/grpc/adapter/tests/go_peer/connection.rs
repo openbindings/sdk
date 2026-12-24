@@ -148,10 +148,12 @@ async fn a_malformed_answer_is_named_for_what_it_is() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// CANCEL after a value, and a status in the headers of an answer that goes on: what
-/// each is called is printed, and it is no success.
+/// CANCEL after a value, and a status in the headers of an answer that goes on. The final
+/// status comes with the end of the answer, so none of these is a success, and what each is
+/// called is printed.
 #[tokio::test]
 async fn an_odd_end_is_never_a_success() {
+    let mut wrong = Vec::new();
     for script in [
         "headers;message 1;rst 8",
         "headers grpc-status=0;message 1;trailers grpc-status=14",
@@ -162,9 +164,12 @@ async fn an_odd_end_is_never_a_success() {
         let peer = Peer::start(&["-raw"]).await;
         let (got, ended) = rest(&mut peer.single(MANY, &format!("request;{script}"))).await;
         println!("caller: {script}: {got:?} {ended:?}");
-        assert!(ended.is_err(), "{script}: {got:?}");
+        if ended.is_ok() {
+            wrong.push((script, got));
+        }
         assert_eq!(peer.finish().await.calls(), [MANY], "{script}");
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// A status written by hand, with and without a body before it, is the server's.

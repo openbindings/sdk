@@ -4,7 +4,9 @@ use std::time::{Duration, Instant};
 
 use grpc_kind_trial::{Code, Failure, LocalFailure};
 
-use crate::peer::{MANY, ONE, Peer, TALK, local, output, rest, start_single, start_talk, status};
+use crate::peer::{
+    MANY, ONE, Peer, TALK, output, rest, start_single, start_talk, status, timed_out,
+};
 
 const SHORT: Duration = Duration::from_millis(700);
 
@@ -24,11 +26,7 @@ async fn the_callers_deadline_ends_a_server_that_never_does() {
         let took = began.elapsed();
         println!("caller: {ended:?} after {took:?}");
         assert_eq!(got, values);
-        assert!(
-            ended == local(LocalFailure::DeadlineElapsed)
-                || ended == status(Code::DeadlineExceeded),
-            "{ended:?}"
-        );
+        assert!(timed_out(&ended), "{ended:?}");
         assert!(took >= SHORT && took < 3 * SHORT, "{took:?}");
         peer.event("done", |_| true).await;
         let log = peer.finish().await;

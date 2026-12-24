@@ -11,7 +11,7 @@ use tokio::time::sleep;
 
 use crate::peer::{
     DEADLINE, GATHER, Log, MANY, ODD_ONE, ONE, Peer, TALK, bounded, item, local, no_status, output,
-    rest, start_gather, start_single, start_talk, status,
+    rest, start_gather, start_single, start_talk, status, timed_out,
 };
 
 const SHORT: Duration = Duration::from_millis(300);
@@ -176,7 +176,7 @@ async fn unread_values_survive_an_end_without_a_status() {
         ("fin", DEADLINE, no_status(NoStatus::ConnectionLost)),
         ("rst 2", DEADLINE, no_status(NoStatus::Reset { code: 2 })),
         ("rst 8", DEADLINE, no_status(NoStatus::Reset { code: 8 })),
-        ("goaway 0 0", DEADLINE, no_status(NoStatus::ConnectionLost)),
+        ("goaway 0 0", DEADLINE, no_status(NoStatus::Missing)),
     ] {
         for method in [MANY, TALK] {
             let mut peer = raw().await;
@@ -193,6 +193,27 @@ async fn unread_values_survive_an_end_without_a_status() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Messages of a few bytes, each in a frame of its own and all within the window, while the
+/// caller stands still. They end nothing, and none is lost.
+#[tokio::test]
+async fn many_tiny_messages_wait_for_a_slow_caller() {
+    let peer = raw().await;
+    let script = "request;headers;tiny 20000;trailers grpc-status=0";
+    let mut outputs = peer.single(MANY, script);
+    assert_eq!(output(&mut outputs).await, 1);
+    sleep(Duration::from_millis(1500)).await;
+    let (values, ended) = rest(&mut outputs).await;
+    let log = peer.finish().await;
+    let goaway: Vec<_> = log.events("goaway").map(|record| &record["code"]).collect();
+    println!(
+        "caller: {} more values, {ended:?}; its GOAWAY: {goaway:?}",
+        values.len()
+    );
+    assert_eq!(ended, Ok(()));
+    assert!(values.into_iter().eq(2..=20000));
+    assert_eq!(log.calls(), [MANY]);
 }
 
 /// The same when this side ends the call over an input it cannot send.
@@ -269,14 +290,20 @@ async fn an_answer_cut_short_is_a_failure_and_is_not_sent_again() {
     let reset = |code| NoStatus::Reset { code };
     let mut wrong = Vec::new();
     for (method, script, values, why) in [
-        // The HTTP library shows NO_ERROR as an ordinary end, here without a status.
+        // The HTTP library shows NO_ERROR as an ordinary end, here without a status. That
+        // holds for a reset and for a GOAWAY once the answer has begun.
         (ONE, "headers;message 1;rst 0", vec![], NoStatus::Missing),
         (ONE, "goaway 1 0;fin", vec![], lost),
         (ONE, "goaway 1 0;sleep 50;fin", vec![], lost),
         (ONE, "fin", vec![], lost),
         (ONE, "headers x-request-id=r-1;rst 7", vec![], reset(7)),
         (MANY, "headers;message 1;rst 7", vec![1], reset(7)),
-        (MANY, "headers;message 1;goaway 0 0;fin", vec![1], lost),
+        (
+            MANY,
+            "headers;message 1;goaway 0 0;fin",
+            vec![1],
+            NoStatus::Missing,
+        ),
     ] {
         let peer = raw().await;
         let script = format!("request;{script}|request;{ANSWERED}");
@@ -304,6 +331,9 @@ async fn a_refusal_after_the_callers_own_end_is_not_sent_again() {
     peer.event("done", |_| true).await;
     let log = peer.finish().await;
     assert_eq!(received(&log), [[1]]);
+    // A cancellation, in HTTP/2's own word for it (gRPC over HTTP/2, "Errors").
+    let reset = log.events("rst").next().expect("a reset");
+    assert_eq!(reset["code"], "CANCEL");
     // Its input was never closed, and does not look as if it was.
     assert!(log.events("data").all(|record| record["eos"] == "false"));
 
@@ -420,11 +450,7 @@ async fn a_single_answer_that_never_ends_stops_at_the_timeout() {
         let took = began.elapsed();
         println!("caller: {args:?}: {ended:?} after {took:?}");
         assert!(values.is_empty(), "{values:?}");
-        assert!(
-            ended == local(LocalFailure::DeadlineElapsed)
-                || ended == status(Code::DeadlineExceeded),
-            "{ended:?}"
-        );
+        assert!(timed_out(&ended), "{ended:?}");
         assert!(took >= 2 * SHORT && took < 6 * SHORT, "{took:?}");
         peer.event("done", |_| true).await;
         assert_eq!(peer.finish().await.calls(), [ODD_ONE]);
