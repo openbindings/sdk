@@ -71,6 +71,14 @@ faults.FAULTS = [
             "in supplied.placed(&target)? {",
             "in supplied.placed(&target)?.into_iter().skip(1) {",
         ),
+        (
+            "question-first",
+            REFLECTION,
+            "an_input_that_cannot_be_sent_outranks_the_question",
+            "src/lib.rs",
+            "if let Some(checks) = checks {",
+            "if let Some(checks) = checks.filter(|_| false) {",
+        ),
         # the server's status is reported as an outcome nobody knows
         (
             "status-unknown",

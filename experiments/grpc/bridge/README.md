@@ -35,7 +35,8 @@ A value of another form is refused, and other members have no meaning.
 
 A source that names a bare `host:port` needs `transport` or `server`. Without either, the call
 reports `CONTEXT_REQUIRED` with a message and a schema, before anything is dialed and before the
-host is asked. `handle_preflight` gives the same answer.
+host is asked. If the schema is there and shows that an input already given cannot be sent, the
+call is refused instead. `handle_preflight` gives the same answer.
 
 A caller cannot agree to reflection. A call that needs it where the host does not agree is refused.
 

@@ -78,7 +78,10 @@ impl Bridge {
             Err(error) => return Err(Stop::Outcome(AdapterOutcome::Unresolved(error))),
         };
         if target.unsettled {
-            return Err(Stop::Needs(context::challenge(&location)));
+            return Err(Stop::Needs(
+                context::challenge(&location),
+                checks(resolved, grant),
+            ));
         }
         if resolved.is_none() && !self.host.could_reflect(&target) {
             return Err(not_agreed().into());
@@ -138,6 +141,10 @@ impl Bridge {
     }
 }
 
+fn checks(resolved: Option<GrpcBinding>, grant: Grant) -> Option<Box<(GrpcBinding, Grant)>> {
+    resolved.map(|resolved| Box::new((resolved, grant)))
+}
+
 /// The source holds no schema, and the host does not let the server be asked for it.
 fn not_agreed() -> AdapterOutcome {
     AdapterOutcome::Unresolved(ResolveError::ReflectionNotAuthorized(NOT_AGREED))
@@ -158,7 +165,8 @@ struct Decided {
 
 /// Why nothing of the bound method was sent.
 enum Stop {
-    Needs(ContextChallenge),
+    /// With what still tells whether an input can be sent, if the source has the schema.
+    Needs(ContextChallenge, Option<Box<(GrpcBinding, Grant)>>),
     Outcome(AdapterOutcome),
 }
 impl From<AdapterOutcome> for Stop {
@@ -231,10 +239,18 @@ impl BindingInvoker for Bridge {
                 .binding(&request.binding)
                 .ok_or_else(InvocationError::binding_not_found)?;
             let interaction = self.interaction(&binding, request.context.as_ref()).await;
-            let (interaction, until) = interaction.map_err(|stop| match stop {
-                Stop::Needs(challenge) => InvocationError::challenge(challenge),
-                Stop::Outcome(outcome) => report(&sink, outcome),
-            })?;
+            let (interaction, until) = match interaction {
+                Ok(settled) => settled,
+                Err(Stop::Outcome(outcome)) => return Err(report(&sink, outcome)),
+                Err(Stop::Needs(challenge, checks)) => {
+                    if let Some(checks) = checks {
+                        can_be_sent(&checks.0, &checks.1, &mut source)
+                            .await
+                            .map_err(|refusal| report(&sink, AdapterOutcome::Refused(refusal)))?;
+                    }
+                    return Err(InvocationError::challenge(challenge));
+                }
+            };
             let started = match interaction {
                 Interaction::Unary(call) => {
                     let input = in_time(until, &sink, at_most_one(&mut source)).await?;
@@ -310,7 +326,7 @@ impl BindingInvoker for Bridge {
                     Err(_) => Err(InvocationError::refused()),
                 },
                 Ok(_) => Ok(None),
-                Err(Stop::Needs(challenge)) => Ok(Some(challenge)),
+                Err(Stop::Needs(challenge, _)) => Ok(Some(challenge)),
                 Err(Stop::Outcome(_)) => Err(InvocationError::refused()),
             }
         })
@@ -327,6 +343,24 @@ impl BindingInvoker for Bridge {
 async fn already_available(source: &mut ProviderInput) -> Poll<Option<JsonValue>> {
     let mut next = pin!(source.next());
     poll_fn(|cx| Poll::Ready(next.as_mut().poll(cx))).await
+}
+
+/// Whether the input that the caller has given so far can be sent. One that cannot is
+/// refused before anybody is asked for context (GRPC-P-53). Nothing is waited for.
+async fn can_be_sent(
+    binding: &GrpcBinding,
+    grant: &Grant,
+    source: &mut ProviderInput,
+) -> Result<(), Refusal> {
+    let mut given = false;
+    loop {
+        match already_available(source).await {
+            Poll::Ready(Some(value)) => binding.check_input(Some(&value), grant)?,
+            Poll::Ready(None) if !given => return binding.check_input(None, grant),
+            _ => return Ok(()),
+        }
+        given = true;
+    }
 }
 
 /// Wait for the caller's input no longer than the caller's own time. Nothing was opened,

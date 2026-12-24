@@ -623,6 +623,38 @@ async fn a_bare_address_is_the_one_question_for_the_caller() {
     }
 }
 
+/// An input that cannot be sent is refused, whatever the call lacks as well. Asking for
+/// context first would only lead to the refusal (GRPC-P-53).
+#[tokio::test]
+async fn an_input_that_cannot_be_sent_outranks_the_question() {
+    let peer = Peer::reflecting().await;
+    let address = peer.address.to_string();
+    let embedded = document(EMBEDDED, &address);
+    for operation in ["lookup", "watch", "collect", "exchange"] {
+        let ask = || request(&embedded, operation, None);
+        let got = call(&peer.invoker(), ask(), &[r#"{"no such":1}"#]).await;
+        assert_eq!(got.code(), "ERR_REFUSED", "{operation}: {got:?}");
+        assert!(
+            matches!(
+                got.account,
+                Some(AdapterOutcome::Refused(Refusal::Input(_)))
+            ),
+            "{operation}: {got:?}"
+        );
+        // Nothing is wrong with these, so the question stands.
+        for inputs in [&[][..], &["{}"][..]] {
+            call(&peer.invoker(), ask(), inputs).await.challenge();
+        }
+    }
+    // Nobody can tell yet without a schema.
+    let reflected = document(LOCATION_ONLY, &address);
+    let ask = request(&reflected, "lookup", None);
+    call(&peer.invoker(), ask, &[r#"{"no such":1}"#])
+        .await
+        .challenge();
+    assert_eq!(peer.seen.counts(), (0, 0, 0, 0));
+}
+
 /// Whom to trust and the client's key are the host's. Context only asks for the
 /// certificate, and the host presents it to the one server it holds it for.
 #[tokio::test]
