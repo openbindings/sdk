@@ -17,6 +17,11 @@ pub(crate) struct Settled {
     /// Whether a target admits everything, under itself on both sides.
     top: BTreeMap<Pair, Known<bool>>,
     compared: BTreeMap<(Pair, bool, bool), Known<Comparison>>,
+    /// Whether a shared receiver accepts one part of an authored value, by the
+    /// addresses of the part and the receiver, with how far below its position
+    /// deciding it went. Both outlive the check of that value, which brings
+    /// the two together along many paths, and nothing is kept past it.
+    pub(crate) literals: BTreeMap<Pair, (usize, bool)>,
     pub(crate) bytes: usize,
 }
 struct Known<T> {
@@ -42,6 +47,8 @@ fn addresses(pair: (&Arc<Value>, &Arc<Value>)) -> Pair {
 impl Settled {
     /// A bound on what one entry adds to a map whose nodes are half full.
     pub(crate) const ENTRY: usize = 3 * size_of::<((Pair, bool, bool), Known<Comparison>)>();
+    /// The same bound for one kept part of an authored value.
+    pub(crate) const LITERAL: usize = 3 * size_of::<(Pair, (usize, bool))>();
 
     pub(crate) fn len(&self) -> usize {
         self.equal.len() + self.top.len() + self.compared.len()

@@ -1,11 +1,5 @@
 //! The profile's literal inclusion proof. Refusal here is no counterexample.
 use super::*;
-use std::collections::BTreeMap;
-
-/// Whether a shared receiver accepts one part of the authored value, by their
-/// addresses, with how far below its position deciding it went. Both outlive
-/// the check of that value, which brings the two together along many paths.
-type Known = BTreeMap<(usize, usize), (usize, bool)>;
 
 pub(super) fn inclusion(
     flow: &Object,
@@ -30,7 +24,10 @@ pub(super) fn inclusion(
     // Prepare root membership once, retaining n log n work for finite sets.
     let checker = Literal::new(receiver, source.len(), depth, attempt)?;
     for value in source {
-        if !attempt.scratch(|attempt| checker.accepts(value, depth, &mut Known::new(), attempt))? {
+        let accepted = attempt.scratch(|attempt| checker.accepts(value, depth, attempt));
+        // The addresses it was kept by hold for this value alone.
+        attempt.forget_literals();
+        if !accepted? {
             return Ok(false);
         }
     }
@@ -91,23 +88,18 @@ impl<'a> Literal<'a> {
         &self,
         value: &Value,
         depth: usize,
-        known: &mut Known,
         attempt: &mut Attempt<'_>,
     ) -> Result<bool, Failure> {
         let Some(shared) = self.shared else {
-            return self.decide(value, depth, known, attempt);
+            return self.decide(value, depth, attempt);
         };
         let key = (std::ptr::from_ref(value).addr(), shared);
-        attempt.work(known.len().saturating_add(1).ilog2() as usize + 1)?;
-        if let Some(&(height, accepted)) = known.get(&key)
-            && attempt.reaches(depth, height)
-        {
+        if let Some(accepted) = attempt.known_literal(key, depth)? {
             return Ok(accepted);
         }
         let (height, accepted) =
-            attempt.within(depth, |attempt| self.decide(value, depth, known, attempt))?;
-        attempt.allocate(3 * size_of::<((usize, usize), (usize, bool))>())?;
-        known.insert(key, (height, accepted));
+            attempt.within(depth, |attempt| self.decide(value, depth, attempt))?;
+        attempt.keep_literal(key, height, accepted);
         Ok(accepted)
     }
 
@@ -115,7 +107,6 @@ impl<'a> Literal<'a> {
         &self,
         value: &Value,
         depth: usize,
-        known: &mut Known,
         attempt: &mut Attempt<'_>,
     ) -> Result<bool, Failure> {
         attempt.depth(depth)?;
@@ -157,14 +148,14 @@ impl<'a> Literal<'a> {
                 if let Some(items) = shared_value(map, "items") {
                     let checker = Self::new(items, values.len(), depth + 1, attempt)?;
                     for value in values {
-                        if !checker.accepts(value, depth + 1, known, attempt)? {
+                        if !checker.accepts(value, depth + 1, attempt)? {
                             return Ok(false);
                         }
                     }
                 }
                 true
             }
-            Value::Object(values) => object_members(map, values, depth, known, attempt)?,
+            Value::Object(values) => object_members(map, values, depth, attempt)?,
             _ => true,
         };
         if !accepted {
@@ -172,12 +163,7 @@ impl<'a> Literal<'a> {
         }
         if let Some(Value::Union(variants)) = get(map, "anyOf") {
             for variant in variants {
-                if Self::new(variant, 1, depth + 1, attempt)?.accepts(
-                    value,
-                    depth + 1,
-                    known,
-                    attempt,
-                )? {
+                if Self::new(variant, 1, depth + 1, attempt)?.accepts(value, depth + 1, attempt)? {
                     return Ok(true);
                 }
             }
@@ -247,7 +233,6 @@ fn object_members(
     map: &Object,
     values: &Object,
     depth: usize,
-    known: &mut Known,
     attempt: &mut Attempt<'_>,
 ) -> Result<bool, Failure> {
     for required in array(map, "required") {
@@ -267,14 +252,9 @@ fn object_members(
             .transpose()?
             .flatten();
         let accepted = if let Some(schema) = property {
-            Literal::new(schema, 1, depth + 1, attempt)?.accepts(
-                value,
-                depth + 1,
-                known,
-                attempt,
-            )?
+            Literal::new(schema, 1, depth + 1, attempt)?.accepts(value, depth + 1, attempt)?
         } else if let Some(checker) = &additional {
-            checker.accepts(value, depth + 1, known, attempt)?
+            checker.accepts(value, depth + 1, attempt)?
         } else {
             true
         };

@@ -264,6 +264,33 @@ impl<'a> Attempt<'a> {
         }
         Ok(())
     }
+    /// Whether a shared receiver accepts this part of the authored value being
+    /// checked, when already decided.
+    pub(crate) fn known_literal(
+        &mut self,
+        key: (usize, usize),
+        depth: usize,
+    ) -> Result<Option<bool>, ComparisonFailure> {
+        self.work(self.settled.literals.len().saturating_add(1).ilog2() as usize + 1)?;
+        Ok(match self.settled.literals.get(&key).copied() {
+            Some((height, accepted)) if self.reaches(depth, height) => Some(accepted),
+            _ => None,
+        })
+    }
+    pub(crate) fn keep_literal(&mut self, key: (usize, usize), height: usize, accepted: bool) {
+        if self.room(Settled::LITERAL)
+            && (self.settled.literals)
+                .insert(key, (height, accepted))
+                .is_none()
+        {
+            self.settled.bytes += Settled::LITERAL;
+        }
+    }
+    /// End the check of one authored value.
+    pub(crate) fn forget_literals(&mut self) {
+        let kept = std::mem::take(&mut self.settled.literals);
+        self.settled.bytes -= kept.len() * Settled::LITERAL;
+    }
     pub(crate) fn depth(&mut self, depth: usize) -> Result<(), ComparisonFailure> {
         self.work(1)?;
         if depth > self.max_depth() {

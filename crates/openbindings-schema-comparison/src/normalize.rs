@@ -804,7 +804,7 @@ impl<const REFERENCES: bool> Engine<'_, REFERENCES> {
             None => Value::Object(object),
         };
         if let Some(target) = target {
-            if matches!(&siblings, Value::Object(object) if object.is_empty()) {
+            if matches!(siblings.view(), Value::Object(object) if object.is_empty()) {
                 return Ok(target);
             }
             let mut conjunction = attempt.vector(2)?;

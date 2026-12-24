@@ -259,6 +259,58 @@ fn a_recursive_schema_below_forty_levels_has_an_answer() {
     }
 }
 
+/// A sibling `allOf` whose one branch adds nothing leaves the reference as the
+/// whole schema, whether that branch is written there or itself a reference.
+#[test]
+fn a_reference_beside_an_all_of_that_adds_nothing_is_that_reference() {
+    for target in [
+        r#"{"anyOf":[{"type":"string"},{"type":"integer"}]}"#,
+        r#"{"type":"string","pattern":"^a"}"#,
+        r#"{"pattern":"^a"}"#,
+    ] {
+        for any in ["{}", r#"{"description":"anything"}"#] {
+            let reference = |beside: &str| {
+                schema(&format!(
+                    r##"{{"$ref":"#/$defs/U"{beside},"$defs":{{"U":{target},"Any":{any}}}}}"##
+                ))
+            };
+            let plain = reference("");
+            for beside in [
+                r##","allOf":[{"$ref":"#/$defs/Any"}]"##.to_owned(),
+                format!(r#","allOf":[{any}]"#),
+            ] {
+                let beside = reference(&beside);
+                for direction in [Direction::Input, Direction::Output] {
+                    for (a, b) in [(&plain, &beside), (&beside, &plain)] {
+                        assert_eq!(
+                            answer(direction, a, b).verdict(),
+                            Verdict::Compatible,
+                            "{direction:?}: {target} / {any}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Remembering what a shared receiver accepts takes only spare room, so a long
+/// authored value ends as it does without a reference.
+#[test]
+fn remembering_a_long_authored_value_never_refuses_it() {
+    let long = schema(&format!(r#"{{"const":[{}true]}}"#, "true,".repeat(599_999)));
+    let shared = schema(
+        r##"{"type":"array","items":{"$ref":"#/$defs/B"},"$defs":{"B":{"type":"boolean"}}}"##,
+    );
+    let plain = schema(r#"{"type":"array","items":{"type":"boolean"}}"#);
+    for receiver in [&plain, &shared] {
+        assert_eq!(
+            answer(Direction::Output, receiver, &long).verdict(),
+            Verdict::Compatible
+        );
+    }
+}
+
 /// Every path back to the top is its own normalized form, so this ends at the
 /// memory allowance, as it did before: a refusal in bounded time, not a verdict.
 #[test]
