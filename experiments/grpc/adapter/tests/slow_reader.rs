@@ -10,7 +10,6 @@ use std::{
 #[path = "go_peer/peer.rs"]
 mod peer;
 
-use grpc_kind_trial::{Failure, LocalFailure};
 use peer::{GATHER, MANY, Peer, TALK, item, output, rest};
 use tokio::sync::Mutex;
 
@@ -204,10 +203,7 @@ async fn a_deadline_ends_a_still_reader_and_frees_its_memory() {
     println!("caller: {} more values, {ended:?}", values.len());
     let count = u32::try_from(values.len()).expect("few");
     assert_eq!(values, (2..2 + count).collect::<Vec<_>>());
-    assert!(matches!(
-        ended,
-        Err(Failure::Local(LocalFailure::DeadlineElapsed) | Failure::Status { .. })
-    ));
+    assert!(peer::timed_out(&ended), "{ended:?}");
     drop(outputs);
     let log = peer.finish().await;
     assert_eq!(log.calls(), [MANY]);

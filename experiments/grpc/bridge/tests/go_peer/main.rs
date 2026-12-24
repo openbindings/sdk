@@ -14,6 +14,7 @@ use openbindings_invocation::{
 };
 use peer::{
     DEADLINE, GATHER, MANY, ODD_GATHER, ODD_ONE, ONE, Peer, TALK, bounded, item, name, seq,
+    timed_out,
 };
 
 /// Every wait here polls the output, which alone drives the call.
@@ -378,8 +379,7 @@ async fn a_deadline_ends_the_call_and_the_peer_knows() {
     assert_eq!(rest(&mut output).await, (vec![1], FAILED.into()));
     let why = failure(&control);
     assert!(
-        why == Some(Failure::Local(LocalFailure::DeadlineElapsed))
-            || why == Some(server(Code::DeadlineExceeded)),
+        why.clone().is_some_and(|why| timed_out(&Err(why))),
         "{why:?}"
     );
     peer.event("done", |_| true).await;

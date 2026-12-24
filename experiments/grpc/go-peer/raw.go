@@ -31,6 +31,7 @@ import (
 //	gone                wait until the client resets the stream or its connection ends
 //	headers K=V ...     response headers; :status and content-type unless given
 //	message SEQ         one ordinary Item    zipped SEQ: the same, flagged compressed
+//	tiny N              messages 1 to N, each in its own frame
 //	short               a message that announces 100 bytes and brings 10
 //	junk                a whole message that is not an Item
 //	over BYTES          a message prefix announcing this size, and nothing else
@@ -260,6 +261,13 @@ func (c *rawConn) play(id uint32, script string, stream *rawStream) {
 		case "message":
 			body := item()
 			c.data(id, prefixed(0, len(body), body), false)
+		case "tiny":
+			for seq := 1; seq <= number(1); seq++ {
+				body, _ := proto.Marshal(&pb.Item{Seq: uint32(seq)})
+				if !c.data(id, prefixed(0, len(body), body), false) {
+					break
+				}
+			}
 		case "zipped":
 			body := item()
 			c.data(id, prefixed(1, len(body), body), false)
