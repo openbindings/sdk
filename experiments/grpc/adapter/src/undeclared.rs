@@ -7,7 +7,8 @@
 //!
 //! The name decides, not the import: a type any file of the set declares is found there, as
 //! when a server registers a file under another path than its importers use. For a full name,
-//! as compilers write it, the import is added. What a relative one means rests on the imports.
+//! as compilers write it, [`crate::imports`] adds the file. What a relative one means rests on
+//! the imports.
 use std::collections::{BTreeSet, HashMap};
 
 use crate::editions::{Features, Field, File, INCOMPLETE, Message, MessageOptions};
@@ -20,7 +21,8 @@ const STAND_IN: &str = "Undeclared_";
 /// the file that declares it.
 type Declared = HashMap<String, usize>;
 
-pub(crate) fn set_aside(files: &mut [File]) {
+/// Returns, for each file, the places of the files that declare what its full names name.
+pub(crate) fn set_aside(files: &mut [File]) -> Vec<BTreeSet<usize>> {
     let mut declared = Declared::new();
     for (place, file) in files.iter().enumerate() {
         let scope = scope(file);
@@ -33,20 +35,17 @@ pub(crate) fn set_aside(files: &mut [File]) {
     }
     let names: Vec<String> = files.iter().map(|file| file.name().to_owned()).collect();
     let places: BTreeSet<&str> = names.iter().map(String::as_str).collect();
-    for (place, file) in files.iter_mut().enumerate() {
-        drop_imports(file, &places);
-        let mut references = References {
-            declared: &declared,
-            used: BTreeSet::new(),
-        };
-        references.check_file(file);
-        let imported: BTreeSet<&str> = file.dependency.iter().map(String::as_str).collect();
-        let added: Vec<String> = (references.used.into_iter())
-            .filter(|&used| used != place && !imported.contains(names[used].as_str()))
-            .map(|used| names[used].clone())
-            .collect();
-        file.dependency.extend(added);
-    }
+    (files.iter_mut())
+        .map(|file| {
+            drop_imports(file, &places);
+            let mut references = References {
+                declared: &declared,
+                used: BTreeSet::new(),
+            };
+            references.check_file(file);
+            references.used
+        })
+        .collect()
 }
 
 fn scope(file: &File) -> String {
@@ -202,7 +201,8 @@ mod tests {
 
     /// `near.proto` imports a file that is not there and declares `Fine`, `Holder` and `Maps`,
     /// of which the last two name `.gone.Type`, and `Found`, which names a type of a file that
-    /// nothing imports. `Asker` takes what each method is called after.
+    /// nothing imports, and that imports `near.proto` itself. `Asker` takes what each method is
+    /// called after.
     fn pool() -> DescriptorPool {
         let field = |name: &str, number: u32, label: &str, of: &str| {
             format!(
@@ -228,8 +228,8 @@ mod tests {
               "extension":[{{"name":"extra","number":100,"label":"LABEL_OPTIONAL","type":"TYPE_STRING",
                 "extendee":".gone.Options"}}],
               "service":[{{"name":"Asker","method":[{methods}]}}]}},
-             {{"name":"moved/far.proto","package":"far","syntax":"proto3",
-              "messageType":[{{"name":"Type","field":[{text}]}}]}},
+             {{"name":"moved/far.proto","package":"far","syntax":"proto3","dependency":["near.proto"],
+              "messageType":[{{"name":"Type","field":[{text},{back}]}}]}},
              {{"name":"none.proto","package":"none","syntax":"proto3",
               "service":[{{"name":"Asker","method":[{unimported}]}}]}}]}}"#,
             unimported = method("Found", ".far.Type"),
@@ -238,6 +238,7 @@ mod tests {
             map = field("byKey", 1, "REPEATED", ".near.Maps.ByKeyEntry"),
             value = field("value", 2, "OPTIONAL", "gone.Type"),
             far = field("held", 1, "OPTIONAL", ".far.Type"),
+            back = field("back", 2, "OPTIONAL", ".near.Fine"),
             any = field("any", 1, "OPTIONAL", ".google.protobuf.Any"),
             methods = [
                 method("Fine", ".near.Fine"),
