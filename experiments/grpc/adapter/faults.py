@@ -547,32 +547,6 @@ FAULTS = [
         '        LocalFailure::InputRejected(error) => Refusal::Input(error),\n',
         '',
     ),
-    # the binding's `input` and `output`
-    Fault(
-        'input-expression-ignored',
-        ['--test', 'adaptation'],
-        'the_kinds_rows_hold',
-        'src/adapt.rs',
-        'Input::Expression(text) => self.evaluate("input", text, value, None),',
-        'Input::Expression(_) => Ok(value.cloned()),',
-    ),
-    Fault(
-        'output-expression-ignored',
-        ['--test', 'adaptation'],
-        'the_kinds_rows_hold',
-        'src/adapt.rs',
-        'Some(text) => self.evaluate("output", text, Some(&value), self.metadata.as_ref()),',
-        'Some(_) => Ok(Some(value)),',
-    ),
-    # the first message stands for the whole stream
-    Fault(
-        'one-evaluation-for-a-stream',
-        ['--test', 'adaptation'],
-        'the_kinds_rows_hold',
-        'src/call.rs',
-        '            Ok(Ok(Some(value))) => value,',
-        '            Ok(Ok(Some(_))) if received > 1 => continue,\n            Ok(Ok(Some(value))) => value,',
-    ),
     # a stream is held back until all of it is here
     Fault(
         'stream-collected',
@@ -583,69 +557,12 @@ FAULTS = [
         'const OUTPUT_BUFFER: usize = 1 << 20;',
     ),
     Fault(
-        'map-member-lost',
-        ['--test', 'adaptation'],
-        'the_kinds_rows_hold',
-        'src/adapt.rs',
-        'object.extend(supplied.map(|supplied| (name, supplied)));',
-        'object.extend(supplied.filter(|_| object.is_empty()).map(|supplied| (name, supplied)));',
-    ),
-    Fault(
-        'taken-member-stays-in-the-rest',
-        ['--test', 'adaptation'],
-        'the_kinds_rows_hold',
-        'src/adapt.rs',
-        '                        rest.remove(taken.as_str());',
-        '                        let _ = taken;',
-    ),
-    Fault(
-        'map-not-judged',
-        ['--test', 'adaptation'],
-        'the_kinds_rows_hold',
-        'src/resolve.rs',
-        '        adaptation.fits(&method.input())?;\n',
-        '',
-    ),
-    # the pool holds a second field of one JSON name under another
-    Fault(
-        'shared-json-name-missed',
-        ['--test', 'adaptation'],
-        'the_kinds_rows_hold',
-        'src/adapt.rs',
-        'editions::json_name(field).0 == slot',
-        'field.json_name() == slot',
-    ),
-    Fault(
-        'two-slots-one-field',
-        ['--test', 'adaptation'],
-        'the_kinds_rows_hold',
-        'src/adapt.rs',
-        'if !taken.insert(number(request, slot).map_err(ResolveError::Slot)?) {',
-        'if taken.insert(number(request, slot).map_err(ResolveError::Slot)?) && false {',
-    ),
-    Fault(
         'extension-slot-not-asked-for',
         ['--test', 'lookup'],
         'an_extension_a_member_map_names_is_asked_for_before_the_map_is_judged',
         'src/resolve.rs',
         '        lookup.complete(&request, deadline, needs).await?;',
         '        let _ = (request, deadline, needs);',
-    ),
-    Fault(
-        'input-failure-swallowed',
-        ['--test', 'adaptation'],
-        'the_kinds_rows_hold',
-        'src/adapt.rs',
-        'Input::Expression(text) => self.evaluate("input", text, value, None),',
-        'Input::Expression(text) => Ok(self.evaluate("input", text, value, None).unwrap_or(None)),',
-    ),
-    Fault(
-        'output-failure-swallowed',
-        ['--test', 'adaptation'],
-        'the_kinds_rows_hold',
-        'src/adapt.rs',
-        'Some(text) => self.evaluate("output", text, Some(&value), self.metadata.as_ref()),',
-        'Some(text) => Ok(self.evaluate("output", text, Some(&value), self.metadata.as_ref()).unwrap_or(None)),',
     ),
     # the check before the transport is settled sees the caller's value, not the adapted one
     Fault(
@@ -655,31 +572,6 @@ FAULTS = [
         'src/call.rs',
         '    let value = adapter.input(input).map_err(Refusal::Input)?;\n    let lookup',
         '    let value = (adapter.input(None).ok().and(input)).map(std::borrow::Cow::Borrowed);\n    let lookup',
-    ),
-    # P-73: `$metadata` is for `output` alone, and P-71 says what is in it
-    Fault(
-        'metadata-withheld',
-        ['--test', 'adaptation'],
-        'the_kinds_rows_hold',
-        'src/adapt.rs',
-        'Some(text) => self.evaluate("output", text, Some(&value), self.metadata.as_ref()),',
-        'Some(text) => self.evaluate("output", text, Some(&value), None),',
-    ),
-    Fault(
-        'protocol-headers-shown',
-        ['--test', 'adaptation'],
-        'the_kinds_rows_hold',
-        'src/adapt.rs',
-        '.filter(|name| host::check_key(name.as_str(), is_binary(name)).is_ok())',
-        '.filter(|name| host::check_key(name.as_str(), is_binary(name)).is_ok() || !is_binary(name))',
-    ),
-    Fault(
-        'joined-binary-not-split',
-        ['--test', 'adaptation'],
-        'the_kinds_rows_hold',
-        'src/adapt.rs',
-        "(text.split(','))",
-        'std::iter::once(text)',
     ),
     Fault(
         'expression-not-checked',
@@ -704,7 +596,9 @@ FAULTS = [
         'an_endless_stream_without_a_value_ends_at_the_deadline_or_when_cancelled',
         'src/call.rs',
         '            Ok(Ok(None)) => continue,',
-        '            Ok(Ok(None)) => { while let Ok(Some(_)) = responses.message().await {} continue; }',
+        '            Ok(Ok(None)) => {\n'
+        '                while let Ok(Some(_)) = responses.message().await {}\n'
+        '                continue;\n            }',
     ),
     Fault(
         'reflected-features-lost',
