@@ -19,6 +19,7 @@ use grpc_kind_trial::{
     LocalFailure, Unary,
 };
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
+use h2::Reason;
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use openbindings_invocation::{
     CancellationToken, DefaultOperationInvoker, InvocationControl, InvocationError,
@@ -30,6 +31,10 @@ use tokio_stream::{
     wrappers::{ReceiverStream, TcpListenerStream},
 };
 use tonic::{Request, Response, Status, Streaming, transport::Server};
+
+#[path = "../../adapter/tests/input_end/mod.rs"]
+mod input_end;
+use input_end::{Telling, reset};
 
 mod b1 {
     include!(concat!(env!("OUT_DIR"), "/local.b1.rs"));
@@ -112,6 +117,7 @@ impl Stock for StockService {
                         }
                     }
                     Ok(None) => break "half-closed",
+                    Err(status) if reset(&status) == Some(Reason::CANCEL) => break "cancelled",
                     Err(_) => break "reset",
                 }
             };
@@ -141,7 +147,7 @@ impl Loopback {
         };
         tokio::spawn(
             Server::builder()
-                .add_service(StockServer::new(service))
+                .add_service(Telling(StockServer::new(service)))
                 .serve_with_incoming(TcpListenerStream::new(listener)),
         );
         Self {
@@ -519,7 +525,7 @@ async fn cancel_and_output_drop_reset_rather_than_half_close() {
         direct_failure(bounded(outputs.next()).await),
         Failure::Local(LocalFailure::Cancelled)
     );
-    assert_ne!(server.exchange_end().await, "half-closed");
+    assert_eq!(server.exchange_end().await, "cancelled");
     drop(inputs);
 
     let invoker = DefaultOperationInvoker::new(Bridge::new(server.host()));
@@ -540,7 +546,7 @@ async fn cancel_and_output_drop_reset_rather_than_half_close() {
         encoded(&sdk_error(next_event(&mut output).await)),
         r#"{"code":"ERR_CANCELLED"}"#
     );
-    assert_ne!(server.exchange_end().await, "half-closed");
+    assert_eq!(server.exchange_end().await, "cancelled");
     drop(input);
 
     // Dropping the SDK output handle cancels the same way.
@@ -553,7 +559,7 @@ async fn cancel_and_output_drop_reset_rather_than_half_close() {
         .expect("accepted");
     assert_eq!(sdk_output(next_event(&mut output).await), expected);
     drop(output);
-    assert_ne!(server.exchange_end().await, "half-closed");
+    assert_eq!(server.exchange_end().await, "cancelled");
     drop(input);
 }
 
@@ -575,7 +581,7 @@ async fn dropping_unclosed_input_resets_the_call_directly_and_through_the_sdk() 
         direct_failure(bounded(outputs.next()).await),
         Failure::Local(LocalFailure::InputAbandoned)
     );
-    assert_ne!(server.exchange_end().await, "half-closed");
+    assert_eq!(server.exchange_end().await, "cancelled");
 
     let invoker = DefaultOperationInvoker::new(Bridge::new(server.host()));
     let call = invoker
@@ -592,7 +598,7 @@ async fn dropping_unclosed_input_resets_the_call_directly_and_through_the_sdk() 
         encoded(&sdk_error(next_event(&mut output).await)),
         r#"{"code":"ERR_CANCELLED"}"#
     );
-    assert_eq!(server.exchange_end().await, "reset");
+    assert_eq!(server.exchange_end().await, "cancelled");
     // The SDK settled the attempt, not the adapter, so there is no adapter outcome.
     assert!(control.diagnostic().is_none());
 }

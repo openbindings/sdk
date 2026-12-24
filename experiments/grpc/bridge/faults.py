@@ -134,5 +134,41 @@ faults.FAULTS = [
     ]
 ]
 
+# A call given up reaches the server as a reset with CANCEL, never as a finished input and
+# never as an error of this side's. Each of these tests has to see both.
+GIVEN_UP = {
+    "sdk_bridge": (
+        "cancel_and_output_drop_reset_rather_than_half_close",
+        "dropping_unclosed_input_resets_the_call_directly_and_through_the_sdk",
+    ),
+    "server_first": (
+        "sdk_bad_value_after_demand_cancels_once_without_replay",
+        "sdk_half_close_cancel_and_drops_after_demand",
+    ),
+    "gate_start": (
+        "cancellation_before_first_demand_dials_nothing_and_after_greeting_resets",
+    ),
+}
+faults.FAULTS += [
+    faults.Fault(f"{name}-{number}", ["--test", target], test, file, text, faulty)
+    for name, file, text, faulty in [
+        (
+            "given-up-is-finished",
+            "../adapter/src/call.rs",
+            "return Poll::Ready(Some(Outgoing::Abort));",
+            "return Poll::Ready(None);",
+        ),
+        (
+            "given-up-is-an-error",
+            "../adapter/src/connect.rs",
+            "h2::Reason::CANCEL",
+            "h2::Reason::INTERNAL_ERROR",
+        ),
+    ]
+    for number, (target, test) in enumerate(
+        ((target, test) for target, tests in GIVEN_UP.items() for test in tests), 1
+    )
+]
+
 if __name__ == "__main__":
     sys.exit(faults.main())

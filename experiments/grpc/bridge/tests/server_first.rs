@@ -22,6 +22,7 @@ use grpc_kind_trial::{
     Code, Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, Outputs, Refusal,
 };
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
+use h2::Reason;
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use openbindings_context::Context;
 use openbindings_invocation::{
@@ -34,6 +35,10 @@ use tokio_stream::{
     wrappers::{ReceiverStream, TcpListenerStream},
 };
 use tonic::{Request, Response, Status, Streaming, transport::Server};
+
+#[path = "../../adapter/tests/input_end/mod.rs"]
+mod input_end;
+use input_end::{Telling, reset};
 
 mod b1 {
     include!(concat!(env!("OUT_DIR"), "/local.b1.rs"));
@@ -74,10 +79,14 @@ enum Script {
     GreetThenAbort,
 }
 
+/// Given up, and never a half-close.
+const GIVEN_UP: End = End::Reset(Some(Reason::CANCEL));
+
 #[derive(Debug, PartialEq, Eq)]
 enum End {
     Eof,
-    Reset,
+    /// With the code of the reset.
+    Reset(Option<Reason>),
     Failed,
 }
 
@@ -175,7 +184,7 @@ impl Stock for Service {
                         let _ = replies.send(Ok(received)).await;
                     }
                     Ok(None) => break End::Eof,
-                    Err(_) => break End::Reset,
+                    Err(status) => break End::Reset(reset(&status)),
                 }
             };
             let _ = ends.send(end);
@@ -213,7 +222,7 @@ impl Peer {
         });
         tokio::spawn(
             Server::builder()
-                .add_service(service)
+                .add_service(Telling(service))
                 .serve_with_incoming(incoming),
         );
         Self {
@@ -601,7 +610,7 @@ async fn sdk_bad_value_after_demand_cancels_once_without_replay() {
         matches!(direct, Failure::Local(LocalFailure::InputRejected(_))),
         "{direct:?}"
     );
-    assert_eq!(peer.end().await, End::Reset);
+    assert_eq!(peer.end().await, GIVEN_UP);
 
     let invoker = peer.invoker();
     let call = invoker
@@ -615,7 +624,7 @@ async fn sdk_bad_value_after_demand_cancels_once_without_replay() {
         .expect("accepted");
     assert_eq!(sdk_error(next(&mut output).await), FAILED);
     assert_eq!(diagnostic(&control), AdapterOutcome::Failed(direct));
-    assert_eq!(peer.end().await, End::Reset, "never a half-close");
+    assert_eq!(peer.end().await, GIVEN_UP, "never a half-close");
     assert_eq!(
         bounded(input.send(note_value("late"))).await,
         Err(WriteError::Closed)
@@ -653,7 +662,7 @@ async fn sdk_half_close_cancel_and_drops_after_demand() {
     expect_greeting(Some(first(&mut output).await));
     control.cancel();
     assert_eq!(sdk_error(next(&mut output).await), CANCELLED);
-    assert_eq!(peer.end().await, End::Reset);
+    assert_eq!(peer.end().await, GIVEN_UP);
     drop(input);
 
     // Dropping the SDK output after the greeting: a reset.
@@ -663,7 +672,7 @@ async fn sdk_half_close_cancel_and_drops_after_demand() {
         .split();
     expect_greeting(Some(first(&mut output).await));
     drop(output);
-    assert_eq!(peer.end().await, End::Reset);
+    assert_eq!(peer.end().await, GIVEN_UP);
     drop(input);
 
     // Dropping the open SDK input after the greeting is no end of input: a reset.
@@ -674,7 +683,7 @@ async fn sdk_half_close_cancel_and_drops_after_demand() {
     expect_greeting(Some(first(&mut output).await));
     drop(input);
     assert_eq!(sdk_error(next(&mut output).await), CANCELLED);
-    assert_eq!(peer.end().await, End::Reset);
+    assert_eq!(peer.end().await, GIVEN_UP);
 
     settle().await;
     assert!(peer.take_received().is_empty());

@@ -18,6 +18,10 @@ use tokio_stream::{
 use tonic::{Request, Response, Status, Streaming, metadata::MetadataMap, transport::Server};
 use tonic_reflection::server::Builder;
 
+#[path = "../../adapter/tests/input_end/mod.rs"]
+mod input_end;
+use input_end::{Telling, reset};
+
 mod b1 {
     include!(concat!(env!("OUT_DIR"), "/local.b1.rs"));
 }
@@ -131,7 +135,7 @@ async fn heard(method: &str, notes: &mut Streaming<Note>) -> Result<Option<Note>
     match &next {
         Ok(Some(_)) => {}
         Ok(None) => say(&format!("{method} input finished")),
-        Err(status) => say(&format!("{method} input broke off: {:?}", status.code())),
+        Err(status) => say(&format!("{method} input broke off: {:?}", reset(status))),
     }
     next
 }
@@ -166,7 +170,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     say(&listener.local_addr()?.to_string());
     Server::builder()
-        .add_service(StockServer::new(Service))
+        .add_service(Telling(StockServer::new(Service)))
         .add_optional_service(v1)
         .add_optional_service(v1alpha)
         .serve_with_incoming(TcpListenerStream::new(listener))
