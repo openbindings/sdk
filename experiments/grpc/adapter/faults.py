@@ -28,9 +28,10 @@ class Fault(NamedTuple):
     also: tuple[tuple[str, str], ...] = ()  # more edits of the file, each as text and faulty
 
 
-# An input the caller gave up ends as one that is complete. The adapter drops the answer
-# before it ends the request, and then hyper and h2 reset the stream with CANCEL themselves,
-# so the answer has to outlive the call for a server to see it.
+# An input the caller gave up ends as one that is complete. Ending the request alone sends
+# END_STREAM and then, because the answer is dropped too, a reset with CANCEL (recorded by
+# tests/given_up.rs). The peers of the other tests see only the reset then, since h2 lets it
+# hide the end before it. Here the answer outlives the call, and the end is all there is.
 OPENED = """    let call = grpc.streaming(request, target.path.clone(), WireCodec);
     let mut responses = match shared.within(deadline, call).await {
         Ok(Ok(response)) => {
@@ -243,10 +244,12 @@ FAULTS = [
         'a_call_given_up_is_never_a_finished_input_on_several_threads_either',
         *LOOKS_COMPLETE,
     ),
-    # once the server has answered in full, nothing below the adapter resets the stream
+    # the request alone ends, which only the frames show
     Fault(
-        'answer-finishes-the-input',
+        'open-input-is-finished',
         ['--test', 'given_up'],
+        'a_call_given_up_is_one_reset_on_the_wire_and_never_a_finished_input '
+        'a_call_given_up_is_never_a_finished_input_on_several_threads_either '
         'an_answer_does_not_finish_an_input_that_is_still_open',
         'src/call.rs',
         'return Poll::Ready(Some(Outgoing::Abort));',
