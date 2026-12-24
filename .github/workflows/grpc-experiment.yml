@@ -1,4 +1,6 @@
 # The gRPC experiment on Linux and Windows. ci.yml does not build experiments/.
+# Every claude/grpc- branch carries this file unchanged: what a branch does not have, the Go
+# peer or a list of faults, is left out by itself.
 name: gRPC experiment
 
 on:
@@ -44,7 +46,19 @@ jobs:
         with:
           toolchain: ${{ steps.rust-version.outputs.version }}
           components: rustfmt, clippy
+      - name: Install Go for the independent peer
+        if: hashFiles('experiments/grpc/go-peer/go.mod') != ''
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: '1.25.13'
+          cache: false
+      # The tests build the peer offline.
+      - name: Fetch the peer's modules
+        if: hashFiles('experiments/grpc/go-peer/go.mod') != ''
+        working-directory: experiments/grpc/go-peer
+        run: go mod download
       - name: Install protoc
+        id: protoc
         working-directory: ${{ runner.temp }}
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
@@ -58,13 +72,13 @@ jobs:
             "https://github.com/protocolbuffers/protobuf/releases/download/v33.4/$file"
           echo "$sum  $file" | sha256sum --check --strict
           if [ "$RUNNER_OS" = Windows ]; then
-            7z x -oprotoc "$file"
+            7z x -y -oprotoc "$file"
           else
             unzip -q "$file" -d protoc
           fi
           protoc/bin/protoc --version
           echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
-      # Every step below runs for every crate, also after a failure.
+      # Once the setup is done, every step runs for every crate, also after a failure.
       - name: Format
         run: |
           status=0
@@ -73,7 +87,7 @@ jobs:
           done
           exit "$status"
       - name: Clippy
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.protoc.outcome == 'success' }}
         run: |
           status=0
           for crate in adapter bridge protobuf-shared; do
@@ -81,7 +95,7 @@ jobs:
           done
           exit "$status"
       - name: Test
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.protoc.outcome == 'success' }}
         run: |
           status=0
           for crate in adapter bridge protobuf-shared; do
@@ -95,7 +109,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: experiments/grpc/adapter
+        working-directory: experiments/grpc
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -107,7 +121,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master
         with:
           toolchain: ${{ steps.rust-version.outputs.version }}
+      - name: Install Go for the independent peer
+        if: hashFiles('experiments/grpc/go-peer/go.mod') != ''
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: '1.25.13'
+          cache: false
+      # The tests build the peer offline.
+      - name: Fetch the peer's modules
+        if: hashFiles('experiments/grpc/go-peer/go.mod') != ''
+        working-directory: experiments/grpc/go-peer
+        run: go mod download
       - name: Install protoc
+        id: protoc
         working-directory: ${{ runner.temp }}
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
@@ -121,7 +147,7 @@ jobs:
             "https://github.com/protocolbuffers/protobuf/releases/download/v33.4/$file"
           echo "$sum  $file" | sha256sum --check --strict
           if [ "$RUNNER_OS" = Windows ]; then
-            7z x -oprotoc "$file"
+            7z x -y -oprotoc "$file"
           else
             unzip -q "$file" -d protoc
           fi
@@ -129,6 +155,18 @@ jobs:
           echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
       # A test that fails anyway would seem to catch its fault.
       - name: The tests pass without a fault
-        run: cargo test --locked --no-fail-fast
+        run: |
+          status=0
+          for faults in */faults.py; do
+            [ -e "$faults" ] || continue
+            (cd "$(dirname "$faults")" && cargo test --locked --no-fail-fast) || status=1
+          done
+          exit "$status"
       - name: Each deliberate fault fails its test
-        run: python3 faults.py
+        run: |
+          status=0
+          for faults in */faults.py; do
+            [ -e "$faults" ] || continue
+            (cd "$(dirname "$faults")" && python3 faults.py) || status=1
+          done
+          exit "$status"
