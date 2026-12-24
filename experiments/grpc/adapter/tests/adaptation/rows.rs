@@ -1,5 +1,5 @@
 //! The kind's own rows, made by `rows.py` from `adaptation.json` at commit 836f6eb of the
-//! specification's `claude/grpc-kind` branch.
+//! draft of the kind's specification.
 use grpc_kind_trial::{
     Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, Outputs, Refusal,
     ResolveError,

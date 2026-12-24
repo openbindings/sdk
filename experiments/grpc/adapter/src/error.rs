@@ -232,6 +232,9 @@ pub enum NoStatus {
     },
     /// The server broke HTTP/2, or does not speak it.
     Protocol,
+    /// This side closed the connection: its HTTP/2 library lets only so many small frames
+    /// wait, such as those of small messages the caller has not taken yet.
+    SmallFrames,
     /// The server gave an HTTP answer that is not gRPC.
     NotGrpc {
         /// The HTTP status.
@@ -250,6 +253,10 @@ impl fmt::Display for NoStatus {
             ),
             Self::Reset { code } => write!(f, "the server reset the stream, code {code}"),
             Self::Protocol => f.write_str("the server broke HTTP/2"),
+            Self::SmallFrames => f.write_str(
+                "too many small messages waited to be taken, so this side closed the connection; \
+                 the RPC's outcome is unknown",
+            ),
             Self::NotGrpc { http_status } => {
                 write!(f, "the answer, HTTP status {http_status}, is not gRPC")
             }

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Deliberate faults in the adapter. Each is put in, the test that guards against it must
-run and fail, and the file is put back. Run the ordinary tests first: a test that already
-fails proves nothing here.
+run and fail, and the file is put back. The tests run once without a fault before that: one
+that does not pass then proves nothing, so its faults are not tried and count as not proven.
 
     python3 faults.py [NAME ...]        all of them, or only those named
 
 Ends with 0 only if every fault was caught.
 """
+import functools
 import re
 import subprocess
 import sys
@@ -156,6 +157,15 @@ FAULTS = [
         'src/bound.rs',
         '            self.observed.lock().broken = true;\n        }\n    }',
         '        }\n    }',
+    ),
+    # a limit of this side's library is blamed on the server
+    Fault(
+        'own-limit-is-the-servers',
+        ['--test', 'tiny_frames'],
+        'the_adapter_says_why_such_a_call_is_lost',
+        'src/bound.rs',
+        'Some(Reason::ENHANCE_YOUR_CALM) if error.is_library()',
+        'Some(Reason::ENHANCE_YOUR_CALM) if false',
     ),
     # a call given up looks like an error of this side's
     Fault(
@@ -800,6 +810,29 @@ FAULTS = [
 ]
 
 
+@functools.cache
+def clean(target: tuple[str, ...]) -> str:
+    """What the tests of a target say without a fault."""
+    command = ["cargo", "test", "--locked", *target]
+    try:
+        run = subprocess.run(
+            command, cwd=ADAPTER, capture_output=True, text=True, timeout=LIMIT
+        )
+    except subprocess.TimeoutExpired:
+        print(f"{' '.join(command)}: no result after {LIMIT} s", flush=True)
+        return ""
+    if not re.search(r"^test result: ", run.stdout, re.MULTILINE):
+        # It did not build, or ended before its tests did.
+        print(*(run.stdout + run.stderr).splitlines()[-40:], sep="\n", flush=True)
+    return run.stdout
+
+
+def green(target: list[str], test: str) -> bool:
+    """Whether the test runs and passes without a fault. Ask before a fault is put in."""
+    lines = re.findall(rf"^test (?:\S+::)?{test} .*", clean(tuple(target)), re.MULTILINE)
+    return bool(lines) and all(line.endswith("... ok") for line in lines)
+
+
 def caught(fault: Fault) -> str | None:
     """Why the fault was not caught, or None."""
     path = ADAPTER / fault.file
@@ -832,15 +865,19 @@ def main() -> int:
     unknown = {*wanted} - {fault.name for fault in FAULTS}
     if unknown:
         sys.exit(f"no such fault: {', '.join(sorted(unknown))}")
-    missed = 0
+    missed = unproven = 0
     for fault in FAULTS:
         if wanted and fault.name not in wanted:
+            continue
+        if not green(fault.target, fault.test):
+            unproven += 1
+            print(f"NOT PROVEN  {fault.name}: {fault.test} does not pass without a fault", flush=True)
             continue
         why = caught(fault)
         missed += why is not None
         print(f"{'MISSED' if why else 'caught'}  {fault.name}: {why or fault.test}", flush=True)
-    print(f"{missed} missed")
-    return int(missed > 0)
+    print(f"{missed} missed, {unproven} not proven")
+    return int(missed + unproven > 0)
 
 
 if __name__ == "__main__":
