@@ -689,6 +689,66 @@ async fn a_name_is_looked_up_verified_and_sent_as_the_authority() {
     }
 }
 
+/// The host says where a name or an address is reached. Only the socket changes: `localhost`
+/// and `127.0.0.1` at port 443, where nothing of this test listens, are verified and sent as
+/// the authority.
+#[tokio::test]
+async fn a_host_can_say_where_a_destination_is_reached() {
+    for to in ["localhost:443", "127.0.0.1:443"] {
+        for route in Route::ALL {
+            let server = Listener::start(Peer::Grpc).await;
+            let at = server.addr;
+            let location = format!("grpcs://{to}");
+            let grant = Grant::replacing(&location, DEADLINE).expect("an address");
+            let trusted = trust(marked(grant), CA)
+                .with_addresses(move |asked| (asked.to_string() == to).then_some(at));
+            let got = run(route, &location, &trusted).await;
+            let wire = server.settled().await;
+            assert_eq!(got, Outcome::Completed, "{to} {route:?}: {wire:?}");
+            assert_eq!(wire, completed(route, to), "{to} {route:?}");
+        }
+    }
+}
+
+/// The server listens at the very address or name, so a lookup or a direct connection would
+/// reach it.
+#[tokio::test]
+async fn a_destination_the_host_has_no_address_for_is_not_looked_up() {
+    for host in ["localhost", "127.0.0.1"] {
+        for route in Route::ALL {
+            let server = Listener::start(Peer::Grpc).await;
+            let location = format!("grpcs://{host}:{}", server.addr.port());
+            let grant = Grant::replacing(&location, DEADLINE).expect("an address");
+            let trusted = trust(marked(grant), CA).with_addresses(|_| None);
+            let got = run(route, &location, &trusted).await;
+            assert_eq!(
+                got,
+                Outcome::Unconnected(ConnectFailure::NameLookup),
+                "{host} {route:?}"
+            );
+            assert_eq!(server.settled().await, Wire::default(), "{host} {route:?}");
+        }
+    }
+}
+
+/// The host's answer moves the socket and nothing else: a certificate for another name is
+/// refused, though the address is the server's.
+#[tokio::test]
+async fn an_address_from_the_host_is_no_reason_to_trust_it() {
+    for route in Route::ALL {
+        let server = Listener::start(Peer::Grpc).await;
+        let at = server.addr;
+        let trusted = trust(named("other.example", 443), CA).with_addresses(move |_| Some(at));
+        let got = run(route, "grpcs://other.example:443", &trusted).await;
+        assert_eq!(
+            got,
+            Outcome::Unconnected(ConnectFailure::CertificateName),
+            "{route:?}"
+        );
+        assert!(server.settled().await.rpcs.is_empty(), "{route:?}");
+    }
+}
+
 /// An address on this computer that is not a loopback one, so the packets stay here. The
 /// leaf does not name it.
 #[tokio::test]

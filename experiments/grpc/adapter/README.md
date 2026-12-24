@@ -174,7 +174,9 @@ These are the prototype's choices, open to change.
    `grpc://` target is refused, unless the grant elects TLS (`effective_scheme` in
    `src/host.rs`, and nowhere else). A name never stands for the address it resolves to, nor the
    reverse. A granted name is looked up at dispatch, within the deadline, and its addresses
-   are tried in order, the next after 250 ms or a failure.
+   are tried in order, the next after 250 ms or a failure. `Grant::with_addresses` lets the host
+   say where a destination is reached instead. That moves the socket only: name, certificate,
+   authority, credentials and consent stay those of the destination.
 6. **Transport point.** `grpcs://` is always TLS. A client identity, a server name or
    `elect_tls()` makes `grpc://` and a bare address TLS too. A CA does not: whom to trust is
    the host's own setting. An election of plaintext beside any election of TLS is refused as

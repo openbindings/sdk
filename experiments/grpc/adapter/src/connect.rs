@@ -1,4 +1,5 @@
-//! One connection to the destination the transport decision fixed: name lookup, TCP,
+//! One connection to the destination the transport decision fixed: name lookup or the host's
+//! own answer, TCP,
 //! TLS where it was decided, then HTTP/2. Built here, on hyper and rustls, rather than
 //! through tonic's channel, for three reasons: nothing is dialed twice behind the
 //! adapter's back, a failure to connect keeps its cause, and the connection ends with
@@ -40,6 +41,7 @@ use tonic::{
 use crate::{
     address::{Destination, Host},
     error::ConnectFailure,
+    host::Addresses,
     tls::{H2, Tls},
 };
 
@@ -58,6 +60,8 @@ const LINGER: Duration = Duration::from_secs(1);
 #[derive(Clone)]
 pub(crate) struct Dial {
     pub(crate) to: Destination,
+    /// The host's own answer to where that is, in place of a lookup.
+    pub(crate) addresses: Option<Addresses>,
     pub(crate) tls: Option<Tls>,
 }
 
@@ -100,6 +104,10 @@ impl Dial {
     }
 
     async fn addresses(&self) -> Result<Vec<SocketAddr>, ConnectFailure> {
+        if let Some(address_of) = &self.addresses {
+            let address = address_of(&self.to).ok_or(ConnectFailure::NameLookup)?;
+            return Ok(vec![address]);
+        }
         match self.to.host() {
             Host::Ip(ip) => Ok(vec![SocketAddr::new(*ip, self.to.port())]),
             Host::Dns(name) => lookup_host((name.as_str(), self.to.port()))

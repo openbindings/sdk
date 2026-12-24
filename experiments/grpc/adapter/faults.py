@@ -93,7 +93,7 @@ FAULTS = [
         'v1alpha_is_asked_when_the_server_says_it_does_not_implement_v1',
         'src/reflect.rs',
         '        End::Compressed => ReflectionFailure::Protocol("an answer is compressed"),',
-        '        End::Compressed => return Err(Stopped::Unimplemented),',
+        '        End::Compressed => return Stopped::Unimplemented,',
     ),
     # tonic gets to see details, message and encoding
     Fault(
@@ -209,6 +209,23 @@ FAULTS = [
         'src/call.rs',
         'return Poll::Ready(Some(Outgoing::Abort));',
         'return Poll::Ready(None);',
+    ),
+    # the host's own answer to where a destination is reached
+    Fault(
+        'address-asked-for-names-only',
+        ['--test', 'tls'],
+        'a_host_can_say_where_a_destination_is_reached',
+        'src/connect.rs',
+        'if let Some(address_of) = &self.addresses {',
+        'if let (Some(address_of), Host::Dns(_)) = (&self.addresses, self.to.host()) {',
+    ),
+    Fault(
+        'unknown-address-looked-up',
+        ['--test', 'tls'],
+        'a_destination_the_host_has_no_address_for_is_not_looked_up',
+        'src/connect.rs',
+        'if let Some(address_of) = &self.addresses {',
+        'if let Some(address_of) = (self.addresses.as_ref()).filter(|at| at(&self.to).is_some()) {',
     ),
     # the connection outlives its call
     Fault(
@@ -391,8 +408,8 @@ FAULTS = [
     ),
     Fault(
         'drop-half-closes',
-        ['--test', 'input_ends'],
-        'values_of_an_incomplete_answer_stand_and_nothing_more_is_waited_for',
+        ['--lib'],
+        'only_a_closed_input_ends_the_request',
         'src/call.rs',
         'Poll::Ready(None) => Poll::Pending,',
         'Poll::Ready(None) => Poll::Ready(None),',
@@ -561,8 +578,8 @@ FAULTS = [
         ['--test', 'adaptation'],
         'an_endless_stream_without_a_value_ends_at_the_deadline_or_when_cancelled',
         'src/call.rs',
-        '        let late = || (Instant::now() >= deadline).then_some(LocalFailure::DeadlineElapsed);',
-        '        let late = || None.filter(|_: &LocalFailure| Instant::now() >= deadline);',
+        '            Ok(Ok(None)) => continue,',
+        '            Ok(Ok(None)) => while let Ok(Some(_)) = responses.message().await {},',
     ),
     Fault(
         'reflected-features-lost',

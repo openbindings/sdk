@@ -51,6 +51,9 @@ const PROTOCOL_OWNED_KEYS: [&str; 10] = [
 /// without holding any metadata value.
 static NEXT_CONTEXT: AtomicU64 = AtomicU64::new(0);
 
+/// The host's own answer to where a destination is reached.
+pub(crate) type Addresses = Arc<dyn Fn(&Destination) -> Option<SocketAddr> + Send + Sync>;
+
 /// What the host authorizes for invocations through a binding.
 #[derive(Clone)]
 pub struct Grant {
@@ -58,6 +61,8 @@ pub struct Grant {
     /// Used in place of every source's `location`. Its host and port are `destination`.
     pub(crate) target: Option<DialAddress>,
     pub(crate) deadline: Duration,
+    /// Asked for the address to connect to, in place of a name lookup.
+    pub(crate) addresses: Option<Addresses>,
     pub(crate) plaintext: bool,
     pub(crate) tls: Material,
     pub(crate) metadata: Vec<Metadata>,
@@ -108,6 +113,7 @@ impl Grant {
             destination,
             target: None,
             deadline,
+            addresses: None,
             plaintext: false,
             tls: Material::default(),
             metadata: Vec::new(),
@@ -116,6 +122,21 @@ impl Grant {
             evaluator: None,
             context: fresh_context(),
         })
+    }
+
+    /// Connect to the address `address_of` gives for the destination, a name or an address, in
+    /// place of looking it up. Without one the connection fails as a name without an address
+    /// does, and nothing is looked up. Only the socket changes: the scheme, the certificate's
+    /// name, `:authority` and what this grant authorizes stay those of the destination, for
+    /// the call and for reflection. It is asked once for each connection and has to answer at
+    /// once.
+    #[must_use]
+    pub fn with_addresses(
+        mut self,
+        address_of: impl Fn(&Destination) -> Option<SocketAddr> + Send + Sync + 'static,
+    ) -> Self {
+        self.addresses = Some(Arc::new(address_of));
+        self.renewed()
     }
 
     /// Elect plaintext at the transport point. Required for a bare `host:port` and
@@ -239,6 +260,7 @@ impl fmt::Debug for Grant {
             .field("destination", &self.destination)
             .field("replaces_location", &self.target.is_some())
             .field("deadline", &self.deadline)
+            .field("has_addresses", &self.addresses.is_some())
             .field("plaintext", &self.plaintext)
             .field("tls", &self.tls)
             .field(
@@ -331,6 +353,7 @@ pub(crate) fn authorize(location: &DialAddress, grant: &Grant) -> Result<Dial, R
     };
     Ok(Dial {
         to: target.destination().clone(),
+        addresses: grant.addresses.clone(),
         tls,
     })
 }

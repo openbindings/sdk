@@ -34,6 +34,8 @@ pub struct Seen {
     pub reset: Option<Reason>,
     /// Response messages handed to HTTP/2.
     pub sent: usize,
+    /// The final status is handed to it too.
+    pub ended: bool,
 }
 
 pub struct Peer {
@@ -145,6 +147,7 @@ async fn answer(
                 let mut trailers = fields(&trailers);
                 trailers.insert("grpc-status", status.into());
                 let _ = stream.send_trailers(trailers);
+                log.send_modify(|seen| seen.ended = true);
             }
             Step::Endless(message) => {
                 let frame = framed(&message);
