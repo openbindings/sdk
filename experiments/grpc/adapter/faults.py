@@ -493,7 +493,7 @@ FAULTS = [
         '    if matches!(side, Settle::Sent | Settle::Received)\n',
         '    if false\n',
     ),
-    # null for a repeated Value ends the process
+    # null for a repeated Value is a list of one null
     Fault(
         'null-list',
         ['--lib'],
