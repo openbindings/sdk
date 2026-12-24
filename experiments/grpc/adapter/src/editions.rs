@@ -14,42 +14,52 @@
 //! | `json_format` | nothing: it governs what a compiler checks, not what ProtoJSON does |
 //! | `utf8_validation` | nothing: text that is not UTF-8 has no JSON value either way |
 //!
-//! What only a compiler enforces (naming style, symbol visibility, option imports) has
-//! no part in a call and is not read.
+//! What only a compiler enforces (naming style, symbol visibility, option imports) has no
+//! part in a call. For `.proto` text [`crate::text_check`] enforces it, and for a finished
+//! set nothing does (GRPC-D-09).
 //!
 //! Three more things the library refuses or misreads are settled on the way: fields that
 //! share a JSON name ([`json_name`]), types nothing declares ([`crate::undeclared`]) and
 //! message sets ([`uncovered`]).
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use prost_reflect::{EnumDescriptor, FieldDescriptor, FileDescriptor, MessageDescriptor, Syntax};
 
-use crate::error::{Class, ResolveError};
+use crate::{
+    error::{Class, ResolveError},
+    text_check,
+};
 
-const EDITION_PROTO2: i32 = 998;
-const EDITION_PROTO3: i32 = 999;
-const EDITION_2023: i32 = 1000;
-const EDITION_2024: i32 = 1001;
+pub(crate) const EDITION_PROTO2: i32 = 998;
+pub(crate) const EDITION_PROTO3: i32 = 999;
+pub(crate) const EDITION_2023: i32 = 1000;
+pub(crate) const EDITION_2024: i32 = 1001;
 
-const IMPLICIT: i32 = 2;
-const LEGACY_REQUIRED: i32 = 3;
-const CLOSED: i32 = 2;
-const PACKED: i32 = 1;
-const DELIMITED: i32 = 2;
-const JSON_ALLOW: i32 = 1;
+const EXPLICIT: i32 = 1;
+pub(crate) const IMPLICIT: i32 = 2;
+pub(crate) const LEGACY_REQUIRED: i32 = 3;
+pub(crate) const CLOSED: i32 = 2;
+pub(crate) const PACKED: i32 = 1;
+const EXPANDED: i32 = 2;
+pub(crate) const DELIMITED: i32 = 2;
+pub(crate) const JSON_ALLOW: i32 = 1;
+pub(crate) const STYLE2024: i32 = 1;
+const STYLE_LEGACY: i32 = 2;
 
-/// In place of `json_format`, on what no method may reach: a file of a later edition, and a
-/// message that names a type nothing declares.
+/// In place of `json_format`, on what no method may reach: a file of a later edition, a
+/// message that names a type nothing declares, and one that has an extension number twice.
 const LATER_EDITION: i32 = 0;
 pub(crate) const INCOMPLETE: i32 = -1;
+pub(crate) const SHARED_NUMBER: i32 = -2;
 
-const LABEL_REQUIRED: i32 = 2;
-const LABEL_REPEATED: i32 = 3;
-const TYPE_GROUP: i32 = 10;
-const TYPE_MESSAGE: i32 = 11;
+pub(crate) const LABEL_REQUIRED: i32 = 2;
+pub(crate) const LABEL_REPEATED: i32 = 3;
+pub(crate) const TYPE_GROUP: i32 = 10;
+pub(crate) const TYPE_MESSAGE: i32 = 11;
 
 /// `google.protobuf.FileDescriptorSet`, and below it `descriptor.proto`'s messages with
-/// what building a pool needs. Every member not listed is dropped when a file is read.
+/// what building a pool needs, and what [`crate::text_check`] looks at. Every member not
+/// listed is dropped when a file is read.
 #[derive(Clone, PartialEq, prost::Message)]
 pub(crate) struct Set {
     #[prost(message, repeated, tag = "1")]
@@ -85,10 +95,22 @@ pub(crate) struct File {
     pub syntax: Option<String>,
     #[prost(int32, optional, tag = "14")]
     pub edition: Option<i32>,
+    #[prost(string, repeated, tag = "15")]
+    pub option_dependency: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub(crate) struct FileOptions {
+    #[prost(int32, optional, tag = "9")]
+    pub optimize_for: Option<i32>,
+    #[prost(bool, optional, tag = "10")]
+    pub java_multiple_files: Option<bool>,
+    #[prost(bool, optional, tag = "16")]
+    pub cc_generic_services: Option<bool>,
+    #[prost(bool, optional, tag = "17")]
+    pub java_generic_services: Option<bool>,
+    #[prost(bool, optional, tag = "27")]
+    pub java_string_check_utf8: Option<bool>,
     #[prost(message, optional, tag = "50")]
     pub features: Option<Features>,
 }
@@ -106,7 +128,7 @@ pub(crate) struct Message {
     #[prost(message, repeated, tag = "4")]
     pub enum_type: Vec<Enum>,
     #[prost(message, repeated, tag = "5")]
-    pub extension_range: Vec<prost_types::descriptor_proto::ExtensionRange>,
+    pub extension_range: Vec<ExtensionRange>,
     #[prost(message, repeated, tag = "8")]
     pub oneof_decl: Vec<Oneof>,
     #[prost(message, optional, tag = "7")]
@@ -115,6 +137,41 @@ pub(crate) struct Message {
     pub reserved_range: Vec<prost_types::descriptor_proto::ReservedRange>,
     #[prost(string, repeated, tag = "10")]
     pub reserved_name: Vec<String>,
+    #[prost(int32, optional, tag = "11")]
+    pub visibility: Option<i32>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct ExtensionRange {
+    #[prost(int32, optional, tag = "1")]
+    pub start: Option<i32>,
+    #[prost(int32, optional, tag = "2")]
+    pub end: Option<i32>,
+    #[prost(message, optional, tag = "3")]
+    pub options: Option<ExtensionRangeOptions>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct ExtensionRangeOptions {
+    #[prost(message, repeated, tag = "2")]
+    pub declaration: Vec<Declaration>,
+    /// Absent, it is `UNVERIFIED`.
+    #[prost(int32, optional, tag = "3")]
+    pub verification: Option<i32>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct Declaration {
+    #[prost(int32, optional, tag = "1")]
+    pub number: Option<i32>,
+    #[prost(string, optional, tag = "2")]
+    pub full_name: Option<String>,
+    #[prost(string, optional, tag = "3")]
+    pub r#type: Option<String>,
+    #[prost(bool, optional, tag = "5")]
+    pub reserved: Option<bool>,
+    #[prost(bool, optional, tag = "6")]
+    pub repeated: Option<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, prost::Message)]
@@ -123,6 +180,8 @@ pub(crate) struct MessageOptions {
     pub message_set_wire_format: Option<bool>,
     #[prost(bool, optional, tag = "7")]
     pub map_entry: Option<bool>,
+    #[prost(bool, optional, tag = "11")]
+    pub deprecated_legacy_json_field_conflicts: Option<bool>,
     #[prost(message, optional, tag = "12")]
     pub features: Option<Features>,
 }
@@ -169,8 +228,16 @@ pub(crate) struct Field {
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub(crate) struct FieldOptions {
+    #[prost(int32, optional, tag = "1")]
+    pub ctype: Option<i32>,
     #[prost(bool, optional, tag = "2")]
     pub packed: Option<bool>,
+    #[prost(bool, optional, tag = "5")]
+    pub lazy: Option<bool>,
+    #[prost(int32, optional, tag = "6")]
+    pub jstype: Option<i32>,
+    #[prost(bool, optional, tag = "15")]
+    pub unverified_lazy: Option<bool>,
     #[prost(message, optional, tag = "21")]
     pub features: Option<Features>,
 }
@@ -187,18 +254,22 @@ pub(crate) struct Enum {
     pub reserved_range: Vec<prost_types::enum_descriptor_proto::EnumReservedRange>,
     #[prost(string, repeated, tag = "5")]
     pub reserved_name: Vec<String>,
+    #[prost(int32, optional, tag = "6")]
+    pub visibility: Option<i32>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub(crate) struct EnumOptions {
     #[prost(bool, optional, tag = "2")]
     pub allow_alias: Option<bool>,
+    #[prost(bool, optional, tag = "6")]
+    pub deprecated_legacy_json_field_conflicts: Option<bool>,
     #[prost(message, optional, tag = "7")]
     pub features: Option<Features>,
 }
 
-/// `google.protobuf.FeatureSet`, the features a run-time reader needs. Numbers rather
-/// than enums, so that a value of a later edition survives.
+/// `google.protobuf.FeatureSet`: the features a run-time reader needs, then those that only
+/// a compiler checks. Numbers rather than enums, so that a value of a later edition survives.
 #[derive(Clone, Copy, PartialEq, prost::Message)]
 pub(crate) struct Features {
     #[prost(int32, optional, tag = "1")]
@@ -211,18 +282,30 @@ pub(crate) struct Features {
     pub message_encoding: Option<i32>,
     #[prost(int32, optional, tag = "6")]
     pub json_format: Option<i32>,
+    #[prost(int32, optional, tag = "4")]
+    pub utf8_validation: Option<i32>,
+    #[prost(int32, optional, tag = "7")]
+    pub enforce_naming_style: Option<i32>,
+    #[prost(int32, optional, tag = "8")]
+    pub default_symbol_visibility: Option<i32>,
 }
 
 impl Features {
     /// `edition_defaults` in `descriptor.proto`. An edition this adapter does not know is
     /// read by the last one it knows, so that the set builds, and marked for [`uncovered`].
-    fn of_edition(edition: i32) -> Self {
+    pub fn of_edition(edition: i32) -> Self {
         let features = |presence, open, packed, json| Self {
             field_presence: Some(presence),
             enum_type: Some(open),
             repeated_field_encoding: Some(packed),
             message_encoding: Some(1),
             json_format: Some(json),
+            enforce_naming_style: Some(if edition >= EDITION_2024 {
+                STYLE2024
+            } else {
+                STYLE_LEGACY
+            }),
+            ..Self::default()
         };
         match edition {
             EDITION_PROTO2 => features(1, CLOSED, 2, 2),
@@ -232,7 +315,7 @@ impl Features {
     }
 
     /// These features with what `own` states laid over them.
-    fn with(self, own: Option<Self>) -> Result<Self, String> {
+    pub fn with(self, own: Option<Self>) -> Result<Self, String> {
         let Some(own) = own else { return Ok(self) };
         let pick = |own: Option<i32>, inherited| match own {
             Some(0) => Err("a feature is set to its unknown value".to_owned()),
@@ -248,13 +331,23 @@ impl Features {
             )?,
             message_encoding: pick(own.message_encoding, self.message_encoding)?,
             json_format: pick(own.json_format, self.json_format)?,
+            utf8_validation: pick(own.utf8_validation, self.utf8_validation)?,
+            enforce_naming_style: pick(own.enforce_naming_style, self.enforce_naming_style)?,
+            default_symbol_visibility: pick(
+                own.default_symbol_visibility,
+                self.default_symbol_visibility,
+            )?,
         })
     }
 }
 
 /// Rewrites an Editions file as proto2 with every setting explicit, and leaves the others
 /// as they are but for the markers this module reads back.
-pub(crate) fn lower(file: &mut File) -> Result<(), ResolveError> {
+///
+/// In proto3 the library takes an enum's first value for the default, which is number 0
+/// wherever it stands (GRPC-P-05). `not_from_zero` says that `file` has a field of an enum with
+/// another first value, and has it read by features as well.
+pub(crate) fn lower(file: &mut File, not_from_zero: bool) -> Result<(), ResolveError> {
     let invalid = |why: String, file: &File| {
         ResolveError::Descriptor(format!("file {:?}: {why}", file.name()))
     };
@@ -268,6 +361,14 @@ pub(crate) fn lower(file: &mut File) -> Result<(), ResolveError> {
             mark = Some(LATER_EDITION);
         }
         Some(Features::of_edition(edition))
+    } else if file.syntax() == "proto3"
+        && (not_from_zero || file.message_type.iter().any(shares_names))
+    {
+        // The library refuses the names in proto3 alone.
+        file.syntax = Some("proto2".into());
+        file.message_type.iter_mut().for_each(state_features);
+        file.extension.iter_mut().for_each(state_field_features);
+        Some(Features::of_edition(EDITION_PROTO3))
     } else {
         None
     };
@@ -278,18 +379,53 @@ pub(crate) fn lower(file: &mut File) -> Result<(), ResolveError> {
                 json_format: mark,
                 ..Features::default()
             }),
+            ..FileOptions::default()
         });
     }
     Ok(())
 }
 
-/// `None` stands for a file that is not an Editions file, which may state no features.
+/// Whether two fields of a message or of one in it have one JSON name, or names that differ
+/// only in case and underscores.
+fn shares_names(message: &Message) -> bool {
+    let (mut names, mut json) = (HashSet::new(), HashSet::new());
+    let plain = |name: &str| name.replace('_', "").to_ascii_lowercase();
+    !(message.field.iter())
+        .all(|field| names.insert(plain(field.name())) && json.insert(json_name_of(field)))
+        || message.nested_type.iter().any(shares_names)
+}
+
+/// The JSON name a file states, or the one protoc would have written.
+fn json_name_of(field: &Field) -> String {
+    (field.json_name.clone()).unwrap_or_else(|| text_check::json_name(field.name()))
+}
+
+/// Says in features what proto3 says in other ways.
+fn state_features(message: &mut Message) {
+    let fields = message.field.iter_mut().chain(&mut message.extension);
+    fields.for_each(state_field_features);
+    message.nested_type.iter_mut().for_each(state_features);
+}
+
+fn state_field_features(field: &mut Field) {
+    let options = field.options.get_or_insert_default();
+    let packed = options.packed.take();
+    let own = options.features.get_or_insert_default();
+    own.repeated_field_encoding = packed.map(|packed| if packed { PACKED } else { EXPANDED });
+    own.field_presence = None;
+    if field.proto3_optional.take() == Some(true) {
+        // Out of the oneof that stood for it.
+        field.oneof_index = None;
+        own.field_presence = Some(EXPLICIT);
+    }
+}
+
+/// `None` stands for a file that is not an Editions file, where features mean nothing.
 type Inherited = Option<Features>;
 
 fn inherit(outer: Inherited, own: Option<Features>) -> Result<Inherited, String> {
     match outer {
         Some(outer) => outer.with(own).map(Some),
-        None if own.is_some() => Err("features are stated outside an Editions file".into()),
         None => Ok(None),
     }
 }
@@ -301,9 +437,8 @@ fn lower_elements(file: &mut File, features: Inherited) -> Result<(), String> {
         "" => String::new(),
         package => format!(".{package}"),
     };
-    let proto3 = file.syntax() == "proto3";
     for message in &mut file.message_type {
-        lower_message(message, &scope, features, proto3)?;
+        lower_message(message, &scope, features)?;
     }
     for enumeration in &mut file.enum_type {
         lower_enum(enumeration, features)?;
@@ -315,14 +450,16 @@ fn lower_elements(file: &mut File, features: Inherited) -> Result<(), String> {
 }
 
 /// Recursive, over a file prost has decoded within its own nesting limit.
-fn lower_message(
-    message: &mut Message,
-    scope: &str,
-    outer: Inherited,
-    proto3: bool,
-) -> Result<(), String> {
+fn lower_message(message: &mut Message, scope: &str, outer: Inherited) -> Result<(), String> {
     let options = message.options.get_or_insert_default();
-    let features = inherit(outer, options.features.take())?;
+    let (mark, own) = match options.features.take() {
+        Some(mark) if [Some(INCOMPLETE), Some(SHARED_NUMBER)].contains(&mark.json_format) => {
+            (Some(mark), None)
+        }
+        own => (None, own),
+    };
+    options.features = mark;
+    let features = inherit(outer, own)?;
     let scope = format!("{scope}.{}", message.name());
     // A map field and its entry's value stay length-prefixed whatever they inherit.
     let entries: Vec<String> = (message.nested_type.iter())
@@ -335,15 +472,17 @@ fn lower_message(
         let own = oneof.options.take().and_then(|options| options.features);
         oneofs.push(inherit(features, own)?);
     }
-    // protoc allows two fields with one JSON name in proto2 and `LEGACY_BEST_EFFORT`, with a
-    // warning. The library refuses the whole set, so the later field is set apart.
-    let may_share = features.map_or(!proto3, |features| features.json_format != Some(JSON_ALLOW));
-    let mut json_names = HashSet::new();
+    // Two fields may have one JSON name (GRPC-D-09; in text [`crate::text_check`] refuses what
+    // protoc does). The library refuses the whole set, so the later field is set apart.
+    let mut json_names: HashMap<String, usize> = HashMap::new();
     for field in &mut message.field {
-        while may_share && field.json_name.is_some() && !json_names.insert(field.json_name.clone())
-        {
-            field.json_name = Some(format!("{SHARED}{}", field.json_name()));
-        }
+        let name = json_name_of(field);
+        let earlier = json_names.entry(name.clone()).or_default();
+        field.json_name = Some(match *earlier {
+            0 => name,
+            earlier => apart(earlier, &name),
+        });
+        *earlier += 1;
         let oneof = (field.oneof_index)
             .and_then(|index| oneofs.get(usize::try_from(index).ok()?))
             .copied();
@@ -358,7 +497,7 @@ fn lower_message(
         lower_field(extension, features, &entries)?;
     }
     for nested in &mut message.nested_type {
-        lower_message(nested, &scope, features, proto3)?;
+        lower_message(nested, &scope, features)?;
     }
     for enumeration in &mut message.enum_type {
         lower_enum(enumeration, features)?;
@@ -383,27 +522,23 @@ fn lower_field(field: &mut Field, outer: Inherited, entries: &[String]) -> Resul
         field.proto3_optional = field.proto3_optional.filter(|&optional| optional);
         return Ok(());
     };
-    if options.packed.is_some()
-        || field.label == Some(LABEL_REQUIRED)
-        || field.r#type == Some(TYPE_GROUP)
-    {
-        return Err(format!(
-            "field {:?} states what Editions replaced with a feature",
-            field.name.as_deref().unwrap_or_default()
-        ));
-    }
+    // A tool may state the older way what Editions says in features, and then that holds.
     let repeated = field.label == Some(LABEL_REPEATED);
     if repeated {
-        options.packed = Some(features.repeated_field_encoding == Some(PACKED));
+        let packed = features.repeated_field_encoding == Some(PACKED);
+        options.packed.get_or_insert(packed);
     }
-    let message = field.r#type == Some(TYPE_MESSAGE);
+    let message = [Some(TYPE_MESSAGE), Some(TYPE_GROUP)].contains(&field.r#type);
     if message
         && features.message_encoding == Some(DELIMITED)
         && !(repeated && names_one_of(field.type_name(), entries))
     {
         field.r#type = Some(TYPE_GROUP);
     }
-    let singular = !repeated && !message && field.oneof_index.is_none();
+    let singular = field.label != Some(LABEL_REPEATED)
+        && field.label != Some(LABEL_REQUIRED)
+        && !message
+        && field.oneof_index.is_none();
     match features.field_presence {
         Some(LEGACY_REQUIRED) if !repeated => field.label = Some(LABEL_REQUIRED),
         Some(IMPLICIT) if singular && field.extendee.is_none() => {
@@ -444,14 +579,18 @@ pub(crate) fn closed(enumeration: &EnumDescriptor) -> bool {
     }
 }
 
-/// Set before the JSON name of a field that shares it with an earlier one.
 const SHARED: char = '\0';
+
+/// The JSON name written for a field that shares `name` with `earlier` fields.
+fn apart(earlier: usize, name: &str) -> String {
+    format!("{SHARED}{earlier}{SHARED}{name}")
+}
 
 /// The JSON name of `field` as its schema has it, and whether an earlier field has it too.
 pub(crate) fn json_name(field: &FieldDescriptor) -> (&str, bool) {
     let lowered = field.json_name();
-    let name = lowered.trim_start_matches(SHARED);
-    (name, name.len() < lowered.len())
+    let shared = (lowered.strip_prefix(SHARED)).and_then(|rest| rest.split_once(SHARED));
+    shared.map_or((lowered, false), |(_, name)| (name, true))
 }
 
 /// Whether `name` is the JSON name of two fields of `message`, or that of none, spelled as
@@ -459,7 +598,7 @@ pub(crate) fn json_name(field: &FieldDescriptor) -> (&str, bool) {
 pub(crate) fn ambiguous(message: &MessageDescriptor, name: &str) -> bool {
     name.starts_with(SHARED)
         || message.parent_file().syntax() == Syntax::Proto2
-            && (message.get_field_by_json_name(&format!("{SHARED}{name}"))).is_some()
+            && (message.get_field_by_json_name(&apart(1, name))).is_some()
 }
 
 /// Why a message cannot be sent or read here, if it cannot.
@@ -471,6 +610,10 @@ pub(crate) fn uncovered(message: &MessageDescriptor) -> Option<(Class, &'static 
     }
     if options.features.and_then(|features| features.json_format) == Some(INCOMPLETE) {
         let why = "needs a type that nothing in the source's schema declares";
+        return Some((Class::Unusable, why));
+    }
+    if options.features.and_then(|features| features.json_format) == Some(SHARED_NUMBER) {
+        let why = "has one number for two extensions, or for an extension and a field";
         return Some((Class::Unusable, why));
     }
     withheld(&message.parent_file())

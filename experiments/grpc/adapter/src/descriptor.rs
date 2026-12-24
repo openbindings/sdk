@@ -3,14 +3,14 @@
 //! the bound closure.
 use std::{collections::HashSet, sync::LazyLock};
 
-use openbindings::JsonRef;
+use openbindings::{JsonKind, JsonRef};
 use prost::Message as _;
 use prost_reflect::{DescriptorPool, Kind, MessageDescriptor, MethodDescriptor};
 
 use crate::{
     editions::{self, File},
     error::{Class, ResolveError},
-    imports, protojson, undeclared,
+    finished, imports, proto_text, protojson, undeclared,
 };
 
 /// Prototype limitation: an explicitly empty `syntax` is not decided here either way.
@@ -30,21 +30,37 @@ static BUNDLED_FILES: LazyLock<Vec<File>> = LazyLock::new(|| {
 
 /// The bundled files as a pool, for reading `content`. The `descriptor.proto` inside
 /// prost-reflect 0.16.5 is older and refuses members a compiler writes for edition 2024.
-static DESCRIPTOR_PROTO: LazyLock<DescriptorPool> =
+pub(crate) static BUNDLED_POOL: LazyLock<DescriptorPool> =
     LazyLock::new(|| DescriptorPool::decode(BUNDLED).expect("the bundled files build"));
 
 /// Whether a member `[name]` of `message` is a custom option in `content`, which GRPC-D-09
 /// ignores whatever its value: an extension of an options message or of `features`.
 pub(crate) fn is_custom_option(message: &MessageDescriptor, name: &str) -> bool {
     name.starts_with('[')
-        && *message.parent_pool() == *DESCRIPTOR_PROTO
+        && *message.parent_pool() == *BUNDLED_POOL
         && message.extension_ranges().next().is_some()
 }
 
-/// GRPC-D-09: object `content`, a `google.protobuf.FileDescriptorSet` in ProtoJSON. Unknown
-/// members are refused by the parser's default options, but for custom options.
+/// The schema that `content` holds: as a string the text of one `.proto` file (GRPC-D-08), and
+/// as an object a `google.protobuf.FileDescriptorSet` in ProtoJSON (GRPC-D-09).
 pub(crate) fn pool(content: JsonRef<'_>) -> Result<DescriptorPool, ResolveError> {
-    let set_type = (DESCRIPTOR_PROTO.get_message_by_name("google.protobuf.FileDescriptorSet"))
+    if content.kind() != JsonKind::String {
+        return pool_of_set(content);
+    }
+    let text = content
+        .as_str()
+        .ok_or_else(|| ResolveError::Descriptor("the text has a lone surrogate".into()))?;
+    pool_of_text(&text)
+}
+
+pub(crate) fn pool_of_text(text: &str) -> Result<DescriptorPool, ResolveError> {
+    let file = proto_text::read(text).and_then(|file| proto_text::as_file(&file));
+    build_files(vec![file?])
+}
+
+/// Unknown members are refused by the parser's default options, but for custom options.
+fn pool_of_set(content: JsonRef<'_>) -> Result<DescriptorPool, ResolveError> {
+    let set_type = (BUNDLED_POOL.get_message_by_name("google.protobuf.FileDescriptorSet"))
         .expect("descriptor.proto declares it");
     let set = protojson::message_from_json(set_type, content).map_err(|error| {
         ResolveError::Descriptor(format!(
@@ -67,7 +83,7 @@ pub(crate) fn pool(content: JsonRef<'_>) -> Result<DescriptorPool, ResolveError>
 /// The files of `content` as a compiler writes them, for a test that serves them.
 #[cfg(test)]
 pub(crate) fn encoded_files(content: JsonRef<'_>) -> Result<Vec<Vec<u8>>, crate::ValueError> {
-    let set_type = (DESCRIPTOR_PROTO.get_message_by_name("google.protobuf.FileDescriptorSet"))
+    let set_type = (BUNDLED_POOL.get_message_by_name("google.protobuf.FileDescriptorSet"))
         .expect("descriptor.proto declares it");
     let set = protojson::message_from_json(set_type, content)?;
     let files = set.get_field_by_name("file").expect("the field");
@@ -80,8 +96,11 @@ pub(crate) fn encoded_files(content: JsonRef<'_>) -> Result<Vec<Vec<u8>>, crate:
 pub(crate) fn build_files(mut file: Vec<File>) -> Result<DescriptorPool, ResolveError> {
     check_syntax(&file)?;
     add_bundled(&mut file);
-    file.iter_mut().try_for_each(editions::lower)?;
-    let found = undeclared::set_aside(&mut file);
+    let found = undeclared::set_aside(&mut file)?;
+    let not_from_zero = finished::settle(&mut file)?;
+    for (place, file) in file.iter_mut().enumerate() {
+        editions::lower(file, not_from_zero.contains(&place))?;
+    }
     imports::make_direct(&mut file, &found)?;
     DescriptorPool::decode(editions::Set { file }.encode_to_vec().as_slice())
         .map_err(|error| ResolveError::Descriptor(error.to_string()))
@@ -90,7 +109,8 @@ pub(crate) fn build_files(mut file: Vec<File>) -> Result<DescriptorPool, Resolve
 /// Adds the bundled files a set lacks: those it imports (GRPC-D-09), and those whose types
 /// an `Any` may name without an import (GRPC-P-39). What the set declares stands, under any
 /// file name, and a bundled file that would declare it again stays out with those that
-/// import it.
+/// import it. If a file of the set imports it, directly or through other bundled files, it is
+/// added all the same, and the pool builder refuses the name declared twice (GRPC-D-09).
 fn add_bundled(files: &mut Vec<File>) {
     let types = |file: &File| -> Vec<String> {
         let messages = file.message_type.iter().map(|message| message.name());
@@ -101,10 +121,20 @@ fn add_bundled(files: &mut Vec<File>) {
     };
     let mut names: HashSet<String> = files.iter().map(|file| file.name().to_owned()).collect();
     let mut declared: HashSet<String> = files.iter().flat_map(types).collect();
+    let mut imported: HashSet<String> = (files.iter())
+        .flat_map(|file| file.dependency.iter().cloned())
+        .collect();
+    // Importers first, the other way round.
+    for file in BUNDLED_FILES.iter().rev() {
+        if imported.contains(file.name()) && !names.contains(file.name()) {
+            imported.extend(file.dependency.iter().cloned());
+        }
+    }
     for file in &*BUNDLED_FILES {
         if !names.contains(file.name())
-            && file.dependency.iter().all(|import| names.contains(import))
-            && !types(file).iter().any(|name| declared.contains(name))
+            && (imported.contains(file.name())
+                || file.dependency.iter().all(|import| names.contains(import))
+                    && !types(file).iter().any(|name| declared.contains(name)))
         {
             names.insert(file.name().to_owned());
             declared.extend(types(file));

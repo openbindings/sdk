@@ -133,29 +133,13 @@ fn set(head: &str, field: &str) -> String {
 const EDITION: &str = r#""syntax":"editions","edition":"EDITION_2023","#;
 const PLAIN: &str = r#""label":"LABEL_OPTIONAL""#;
 
-/// What protobuf's C++ library says of each: `tests/oracle/oracle.cc --build`.
+/// Each says too little to be read (GRPC-D-09), and then what only a compiler minds.
 #[test]
-fn content_no_compiler_emits_is_invalid() {
+fn a_set_is_invalid_only_where_it_has_no_single_meaning() {
     let features =
         r#""label":"LABEL_OPTIONAL","options":{"features":{"fieldPresence":"EXPLICIT"}}"#;
     for (why, content) in [
         ("no edition", set(r#""syntax":"editions","#, PLAIN)),
-        ("outside an Editions file", set("", features)),
-        (
-            "outside an Editions file",
-            set(r#""syntax":"proto3","#, features),
-        ),
-        (
-            "replaced with a feature",
-            set(EDITION, r#""label":"LABEL_REQUIRED""#),
-        ),
-        (
-            "replaced with a feature",
-            set(
-                EDITION,
-                r#""label":"LABEL_REPEATED","options":{"packed":true}"#,
-            ),
-        ),
         (
             "unknown value",
             set(
@@ -170,7 +154,20 @@ fn content_no_compiler_emits_is_invalid() {
             "{error:?}\n{content}"
         );
     }
-    ranges(&set(EDITION, PLAIN)).expect("the same set, valid");
+    for content in [
+        set(EDITION, PLAIN),
+        // Features outside an Editions file, and what Editions says in features.
+        set("", features),
+        set(r#""syntax":"proto3","#, features),
+        set(EDITION, r#""label":"LABEL_REQUIRED""#),
+        set(
+            EDITION,
+            r#""label":"LABEL_REPEATED","options":{"packed":true}"#,
+        ),
+    ] {
+        let ranges = ranges(&content).expect("valid");
+        assert_eq!(ranges[0].1, Ok(()), "{content}");
+    }
 }
 
 /// Its features are not known here, so nothing that reaches it is called.
@@ -208,20 +205,16 @@ fn one_message_out_of_range_leaves_the_other_methods() {
     assert_eq!(ranges[1].1, Ok(()));
 }
 
-/// Two fields with one JSON name, which protoc allows in proto2 and with `LEGACY_BEST_EFFORT`.
+/// Two fields with one JSON name, which protoc allows in proto2 and with `LEGACY_BEST_EFFORT`,
+/// and a finished set may have in any syntax (GRPC-D-09).
 #[test]
-fn a_shared_json_name_is_valid_where_protoc_allows_it() {
+fn a_shared_json_name_refuses_no_set() {
     let both = r#""label":"LABEL_OPTIONAL"},{"name":"i_d","number":2,"type":"TYPE_STRING","jsonName":"id","label":"LABEL_OPTIONAL""#;
     let legacy =
         format!(r#"{EDITION}"options":{{"features":{{"jsonFormat":"LEGACY_BEST_EFFORT"}}}},"#);
-    for (head, valid) in [
-        ("", true),
-        (&legacy, true),
-        (EDITION, false),
-        (r#""syntax":"proto3","#, false),
-    ] {
+    for head in ["", &legacy, EDITION, r#""syntax":"proto3","#] {
         let ranges = ranges(&set(head, both));
-        assert_eq!(ranges.is_ok(), valid, "{head} {ranges:?}");
+        assert!(ranges.is_ok(), "{head} {ranges:?}");
     }
 }
 

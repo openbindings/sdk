@@ -370,7 +370,7 @@ fn source_data(binding: &Binding) -> Result<JsonValue, ResolveError> {
         .ok_or_else(|| ResolveError::SourceData("data is required; it carries the location".into()))
 }
 
-/// The dial address and, when the member is present, object `content`. Absence of
+/// The dial address and, when the member is present, `content`. Absence of
 /// the member, never any value of it, selects reflection (§5).
 fn source_parts(data: &JsonValue) -> Result<(DialAddress, Option<JsonRef<'_>>), ResolveError> {
     let members = data
@@ -401,10 +401,7 @@ fn source_parts(data: &JsonValue) -> Result<(DialAddress, Option<JsonRef<'_>>), 
         return Ok((location, None));
     };
     match content.kind() {
-        JsonKind::Object => Ok((location, Some(content))),
-        JsonKind::String => Err(ResolveError::NotCovered(
-            "string content, single-file .proto source text",
-        )),
+        JsonKind::Object | JsonKind::String => Ok((location, Some(content))),
         _ => Err(ResolveError::SourceData(
             "content must be a string or an object".into(),
         )),
