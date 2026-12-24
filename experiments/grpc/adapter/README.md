@@ -40,7 +40,7 @@ identifier included.
 | `tests/transport_choice.rs` | What each location form sends, with and without a plaintext election, for the call and for reflection. |
 | `tests/tls.rs` | Certificates, names, client identity and refusals against a listener that has TLS. One ignored test asks for a name and is for a sandbox without lookups. |
 | `tests/outcomes.rs` | Scripted answers: what is the server's status and what is not, for the call and for reflection. |
-| `tests/adaptation/` | The kind's rows on `input` and `output`, with the octets that arrived; evaluations without end, a slow reader, hosts that evaluate nothing. |
+| `tests/adaptation/` | The binding's `input` and `output` beyond the kind's own cases: evaluations without end, a slow reader, hosts that evaluate nothing. |
 | `tests/input_ends.rs` | What the caller still gets when an input ends the call. |
 | `tests/lookup.rs` | `Any` types and extensions asked for by reflection, and lookups that fail, stall or are given up. |
 | `tests/connection.rs`, `sockets.rs` | A call or resolution that ends leaves no connection, whatever ends it. |

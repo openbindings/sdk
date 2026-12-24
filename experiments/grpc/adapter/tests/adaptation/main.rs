@@ -1,11 +1,10 @@
 //! What a binding's `input` and `output` do to the values (the kind's sections 9.7 and 9.8).
 //!
-//! `rows` runs the kind's own conformance rows, by their `G-` numbers. `beyond` has what they
-//! leave out: limits, streams nobody reads, and how a host supplies the evaluator.
+//! The kind's own rows on them run in `bridge/tests/cases`. `beyond` has what those leave out:
+//! limits, streams nobody reads, and how a host supplies the evaluator.
 //! The server listens on 127.0.0.1 and records what really arrived.
 mod beyond;
 mod peer;
-mod rows;
 
 use std::{
     net::SocketAddr,
@@ -74,12 +73,6 @@ fn reason(error: jsonata::Error) -> EvaluationError {
 
 fn json(text: &str) -> JsonValue {
     JsonValue::parse(text).expect("test JSON")
-}
-
-fn unhex(text: &str) -> Vec<u8> {
-    (0..text.len() / 2)
-        .map(|at| u8::from_str_radix(&text[2 * at..2 * at + 2], 16).expect("hexadecimal"))
-        .collect()
 }
 
 /// A descriptor set's octets as `content`.
