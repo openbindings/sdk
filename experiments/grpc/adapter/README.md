@@ -247,6 +247,12 @@ All of these are refused before dispatch unless noted:
   The candidate's smallest-unit confinement is not implemented for that case.
 - A stream reset with `NO_ERROR` is reported as a missing status, because hyper hands it
   on as an ordinary end.
+- **A caller that leaves about 10,600 very small messages unread loses the call.** h2 closes the
+  connection then, to guard against a server that floods it with tiny frames: each unread DATA frame
+  below 256 bytes costs what it lacks to 256, and all of them together may cost 2.5 MiB. The caller
+  still gets every value that arrived, 10,573 messages of 9 bytes in the measured case, and then
+  `NoStatus::SmallFrames`, never an end that looks complete. h2 has a setting that would lift the
+  limit, `data_frame_budget`, but hyper does not offer it.
 - Compressed messages are not read. No compression is offered.
 - Reflection asks for one file at a time, so a server that never sends imports along costs
   one round trip for each.

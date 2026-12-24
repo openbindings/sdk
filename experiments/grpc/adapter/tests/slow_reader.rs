@@ -215,7 +215,7 @@ async fn a_deadline_ends_a_still_reader_and_frees_its_memory() {
     let _alone = ALONE.lock().await;
     let mut peer = Peer::start(&[]).await;
     // The adapter reads its bundled files once in a process and keeps them.
-    drop(peer.call(MANY, ""));
+    drop(peer.call(MANY, "recv 1"));
     let base = begin();
     let grant = peer.grant(
         &format!("recv 1;send {ENDLESS} {}", 30 * KIB),
