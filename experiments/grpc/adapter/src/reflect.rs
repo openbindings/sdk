@@ -534,34 +534,35 @@ impl Closure {
     ) -> Result<(), Stopped> {
         self.complete_imports(session).await?;
         let mut names = Names::default();
-        let mut known = self.tell(&mut names, 0);
+        let mut known = self.tell(&mut names, 0)?;
         for need in needs {
-            names.want(need);
+            names.want(need)?;
         }
-        while let Some(undeclared) = names.undeclared() {
+        while let Some(undeclared) = names.undeclared()? {
             for name in undeclared.names() {
-                if self.unknown.contains(&name) {
+                if self.unknown.contains(name) {
                     continue;
                 }
-                self.try_fetch(session, Ask::Symbol(name.clone())).await?;
+                self.try_fetch(session, Ask::Symbol(name.to_owned()))
+                    .await?;
                 self.complete_imports(session).await?;
-                known = self.tell(&mut names, known);
+                known = self.tell(&mut names, known)?;
                 if names.declared_now(&undeclared) {
                     break;
                 }
                 self.check_absent()?;
-                self.unknown.insert(name);
+                self.unknown.insert(name.to_owned());
             }
         }
         Ok(())
     }
 
     /// Tell `names` of the files after the first `known`, and return how many there are.
-    fn tell(&self, names: &mut Names, known: usize) -> usize {
+    fn tell(&self, names: &mut Names, known: usize) -> Result<usize, ResolveError> {
         for name in &self.order[known..] {
-            names.add(&self.files[name]);
+            names.add(&self.files[name])?;
         }
-        self.order.len()
+        Ok(self.order.len())
     }
 
     async fn complete_imports(&mut self, session: &mut Session<'_>) -> Result<(), Stopped> {

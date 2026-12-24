@@ -4,15 +4,29 @@
 //! what a method needs is followed by name, from its two messages through every field, in
 //! whatever files there are. [`Names::undeclared`] gives the next name that leads nowhere,
 //! as all the full names it can stand for, for the server to be asked.
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use prost_types::MethodDescriptorProto;
 
-use crate::editions::{Field, File, Message};
+use crate::{
+    editions::{Field, File, Message},
+    error::ResolveError,
+    undeclared::meanings,
+};
+
+/// Implementation bound on the bytes of all full names formed here. A server's files may be
+/// small and still ask for far more, since each name repeats the whole package, and a name
+/// without a leading dot can mean one in each part of it. Files a compiler wrote stay below
+/// this at the bound on their own size.
+const MAX_FULL_NAMES: usize = 64 * 1024 * 1024;
+const OVER_FULL_NAMES: &str = "a schema from a server whose names are too long together";
 
 /// A type name as written, and the full name of what it is written in. Full names begin with
 /// a dot here, as descriptors write them.
-type Reference = (String, String);
+type Reference = (String, Arc<str>);
 
 /// What is wanted from a schema.
 #[derive(Clone)]
@@ -27,10 +41,9 @@ pub(crate) enum Root {
     Extension { message: String, number: u32 },
 }
 
-#[derive(Default)]
 pub(crate) struct Names {
     /// Each message and enum, with the types its fields name.
-    types: HashMap<String, Vec<Reference>>,
+    types: HashMap<Arc<str>, Vec<Reference>>,
     /// Each service and each `<service>/<method>`, with its messages.
     calls: HashMap<String, Vec<Reference>>,
     /// Each extension with its type, by its name, and by its number with what it extends.
@@ -40,51 +53,82 @@ pub(crate) struct Names {
     pending: Vec<Reference>,
     /// Followed already, by full name.
     followed: HashSet<String>,
+    /// What is left of [`MAX_FULL_NAMES`].
+    room: usize,
+}
+
+impl Default for Names {
+    fn default() -> Self {
+        Self {
+            types: HashMap::new(),
+            calls: HashMap::new(),
+            extensions: HashMap::new(),
+            numbered: HashMap::new(),
+            pending: Vec::new(),
+            followed: HashSet::new(),
+            room: MAX_FULL_NAMES,
+        }
+    }
 }
 
 impl Names {
     /// Take in what a further file declares.
-    pub(crate) fn add(&mut self, file: &File) {
-        let scope = match file.package() {
-            "" => String::new(),
-            package => format!(".{package}"),
+    pub(crate) fn add(&mut self, file: &File) -> Result<(), ResolveError> {
+        let scope: Arc<str> = match file.package() {
+            "" => "".into(),
+            package => format!(".{package}").into(),
         };
         for enumeration in &file.enum_type {
-            (self.types).insert(format!("{scope}.{}", enumeration.name()), Vec::new());
+            let name = self.full(&scope, enumeration.name())?;
+            self.types.insert(name, Vec::new());
         }
         for message in &file.message_type {
-            self.add_message(message, &scope);
+            self.add_message(message, &scope)?;
         }
-        self.add_extensions(&file.extension, &scope);
+        self.add_extensions(&file.extension, &scope)?;
         for service in &file.service {
-            let name = format!("{scope}.{}", service.name());
+            let name = self.full(&scope, service.name())?;
             let mut all = Vec::new();
             for method in &service.method {
                 let types = types_of(method, &scope);
                 all.extend(types.iter().cloned());
+                spend(&mut self.room, name.len())?;
                 (self.calls).insert(format!("{name}/{}", method.name()), types);
             }
-            self.calls.insert(name, all);
+            self.calls.insert(name.to_string(), all);
         }
+        Ok(())
+    }
+
+    /// The full name of what is declared as `name` in `scope`.
+    fn full(&mut self, scope: &str, name: &str) -> Result<Arc<str>, ResolveError> {
+        spend(&mut self.room, scope.len() + name.len())?;
+        Ok(format!("{scope}.{name}").into())
     }
 
     /// Recursive, over a file prost has decoded within its own nesting limit.
-    fn add_message(&mut self, message: &Message, outer: &str) {
-        let name = format!("{outer}.{}", message.name());
+    fn add_message(&mut self, message: &Message, outer: &str) -> Result<(), ResolveError> {
+        let name = self.full(outer, message.name())?;
         for enumeration in &message.enum_type {
-            (self.types).insert(format!("{name}.{}", enumeration.name()), Vec::new());
+            let name = self.full(&name, enumeration.name())?;
+            self.types.insert(name, Vec::new());
         }
         for nested in &message.nested_type {
-            self.add_message(nested, &name);
+            self.add_message(nested, &name)?;
         }
-        self.add_extensions(&message.extension, &name);
+        self.add_extensions(&message.extension, &name)?;
         let types = (message.field.iter())
             .filter_map(|field| reference(field.type_name.as_deref(), &name))
             .collect();
         self.types.insert(name, types);
+        Ok(())
     }
 
-    fn add_extensions(&mut self, extensions: &[Field], scope: &str) {
+    fn add_extensions(
+        &mut self,
+        extensions: &[Field],
+        scope: &Arc<str>,
+    ) -> Result<(), ResolveError> {
         for extension in extensions {
             // One of a scalar type needs nothing.
             let Some(of) = reference(extension.type_name.as_deref(), scope) else {
@@ -97,12 +141,14 @@ impl Names {
                 numbered.push((extended, of.clone()));
             }
             let name = extension.name.as_deref().unwrap_or_default();
-            self.extensions.insert(format!("{scope}.{name}"), of);
+            let name = self.full(scope, name)?;
+            self.extensions.insert(name.to_string(), of);
         }
+        Ok(())
     }
 
     /// Follow `root` too. One that no file declares needs nothing.
-    pub(crate) fn want(&mut self, root: &Root) {
+    pub(crate) fn want(&mut self, root: &Root) -> Result<(), ResolveError> {
         match root {
             Root::Method(name) | Root::Service(name) => {
                 let types = self.calls.get(&format!(".{name}"));
@@ -111,90 +157,85 @@ impl Names {
             Root::Symbol(name) => {
                 let name = format!(".{name}");
                 self.pending.extend(self.extensions.get(&name).cloned());
-                if self.types.contains_key(&name) {
-                    self.pending.push((name, String::new()));
+                if self.types.contains_key(name.as_str()) {
+                    self.pending.push((name, "".into()));
                 }
             }
             Root::Extension { message, number } => {
                 let message = format!(".{message}");
-                let numbered = self.numbered.get(number).into_iter().flatten();
-                self.pending.extend(
-                    (numbered.filter(|(extended, _)| meanings(extended).any(|it| it == message)))
-                        .map(|(_, of)| of.clone()),
-                );
+                for (extended, of) in self.numbered.get(number).into_iter().flatten() {
+                    if meant(&mut self.room, extended)?.contains(&message) {
+                        self.pending.push(of.clone());
+                    }
+                }
             }
         }
+        Ok(())
     }
 
     /// The next name that is needed and declared nowhere, once.
-    pub(crate) fn undeclared(&mut self) -> Option<Undeclared> {
+    pub(crate) fn undeclared(&mut self) -> Result<Option<Undeclared>, ResolveError> {
         while let Some(reference) = self.pending.pop() {
-            if !self.follow(&reference) {
-                return Some(Undeclared(reference));
+            let undeclared = Undeclared(meant(&mut self.room, &reference)?);
+            if !self.declared_now(&undeclared) {
+                return Ok(Some(undeclared));
             }
         }
-        None
+        Ok(None)
     }
 
-    /// Whether a file added since declares it. If so, it is followed.
+    /// Whether a file declares anything `name` can mean, one added since too. All of that is
+    /// then followed. Which of several it does mean is not decided here: at worst too much is
+    /// asked for.
     pub(crate) fn declared_now(&mut self, name: &Undeclared) -> bool {
-        self.follow(&name.0)
-    }
-
-    /// Follow everything declared that `reference` can mean, and say whether there is any.
-    /// Which of several it does mean is not decided here: at worst too much is asked for.
-    fn follow(&mut self, reference: &Reference) -> bool {
         let mut declared = false;
-        for name in meanings(reference) {
-            let Some(types) = self.types.get(&name) else {
+        for name in &name.0 {
+            let Some(types) = self.types.get(name.as_str()) else {
                 continue;
             };
             declared = true;
-            if !self.followed.contains(&name) {
+            if !self.followed.contains(name) {
                 self.pending.extend(types.iter().cloned());
-                self.followed.insert(name);
+                self.followed.insert(name.clone());
             }
         }
         declared
     }
 }
 
-/// A name that no file declares.
-pub(crate) struct Undeclared(Reference);
+/// A name that no file declares, as all the full names it can mean, the innermost first.
+pub(crate) struct Undeclared(Vec<String>);
 
 impl Undeclared {
-    /// The full names it can mean, the innermost first, as a server is asked for them:
-    /// without the leading dot.
-    pub(crate) fn names(&self) -> Vec<String> {
-        meanings(&self.0).map(|name| name[1..].to_owned()).collect()
+    /// Those names as a server is asked for them: without the leading dot.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|name| &name[1..])
     }
 }
 
-fn types_of(method: &MethodDescriptorProto, scope: &str) -> Vec<Reference> {
+/// What `reference` can mean, taken from `room`.
+fn meant(room: &mut usize, (name, scope): &Reference) -> Result<Vec<String>, ResolveError> {
+    meanings(name, scope)
+        .map(|full| spend(room, full.len()).map(|()| full))
+        .collect()
+}
+
+fn spend(room: &mut usize, bytes: usize) -> Result<(), ResolveError> {
+    let left = room.checked_sub(bytes);
+    *room = left.ok_or(ResolveError::NotCovered(OVER_FULL_NAMES))?;
+    Ok(())
+}
+
+fn types_of(method: &MethodDescriptorProto, scope: &Arc<str>) -> Vec<Reference> {
     [&method.input_type, &method.output_type]
         .into_iter()
         .filter_map(|name| reference(name.as_deref(), scope))
         .collect()
 }
 
-fn reference(name: Option<&str>, scope: &str) -> Option<Reference> {
+fn reference(name: Option<&str>, scope: &Arc<str>) -> Option<Reference> {
     let name = name.filter(|name| !name.is_empty())?;
-    Some((name.to_owned(), scope.to_owned()))
-}
-
-/// The full names a name can mean where it is written, the innermost first.
-fn meanings((name, scope): &Reference) -> impl Iterator<Item = String> {
-    let full = name.starts_with('.');
-    let outward = |within: &&str| within.rfind('.').map(|dot| &scope[..dot]);
-    std::iter::successors(Some(scope.as_str()), outward)
-        .take(if full { 1 } else { usize::MAX })
-        .map(move |within| {
-            if full {
-                name.clone()
-            } else {
-                format!("{within}.{name}")
-            }
-        })
+    Some((name.to_owned(), scope.clone()))
 }
 
 #[cfg(test)]
@@ -223,14 +264,48 @@ mod tests {
         }
     }
 
+    /// The names a server is asked for, for a field of the type `name` in the message `t.In`.
     #[test]
     fn a_relative_name_can_mean_one_in_each_scope_around_it() {
-        let written =
-            |name: &str, scope: &str| Undeclared((name.to_owned(), scope.to_owned())).names();
-        let all = ["t.v1.In.a.A", "t.v1.a.A", "t.a.A", "a.A"];
-        assert_eq!(written("a.A", ".t.v1.In"), all);
-        assert_eq!(written(".a.A", ".t.v1.In"), ["a.A"]);
-        assert_eq!(written("A", ""), ["A"]);
+        let asked = |name: &str| {
+            let mut names = Names::default();
+            names
+                .add(&file("t.v1", vec![message("In", &[name])]))
+                .expect("room");
+            names
+                .want(&Root::Symbol("t.v1.In".to_owned()))
+                .expect("room");
+            let undeclared = names.undeclared().expect("room").expect("a name");
+            undeclared.names().map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(asked("a.A"), ["t.v1.In.a.A", "t.v1.a.A", "t.a.A", "a.A"]);
+        assert_eq!(asked(".a.A"), ["a.A"]);
+    }
+
+    /// 40 kB of package cost a server little, and this side the square of it.
+    #[test]
+    fn names_that_are_too_long_together_are_not_covered() {
+        let over = |ended: Result<(), ResolveError>| {
+            assert!(
+                matches!(ended, Err(ResolveError::NotCovered(_))),
+                "{ended:?}"
+            );
+        };
+        let package = "a.".repeat(20_000) + "a";
+        // Each of these declares a name as long as the package.
+        let many = (0..3000)
+            .map(|place| message(&format!("M{place}"), &[]))
+            .collect();
+        over(Names::default().add(&file(&package, many)));
+        // This one name can mean 20 000 of that length.
+        let mut names = Names::default();
+        names
+            .add(&file(&package, vec![message("In", &["T"])]))
+            .expect("room");
+        names
+            .want(&Root::Symbol(format!("{package}.In")))
+            .expect("room");
+        over(names.undeclared().map(|_| ()));
     }
 
     #[test]
@@ -255,15 +330,19 @@ mod tests {
             ..Field::default()
         });
         let mut names = Names::default();
-        names.add(&first);
-        names.want(&Root::Symbol("t.In".to_owned()));
-        names.want(&Root::Symbol("t.Nowhere".to_owned()));
+        names.add(&first).expect("room");
+        names.want(&Root::Symbol("t.In".to_owned())).expect("room");
+        names
+            .want(&Root::Symbol("t.Nowhere".to_owned()))
+            .expect("room");
         let mut asked = Vec::new();
-        while let Some(undeclared) = names.undeclared() {
-            asked.push(undeclared.names().pop().expect("a name"));
+        while let Some(undeclared) = names.undeclared().expect("room") {
+            asked.push(undeclared.names().last().expect("a name").to_owned());
             if asked.last().is_some_and(|name| name == "far.Type") {
                 // The file that comes for it needs something in turn.
-                names.add(&file("far", vec![message("Type", &["Further"])]));
+                names
+                    .add(&file("far", vec![message("Type", &["Further"])]))
+                    .expect("room");
                 assert!(names.declared_now(&undeclared));
             } else {
                 assert!(!names.declared_now(&undeclared));
@@ -273,10 +352,10 @@ mod tests {
         assert_eq!(asked, ["Further", "far.Type", "gone.Deep"]);
 
         let mut extension = |root| {
-            names.want(&root);
-            let found = names.undeclared().map(|name| name.names());
-            assert!(names.undeclared().is_none());
-            found
+            names.want(&root).expect("room");
+            let found = names.undeclared().expect("room");
+            assert!(names.undeclared().expect("room").is_none());
+            found.map(|name| name.names().map(str::to_owned).collect::<Vec<_>>())
         };
         let number = |message: &str, number| Root::Extension {
             message: message.to_owned(),

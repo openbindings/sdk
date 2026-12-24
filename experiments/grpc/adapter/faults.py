@@ -340,8 +340,17 @@ FAULTS = [
         ['--lib'],
         'a_relative_name_can_mean_one_in_each_scope_around_it',
         'src/named.rs',
-        '.take(if full { 1 } else { usize::MAX })',
-        '.take(1)',
+        '    meanings(name, scope)\n',
+        '    meanings(name, scope).take(1)\n',
+    ),
+    # a server's small files ask for names without end
+    Fault(
+        'full-names-without-end',
+        ['--lib'],
+        'names_that_are_too_long_together_are_not_covered',
+        'src/named.rs',
+        '    let left = room.checked_sub(bytes);',
+        '    let left = Some(room.saturating_sub(bytes));',
     ),
     # a selector written as descriptors write names is only not found
     Fault(
