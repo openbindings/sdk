@@ -182,7 +182,7 @@ pub(crate) struct Supplied {
     pub(crate) transport: Option<Transport>,
     pub(crate) reflection: Option<bool>,
     metadata: Vec<(String, Value)>,
-    timeout: Option<Duration>,
+    pub(crate) timeout: Option<Duration>,
     tls: Tls,
 }
 
@@ -235,13 +235,10 @@ impl Supplied {
         Ok(supplied)
     }
 
-    /// Whether this context says by itself how to connect. Anything given for TLS elects
-    /// it (GRPC-P-49).
+    /// Whether this context says by itself how to connect. A server name or an identity
+    /// elects TLS, and a CA only says whom to trust (GRPC-P-49).
     pub(crate) fn settles_transport(&self) -> bool {
-        self.transport.is_some()
-            || self.tls.ca.is_some()
-            || self.tls.identity.is_some()
-            || self.tls.server_name.is_some()
+        self.transport.is_some() || self.tls.identity.is_some() || self.tls.server_name.is_some()
     }
 }
 

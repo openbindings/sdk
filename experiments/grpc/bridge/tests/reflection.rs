@@ -10,11 +10,11 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use grpc_kind_trial::{
-    Code, ConnectFailure, Failure, GrpcBinding, LocalFailure, ReflectionFailure, ReflectionVersion,
+    Code, ConnectFailure, Failure, GrpcBinding, ReflectionFailure, ReflectionVersion, Refusal,
     ResolveError,
 };
 use grpc_sdk_bridge_trial::{
@@ -23,8 +23,8 @@ use grpc_sdk_bridge_trial::{
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use openbindings_context::Context;
 use openbindings_invocation::{
-    BindingInvokerExt, BindingRequest, CancellationToken, DefaultOperationInvoker,
-    OperationRequest, OutputEvent,
+    BindingInvokerExt, BindingRequest, CancellationToken, DefaultOperationInvoker, InvocationError,
+    InvocationOutput, OperationRequest, OutputEvent,
 };
 use openbindings_source_pull::{
     PullError, PullOutcome, PullRequest, PullResult, SourcePullerExt as _,
@@ -557,7 +557,7 @@ async fn tls_material_in_the_context_is_used_for_reflection_and_the_call() {
         });
         let identity = identity.unwrap_or_default();
         let ca = text(ca);
-        format!(r#"{{"reflection":true,"tls":{{"ca":{ca}{identity}}}}}"#)
+        format!(r#"{{"transport":"tls","reflection":true,"tls":{{"ca":{ca}{identity}}}}}"#)
     };
     let lookup = async |context: &str| {
         let ask = request(&document, "lookup", Some(context));
@@ -591,7 +591,7 @@ async fn tls_material_in_the_context_is_used_for_reflection_and_the_call() {
     );
     let bare = self::document(LOCATION_ONLY, &peer.address.to_string());
     let got = call(&peer.invoker(), request(&bare, "lookup", Some(&named)), TEA).await;
-    let mismatch = ReflectionFailure::NotConnected(ConnectFailure::Certificate);
+    let mismatch = ReflectionFailure::NotConnected(ConnectFailure::CertificateName);
     let expected = AdapterOutcome::Unresolved(ResolveError::Reflection(mismatch));
     assert_eq!(got.account, Some(expected));
     let alone = r#"{"reflection":true,"tls":{"serverName":"localhost"}}"#;
@@ -624,8 +624,8 @@ async fn a_refusal_no_connection_and_no_answer_are_told_apart() {
     let nobody = self::document(EMBEDDED, &format!("grpc://{address}"));
     let got = call(&peer.invoker(), request(&nobody, "lookup", None), TEA).await;
     assert_eq!(got.code(), "ERR_REFUSED");
-    let unreachable = LocalFailure::NotConnected(ConnectFailure::Unreachable);
-    let expected = AdapterOutcome::Failed(Failure::Local(unreachable));
+    let unreachable = Refusal::NotConnected(ConnectFailure::Unreachable);
+    let expected = AdapterOutcome::Failed(Failure::Refused(unreachable));
     assert_eq!(got.account, Some(expected));
 
     // A server that takes the call and goes away.
@@ -791,6 +791,18 @@ async fn metadata_goes_out_as_supplied_or_not_at_all() {
 // ---------------------------------------------------------------------------
 // Time and cancellation
 
+/// The next event that is a value or the end. That input is finished comes between them.
+async fn value_or_end<F: Future<Output = Result<(), InvocationError>>>(
+    output: &mut InvocationOutput<F>,
+) -> Option<OutputEvent> {
+    loop {
+        match output.next().await {
+            Some(OutputEvent::InputClosed) => {}
+            event => return event,
+        }
+    }
+}
+
 /// The caller's input may come late, from a person or an earlier step. Reflection and
 /// the call each have the host's deadline, so the wait is charged to neither.
 #[tokio::test]
@@ -810,9 +822,62 @@ async fn waiting_for_input_does_not_spend_the_calls_deadline() {
             input.send(json(TEA[0])).await.expect("accepted");
             input.close();
         };
-        let ((), event) = bounded(async { tokio::join!(send, output.next()) }).await;
+        let ((), event) = bounded(async { tokio::join!(send, value_or_end(&mut output)) }).await;
         assert!(matches!(event, Some(OutputEvent::Output(_))), "{event:?}");
     }
+}
+
+/// The time that a caller gives is for all of the invocation (GRPC-P-58).
+#[tokio::test]
+async fn the_callers_time_covers_reflection_input_and_the_call() {
+    let peer = Peer::reflecting().await;
+    let time = Duration::from_millis(1200);
+    let context = Some(r#"{"reflection":true,"timeoutMillis":1200}"#);
+    // Input that never comes: the call is refused in time and never opened.
+    for operation in ["lookup", "collect"] {
+        let document = plaintext(LOCATION_ONLY, &peer);
+        let begun = Instant::now();
+        let invoker = peer.invoker();
+        let invoked = invoker.invoke(
+            request(&document, operation, context),
+            CancellationToken::new(),
+        );
+        let call = invoked.expect("admitted");
+        let control = call.control();
+        let (_input, mut output) = call.split();
+        let end = bounded(value_or_end(&mut output)).await;
+        let Some(OutputEvent::Error(error)) = end else {
+            panic!("{operation}: {end:?}");
+        };
+        assert_eq!(error.code(), "ERR_REFUSED", "{operation}");
+        let account = control.diagnostic().expect("an account");
+        assert_eq!(
+            account.downcast_ref::<AdapterOutcome>(),
+            Some(&AdapterOutcome::Refused(Refusal::DeadlineElapsed))
+        );
+        assert!(begun.elapsed() >= time, "{operation}");
+    }
+    assert_eq!(peer.seen.calls.count(), 0);
+
+    // Input that comes late leaves the call what remains, and not the full time again.
+    let document = plaintext(LOCATION_ONLY, &peer);
+    let begun = Instant::now();
+    let invoker = peer.invoker();
+    let call = invoker.invoke(
+        request(&document, "collect", context),
+        CancellationToken::new(),
+    );
+    let (mut input, mut output) = call.expect("admitted").split();
+    let send = async {
+        tokio::time::sleep(time * 3 / 4).await;
+        input.send(json(NOTES[0])).await.expect("accepted");
+        // Not closed, so the server waits for more.
+    };
+    let ((), end) = bounded(async { tokio::join!(send, value_or_end(&mut output)) }).await;
+    assert!(matches!(end, Some(OutputEvent::Error(_))), "{end:?}");
+    assert_eq!(peer.seen.calls.count(), 1);
+    let took = begun.elapsed();
+    assert!(took >= time * 9 / 10 && took < time * 3 / 2, "{took:?}");
 }
 
 /// Cancelling while the server still owes its schema ends the question and makes no call.
