@@ -31,12 +31,15 @@ identifier included.
 | `src/lookup.rs` | What a message needs beyond the reflected schema: `Any` types and extensions, asked for once for each binding. |
 | `src/connect.rs` | The connection: name lookup, TCP, TLS, HTTP/2. One per RPC, and one per reflection resolution. |
 | `src/budget.rs`, `src/bound.rs` | When the deadline falls; what the server sent, recorded before tonic reads it. |
+| `src/adapt.rs` | A binding's `input` and `output`: member maps, and expressions through the host's `Evaluator`. |
 | `src/call.rs`, `src/error.rs` | Adapter: one typed handle per declared method kind, one RPC per invocation; its outcomes. |
 | `tests/loopback.rs` | Real gRPC over 127.0.0.1 against a synthetic `local.b1.Stock` server. |
 | `tests/reflection.rs`, `attempt.rs`, `joint.rs` | Opt-in reflection against the embedded twin; the shared deadline; that deadline with the message bound. |
 | `tests/transport_choice.rs` | What each location form sends, with and without a plaintext election, for the call and for reflection. |
 | `tests/tls.rs` | Certificates, names, client identity and refusals against a listener that has TLS. One ignored test asks for a name and is for a sandbox without lookups. |
 | `tests/outcomes.rs` | Scripted answers: what is the server's status and what is not, for the call and for reflection. |
+| `tests/adaptation/` | The kind's rows on `input` and `output`, with the octets that arrived; evaluations without end, a slow reader, hosts that evaluate nothing. |
+| `tests/input_ends.rs` | What the caller still gets when an input ends the call. |
 | `tests/lookup.rs` | `Any` types and extensions asked for by reflection, and lookups that fail, stall or are given up. |
 | `tests/connection.rs`, `sockets.rs` | A call or resolution that ends leaves no connection, whatever ends it. |
 | `tests/metadata.rs`, `bounds.rs`, `acceptance.rs`, `syntax.rs` | Metadata grants, message bounds, regressions for both, declared `syntax`. |
@@ -64,6 +67,7 @@ spec are untouched.
 | source `location` | `source.data.location` |
 | source `content` | `source.data.content` |
 | binding `selector` | `binding.data.selector` |
+| none | `binding.data.input` and `binding.data.output` (GRPC-P-67 to GRPC-P-73) |
 
 A document that still uses the stale fields is not a conformant OBI under the SDK
 (OBI-02). The tests check this.
@@ -90,9 +94,17 @@ The carried meanings are kept:
   - For streaming input, `close()` with no values sends zero messages.
   - A first streaming value supplied before dispatch is checked first. If it does not
     unmarshal or exceeds the message bound, it is refused and no RPC opens.
-  - A bad value after dispatch cancels the RPC as a local failure, even if it is the
-    first value of a bidirectional RPC opened on demand (decision 3). Delivered outputs
-    stand.
+  - A bad value once the RPC is open cancels it as a local failure, even if it is the
+    first value of a bidirectional RPC opened on demand (decision 3). Every value that had
+    arrived stands, delivered or not, and so does the server's own end if its answer was
+    complete. Before the RPC is open the call is refused.
+- **Adaptation.** A binding's `input` applies to each input value by itself, and `output` to
+  each response message when its value would be given. A member map needs nothing from the
+  host, and is checked against the request type when the binding is resolved. An expression
+  needs an evaluator, `Grant::with_evaluator`: this crate brings none, and without one the
+  binding is refused before anything is dialed. The evaluator runs on the calling thread for
+  input and on the call's task for output, so its own limits have to bound it. A failed or
+  stopped evaluation is a value that cannot be sent, or `Failed(Local(ResponseDecode(..)))`.
 - **Output.** For server-streaming and bidirectional methods, each response message
   becomes one value as it arrives. Nothing is aggregated and the final status is not
   waited for. Bidirectional output never waits for input to close (test: reply before
@@ -152,7 +164,8 @@ These are the prototype's choices, open to change.
    never polled opens nothing.
 4. **Dropping unclosed `Inputs` cancels the RPC.** It never half-closes, so a partial
    input sequence is never presented as complete. Implementation: the request stream
-   yields an item that makes the encoder fail, which resets the HTTP/2 stream.
+   yields an item that makes the encoder fail, which resets the HTTP/2 stream with `CANCEL`,
+   once what had arrived is read.
 5. **Target point.** The location's host and port must equal the one destination the
    grant authorizes, an address or a DNS name, or the call is refused as
    `DestinationMismatch`. `Grant::replacing(target, ..)` sends to its own target instead of
