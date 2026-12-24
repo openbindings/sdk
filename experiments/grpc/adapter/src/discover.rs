@@ -367,6 +367,12 @@ impl Catalog {
         editions::closed(enumeration)
     }
 
+    /// Whether a message leaves `field` out when it holds its default (GRPC-P-05), so that
+    /// its absence says nothing more.
+    pub fn is_absent_at_default(field: &FieldDescriptor) -> bool {
+        !field.supports_presence() || editions::implicit(field)
+    }
+
     /// The JSON name of `field`. The library's own accessor marks one that an earlier field
     /// of the message has too.
     pub fn json_name(field: &FieldDescriptor) -> &str {

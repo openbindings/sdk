@@ -129,7 +129,10 @@ async fn a_source_with_nothing_pulled_gets_every_method() {
                 &json!("local.b1.Stock.Exchange"),
                 &json!("grpc.bidirectional-streaming")
             ),
-            (&json!("local.b1.Stock.Lookup"), &Value::Null),
+            (
+                &json!("local.b1.Stock.Lookup"),
+                &json!("grpc.absent-at-default")
+            ),
             (
                 &json!("local.b1.Stock.Watch"),
                 &json!("grpc.server-streaming")
@@ -337,6 +340,12 @@ async fn each_form_of_a_value_has_its_schema() {
     );
     let added = &pulled.report["added"][0];
     assert_eq!(added["notices"][0]["code"], "grpc.deprecated");
+    // Neither `parent` nor what a oneof holds: those are absent only when they are not set.
+    assert_eq!(added["notices"][1]["code"], "grpc.absent-at-default");
+    assert_eq!(
+        added["notices"][1]["details"]["members"],
+        json!(["orderId", "weight", "label", "lines", "byShelf", "size"])
+    );
     let lossy = added["lossy"].as_array().unwrap().iter();
     let lossy: Vec<_> = lossy
         .map(|row| row["reasonCode"].as_str().unwrap())

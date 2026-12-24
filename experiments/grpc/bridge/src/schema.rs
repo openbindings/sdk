@@ -332,6 +332,19 @@ pub(crate) fn comment(method: &MethodDescriptor) -> Option<String> {
     Some(text.trim().to_owned()).filter(|text| !text.is_empty())
 }
 
+/// The members of a method's response that are left out at their default.
+pub(crate) fn absent(method: &MethodDescriptor) -> Vec<String> {
+    let output = method.output();
+    // A special form has no members of its own, whatever its fields are.
+    if output.full_name().starts_with("google.protobuf.") {
+        return Vec::new();
+    }
+    let fields = output.fields().filter(Catalog::is_absent_at_default);
+    fields
+        .map(|field| Catalog::json_name(&field).to_owned())
+        .collect()
+}
+
 pub(crate) fn deprecated(method: &MethodDescriptor) -> bool {
     let options = method.method_descriptor_proto().options.as_ref();
     options.is_some_and(|options| options.deprecated())

@@ -14,8 +14,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Code, ConnectFailure, Failure, GrpcBinding, ReflectionFailure, ReflectionVersion, Refusal,
-    ResolveError,
+    Code, ConnectFailure, EvaluationError, Evaluator, Failure, GrpcBinding, ReflectionFailure,
+    ReflectionVersion, Refusal, ResolveError,
 };
 use grpc_sdk_bridge_trial::{
     AdapterOutcome, Bridge, Host, PullProblem, Puller, Reach, Reflection, STATUS,
@@ -725,6 +725,65 @@ async fn a_refusal_no_connection_and_no_answer_are_told_apart() {
         Some(AdapterOutcome::Failed(Failure::NoStatus(_)))
     );
     assert!(failed, "{:?}", got.account);
+}
+
+/// Stands in for JSONata: this shows only that the host's evaluator is the one that is used.
+struct Fixed;
+impl Evaluator for Fixed {
+    fn check(&self, expression: &str) -> Result<(), EvaluationError> {
+        match expression {
+            "tea" | "count" => Ok(()),
+            _ => Err(EvaluationError::Syntax),
+        }
+    }
+    fn evaluate(
+        &self,
+        expression: &str,
+        value: Option<&JsonValue>,
+        _: Option<&JsonValue>,
+    ) -> Result<Option<JsonValue>, EvaluationError> {
+        Ok(match expression {
+            "tea" => Some(json(TEA[0])),
+            _ => value.and_then(|value| Some(value.get("count")?.to_owned())),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_bindings_expressions_are_evaluated_by_the_host_or_not_at_all() {
+    let peer = Peer::reflecting().await;
+    let selector = r#""selector": "local.b1.Stock/Lookup""#;
+    let expressed = |fixture: &str, more: &str| {
+        assert!(fixture.contains(selector));
+        plaintext(
+            &fixture.replacen(selector, &format!("{selector}, {more}"), 1),
+            &peer,
+        )
+    };
+    let evaluating = under(agreeing(DEADLINE).with_evaluator(Arc::new(Fixed)));
+    let both = r#""input": "tea", "output": "count""#;
+    for fixture in [EMBEDDED, LOCATION_ONLY] {
+        let document = expressed(fixture, both);
+        let ask = request(&document, "lookup", None);
+        let got = call(&evaluating, ask, &[r#"{"any":"thing"}"#]).await;
+        assert_eq!(got, Got::values(&["7"]));
+        // A member map needs no evaluator.
+        let mapped = expressed(fixture, r#""input": {"sku": "name"}"#);
+        let ask = request(&mapped, "lookup", None);
+        let got = call(&peer.invoker(), ask, &[r#"{"name":"tea"}"#]).await;
+        assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
+    }
+    let before = peer.seen.counts();
+    for (invoker, more) in [
+        (&peer.invoker(), both),
+        (&evaluating, r#""output": "not one""#),
+        (&evaluating, r#""input": {"no_such_field": "name"}"#),
+    ] {
+        let ask = request(&expressed(EMBEDDED, more), "lookup", None);
+        let got = call(invoker, ask, TEA).await;
+        assert_eq!(got.code(), "ERR_REFUSED", "{more}");
+    }
+    assert_eq!(peer.seen.counts(), before);
 }
 
 // ---------------------------------------------------------------------------

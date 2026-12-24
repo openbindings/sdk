@@ -11,7 +11,9 @@ use base64::{
     alphabet::STANDARD,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-use grpc_kind_trial::{Destination, DialAddress, Grant, GrantError, Host as Name, Refusal, Scheme};
+use grpc_kind_trial::{
+    Destination, DialAddress, Evaluator, Grant, GrantError, Host as Name, Refusal, Scheme,
+};
 use openbindings::{Binding, JsonRef, JsonValue};
 use openbindings_context::{Context, ContextChallenge};
 
@@ -57,6 +59,7 @@ pub struct Host {
     ask: Option<Arc<Asked>>,
     trust: Option<Arc<[u8]>>,
     identities: Vec<Identity>,
+    evaluator: Option<Arc<dyn Evaluator>>,
 }
 
 /// A client certificate with its key, in PEM, for one server.
@@ -89,6 +92,7 @@ impl Host {
             ask: None,
             trust: None,
             identities: Vec::new(),
+            evaluator: None,
         }
     }
     /// When a server may be asked for its schema; [`Reflection::Ask`] otherwise.
@@ -102,6 +106,13 @@ impl Host {
     #[must_use]
     pub fn asking(mut self, ask: impl Fn(&str) -> Answer + Send + Sync + 'static) -> Self {
         self.ask = Some(Arc::new(ask));
+        self
+    }
+    /// What evaluates the expressions of bindings. Without it, a binding that has one is
+    /// refused.
+    #[must_use]
+    pub fn with_evaluator(mut self, evaluator: Arc<dyn Evaluator>) -> Self {
+        self.evaluator = Some(evaluator);
         self
     }
     /// Bound each message; the adapter's own bound otherwise.
@@ -189,6 +200,9 @@ impl Host {
         .map_err(refused)?;
         if let Some(limit) = self.max_message_bytes {
             grant = grant.with_max_message_bytes(limit);
+        }
+        if let Some(evaluator) = &self.evaluator {
+            grant = grant.with_evaluator(evaluator.clone());
         }
         if let Some(pem) = &self.trust {
             grant = grant.with_tls_ca(pem).map_err(refused)?;

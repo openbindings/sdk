@@ -19,6 +19,7 @@ so the context of one caller or registration cannot reach another.
 | `asking(f)` | Whom to ask about a server the rule does not cover, by its address. Without it the answer is no |
 | `with_trust(pem)` | Whose certificates are trusted, instead of the computer's own authorities |
 | `with_client_certificate(server, chain, key)` | A client certificate for one server, presented when context asks for it |
+| `with_evaluator(evaluator)` | What evaluates the expressions in a binding's `input` and `output`. Without it such a binding is refused |
 
 Context has the form that the kind's section 9.6 gives it:
 

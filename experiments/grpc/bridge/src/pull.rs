@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     NOT_AGREED,
     context::{self, Host, Problem, Supplied},
-    schema::{Projection, Schemas, Unstated, comment, deprecated, reference},
+    schema::{Projection, Schemas, Unstated, absent, comment, deprecated, reference},
 };
 
 /// What a server has for its tools and operators, and not something the service offers.
@@ -194,6 +194,8 @@ struct Offer {
     key: String,
     description: Option<String>,
     deprecated: bool,
+    /// Members a response lacks when they hold their default.
+    absent: Vec<String>,
     schemas: Result<Projection, Unstated>,
 }
 
@@ -274,6 +276,7 @@ impl<'a> Report<'a> {
                 key,
                 description: comment(&descriptor),
                 deprecated: deprecated(&descriptor),
+                absent: absent(&descriptor),
                 schemas: projection,
             });
         }
@@ -597,6 +600,16 @@ impl<'a> Report<'a> {
         notices.extend(interaction(offer.method.shape));
         if offer.deprecated {
             notices.push(deprecation());
+        }
+        if !offer.absent.is_empty() {
+            notices.push(json!({
+                "code": "grpc.absent-at-default",
+                "message": format!(
+                    "A response leaves these out when they are zero, empty or false: {}.",
+                    offer.absent.join(", ")
+                ),
+                "details": {"members": offer.absent},
+            }));
         }
         if !notices.is_empty() {
             added["notices"] = json!(notices);
