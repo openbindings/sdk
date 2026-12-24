@@ -14,7 +14,7 @@ use openbindings::{JsonKind, JsonRef, JsonValue};
 use prost::Message as _;
 use prost_reflect::{DescriptorPool, MessageDescriptor};
 
-use crate::{descriptor, editions, protojson};
+use crate::{descriptor, editions, error::ResolveError, protojson};
 
 const SET: &[u8] = include_bytes!("../tests/oracle/set.binpb");
 const ANSWERS: &str = include_str!("../tests/oracle/answers.txt");
@@ -22,7 +22,10 @@ const DECIDED: &str = include_str!("../tests/oracle/decided.txt");
 /// The input and output rows of the kind's own corpus, by `kind_rows.py`.
 const KIND_ROWS: &str = include_str!("../tests/oracle/kind-rows.txt");
 /// Rows this adapter does not pass, and why.
-const GAPS: &[(&str, &str)] = &[("G-169", "message sets")];
+const GAPS: &[(&str, &str)] = &[
+    ("G-060", "a missing import refuses the whole set"),
+    ("G-169", "message sets"),
+];
 
 fn pool() -> DescriptorPool {
     let set = editions::Set::decode(SET).expect("a descriptor set");
@@ -160,21 +163,20 @@ fn the_kinds_own_value_rows_pass() {
                     .map(|set| descriptor::build_files(set.file))
                     .expect("a descriptor set"),
             };
-            pools.insert(name, pool.unwrap_or_else(|error| panic!("{name}: {error}")));
+            pools.insert(name, pool);
             continue;
         }
         let [id, set, selector, direction, payload, expected] = columns[..] else {
             panic!("{line:?}");
         };
         rows += 1;
-        let method = descriptor::method(&pools[set], selector).expect(selector);
-        let message = match direction {
-            "wire" => method.output(),
-            _ => method.input(),
-        };
-        let ours = match descriptor::check_range(&method) {
-            Ok(()) => answer(&message, direction, payload),
-            Err(error) => error.to_string(),
+        let method = (pools[set].as_ref().map_err(ResolveError::clone))
+            .and_then(|pool| descriptor::method(pool, selector))
+            .and_then(|method| descriptor::check_range(&method).map(|()| method));
+        let ours = match (method, direction) {
+            (Err(_), _) => "refused".to_owned(),
+            (Ok(method), "wire") => answer(&method.output(), direction, payload),
+            (Ok(method), _) => answer(&method.input(), direction, payload),
         };
         let passes = ours == read(direction, expected);
         if passes == GAPS.iter().any(|(gap, _)| *gap == id) {
@@ -183,6 +185,6 @@ fn the_kinds_own_value_rows_pass() {
             ));
         }
     }
-    assert!(rows > 150, "{rows} rows");
+    assert!(rows > 200, "{rows} rows");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

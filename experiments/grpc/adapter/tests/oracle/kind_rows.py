@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""kind_rows.py CONFORMANCE: the kind's own input and output rows as values and messages, without a network.
+"""kind_rows.py CONFORMANCE: the kind's own rows on schemas, input and output, as values and messages without a network.
 
 Prints `set NAME hex|json CONTENT`, then `ID SET SELECTOR none|json|wire PAYLOAD EXPECTED`, tab separated. protoc
-compiles a schema given as text; imports of google/protobuf/ files are left out of the set on purpose."""
+compiles a schema given as text; imports of google/protobuf/ files are left out of the set on purpose. Of data.json only the rows about content that
+is a schema are taken: a string protoc refuses is for a compiler to refuse, not for this adapter."""
 import json, pathlib, subprocess, sys, tempfile
 
+SCHEMAS = range(45, 70)  # of data.json: G-045 to G-069
 SKIP = {"G-126": "for implementations without exact numbers", "G-214": "about compression", "G-215": "about compression"}
 sets = {}
 
@@ -19,15 +21,19 @@ def compiled(content):
 
 
 rows = []
-for name in ("input.json", "output.json"):
+for name in ("data.json", "input.json", "output.json"):
     for row in json.loads((pathlib.Path(sys.argv[1]) / name).read_text()):
-        if row["id"] in SKIP:
+        if row["id"] in SKIP or name == "data.json" and int(row["id"][2:]) not in SCHEMAS:
             continue
         binding = row["obi"]["bindings"][row.get("binding", "call.api")]
         content = json.dumps(row["obi"]["sources"][binding["source"]]["data"]["content"])
         if content not in sets:
+            try:
+                form = compiled(json.loads(content))
+            except subprocess.CalledProcessError:
+                continue
             sets[content] = f"s{len(sets)}"
-            print("set", sets[content], *compiled(json.loads(content)), sep="\t")
+            print("set", sets[content], *form, sep="\t")
         where = row["id"], sets[content], binding["data"]["selector"]
         expected = row["expected"]
         sent = [message["hex"] for message in (expected["rpc"] or {}).get("messages", [])]

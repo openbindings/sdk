@@ -57,6 +57,14 @@ pub(crate) fn pool(content: JsonRef<'_>) -> Result<DescriptorPool, ResolveError>
     })?;
     let set = editions::Set::decode(set.encode_to_vec().as_slice())
         .map_err(|error| ResolveError::Descriptor(error.to_string()))?;
+    // The library takes a repeated file for the same one if both are equal.
+    let mut names = HashSet::new();
+    if let Some(file) = set.file.iter().find(|file| !names.insert(file.name())) {
+        return Err(ResolveError::Descriptor(format!(
+            "two files are called {:?}",
+            file.name()
+        )));
+    }
     build_files(set.file)
 }
 
