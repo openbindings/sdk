@@ -222,11 +222,20 @@ func TestCaseMessages(t *testing.T) {
 
 func TestCaseReflection(t *testing.T) {
 	const symbol = "local.traffic.v1.Traffic"
+	// protobuf's own registry refuses both files: a name without its leading dot whose file
+	// is not imported, and a name declared twice.
+	const given = `"given":[
+		{"name":"t.proto","package":"local.traffic.v1","service":[{"name":"Traffic","method":[
+			{"name":"U","inputType":"a.A","outputType":".local.traffic.a.A"}]}]},
+		{"name":"a.proto","package":"local.traffic.a","messageType":[{"name":"A"},{"name":"A"}]},
+		{"name":"b.proto","package":"b","messageType":[{"name":"A"}]}]`
 	for _, c := range []struct {
 		name, service string
 		want          string
 	}{
 		{"file", `"v1":{"compiled":"SCHEMA"}`, "1 files"},
+		{"given files", `"v1":{` + strings.Join(strings.Fields(given), "") + `}`, "2 files"},
+		{"only the file asked for", `"v1":{"sendsOnlyAsked":true,` + strings.Join(strings.Fields(given), "") + `}`, "1 files"},
 		{"error", `"v1":{"compiled":"SCHEMA","errors":{"` + symbol + `":13}}`, "error 13"},
 		{"ends", `"v1":{"compiled":"SCHEMA","errors":{"` + symbol + `":{"status":5}}}`, "NotFound"},
 		{"breaks", `"v1":{"compiled":"SCHEMA","errors":{"` + symbol + `":"lost"}}`, "Unavailable"},

@@ -1,5 +1,6 @@
 //! The server of one case as a child process (`go-peer/cases.go`), and what it wrote down.
 use std::{
+    collections::BTreeMap,
     io::{BufRead as _, BufReader, Write as _},
     process::{Child, ChildStdin, Command, Stdio},
     time::Duration,
@@ -47,11 +48,21 @@ impl Server {
             let mut service = service.clone();
             if let Some(files) = service.remove("files") {
                 let files = files.as_object().expect("files by name");
-                let files = files
-                    .iter()
-                    .map(|(name, text)| (name.as_str(), text.as_str().expect("text")));
-                let set = compile(&files.collect()).expect("the server's own schema compiles");
-                service.insert("compiled".into(), STANDARD.encode(set).into());
+                // A file is text, which is compiled, or a descriptor, which is sent as it is.
+                let texts: BTreeMap<_, _> = (files.iter())
+                    .filter_map(|(name, file)| Some((name.as_str(), file.as_str()?)))
+                    .collect();
+                let given: Vec<_> = files.values().filter(|file| file.is_object()).collect();
+                assert_eq!(
+                    texts.len() + given.len(),
+                    files.len(),
+                    "a file of another form"
+                );
+                service.insert("given".into(), json!(given));
+                if !texts.is_empty() {
+                    let set = compile(&texts).expect("the server's own schema compiles");
+                    service.insert("compiled".into(), STANDARD.encode(set).into());
+                }
             }
             services.insert(version.clone(), json!(service));
         }

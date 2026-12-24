@@ -145,7 +145,9 @@ pub struct Asked {
 }
 
 /// What these cases ask of the text itself. Compiled first, it is no longer the question.
-const ON_TEXT: [&str; 4] = ["G-014", "G-050", "G-051", "G-440"];
+const ON_TEXT: [&str; 8] = [
+    "G-014", "G-050", "G-051", "G-440", "G-476", "G-479", "G-486", "G-499",
+];
 
 /// Cases that this host's evaluator declines, which GRPC-P-12 permits. Such a refusal is a path
 /// not exercised and never a pass. It has to be exactly that refusal: any other end fails, a
@@ -309,7 +311,9 @@ pub fn compile(files: &BTreeMap<&str, &str>) -> Compiled {
     let set = folder.join("set");
     let ran = Command::new("protoc")
         .current_dir(folder.join("in"))
-        .args(["-I", ".", "--include_imports", "--descriptor_set_out"])
+        // Without the options that only the source needs, protoc may refuse its own set.
+        .args(["-I", ".", "--include_imports", "--retain_options"])
+        .arg("--descriptor_set_out")
         .arg(&set)
         .args(files.keys())
         .output()

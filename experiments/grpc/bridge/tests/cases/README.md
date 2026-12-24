@@ -1,7 +1,7 @@
 # The kind's conformance cases
 
-`kind/` is a copy of `binding-specs/grpc/conformance` of openbindings/spec at `1f67779`
-(472 cases). Copy the files again when the kind's text moves on; nothing in them is changed
+`kind/` is a copy of `binding-specs/grpc/conformance` of openbindings/spec at `080a1ea`
+(501 cases). Copy the files again when the kind's text moves on; nothing in them is changed
 here, and the counts in `main.rs` have to follow.
 
 ```sh

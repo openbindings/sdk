@@ -32,7 +32,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
 )
@@ -74,6 +73,7 @@ type plan struct {
 // compiled by the runner in place of their text.
 type service struct {
 	Compiled     string                     `json:"compiled"` // Base64, with imports
+	Given        []json.RawMessage          `json:"given"`    // files as ProtoJSON, sent as they are
 	Status       *int                       `json:"status"`
 	HeaderStatus *int                       `json:"headerStatus"`
 	HTTP         *int                       `json:"http"`
@@ -81,10 +81,11 @@ type service struct {
 	Silent       bool                       `json:"silent"`
 	Errors       map[string]json.RawMessage `json:"errors"`
 	OmitsSent    bool                       `json:"omitsSentFiles"`
+	OnlyAsked    bool                       `json:"sendsOnlyAsked"`
 	Lists        *bool                      `json:"listsServices"`
 
-	set   *descriptorpb.FileDescriptorSet
-	files *protoregistry.Files
+	set      *descriptorpb.FileDescriptorSet
+	declared *declared
 }
 
 type command struct {
@@ -190,11 +191,19 @@ func serveCase() {
 	for _, service := range server.plan.Reflection {
 		if service.Compiled != "" {
 			service.set = compiled(service.Compiled)
-			files, err := protodesc.NewFiles(service.set)
-			if err != nil {
-				log.Fatalf("the schema of a reflection service: %v", err)
+		}
+		for _, given := range service.Given {
+			file := &descriptorpb.FileDescriptorProto{}
+			if err := protojson.Unmarshal(given, file); err != nil {
+				log.Fatalf("a file of a reflection service: %v", err)
 			}
-			service.files = files
+			if service.set == nil {
+				service.set = &descriptorpb.FileDescriptorSet{}
+			}
+			service.set.File = append(service.set.File, file)
+		}
+		if service.set != nil {
+			service.declared = declare(service.set)
 		}
 	}
 	authority := newAuthority()
@@ -754,7 +763,7 @@ func (s *caseStream) reflect(service *service, requests <-chan []byte) {
 			} else {
 				log.Fatalf("an error not understood: %s", wrong)
 			}
-		} else if file != nil {
+		} else if file != "" {
 			answer = &reflectionpb.ServerReflectionResponse{MessageResponse: &reflectionpb.ServerReflectionResponse_FileDescriptorResponse{
 				FileDescriptorResponse: &reflectionpb.FileDescriptorResponse{FileDescriptorProto: service.with(file, sent)},
 			}}
@@ -780,41 +789,39 @@ func refusal(code int32) *reflectionpb.ServerReflectionResponse {
 // answer finds what a request asks for: an answer that needs no file, or the name that was
 // asked for and its file, if there is one.
 func (s *service) answer(request *reflectionpb.ServerReflectionRequest) (
-	answer *reflectionpb.ServerReflectionResponse, name string, file protoreflect.FileDescriptor,
+	answer *reflectionpb.ServerReflectionResponse, name, file string,
 ) {
 	switch asks := request.MessageRequest.(type) {
 	case *reflectionpb.ServerReflectionRequest_ListServices:
 		list := &reflectionpb.ListServiceResponse{}
 		if s.Lists == nil || *s.Lists {
-			s.files.RangeFiles(func(file protoreflect.FileDescriptor) bool {
-				for at := range file.Services().Len() {
-					name := string(file.Services().Get(at).FullName())
-					list.Service = append(list.Service, &reflectionpb.ServiceResponse{Name: name})
-				}
-				return true
-			})
+			for _, name := range s.declared.services {
+				list.Service = append(list.Service, &reflectionpb.ServiceResponse{Name: name})
+			}
 		}
 		answer = &reflectionpb.ServerReflectionResponse{MessageResponse: &reflectionpb.ServerReflectionResponse_ListServicesResponse{ListServicesResponse: list}}
 	case *reflectionpb.ServerReflectionRequest_FileByFilename:
 		name = asks.FileByFilename
-		file, _ = s.files.FindFileByPath(name)
+		if s.declared.files[name] != nil {
+			file = name
+		}
 	case *reflectionpb.ServerReflectionRequest_FileContainingSymbol:
 		name = asks.FileContainingSymbol
-		if found, err := s.files.FindDescriptorByName(protoreflect.FullName(name)); err == nil {
-			file = found.ParentFile()
-		}
+		file = s.declared.symbols[name]
 	case *reflectionpb.ServerReflectionRequest_FileContainingExtension:
 		wanted := asks.FileContainingExtension
-		s.extensions(wanted.ContainingType, func(found protoreflect.ExtensionDescriptor) {
-			if int32(found.Number()) == wanted.ExtensionNumber {
-				name, file = string(found.FullName()), found.ParentFile()
+		for _, one := range s.declared.extensions {
+			if one.of == wanted.ContainingType && one.number == wanted.ExtensionNumber {
+				name, file = one.name, one.file
 			}
-		})
+		}
 	case *reflectionpb.ServerReflectionRequest_AllExtensionNumbersOfType:
 		numbers := &reflectionpb.ExtensionNumberResponse{BaseTypeName: asks.AllExtensionNumbersOfType}
-		s.extensions(numbers.BaseTypeName, func(found protoreflect.ExtensionDescriptor) {
-			numbers.ExtensionNumber = append(numbers.ExtensionNumber, int32(found.Number()))
-		})
+		for _, one := range s.declared.extensions {
+			if one.of == numbers.BaseTypeName {
+				numbers.ExtensionNumber = append(numbers.ExtensionNumber, one.number)
+			}
+		}
 		answer = &reflectionpb.ServerReflectionResponse{MessageResponse: &reflectionpb.ServerReflectionResponse_AllExtensionNumbersResponse{AllExtensionNumbersResponse: numbers}}
 	default:
 		log.Fatalf("a reflection request not understood: %v", request)
@@ -822,58 +829,23 @@ func (s *service) answer(request *reflectionpb.ServerReflectionRequest) (
 	return answer, name, file
 }
 
-// with gives a file and everything it imports, as servers do, but for the files a case
-// names under errors and, if it says so, those that were sent before.
-func (s *service) with(file protoreflect.FileDescriptor, sent map[string]bool) (files [][]byte) {
-	seen := map[string]bool{}
-	var add func(string)
-	add = func(path string) {
-		if seen[path] {
-			return
+// with gives a file and those it reaches, but for the files a case names under errors and,
+// if it says so, all but the first or those that were sent before.
+func (s *service) with(file string, sent map[string]bool) (files [][]byte) {
+	for _, one := range s.declared.reached(file) {
+		name := one.GetName()
+		_, apart := s.Errors[name]
+		if apart || s.OmitsSent && sent[name] || s.OnlyAsked && name != file {
+			continue
 		}
-		seen[path] = true
-		for _, one := range s.set.File {
-			if one.GetName() != path {
-				continue
-			}
-			if _, apart := s.Errors[path]; !apart && !(s.OmitsSent && sent[path]) {
-				octets, err := proto.Marshal(one)
-				if err != nil {
-					log.Fatal(err)
-				}
-				sent[path] = true
-				files = append(files, octets)
-			}
-			for _, imported := range one.Dependency {
-				add(imported)
-			}
+		octets, err := proto.Marshal(one)
+		if err != nil {
+			log.Fatal(err)
 		}
+		sent[name] = true
+		files = append(files, octets)
 	}
-	add(file.Path())
 	return files
-}
-
-// extensions visits every extension of a message.
-func (s *service) extensions(of string, each func(protoreflect.ExtensionDescriptor)) {
-	type holder interface {
-		Extensions() protoreflect.ExtensionDescriptors
-		Messages() protoreflect.MessageDescriptors
-	}
-	var walk func(holder)
-	walk = func(in holder) {
-		for at := range in.Extensions().Len() {
-			if one := in.Extensions().Get(at); string(one.ContainingMessage().FullName()) == of {
-				each(one)
-			}
-		}
-		for at := range in.Messages().Len() {
-			walk(in.Messages().Get(at))
-		}
-	}
-	s.files.RangeFiles(func(file protoreflect.FileDescriptor) bool {
-		walk(file)
-		return true
-	})
 }
 
 // issuer signs certificates that exist only as long as this process.
