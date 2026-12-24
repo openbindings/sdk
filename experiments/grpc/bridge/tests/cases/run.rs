@@ -221,9 +221,14 @@ async fn take_steps(case: &Case, evaluator: &Arc<Jsonata>) -> Vec<String> {
                     watch.server.tell(&json!({"together": true}));
                     together = true;
                 }
-                if gone {
-                    // The call may have ended here before its reset is out, so that is no sign.
-                    watch.until(BEFORE, Watch::given_up).await;
+                // The call may have ended here before its reset is out, so that is no sign.
+                if gone
+                    && !watch.server.rpcs().is_empty()
+                    && !watch.until(BEFORE, Watch::given_up).await
+                {
+                    wrong.push(format!(
+                        "step {at}: the server got no reset from a caller that has gone"
+                    ));
                 }
                 watch.server.tell(&json!({"server": does}));
                 if case.host.response_received && does.get("status").is_some() {

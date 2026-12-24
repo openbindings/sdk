@@ -175,20 +175,34 @@ faults.FAULTS = [
             "(text.split(','))",
             "std::iter::once(text)",
         ),
-        # the runner's own: the server resets before a caller that has gone is heard of
+        # the runner's own: the server resets before a caller that has gone is heard of. Only the
+        # caller stands still, so the connection reads the server's reset first
         (
             "caller-gone-unheard",
             "G-378",
             "tests/cases/run.rs",
-            "                if gone {\n"
-            "                    // The call may have ended here before its reset is out, so that is no sign.\n"
-            "                    watch.until(BEFORE, Watch::given_up).await;\n"
+            "                // The call may have ended here before its reset is out, so that is no sign.\n"
+            "                if gone\n"
+            "                    && !watch.server.rpcs().is_empty()\n"
+            "                    && !watch.until(BEFORE, Watch::given_up).await\n"
+            "                {\n"
+            "                    wrong.push(format!(\n"
+            "                        \"step {at}: the server got no reset from a caller that has gone\"\n"
+            "                    ));\n"
             "                }\n"
             "                watch.server.tell(&json!({\"server\": does}));\n",
             "                watch.server.tell(&json!({\"server\": does}));\n"
             "                if gone {\n"
-            "                    std::thread::sleep(Duration::from_millis(300));\n"
+            "                    tokio::time::sleep(Duration::from_millis(300)).await;\n"
             "                }\n",
+        ),
+        # the reset of a caller that has gone never reaches the record
+        (
+            "reset-unseen",
+            "G-378",
+            "../go-peer/cases.go",
+            "\t\t\t\ttell(\"reset\", map[string]any{\"stream\": stream.id, \"code\": frame.ErrCode.String()})\n",
+            "\t\t\t\t_ = frame.ErrCode\n",
         ),
     ]
 ]
