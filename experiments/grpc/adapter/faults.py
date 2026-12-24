@@ -452,6 +452,15 @@ FAULTS = [
         'Some(text) => self.evaluate("output", text, Some(&value), self.metadata.as_ref()),',
         'Some(text) => Ok(self.evaluate("output", text, Some(&value), self.metadata.as_ref()).unwrap_or(None)),',
     ),
+    # the check before the transport is settled sees the caller's value, not the adapted one
+    Fault(
+        'early-check-unadapted',
+        ['--test', 'adaptation'],
+        'an_input_is_judged_before_the_transport_is_settled',
+        'src/call.rs',
+        '    let value = adapter.input(input).map_err(Refusal::Input)?;\n    let lookup',
+        '    let value = (adapter.input(None).ok().and(input)).map(std::borrow::Cow::Borrowed);\n    let lookup',
+    ),
     # P-73: `$metadata` is for `output` alone, and P-71 says what is in it
     Fault(
         'metadata-withheld',

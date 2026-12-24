@@ -237,6 +237,31 @@ fn message(
     Ok(message)
 }
 
+pub(crate) fn check_input(
+    binding: &GrpcBinding,
+    adapter: &Adapter,
+    input: Option<&JsonValue>,
+    grant: &Grant,
+) -> Result<(), Refusal> {
+    let single = matches!(binding.shape, Shape::Unary | Shape::ServerStreaming);
+    if input.is_none() && !single {
+        // No value, no message.
+        return Ok(());
+    }
+    let value = adapter.input(input).map_err(Refusal::Input)?;
+    let lookup = (binding.reflected.as_ref()).and_then(|reflected| reflected.request.as_ref());
+    let request = match (lookup, value.as_deref()) {
+        (Some(lookup), Some(value)) => lookup.ready(&binding.method.input(), needed_by(value)),
+        _ => Some(binding.method.input()),
+    };
+    let Some(request) = request else {
+        return Ok(());
+    };
+    message(&request, value.as_deref(), grant.max_message_bytes)
+        .map(drop)
+        .map_err(|unsent| unsent.refusal())
+}
+
 fn needed_by(value: &JsonValue) -> impl Fn(&MessageDescriptor) -> BTreeSet<Need> {
     |request| lookup::needed_by_input(request, value)
 }

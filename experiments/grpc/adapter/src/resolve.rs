@@ -230,6 +230,14 @@ impl GrpcBinding {
         Ok(call::interaction(self, adapter, dial, grant, budget))
     }
 
+    /// Whether a call can send `input`, `None` being a call without a value, as the call
+    /// itself would find out. Asked before the transport is settled: an input that cannot be
+    /// sent is refused, whatever `grant` still lacks (GRPC-P-53). Nothing is dialed, so what
+    /// only a lookup by reflection could tell is no refusal here.
+    pub fn check_input(&self, input: Option<&JsonValue>, grant: &Grant) -> Result<(), Refusal> {
+        call::check_input(self, &self.adaptation.ready(grant)?, input, grant)
+    }
+
     /// The binding's key in the document.
     pub fn key(&self) -> &str {
         &self.key
