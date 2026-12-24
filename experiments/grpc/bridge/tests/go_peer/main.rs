@@ -6,7 +6,7 @@ mod peer;
 
 use std::{future::Future, time::Duration};
 
-use grpc_kind_trial::{Code, Failure, LocalFailure, NoStatus};
+use grpc_kind_trial::{Code, Failure, NoStatus};
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
 use openbindings::JsonValue;
 use openbindings_context::Context;
