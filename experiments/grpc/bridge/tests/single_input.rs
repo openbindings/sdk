@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 
-use grpc_kind_trial::{Code, Event, Failure, GrpcBinding, Interaction, LoopbackGrant};
+use grpc_kind_trial::{Code, Event, Failure, Grant, GrpcBinding, Interaction};
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use openbindings_context::Context;
@@ -141,8 +141,8 @@ impl Peer {
         Self { addr, records }
     }
     /// Exactly the listener's address, plaintext from `grpc://`, with a credential.
-    fn grant(&self) -> LoopbackGrant {
-        LoopbackGrant::new(self.addr, DEADLINE)
+    fn grant(&self) -> Grant {
+        Grant::new(self.addr, DEADLINE)
             .expect("loopback grant")
             .with_metadata(CREDENTIAL.0, CREDENTIAL.1)
             .expect("credential metadata")
@@ -338,7 +338,16 @@ async fn close_with_no_value_is_the_empty_message() {
             Event::Failed(failure) => failure,
             other => panic!("{operation}: direct terminal {other:?}"),
         };
-        assert_eq!(direct, Failure::Status(Code::NotFound), "{operation}");
+        assert!(
+            matches!(
+                direct,
+                Failure::Status {
+                    code: Code::NotFound,
+                    ..
+                }
+            ),
+            "{operation}"
+        );
 
         let peer = Peer::start().await;
         let invoker = peer.invoker(InvocationLimits::default());
@@ -351,7 +360,7 @@ async fn close_with_no_value_is_the_empty_message() {
         input.close();
         let (values, terminal) = drain(&mut output).await;
         assert!(values.is_empty(), "{operation}: values");
-        assert_eq!(encoded(terminal), r#"{"code":"ERR_EXECUTION_FAILED"}"#);
+        assert_eq!(encoded(terminal), r#"{"code":"openbindings.grpc.status"}"#);
         let diagnostic = control.diagnostic().expect("a reported diagnostic");
         assert_eq!(
             diagnostic.downcast_ref::<AdapterOutcome>(),

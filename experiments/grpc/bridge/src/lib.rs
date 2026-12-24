@@ -27,9 +27,9 @@ use std::{
 };
 
 pub use context::{Host, Reach};
-use context::{Needs, Problem, Supplied, Transport};
+use context::{Needs, Problem, Supplied};
 use grpc_kind_trial::{
-    Event, Failure, GrpcBinding, Inputs, Interaction, LoopbackGrant, Outputs, PROTOTYPE_KIND,
+    Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, Outputs, PROTOTYPE_KIND,
     Refusal, ResolveError,
 };
 use openbindings::{Binding, JsonValue};
@@ -38,6 +38,11 @@ use openbindings_invocation::{
     BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, ContextChallenge,
     InvocationError, ProviderInput, ProviderIo, ProviderOutput,
 };
+
+/// The kind's identifier for a call that the server ended with a status other than `OK`.
+pub const STATUS: &str = "openbindings.grpc.status";
+/// The kind's identifier for an answer that is not what the method promises.
+pub const RESPONSE: &str = "openbindings.grpc.response";
 
 /// A binding invoker for exactly [`PROTOTYPE_KIND`], under one host's limits.
 #[derive(Clone, Copy, Debug)]
@@ -60,9 +65,6 @@ impl Bridge {
             return Err(Stop::Outcome(AdapterOutcome::Unresolved(refused)));
         };
         let grant = self.host.grant(&location, &supplied)?;
-        if supplied.transport == Some(Transport::Tls) {
-            return Err(Problem::Refused(Refusal::TransportNotCovered).into());
-        }
         // This grant holds no consent to reflection, so the adapter dials nothing here:
         // it resolves an embedded schema, or says that it would have to reflect.
         let resolved = match GrpcBinding::resolve_reflecting(binding, &grant).await {
@@ -73,7 +75,7 @@ impl Bridge {
             Err(error) => return Err(Stop::Outcome(AdapterOutcome::Unresolved(error))),
         };
         let needs = Needs {
-            transport: !location.contains("://") && supplied.transport.is_none(),
+            transport: !location.contains("://") && !supplied.settles_transport(),
             reflection: resolved.is_none() && supplied.reflection.is_none(),
         };
         if let Some(challenge) = needs.challenge(&location) {
@@ -108,8 +110,8 @@ impl Bridge {
 
 /// An attempt that lacks nothing. The schema is in the source or has to be asked for.
 enum Decided {
-    Embedded(GrpcBinding, LoopbackGrant),
-    Reflect(LoopbackGrant),
+    Embedded(GrpcBinding, Grant),
+    Reflect(Grant),
 }
 
 /// Why nothing of the bound method was sent.
@@ -132,7 +134,7 @@ impl From<Problem> for Stop {
 }
 
 /// The adapter's own account of an unsuccessful attempt, reported unchanged as the
-/// attempt's local diagnostic. The portable terminal carries only an SDK code.
+/// attempt's local diagnostic. The portable terminal carries a code and nothing else.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AdapterOutcome {
     /// The attempt's context cannot be used as it is; nothing was sent.
@@ -326,17 +328,36 @@ async fn relay(mut outputs: Outputs, sink: &mut ProviderOutput) -> Result<(), In
     }
 }
 
-/// `ERR_REFUSED` only where the adapter guarantees nothing was dispatched; otherwise
-/// `ERR_EXECUTION_FAILED`, which claims no cause. The adapter's outcome itself stays
-/// a local diagnostic: no gRPC status or failure class is encoded as a portable code.
+/// What the caller is told, as the candidate text's sections 9.4 and 12 have it.
+///
+/// - `ERR_REFUSED`: the call was never opened, and that is known.
+/// - [`STATUS`]: the server itself ended the call with a status other than `OK`.
+/// - [`RESPONSE`]: what the server sent cannot become the values that the method promises.
+/// - `ERR_EXECUTION_FAILED`: anything else. Whether the method ran is not known.
+///
+/// The adapter's outcome itself stays a local diagnostic: no gRPC status leaves with the
+/// error.
 fn report(sink: &ProviderOutput, outcome: AdapterOutcome) -> InvocationError {
     let error = match &outcome {
         AdapterOutcome::Context(_)
         | AdapterOutcome::Unresolved(_)
         | AdapterOutcome::Refused(_)
-        | AdapterOutcome::Failed(Failure::Refused(_)) => InvocationError::refused(),
+        | AdapterOutcome::Failed(
+            Failure::Refused(_) | Failure::Local(LocalFailure::NotConnected(_)),
+        ) => InvocationError::refused(),
+        AdapterOutcome::Failed(Failure::Status { .. }) => coded(STATUS),
+        AdapterOutcome::Failed(Failure::Local(
+            LocalFailure::ResponseDecode(_)
+            | LocalFailure::ResponseCardinality { .. }
+            | LocalFailure::ResponseCompressed
+            | LocalFailure::ResponseMalformed,
+        )) => coded(RESPONSE),
         AdapterOutcome::Failed(_) => InvocationError::execution_failed(),
     };
     sink.report_diagnostic(Arc::new(outcome));
     error
+}
+
+fn coded(code: &str) -> InvocationError {
+    InvocationError::new(code, None).expect("a code without data")
 }

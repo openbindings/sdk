@@ -31,15 +31,14 @@ workspace with its own `Cargo.lock`, so run each one separately. From `experimen
 ```
 
 `bridge/` builds against `../adapter` and reads its proto and fixture in place, so keep the
-directories side by side. The adapter and bridge tests bind 127.0.0.1 only. The
+directories side by side. The adapter and bridge tests use this computer's addresses only. The
 `protobuf-shared` tests open no sockets.
 
 ## Limitations
 
-- **No secure transport.** The adapter refuses every `grpcs://` location, whatever the
-  grant elects, and has no TLS or mutual-TLS support.
-- **Loopback only.** The host grants one exact loopback address. DNS names and other
-  destinations are refused.
+- **TLS and names are tested on one computer only.** The adapter supports both, but nothing
+  here has reached another machine, a public certificate authority, a real name server, a
+  proxy or a load balancer.
 - **Schema coverage.** String `.proto` content is refused, and so is any descriptor set that
   carries an Editions file.
 - **Bridge.** It does not reflect, so location-only sources are refused.

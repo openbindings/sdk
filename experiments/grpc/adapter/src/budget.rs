@@ -3,14 +3,12 @@
 //! An explicit attempt ([`crate::GrpcBinding::attempt`]) instead fixes one absolute
 //! instant before its reflection begins, and its bound call draws on what is left.
 //!
-//! Every RPC also carries its span as `grpc-timeout`, and tonic's channel enforces that
-//! header with its own client timer. That timer is armed from the same instant, so it
-//! falls in the same timer tick as the local `timeout_at`, and wins the tick because
-//! `timeout_at` polls the RPC first. [`expired_locally`] tells it from a peer's status.
-use std::{error::Error, time::Duration};
+//! The span left once the connection stands is sent as `grpc-timeout`. Only the local
+//! instant ends the call here: a `DEADLINE_EXCEEDED` or `CANCELLED` the server sends
+//! stays the server's.
+use std::time::Duration;
 
 use tokio::time::Instant;
-use tonic::{Status, TimeoutExpired};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Budget {
@@ -33,22 +31,6 @@ impl Budget {
                 .map(|left| (deadline, left)),
         }
     }
-}
-
-/// Whether `status` is tonic's client timer for the `grpc-timeout` this crate set,
-/// rather than a status the peer sent. tonic reports that timer as `CANCELLED`
-/// "Timeout expired" and keeps the [`TimeoutExpired`] it raised in the status's source
-/// chain. A status read off the wire has no source, so a peer's `CANCELLED` with the
-/// same message stays the peer's. Neither code nor message is consulted.
-pub(crate) fn expired_locally(status: &Status) -> bool {
-    let mut source = Error::source(status);
-    while let Some(error) = source {
-        if error.is::<TimeoutExpired>() {
-            return true;
-        }
-        source = error.source();
-    }
-    false
 }
 
 #[cfg(test)]
@@ -95,18 +77,5 @@ mod tests {
             .at(reflected)
             .expect("1 s left");
         assert_eq!((shared - start, sent), (deadline, SECOND));
-    }
-
-    #[test]
-    fn a_status_without_tonics_timer_in_its_source_chain_is_never_local() {
-        // A peer's CANCELLED as read off the wire: tonic's own code and message, no source.
-        let peer = Status::cancelled("Timeout expired");
-        assert!(!expired_locally(&peer));
-        // `from_error` hands a boxed status back as it is, still without a source.
-        assert!(!expired_locally(&Status::from_error(Box::new(peer))));
-        // A source of any other type is not tonic's timer, whatever it says.
-        let other = Status::from_error(Box::new(std::io::Error::other("Timeout expired")));
-        assert!(Error::source(&other).is_some());
-        assert!(!expired_locally(&other));
     }
 }

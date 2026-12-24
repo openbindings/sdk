@@ -249,7 +249,7 @@ fn expect_completed(event: Event) {
 }
 fn expect_status(event: Event, code: Code) {
     assert!(
-        matches!(&event, Event::Failed(Failure::Status(c)) if *c == code),
+        matches!(&event, Event::Failed(Failure::Status { code: c, .. }) if *c == code),
         "expected status {code:?}, got {event:?}"
     );
 }
@@ -416,7 +416,10 @@ async fn host_deadline_ends_an_idle_exchange() {
         matches!(
             &event,
             Event::Failed(Failure::Local(LocalFailure::DeadlineElapsed))
-                | Event::Failed(Failure::Status(Code::DeadlineExceeded | Code::Cancelled))
+                | Event::Failed(Failure::Status {
+                    code: Code::DeadlineExceeded | Code::Cancelled,
+                    ..
+                })
         ),
         "expected the deadline to end the exchange, got {event:?}"
     );
@@ -722,20 +725,20 @@ async fn destination_and_transport_are_checked_before_dispatch() {
         Some(Refusal::TransportElectionRequired)
     ));
 
-    // TLS is determined by the scheme and not covered here.
+    // TLS is determined by the scheme; an election of plaintext cannot change it.
     let tls = document_with_location(port, "grpcs://127.0.0.1:");
     let binding = resolve(&tls, "lookup.rpc").expect("resolves");
     assert!(matches!(
-        binding.authorize(&server.grant()).err(),
-        Some(Refusal::TransportNotCovered)
+        binding.authorize(&server.grant().elect_plaintext()).err(),
+        Some(Refusal::TransportConflict)
     ));
 
-    // A DNS host is never resolved.
+    // A name is another destination than the address it resolves to.
     let named = document_with_location(port, "grpc://localhost:");
     let binding = resolve(&named, "lookup.rpc").expect("resolves");
     assert!(matches!(
         binding.authorize(&server.grant()).err(),
-        Some(Refusal::DestinationNotAuthorized(_))
+        Some(Refusal::DestinationMismatch { .. })
     ));
 
     assert_eq!(server.calls(), 0);
@@ -748,12 +751,6 @@ async fn destination_and_transport_are_checked_before_dispatch() {
     expect_output(outputs.next().await, r#"{"count":7}"#);
     expect_completed(outputs.next().await);
     assert_eq!(server.calls(), 1);
-
-    // Grants never authorize a non-loopback destination.
-    assert!(matches!(
-        LoopbackGrant::new("192.0.2.1:50051".parse().unwrap(), DEADLINE),
-        Err(GrantError::NotLoopback(_))
-    ));
 }
 
 fn document_with_location(port: u16, prefix: &str) -> ConformantDocument {

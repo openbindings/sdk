@@ -14,9 +14,10 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Code, GrpcBinding, ReflectionFailure, ReflectionVersion, Refusal, ResolveError,
+    Code, ConnectFailure, Failure, GrpcBinding, LocalFailure, ReflectionFailure, ReflectionVersion,
+    ResolveError,
 };
-use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
+use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach, STATUS};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use openbindings_context::Context;
 use openbindings_invocation::{
@@ -24,7 +25,19 @@ use openbindings_invocation::{
     OperationRequest, OutputEvent,
 };
 use prost_types::FileDescriptorSet;
-use tokio::{net::TcpListener, sync::Notify};
+use tokio::{
+    io::{AsyncReadExt as _, AsyncWriteExt as _},
+    net::TcpListener,
+    sync::Notify,
+};
+use tokio_rustls::{
+    TlsAcceptor,
+    rustls::{
+        RootCertStore, ServerConfig,
+        pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject as _},
+        server::WebPkiClientVerifier,
+    },
+};
 use tokio_stream::{Stream, StreamExt as _, wrappers::TcpListenerStream};
 use tonic::{
     Request, Response, Status, Streaming, codegen::InterceptedService, metadata::MetadataMap,
@@ -161,12 +174,20 @@ struct Peer {
 }
 impl Peer {
     async fn start(v1: Serve, v1alpha: Serve) -> Self {
+        Self::serve(v1, v1alpha, None).await
+    }
+    /// A server that has TLS and asks for a client certificate.
+    async fn mutual() -> Self {
+        Self::serve(Serve::Reflect, Serve::Absent, Some(acceptor())).await
+    }
+    async fn serve(v1: Serve, v1alpha: Serve, tls: Option<TlsAcceptor>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
         let address = listener.local_addr().expect("address");
         let seen = Seen::default();
         let connections = seen.connections.clone();
-        let incoming = TcpListenerStream::new(listener).inspect(move |_| {
+        let incoming = TcpListenerStream::new(listener).map(move |stream| {
             connections.fetch_add(1, Ordering::SeqCst);
+            stream
         });
         let builder = || {
             Builder::configure()
@@ -180,13 +201,22 @@ impl Peer {
             let service = builder().build_v1alpha().expect("v1alpha");
             InterceptedService::new(service, gate(seen.v1alpha.clone(), v1alpha))
         });
-        tokio::spawn(
-            Server::builder()
-                .add_service(StockServer::new(StockService(seen.calls.clone())))
-                .add_optional_service(first)
-                .add_optional_service(second)
-                .serve_with_incoming(incoming),
-        );
+        let router = Server::builder()
+            .add_service(StockServer::new(StockService(seen.calls.clone())))
+            .add_optional_service(first)
+            .add_optional_service(second);
+        match tls {
+            None => drop(tokio::spawn(router.serve_with_incoming(incoming))),
+            Some(tls) => {
+                let secured = incoming.then(move |stream| {
+                    let tls = tls.clone();
+                    async move { tls.accept(stream?).await }
+                });
+                // A failed handshake is no connection for the server above it.
+                let secured = secured.filter(Result::is_ok);
+                tokio::spawn(router.serve_with_incoming(secured));
+            }
+        }
         Self { address, seen }
     }
     async fn reflecting() -> Self {
@@ -197,12 +227,35 @@ impl Peer {
     }
 }
 
+const CA: &str = include_str!("../../adapter/tests/fixtures/tls/ca.pem");
+const OTHER_CA: &str = include_str!("../../adapter/tests/fixtures/tls/other-ca.pem");
+const CLIENT: &str = include_str!("../../adapter/tests/fixtures/tls/client.pem");
+const CLIENT_KEY: &str = include_str!("../../adapter/tests/fixtures/tls/client-key.pem");
+const LEAF: &str = include_str!("../../adapter/tests/fixtures/tls/server.pem");
+const LEAF_KEY: &str = include_str!("../../adapter/tests/fixtures/tls/server-key.pem");
+
+/// TLS with the public test leaf, for clients that the public test authority signed.
+fn acceptor() -> TlsAcceptor {
+    let certificate = |pem: &str| CertificateDer::from_pem_slice(pem.as_bytes()).expect("PEM");
+    let mut roots = RootCertStore::empty();
+    roots.add(certificate(CA)).expect("an anchor");
+    let verifier = WebPkiClientVerifier::builder(Arc::new(roots)).build();
+    let key = PrivateKeyDer::from_pem_slice(LEAF_KEY.as_bytes()).expect("PEM");
+    let mut config = ServerConfig::builder()
+        .with_client_cert_verifier(verifier.expect("a verifier"))
+        .with_single_cert(vec![certificate(LEAF)], key)
+        .expect("leaf and key belong together");
+    config.alpn_protocols = vec![b"h2".to_vec()];
+    TlsAcceptor::from(Arc::new(config))
+}
+
 /// The schema the embedded fixture carries.
 fn schema() -> FileDescriptorSet {
     let document = document(EMBEDDED, "grpc://127.0.0.1:1");
     let binding = document.binding("lookup.rpc").expect("binding");
     let resolved = GrpcBinding::resolve(&binding).expect("resolves");
-    let files = resolved.method().input().parent_pool().files();
+    let input = resolved.method().input();
+    let files = input.parent_pool().files();
     let file = files.map(|f| f.file_descriptor_proto().clone()).collect();
     FileDescriptorSet { file }
 }
@@ -316,7 +369,7 @@ async fn call(
     }
 }
 
-fn at<'a>(value: &'a JsonValue, pointer: &str) -> String {
+fn at(value: &JsonValue, pointer: &str) -> String {
     let found = value.at(pointer);
     found
         .unwrap_or_else(|| panic!("nothing at {pointer}"))
@@ -404,18 +457,25 @@ async fn a_bare_address_and_a_missing_schema_are_one_question() {
     let half = request(&document, "lookup", Some(r#"{"reflection":true}"#));
     let challenge = call(&peer.invoker(), half, TEA).await.challenge();
     assert_eq!(at(&challenge, "/schema/required"), r#"["transport"]"#);
-    // TLS is an election this adapter cannot honour. It never becomes plaintext.
+    assert_eq!(peer.seen.counts(), (0, 0, 0, 0));
+
+    // This server has no TLS. Electing it never becomes plaintext.
     let tls = request(
         &document,
         "lookup",
         Some(r#"{"transport":"tls","reflection":true}"#),
     );
     let got = call(&peer.invoker(), tls, TEA).await;
+    assert_eq!(got.code(), "ERR_REFUSED");
+    let not_connected = ReflectionFailure::NotConnected(ConnectFailure::Tls);
     assert_eq!(
         got.account,
-        Some(AdapterOutcome::Refused(Refusal::TransportNotCovered))
+        Some(AdapterOutcome::Unresolved(ResolveError::Reflection(
+            not_connected
+        )))
     );
-    assert_eq!(peer.seen.counts(), (0, 0, 0, 0));
+    let (_, v1, v1alpha, calls) = peer.seen.counts();
+    assert_eq!((v1, v1alpha, calls), (0, 0, 0));
 
     let both = request(
         &document,
@@ -424,6 +484,97 @@ async fn a_bare_address_and_a_missing_schema_are_one_question() {
     );
     let got = call(&peer.invoker(), both, TEA).await;
     assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
+}
+
+/// What TLS needs comes with the attempt, as a credential does.
+#[tokio::test]
+async fn tls_material_in_the_context_is_used_for_reflection_and_the_call() {
+    let peer = Peer::mutual().await;
+    let document = document(LOCATION_ONLY, &format!("localhost:{}", peer.address.port()));
+    let context = |ca: &str, identity: bool| {
+        let text = |pem: &str| JsonValue::string(pem).unwrap().text().into_owned();
+        let identity = identity.then(|| {
+            let (chain, key) = (text(CLIENT), text(CLIENT_KEY));
+            format!(r#","clientCertificate":{chain},"clientKey":{key}"#)
+        });
+        let identity = identity.unwrap_or_default();
+        let ca = text(ca);
+        format!(r#"{{"reflection":true,"tls":{{"ca":{ca}{identity}}}}}"#)
+    };
+    let lookup = async |context: &str| {
+        let ask = request(&document, "lookup", Some(context));
+        call(&peer.invoker(), ask, TEA).await
+    };
+    let got = lookup(&context(CA, true)).await;
+    assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
+    let (_, v1, _, calls) = peer.seen.counts();
+    assert_eq!((v1, calls), (1, 1));
+
+    // Another authority, or no client certificate: nothing of the call is sent.
+    for (context, why) in [
+        (context(OTHER_CA, true), Some(ConnectFailure::Certificate)),
+        (context(CA, false), None),
+    ] {
+        let got = lookup(&context).await;
+        assert_eq!(got.code(), "ERR_REFUSED", "{:?}", got.account);
+        if let Some(why) = why {
+            let failure = ReflectionFailure::NotConnected(why);
+            let expected = AdapterOutcome::Unresolved(ResolveError::Reflection(failure));
+            assert_eq!(got.account, Some(expected));
+        }
+    }
+    // Half an identity is a mistake to name, never a call without one.
+    let got = lookup(r#"{"reflection":true,"tls":{"clientKey":"x"}}"#).await;
+    assert!(matches!(got.account, Some(AdapterOutcome::Context(_))));
+    let (_, v1, _, calls) = peer.seen.counts();
+    assert_eq!((v1, calls), (1, 1));
+}
+
+/// "The server said no", "it was never asked" and "nobody knows" are three answers.
+#[tokio::test]
+async fn a_refusal_no_connection_and_no_answer_are_told_apart() {
+    let peer = Peer::reflecting().await;
+    let missing: &[&str] = &[r#"{"sku":"none"}"#];
+    let document = plaintext(EMBEDDED, &peer);
+    let got = call(&peer.invoker(), request(&document, "lookup", None), missing).await;
+    assert_eq!(got.code(), STATUS);
+    let Some(AdapterOutcome::Failed(Failure::Status { code, .. })) = got.account else {
+        panic!("{:?}", got.account);
+    };
+    assert_eq!(code, Code::NotFound);
+
+    // A port that nobody listens on.
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+    let address = listener.local_addr().expect("address");
+    drop(listener);
+    let nobody = self::document(EMBEDDED, &format!("grpc://{address}"));
+    let got = call(&peer.invoker(), request(&nobody, "lookup", None), TEA).await;
+    assert_eq!(got.code(), "ERR_REFUSED");
+    let unreachable = LocalFailure::NotConnected(ConnectFailure::Unreachable);
+    let expected = AdapterOutcome::Failed(Failure::Local(unreachable));
+    assert_eq!(got.account, Some(expected));
+
+    // A server that takes the call and goes away.
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("a connection");
+        // An empty SETTINGS frame, and then the call is read until its message is there.
+        let settings = [0, 0, 0, 4, 0, 0, 0, 0, 0];
+        stream.write_all(&settings).await.expect("written");
+        let mut seen = Vec::new();
+        while !seen.windows(3).any(|bytes| bytes == b"tea") {
+            assert_ne!(stream.read_buf(&mut seen).await.expect("readable"), 0);
+        }
+    });
+    let gone = self::document(EMBEDDED, &format!("grpc://{address}"));
+    let got = call(&peer.invoker(), request(&gone, "lookup", None), TEA).await;
+    assert_eq!(got.code(), "ERR_EXECUTION_FAILED");
+    let failed = matches!(
+        got.account,
+        Some(AdapterOutcome::Failed(Failure::NoStatus(_)))
+    );
+    assert!(failed, "{:?}", got.account);
 }
 
 // ---------------------------------------------------------------------------
@@ -575,7 +726,8 @@ async fn waiting_for_input_does_not_spend_the_calls_deadline() {
     for fixture in [EMBEDDED, LOCATION_ONLY] {
         let document = plaintext(fixture, &peer);
         let consent = request(&document, "lookup", Some(r#"{"reflection":true}"#));
-        let (mut input, mut output) = invoker(deadline)
+        let invoker = invoker(deadline);
+        let (mut input, mut output) = invoker
             .invoke(consent, CancellationToken::new())
             .expect("admitted")
             .split();
@@ -612,7 +764,8 @@ async fn cancelling_during_reflection_makes_no_call() {
         ended.notify_one();
     });
     let document = document(LOCATION_ONLY, &format!("grpc://{address}"));
-    let call = invoker(DEADLINE)
+    let invoker = invoker(DEADLINE);
+    let call = invoker
         .invoke(
             request(&document, "lookup", Some(r#"{"reflection":true}"#)),
             CancellationToken::new(),

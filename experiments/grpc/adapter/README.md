@@ -23,12 +23,16 @@ identifier included.
 | `src/protojson.rs` | ProtoJSON between SDK `JsonValue`s and `DynamicMessage`s, with no JSON text. Its test module `map_choice` covers a map and a real `oneof`, in memory; `enum_imports` covers [enum values behind public imports](#enum-values-behind-public-imports), `enum_compiled_json` covers [JSON for the compiled set](#json-for-the-compiled-set), `value_gaps` covers [map keys, field masks and other value forms](#map-keys-field-masks-and-other-value-forms), and `value_presence` covers [JSON null and presence](#json-null-and-presence). |
 | `src/protojson_examples.rs` | Test only: ordinary values through that conversion, both ways, in memory. |
 | `src/address.rs` | GRPC-D-02 dial-address grammar. |
-| `src/host.rs` | Host-supplied binding context (`LoopbackGrant`) and the single transport/target decision. |
-| `src/budget.rs`, `src/bound.rs` | When the deadline falls; the message bound as a local decision. |
+| `src/host.rs`, `src/tls.rs` | Host-supplied binding context (`Grant`) and the single transport/target decision; its TLS material. |
+| `src/connect.rs` | The connection: name lookup, TCP, TLS, HTTP/2. One per RPC, and one per reflection resolution. |
+| `src/budget.rs`, `src/bound.rs` | When the deadline falls; what the server sent, recorded before tonic reads it. |
 | `src/call.rs`, `src/error.rs` | Adapter: one typed handle per declared method kind, one RPC per invocation; its outcomes. |
 | `tests/loopback.rs` | Real gRPC over 127.0.0.1 against a synthetic `local.b1.Stock` server. |
 | `tests/reflection.rs`, `attempt.rs`, `joint.rs` | Opt-in reflection against the embedded twin; the shared deadline; that deadline with the message bound. |
 | `tests/transport_choice.rs` | What each location form sends, with and without a plaintext election, for the call and for reflection. |
+| `tests/tls.rs` | Certificates, names, client identity and refusals against a listener that has TLS. One ignored test asks for a name and is for a sandbox without lookups. |
+| `tests/outcomes.rs` | Scripted answers: what is the server's status and what is not, for the call and for reflection. |
+| `tests/connection.rs`, `sockets.rs` | A call or resolution that ends leaves no connection, whatever ends it. |
 | `tests/metadata.rs`, `bounds.rs`, `acceptance.rs`, `syntax.rs` | Metadata grants, message bounds, regressions for both, declared `syntax`. |
 | `tests/server_first.rs` | Bidirectional dispatch on output demand. |
 | `tests/discovery.rs`, `wire_drift.rs`, `cross.rs` | Offline discovery and drift; drift on the wire; cross-corpus rows without sockets. |
@@ -87,10 +91,14 @@ The carried meanings are kept:
   becomes one value as it arrives. Nothing is aggregated and the final status is not
   waited for. Bidirectional output never waits for input to close (test: reply before
   next input). A unary or client-streaming response is held until final status `OK`.
-- **Outcome.** `Completed` means status `OK`. `Failed(Status(code))` carries the code
-  only. `Failed(Local(..))` is locally originated (cancel, abandoned input, deadline,
-  input rejection, message bounds, response decode, response cardinality, transport).
-  `Failed(Refused(..))` means nothing was dispatched.
+- **Outcome.** `Completed` means the server sent status `OK`. `Failed(Status { code, message })`
+  is a status the server itself sent. Its message is a local diagnostic: `Display` bounds and
+  escapes it, `Debug` leaves it out, and a host masks what it knows to be secret with
+  `ServerText::masked_by` before it shows the text. `Failed(NoStatus(..))` means the RPC was
+  sent and ended without a status: connection lost, stream reset, an answer that is not gRPC,
+  or none. `Failed(Local(..))` is locally originated (cancel, abandoned input, deadline, input
+  rejection, message bounds, response decode, cardinality, compression or framing, and no
+  connection). `Failed(Refused(..))` means nothing was dispatched.
 - **Not done:** no implicit schema evaluation, no retries, no registry or aggregate.
   Context is never forwarded beyond what the host supplied.
 
@@ -138,14 +146,19 @@ These are the prototype's choices, open to change.
 4. **Dropping unclosed `Inputs` cancels the RPC.** It never half-closes, so a partial
    input sequence is never presented as complete. Implementation: the request stream
    yields an item that makes the encoder fail, which resets the HTTP/2 stream.
-5. **Target point not implemented.** The location's dial address must equal the host's
-   authorized loopback `SocketAddr`, or the call is refused as `DestinationMismatch`.
-   DNS hosts are refused because nothing is ever resolved.
-6. **Transport point.** `grpcs://` is always TLS, and a plaintext election never
-   downgrades it (revised candidate §4). There is no TLS transport, so `grpcs://` is
-   refused as `TransportNotCovered` with or without the election. A bare address needs
-   the election; `grpc://` does not. Transport is decided before the destination, in one
-   synchronous step before anything is dialed, shared by the call and reflection.
+5. **Target override not implemented.** The location's host and port must equal the one
+   destination the grant authorizes, an address or a DNS name, or the call is refused as
+   `DestinationMismatch`. A name never stands for the address it resolves to, nor the
+   reverse. A granted name is looked up at dispatch, within the deadline, and its addresses
+   are tried in order, the next after 250 ms or a failure.
+6. **Transport point.** `grpcs://` is always TLS. A CA, a client identity or `elect_tls()`
+   makes `grpc://` and a bare address TLS too. An election of plaintext beside any of these
+   is refused as `TransportConflict`, and so is a server name to verify on a connection that
+   is not TLS. Without them a bare address needs the election; `grpc://` does not.
+   Transport is decided before the destination, in one synchronous step before anything is
+   dialed, shared by the call and reflection. A TLS failure ends the call; nothing is sent
+   in plaintext after it. Without a CA the operating system's trust decides, as in `ob`.
+   The authority sent is the location's host and port, whatever name is verified.
 7. **Single-response kinds.** The value is held and delivered only on final status `OK`.
    Zero or more than one response message is a local `ResponseCardinality` failure.
 8. **Deadline is required.** It runs from dispatch, rides as `grpc-timeout` and is also
@@ -156,17 +169,21 @@ These are the prototype's choices, open to change.
    `grpc-` refused, binary only under `-bin`. Transport-owned keys (such as `te`,
    `content-type`, `connection` and `host`) and empty or non-printable ASCII values are
    refused at the grant. `Debug` shows keys, never values. tonic still adds its own
-   protocol headers (`te`, `content-type`, `grpc-timeout`, `user-agent`).
+   protocol headers (`te`, `content-type`, `grpc-timeout`), and this crate its `user-agent`.
 10. **Bounds.** Input nesting is limited to 100 levels (protobuf's default recursion
     limit). Messages are limited to 4 MiB unless the grant says otherwise, and exceeding
     that is a local refusal or failure, never a server status. Both channels hold one
     buffered item. Output values use the SDK's default `JsonLimits`; the native builder
     caps nesting at 128.
-11. **Reflection is separately authorized.** `LoopbackGrant::authorize_reflection()`
+11. **Reflection is separately authorized.** `Grant::authorize_reflection()`
     covers the metadata added so far; metadata added later refuses reflection before
-    dialing. `v1` is tried first, and `v1alpha` only after status `UNIMPLEMENTED`. The
-    closure is limited to 32 files. A reflected binding can be authorized only under the
-    same grant or a clone of it.
+    dialing. `v1` is tried first, and `v1alpha` only after a status `UNIMPLEMENTED` that the
+    server itself sent, decided in one place (`Access::run`). The closure is limited to 4,096
+    files and 16 MiB encoded, against a hostile server and far above any honest service we
+    know of. A reflected binding can be authorized only under the same grant or a clone of
+    it.
+12. **One connection per RPC.** It is made at dispatch and closed when the RPC ends, at the
+    latest one second later if the server no longer reads. Nothing is dialed or sent twice.
 
 ## Unsupported forms and limitations
 
@@ -177,17 +194,18 @@ All of these are refused before dispatch unless noted:
 - Location-only sources through `resolve`. Reflection needs `resolve_reflecting` or
   `attempt` (decision 11).
 - String `content` (single-file `.proto` text).
-- Secure destinations: every `grpcs://` location, and TLS or mutual-TLS material.
-- DNS-named locations; non-loopback grants; target override.
+- Target override; proxies; connection reuse between calls.
 - Any descriptor set carrying an Editions file, or a file with an explicitly empty
   `syntax`. The whole set is withheld, because prost-reflect 0.16.5 cannot build it.
   Groups and required presence are checked and refused per the candidate.
 - **Wider than its cause:** a carried set that prost-reflect's pool builder rejects,
   such as one with a dangling type reference, refuses every binding of that source.
   The candidate's smallest-unit confinement is not implemented for that case.
-- tonic can synthesize some statuses locally (for example on transport errors). Its
-  deadline timer and an over-bound response are recognised and reported as local. Any
-  other is reported as `Status` and cannot be told apart from a server status.
+- A stream reset with `NO_ERROR` is reported as a missing status, because hyper hands it
+  on as an ordinary end.
+- Compressed messages are not read. No compression is offered.
+- Reflection asks for one file at a time, so a server that never sends imports along costs
+  one round trip for each.
 - Leading and trailing metadata and status details are not surfaced, as the candidate
   specifies.
 - The SDK's invocation bridge is not duplicated. Values are not checked against

@@ -12,7 +12,7 @@
 //!   that separately authorizes it, then binds exactly as `resolve` does. With
 //!   `content` present it is `resolve`.
 //! - [`GrpcBinding::authorize`] applies host-supplied binding context
-//!   ([`LoopbackGrant`]) and returns the [`Interaction`] the method's declared kind
+//!   ([`Grant`]) and returns the [`Interaction`] the method's declared kind
 //!   selects. Each handle runs one RPC.
 //! - [`GrpcBinding::attempt`] is `resolve_reflecting` then `authorize` as one
 //!   attempt: for a location-only source, reflection and the bound call share one
@@ -24,6 +24,7 @@ mod address;
 mod bound;
 mod budget;
 mod call;
+mod connect;
 mod descriptor;
 mod discover;
 mod error;
@@ -32,17 +33,18 @@ mod imports;
 mod protojson;
 mod reflect;
 mod resolve;
+mod tls;
 
-pub use address::{DialAddress, Host, Scheme};
+pub use address::{Destination, DialAddress, Host, Scheme};
 pub use call::{
     Bidirectional, ClientStreaming, Event, Inputs, Interaction, Outputs, ServerStreaming, Unary,
 };
 pub use discover::{Catalog, Change, Discovered, Drift, FieldChange, Names, Side, Verdict};
 pub use error::{
-    Failure, GrantError, LocalFailure, MessageBound, ReflectionFailure, ReflectionVersion, Refusal,
-    ResolveError, SendError, ValueError,
+    ConnectFailure, Failure, GrantError, LocalFailure, MessageBound, NoStatus, ReflectionFailure,
+    ReflectionVersion, Refusal, ResolveError, SendError, ServerText, ValueError,
 };
-pub use host::LoopbackGrant;
+pub use host::{Grant, LoopbackGrant};
 pub use resolve::{GrpcBinding, Shape};
 pub use tonic::Code;
 

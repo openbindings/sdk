@@ -1240,10 +1240,9 @@ fn untrusted_nesting_stays_bounded() {
 enum Auth {
     Authorized,
     ElectionRequired,
-    /// TLS determined: missing support in the prototype. No plaintext election
-    /// downgrades it, and it is decided before the recipient.
-    TlsNotCovered,
-    NotAuthorized,
+    /// TLS determined, and plaintext elected. The election never downgrades it, and
+    /// this is decided before the recipient.
+    Conflict,
     Mismatch,
 }
 
@@ -1261,7 +1260,7 @@ const AUTHORIZE: &[(&str, &str, &str, bool, Auth)] = &[
         "grpcs://127.0.0.1:47013",
         "127.0.0.1:47013",
         false,
-        Auth::TlsNotCovered,
+        Auth::Authorized,
     ),
     (
         "T-003",
@@ -1283,7 +1282,7 @@ const AUTHORIZE: &[(&str, &str, &str, bool, Auth)] = &[
         "grpcs://127.0.0.1:47013",
         "127.0.0.1:47013",
         true,
-        Auth::TlsNotCovered,
+        Auth::Conflict,
     ),
     (
         "T-008",
@@ -1297,7 +1296,7 @@ const AUTHORIZE: &[(&str, &str, &str, bool, Auth)] = &[
         "grpcs://127.0.0.1:80",
         "127.0.0.1:80",
         false,
-        Auth::TlsNotCovered,
+        Auth::Authorized,
     ),
     (
         "T-010",
@@ -1306,13 +1305,13 @@ const AUTHORIZE: &[(&str, &str, &str, bool, Auth)] = &[
         false,
         Auth::Authorized,
     ),
-    // No target override in the prototype; the location's name is never resolved.
+    // No target override in the prototype; a name is never the address granted.
     (
         "T-101",
         "grpc://example.invalid:443",
         "127.0.0.1:47013",
         false,
-        Auth::NotAuthorized,
+        Auth::Mismatch,
     ),
     (
         "X-A01",
@@ -1354,14 +1353,14 @@ const AUTHORIZE: &[(&str, &str, &str, bool, Auth)] = &[
         "grpc://localhost:47013",
         "127.0.0.1:47013",
         false,
-        Auth::NotAuthorized,
+        Auth::Mismatch,
     ),
     (
         "X-A07",
         "grpc://localhost:47013",
         "127.0.0.1:47013",
         true,
-        Auth::NotAuthorized,
+        Auth::Mismatch,
     ),
     // The transport decision precedes the recipient: elected grpcs:// at another
     // recipient is TLS, not a mismatch.
@@ -1370,7 +1369,7 @@ const AUTHORIZE: &[(&str, &str, &str, bool, Auth)] = &[
         "grpcs://127.0.0.2:47013",
         "127.0.0.1:47013",
         true,
-        Auth::TlsNotCovered,
+        Auth::Conflict,
     ),
     (
         "X-A09",
@@ -1392,15 +1391,15 @@ const AUTHORIZE: &[(&str, &str, &str, bool, Auth)] = &[
         "grpcs://127.0.0.1:80",
         "127.0.0.1:80",
         true,
-        Auth::TlsNotCovered,
+        Auth::Conflict,
     ),
-    // A DNS-named grpcs:// is refused as TLS before any name is considered.
+    // A DNS-named grpcs:// is refused for the election before its name is considered.
     (
         "X-A12",
         "grpcs://localhost:47013",
         "127.0.0.1:47013",
         true,
-        Auth::TlsNotCovered,
+        Auth::Conflict,
     ),
     // An election is redundant for grpc://, never a widening.
     (
@@ -1419,9 +1418,9 @@ const AUTHORIZE: &[(&str, &str, &str, bool, Auth)] = &[
     ),
 ];
 
-// Authorization builds a lazy channel, so it runs inside a runtime; nothing is driven.
-#[tokio::test]
-async fn authorization_without_dispatch() {
+// Nothing is driven, so no runtime is needed.
+#[test]
+fn authorization_without_dispatch() {
     let base = parse(&with_port(BASE));
     let mut incorrect = Vec::new();
     for &(id, location, destination, plaintext, want) in AUTHORIZE {
@@ -1436,20 +1435,14 @@ async fn authorization_without_dispatch() {
         let agrees = match (want, &got) {
             (Auth::Authorized, Ok(())) => grpc.location().as_str() == location,
             (Auth::ElectionRequired, Err(Refusal::TransportElectionRequired)) => true,
-            (Auth::TlsNotCovered, Err(Refusal::TransportNotCovered)) => {
-                eprintln!(
-                    "authorize: missing support: {id}: TLS transport (refused, never downgraded)"
-                );
-                true
-            }
-            (Auth::NotAuthorized, Err(Refusal::DestinationNotAuthorized(_))) => true,
+            (Auth::Conflict, Err(Refusal::TransportConflict)) => true,
             (
                 Auth::Mismatch,
                 Err(Refusal::DestinationMismatch {
                     location: reported,
                     authorized,
                 }),
-            ) => reported == location && *authorized == grant.destination(),
+            ) => reported == location && authorized == grant.destination(),
             _ => false,
         };
         if !agrees {
@@ -1492,16 +1485,26 @@ async fn every_binding_authorizes_only_its_own_destination() {
     }
 }
 
+/// Any address can be granted, and is then the only one authorized. Nothing is dialed.
 #[test]
-fn grants_refuse_non_loopback_destinations() {
-    for address in ["192.0.2.1:1", "0.0.0.0:1", "[::]:1", "[2001:db8::1]:1"] {
-        let address: SocketAddr = address.parse().expect("socket address");
-        assert_eq!(
-            LoopbackGrant::new(address, DEADLINE).err(),
-            Some(GrantError::NotLoopback(address))
+fn a_grant_for_an_address_elsewhere_authorizes_that_address_alone() {
+    let base = parse(&with_port(BASE));
+    let document = edit(
+        &base,
+        &[Edit::set_at(
+            "/sources/rpc/data/location",
+            string("grpcs://192.0.2.1:443"),
+        )],
+    );
+    let grpc = resolve(&conformant(&document, "elsewhere"), "lookupStock.rpc").expect("resolves");
+    assert_eq!(authorize(&grpc, &grant("192.0.2.1:443", false)), Ok(()));
+    for other in ["192.0.2.2:443", "192.0.2.1:444", "127.0.0.1:443"] {
+        let refused = authorize(&grpc, &grant(other, false));
+        assert!(
+            matches!(refused, Err(Refusal::DestinationMismatch { .. })),
+            "{other}: {refused:?}"
         );
     }
-    assert!(LoopbackGrant::new("127.0.0.2:1".parse().expect("socket address"), DEADLINE).is_ok());
 }
 
 #[derive(Clone, Copy, Debug)]

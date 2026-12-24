@@ -1,0 +1,221 @@
+//! One connection to the destination the transport decision fixed: name lookup, TCP,
+//! TLS where it was decided, then HTTP/2. Built here, on hyper and rustls, rather than
+//! through tonic's channel, for three reasons: nothing is dialed twice behind the
+//! adapter's back, a failure to connect keeps its cause, and the connection ends with
+//! the RPC that owns it.
+use std::{
+    fmt,
+    future::Future,
+    io,
+    net::SocketAddr,
+    pin::Pin,
+    task::{Context, Poll},
+    time::Duration,
+};
+
+use hyper::client::conn::http2;
+use hyper_util::rt::TokioIo;
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    net::{TcpStream, lookup_host},
+    sync::watch,
+    task::JoinSet,
+};
+use tokio_rustls::{
+    TlsConnector,
+    rustls::{self, CertificateError},
+};
+use tonic::{
+    body::Body,
+    codegen::{
+        Service,
+        http::{HeaderValue, Request, Response, Uri, header::USER_AGENT},
+    },
+};
+
+use crate::{
+    address::{Destination, Host},
+    error::ConnectFailure,
+    tls::{H2, Tls},
+};
+
+/// gRPC's form for a client library: `grpc-<language>-<variant>/<version>`.
+const AGENT: &str = concat!("grpc-rust-openbindings/", env!("CARGO_PKG_VERSION"));
+
+/// How long one address of a name is tried alone before the next joins it (RFC 8305).
+const NEXT_ADDRESS: Duration = Duration::from_millis(250);
+
+/// How long the tasks of an ended RPC may still take to hand the peer its reset and
+/// close. A peer that stops reading cannot hold the socket beyond this.
+const LINGER: Duration = Duration::from_secs(1);
+
+/// What the transport decision fixed: one recipient, and TLS or plaintext. Nothing after
+/// it chooses again, so a TLS failure can never become a plaintext attempt.
+#[derive(Clone)]
+pub(crate) struct Dial {
+    pub(crate) to: Destination,
+    pub(crate) tls: Option<Tls>,
+}
+
+impl fmt::Debug for Dial {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Dial")
+            .field("to", &self.to)
+            .field("tls", &self.tls.as_ref().map(|tls| &tls.name))
+            .finish()
+    }
+}
+
+impl Dial {
+    /// The scheme and `:authority` of every request: the destination as `host:port`,
+    /// whatever name the certificate is verified against.
+    pub(crate) fn origin(&self) -> Uri {
+        let scheme = if self.tls.is_some() { "https" } else { "http" };
+        format!("{scheme}://{}", self.to)
+            .parse()
+            .expect("a dial address is a valid authority")
+    }
+
+    /// Connect. No RPC has been sent when this fails. The future owns every socket it
+    /// opens, an unfinished TLS handshake included, so dropping it closes them.
+    pub(crate) async fn connect(&self) -> Result<Connection, ConnectFailure> {
+        let tcp = reach(self.addresses().await?).await?;
+        match &self.tls {
+            None => handshake(tcp).await,
+            Some(tls) => {
+                let stream = TlsConnector::from(tls.config.clone())
+                    .connect(tls.name.clone(), tcp)
+                    .await
+                    .map_err(|error| tls_failure(&error))?;
+                if stream.get_ref().1.alpn_protocol() != Some(H2) {
+                    return Err(ConnectFailure::Http2NotSelected);
+                }
+                handshake(stream).await
+            }
+        }
+    }
+
+    async fn addresses(&self) -> Result<Vec<SocketAddr>, ConnectFailure> {
+        match self.to.host() {
+            Host::Ip(ip) => Ok(vec![SocketAddr::new(*ip, self.to.port())]),
+            Host::Dns(name) => lookup_host((name.as_str(), self.to.port()))
+                .await
+                .map(Iterator::collect)
+                .map_err(|_| ConnectFailure::NameLookup),
+        }
+    }
+}
+
+/// The first address to accept, tried in the order the lookup gave. The next address
+/// joins when the ones before it have failed or taken [`NEXT_ADDRESS`].
+async fn reach(addresses: Vec<SocketAddr>) -> Result<TcpStream, ConnectFailure> {
+    let mut waiting = addresses.into_iter();
+    // Dropped with this future, which ends every attempt still running.
+    let mut attempts = JoinSet::new();
+    loop {
+        if let Some(address) = waiting.next() {
+            attempts.spawn(TcpStream::connect(address));
+        }
+        tokio::select! {
+            ended = attempts.join_next() => match ended {
+                Some(Ok(Ok(stream))) => {
+                    // Small messages leave at once. Failing to set it changes no outcome.
+                    let _ = stream.set_nodelay(true);
+                    return Ok(stream);
+                }
+                None => return Err(ConnectFailure::Unreachable),
+                Some(_) => {}
+            },
+            () = tokio::time::sleep(NEXT_ADDRESS), if waiting.len() > 0 => {}
+        }
+    }
+}
+
+fn tls_failure(error: &io::Error) -> ConnectFailure {
+    let cause = error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<rustls::Error>());
+    match cause {
+        Some(rustls::Error::InvalidCertificate(
+            CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
+        )) => ConnectFailure::CertificateName,
+        Some(rustls::Error::InvalidCertificate(_)) => ConnectFailure::Certificate,
+        _ => ConnectFailure::Tls,
+    }
+}
+
+async fn handshake<S>(stream: S) -> Result<Connection, ConnectFailure>
+where
+    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+{
+    let (open, released) = watch::channel(());
+    let tasks = Tasks(released);
+    let (requests, connection) = http2::Builder::new(tasks.clone())
+        .handshake(TokioIo::new(stream))
+        .await
+        .map_err(|_| ConnectFailure::Closed)?;
+    hyper::rt::Executor::execute(&tasks, async move {
+        // Its error also reaches the RPC, which reports it.
+        let _ = connection.await;
+    });
+    Ok(Connection {
+        requests: Requests(requests),
+        _open: open,
+    })
+}
+
+/// An open connection. It belongs to one RPC, or to one reflection resolution. Dropping
+/// it ends the connection, at the latest [`LINGER`] later.
+pub(crate) struct Connection {
+    requests: Requests,
+    _open: watch::Sender<()>,
+}
+
+impl Connection {
+    pub(crate) fn requests(&self) -> Requests {
+        self.requests.clone()
+    }
+}
+
+/// Runs the connection's tasks, and ends those that outlive their [`Connection`].
+#[derive(Clone)]
+struct Tasks(watch::Receiver<()>);
+
+impl<F> hyper::rt::Executor<F> for Tasks
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    fn execute(&self, task: F) {
+        let mut open = self.0.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = task => {}
+                () = async {
+                    // Nothing is ever sent: this ends when the connection is dropped.
+                    while open.changed().await.is_ok() {}
+                    tokio::time::sleep(LINGER).await;
+                } => {}
+            }
+        });
+    }
+}
+
+/// The connection as the service tonic's gRPC client sends its requests to.
+#[derive(Clone)]
+pub(crate) struct Requests(http2::SendRequest<Body>);
+
+impl Service<Request<Body>> for Requests {
+    type Response = Response<hyper::body::Incoming>;
+    type Error = hyper::Error;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, hyper::Error>> + Send>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), hyper::Error>> {
+        self.0.poll_ready(cx)
+    }
+
+    fn call(&mut self, mut request: Request<Body>) -> Self::Future {
+        let headers = request.headers_mut();
+        headers.insert(USER_AGENT, HeaderValue::from_static(AGENT));
+        Box::pin(self.0.send_request(request))
+    }
+}

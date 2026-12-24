@@ -707,8 +707,8 @@ async fn reflection_without_usable_authority_is_refused_before_dialing() {
         ),
         "{error}"
     );
-    // The call's transport decision, the same one: grpcs:// is TLS, which is not
-    // covered, and a plaintext election never downgrades it.
+    // The call's transport decision, the same one: a bare address needs an election, and
+    // a plaintext election never downgrades grpcs://.
     let bare = location_only(port, &[(LOCATION, "\"127.0.0.1:")]);
     let error = reflect(&bare, "lookup.rpc", &reflecting(server.addr))
         .await
@@ -718,15 +718,11 @@ async fn reflection_without_usable_authority_is_refused_before_dialing() {
         ResolveError::Refused(Refusal::TransportElectionRequired)
     );
     let tls = location_only(port, &[(LOCATION, "\"grpcs://127.0.0.1:")]);
-    let error = reflect(&tls, "lookup.rpc", &reflecting(server.addr))
-        .await
-        .expect_err("refused");
-    assert_eq!(error, ResolveError::Refused(Refusal::TransportNotCovered));
     let downgrade = grant(server.addr).elect_plaintext().authorize_reflection();
     let error = reflect(&tls, "lookup.rpc", &downgrade)
         .await
         .expect_err("refused");
-    assert_eq!(error, ResolveError::Refused(Refusal::TransportNotCovered));
+    assert_eq!(error, ResolveError::Refused(Refusal::TransportConflict));
     // Transport precedes the recipient: elected, at another port, still TLS.
     let error = reflect(
         &tls,
@@ -735,13 +731,13 @@ async fn reflection_without_usable_authority_is_refused_before_dialing() {
     )
     .await
     .expect_err("refused");
-    assert_eq!(error, ResolveError::Refused(Refusal::TransportNotCovered));
+    assert_eq!(error, ResolveError::Refused(Refusal::TransportConflict));
     // The embedded twin's call refuses alike under the same elected grant.
     let supplied = document(EMBEDDED, port, &[(LOCATION, "\"grpcs://127.0.0.1:")]);
     let twin = resolve(&supplied, "lookup.rpc").expect("resolves");
     assert_eq!(
         twin.authorize(&downgrade).err(),
-        Some(Refusal::TransportNotCovered)
+        Some(Refusal::TransportConflict)
     );
     assert_eq!(
         (server.probe.streams(), server.probe.calls()),

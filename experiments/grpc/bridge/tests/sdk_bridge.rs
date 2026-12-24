@@ -15,8 +15,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Bidirectional, ClientStreaming, Code, Event, Failure, GrpcBinding, Interaction, LocalFailure,
-    LoopbackGrant, Unary,
+    Bidirectional, ClientStreaming, Code, Event, Failure, Grant, GrpcBinding, Interaction,
+    LocalFailure, Unary,
 };
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
@@ -154,8 +154,8 @@ impl Loopback {
         self.calls.load(Ordering::SeqCst)
     }
     /// Exactly the listener's loopback address, plaintext from the `grpc://` scheme.
-    fn grant(&self) -> LoopbackGrant {
-        LoopbackGrant::new(self.addr, DEADLINE).expect("loopback grant")
+    fn grant(&self) -> Grant {
+        Grant::new(self.addr, DEADLINE).expect("loopback grant")
     }
     /// The same limits for the bridge.
     fn host(&self) -> Host {
@@ -195,25 +195,25 @@ fn by_name(document: &ConformantDocument, operation: &str) -> OperationRequest {
 
 // Direct adapter side.
 
-fn interaction(document: &ConformantDocument, key: &str, grant: &LoopbackGrant) -> Interaction {
+fn interaction(document: &ConformantDocument, key: &str, grant: &Grant) -> Interaction {
     GrpcBinding::resolve(&document.binding(key).expect("binding key"))
         .expect("resolves")
         .authorize(grant)
         .expect("authorized")
 }
-fn unary(document: &ConformantDocument, grant: &LoopbackGrant) -> Unary {
+fn unary(document: &ConformantDocument, grant: &Grant) -> Unary {
     match interaction(document, "lookup.rpc", grant) {
         Interaction::Unary(call) => call,
         other => panic!("expected unary, got {other:?}"),
     }
 }
-fn client_streaming(document: &ConformantDocument, grant: &LoopbackGrant) -> ClientStreaming {
+fn client_streaming(document: &ConformantDocument, grant: &Grant) -> ClientStreaming {
     match interaction(document, "collect.rpc", grant) {
         Interaction::ClientStreaming(call) => call,
         other => panic!("expected client-streaming, got {other:?}"),
     }
 }
-fn bidirectional(document: &ConformantDocument, grant: &LoopbackGrant) -> Bidirectional {
+fn bidirectional(document: &ConformantDocument, grant: &Grant) -> Bidirectional {
     match interaction(document, "exchange.rpc", grant) {
         Interaction::Bidirectional(call) => call,
         other => panic!("expected bidirectional, got {other:?}"),
@@ -338,7 +338,13 @@ async fn operation_selection_delegates_unary_and_matches_direct() {
         .start(None)
         .expect("dispatched");
     let direct = direct_failure(bounded(absent.next()).await);
-    assert_eq!(direct, Failure::Status(Code::NotFound));
+    assert!(matches!(
+        direct,
+        Failure::Status {
+            code: Code::NotFound,
+            ..
+        }
+    ));
     let call = invoker
         .invoke(by_name(&document, "lookup"), CancellationToken::new())
         .expect("admitted");
@@ -346,7 +352,7 @@ async fn operation_selection_delegates_unary_and_matches_direct() {
     let (mut input, mut output) = call.split();
     input.close();
     let error = sdk_error(next_event(&mut output).await);
-    assert_eq!(encoded(&error), r#"{"code":"ERR_EXECUTION_FAILED"}"#);
+    assert_eq!(encoded(&error), r#"{"code":"openbindings.grpc.status"}"#);
     assert_eq!(diagnostic(&control), AdapterOutcome::Failed(direct));
     assert!(bounded(output.next()).await.is_none());
     assert_eq!(server.calls(), 4);
@@ -357,7 +363,7 @@ async fn explicit_authority_mismatch_is_refused_before_dispatch() {
     let server = Loopback::start().await;
     let document = document(server.addr.port());
     let other = SocketAddr::from(([127, 0, 0, 1], server.addr.port().wrapping_add(1)));
-    let grant = LoopbackGrant::new(other, DEADLINE).expect("grant");
+    let grant = Grant::new(other, DEADLINE).expect("grant");
 
     let direct = GrpcBinding::resolve(&document.binding("lookup.rpc").expect("key"))
         .expect("resolves")
@@ -468,7 +474,13 @@ async fn late_failure_keeps_earlier_output() {
         .await
         .expect("queued");
     let direct = direct_failure(bounded(outputs.next()).await);
-    assert_eq!(direct, Failure::Status(Code::FailedPrecondition));
+    assert!(matches!(
+        direct,
+        Failure::Status {
+            code: Code::FailedPrecondition,
+            ..
+        }
+    ));
     assert_eq!(server.exchange_end().await, "failed");
 
     let invoker = DefaultOperationInvoker::new(Bridge::new(server.host()));
@@ -485,7 +497,7 @@ async fn late_failure_keeps_earlier_output() {
         .await
         .expect("accepted");
     let error = sdk_error(next_event(&mut output).await);
-    assert_eq!(encoded(&error), r#"{"code":"ERR_EXECUTION_FAILED"}"#);
+    assert_eq!(encoded(&error), r#"{"code":"openbindings.grpc.status"}"#);
     assert_eq!(diagnostic(&control), AdapterOutcome::Failed(direct));
     // The SDK ends the frame sequence; the adapter instead repeats its terminal.
     assert!(bounded(output.next()).await.is_none());

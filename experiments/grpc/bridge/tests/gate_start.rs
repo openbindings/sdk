@@ -33,7 +33,7 @@ use std::{
     time::Duration,
 };
 
-use grpc_kind_trial::{Code, Failure, GrpcBinding, LoopbackGrant, Refusal};
+use grpc_kind_trial::{Code, Failure, Grant, GrpcBinding, Refusal};
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use openbindings_context::Context;
@@ -69,7 +69,7 @@ const TEA: &str = r#"{"sku":"tea"}"#;
 /// Unmarshals as JSON, not as `local.b1.Note`: `text` is a string field.
 const MALFORMED: &str = r#"{"text":5}"#;
 const REFUSED: &str = r#"{"code":"ERR_REFUSED"}"#;
-const FAILED: &str = r#"{"code":"ERR_EXECUTION_FAILED"}"#;
+const FAILED: &str = r#"{"code":"openbindings.grpc.status"}"#;
 const CANCELLED: &str = r#"{"code":"ERR_CANCELLED"}"#;
 const DEADLINE: Duration = Duration::from_secs(10);
 const WAIT: Duration = Duration::from_secs(5);
@@ -279,8 +279,8 @@ fn plaintext(addr: SocketAddr) -> ConformantDocument {
     document(&format!("grpc://{addr}"))
 }
 /// Exactly `destination`, with the synthetic credential.
-fn grant(destination: SocketAddr) -> LoopbackGrant {
-    LoopbackGrant::new(destination, DEADLINE)
+fn grant(destination: SocketAddr) -> Grant {
+    Grant::new(destination, DEADLINE)
         .expect("loopback grant")
         .with_metadata(CREDENTIAL.0, CREDENTIAL.1)
         .expect("credential metadata")
@@ -315,7 +315,7 @@ fn token() -> Vec<Option<String>> {
 
 /// The direct adapter's refusal for `key` under `grant`. The handle it would
 /// otherwise return is dropped undriven, so this dials nothing either way.
-fn direct_refusal(document: &ConformantDocument, key: &str, grant: &LoopbackGrant) -> Refusal {
+fn direct_refusal(document: &ConformantDocument, key: &str, grant: &Grant) -> Refusal {
     let binding =
         GrpcBinding::resolve(&document.binding(key).expect("binding key")).expect("resolves");
     match binding.authorize(grant) {
@@ -509,10 +509,13 @@ async fn late_failure_after_greeting_keeps_earlier_output() {
     // Both earlier values stand; the failure follows them and claims no cause.
     assert_eq!(delivered, [note_text(GREETING), note_text("a")]);
     assert_eq!(encoded(&error), FAILED);
-    assert_eq!(
+    assert!(matches!(
         outcome(&control),
-        AdapterOutcome::Failed(Failure::Status(Code::FailedPrecondition))
-    );
+        AdapterOutcome::Failed(Failure::Status {
+            code: Code::FailedPrecondition,
+            ..
+        })
+    ));
     assert!(bounded(output.next()).await.is_none());
     assert_eq!(peer.end().await, End::Failed);
     // Input after the terminal is refused to its supplier, not sent.

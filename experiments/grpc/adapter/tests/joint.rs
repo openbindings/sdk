@@ -350,7 +350,13 @@ async fn an_attempts_call_keeps_its_bound_its_timer_and_the_peer_apart() {
     inputs.send(&note("range")).await.expect("queued");
     let event = terminal(outputs).await;
     assert!(
-        matches!(event, Event::Failed(Failure::Status(Code::OutOfRange))),
+        matches!(
+            event,
+            Event::Failed(Failure::Status {
+                code: Code::OutOfRange,
+                ..
+            })
+        ),
         "{event:?}"
     );
     drop(inputs);
@@ -361,7 +367,13 @@ async fn an_attempts_call_keeps_its_bound_its_timer_and_the_peer_apart() {
         .expect("attempted");
     let event = lookup_sku(call, "cancelled").await;
     assert!(
-        matches!(event, Event::Failed(Failure::Status(Code::Cancelled))),
+        matches!(
+            event,
+            Event::Failed(Failure::Status {
+                code: Code::Cancelled,
+                ..
+            })
+        ),
         "{event:?}"
     );
 

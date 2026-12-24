@@ -11,7 +11,7 @@ use base64::{
     alphabet::STANDARD,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-use grpc_kind_trial::{LoopbackGrant, Refusal};
+use grpc_kind_trial::{DialAddress, Grant, GrantError, Host as Name, Refusal};
 use openbindings::{Binding, JsonRef, JsonValue};
 use openbindings_context::{Context, ContextChallenge};
 
@@ -26,7 +26,7 @@ const BASE64: GeneralPurpose = GeneralPurpose::new(
 pub enum Reach {
     /// This one address, whatever a source names.
     Only(SocketAddr),
-    /// The address the source names, if it is a loopback address.
+    /// The address the source names, if it is a loopback address or `localhost`.
     AnyLoopback,
 }
 
@@ -56,29 +56,43 @@ impl Host {
     }
 
     /// The grant for one attempt, without consent to reflection.
-    pub(crate) fn grant(
-        &self,
-        location: &str,
-        supplied: &Supplied,
-    ) -> Result<LoopbackGrant, Problem> {
-        let destination = match self.reach {
-            Reach::Only(address) => address,
-            Reach::AnyLoopback => address(location).ok_or_else(|| {
-                Problem::Refused(Refusal::DestinationNotAuthorized(format!(
-                    "{location:?} is not a loopback address, and this host allows no other"
-                )))
-            })?,
-        };
+    pub(crate) fn grant(&self, location: &str, supplied: &Supplied) -> Result<Grant, Problem> {
         let deadline = supplied
             .timeout
             .map_or(self.deadline, |asked| asked.min(self.deadline));
-        let refused = |error: grpc_kind_trial::GrantError| Problem::Context(error.to_string());
-        let mut grant = LoopbackGrant::new(destination, deadline).map_err(refused)?;
+        let refused = |error: GrantError| Problem::Context(error.to_string());
+        let mut grant = match self.reach {
+            Reach::Only(address) => Grant::new(address, deadline),
+            Reach::AnyLoopback => match loopback(location) {
+                Some(Local::Address(address)) => Grant::new(address, deadline),
+                Some(Local::Name(name, port)) => Grant::named(&name, port, deadline),
+                None => {
+                    return Err(Problem::Refused(Refusal::DestinationNotAuthorized(
+                        format!(
+                            "{location:?} is not a loopback address, and this host allows no other"
+                        ),
+                    )));
+                }
+            },
+        }
+        .map_err(refused)?;
         if let Some(limit) = self.max_message_bytes {
             grant = grant.with_max_message_bytes(limit);
         }
-        if supplied.transport == Some(Transport::Plaintext) {
-            grant = grant.elect_plaintext();
+        match supplied.transport {
+            Some(Transport::Plaintext) => grant = grant.elect_plaintext(),
+            Some(Transport::Tls) => grant = grant.elect_tls(),
+            None => {}
+        }
+        if let Some(ca) = &supplied.tls.ca {
+            grant = grant.with_tls_ca(ca.as_bytes()).map_err(refused)?;
+        }
+        if let Some((chain, key)) = &supplied.tls.identity {
+            let identified = grant.with_client_identity(chain.as_bytes(), key.as_bytes());
+            grant = identified.map_err(refused)?;
+        }
+        if let Some(name) = &supplied.tls.server_name {
+            grant = grant.with_server_name(name).map_err(refused)?;
         }
         for (key, value) in &supplied.metadata {
             grant = match value {
@@ -91,15 +105,23 @@ impl Host {
     }
 }
 
-/// The loopback address a location names, with or without a scheme.
-fn address(location: &str) -> Option<SocketAddr> {
-    let bare = ["grpc://", "grpcs://"]
-        .iter()
-        .find_map(|scheme| location.strip_prefix(scheme))
-        .unwrap_or(location);
-    bare.parse()
-        .ok()
-        .filter(|address: &SocketAddr| address.ip().is_loopback())
+enum Local {
+    Address(SocketAddr),
+    Name(String, u16),
+}
+
+/// The place on this computer that a location names. `localhost` is never looked up
+/// anywhere else (RFC 6761 section 6.3).
+fn loopback(location: &str) -> Option<Local> {
+    let location = DialAddress::parse(location).ok()?;
+    let port = location.port();
+    match location.host() {
+        Name::Ip(ip) if ip.is_loopback() => Some(Local::Address(SocketAddr::new(*ip, port))),
+        Name::Dns(name) if name.eq_ignore_ascii_case("localhost") => {
+            Some(Local::Name(name.clone(), port))
+        }
+        _ => None,
+    }
 }
 
 /// Why an attempt stops before the adapter is asked for anything.
@@ -122,6 +144,14 @@ enum Value {
     Bytes(Vec<u8>),
 }
 
+/// What TLS is checked and answered with, as PEM text.
+#[derive(Clone, Default)]
+struct Tls {
+    ca: Option<String>,
+    identity: Option<(String, String)>,
+    server_name: Option<String>,
+}
+
 /// The context of one attempt, read. A member this trial does not know is refused,
 /// never ignored: a caller who set it expects it to matter.
 #[derive(Clone, Default)]
@@ -130,9 +160,10 @@ pub(crate) struct Supplied {
     pub(crate) reflection: Option<bool>,
     metadata: Vec<(String, Value)>,
     timeout: Option<Duration>,
+    tls: Tls,
 }
 
-// Metadata values can be credentials.
+// Metadata values can be credentials, and a client's key is one.
 impl fmt::Debug for Supplied {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Supplied").finish_non_exhaustive()
@@ -169,9 +200,10 @@ impl Supplied {
                     supplied.timeout = Some(Duration::from_millis(millis));
                 }
                 Some("metadata") => supplied.metadata = metadata(member.value)?,
+                Some("tls") => supplied.tls = tls(member.value)?,
                 _ => {
                     return Err(Problem::Context(format!(
-                        "context member {} is not one that gRPC calls take here: transport, metadata, timeoutMillis or reflection",
+                        "context member {} is not one that gRPC calls take here: transport, tls, metadata, timeoutMillis or reflection",
                         member.name.text()
                     )));
                 }
@@ -179,6 +211,41 @@ impl Supplied {
         }
         Ok(supplied)
     }
+
+    /// Whether this context says by itself how to connect. Anything given for TLS elects
+    /// it, except a server name, which means nothing without it.
+    pub(crate) fn settles_transport(&self) -> bool {
+        self.transport.is_some() || self.tls.ca.is_some() || self.tls.identity.is_some()
+    }
+}
+
+/// `{"ca", "clientCertificate", "clientKey", "serverName"}`, all optional, the two for
+/// the client together.
+fn tls(value: JsonRef<'_>) -> Result<Tls, Problem> {
+    let shape = || {
+        wrong(
+            "tls",
+            "an object with any of ca, clientCertificate with clientKey, and serverName, as text",
+        )
+    };
+    let mut tls = Tls::default();
+    let (mut chain, mut key) = (None, None);
+    for member in value.members().ok_or_else(shape)? {
+        let text = member.value.as_str().ok_or_else(shape)?.into_owned();
+        *match member.name.as_str().as_deref() {
+            Some("ca") => &mut tls.ca,
+            Some("clientCertificate") => &mut chain,
+            Some("clientKey") => &mut key,
+            Some("serverName") => &mut tls.server_name,
+            _ => return Err(shape()),
+        } = Some(text);
+    }
+    tls.identity = match (chain, key) {
+        (Some(chain), Some(key)) => Some((chain, key)),
+        (None, None) => None,
+        _ => return Err(shape()),
+    };
+    Ok(tls)
 }
 
 fn wrong(member: &str, expected: &str) -> Problem {

@@ -19,8 +19,7 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Code, Event, Failure, GrpcBinding, Inputs, Interaction, LocalFailure, LoopbackGrant, Outputs,
-    Refusal,
+    Code, Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, Outputs, Refusal,
 };
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
@@ -55,6 +54,7 @@ const BOUND: usize = 16;
 const LONG: usize = 32;
 const REFUSED: &str = r#"{"code":"ERR_REFUSED"}"#;
 const FAILED: &str = r#"{"code":"ERR_EXECUTION_FAILED"}"#;
+const STATUS: &str = r#"{"code":"openbindings.grpc.status"}"#;
 const CANCELLED: &str = r#"{"code":"ERR_CANCELLED"}"#;
 const DEADLINE: Duration = Duration::from_secs(10);
 const WAIT: Duration = Duration::from_secs(5);
@@ -242,8 +242,8 @@ impl Peer {
     }
     /// Exactly the listener's loopback address, plaintext from the `grpc://` scheme,
     /// with one granted credential.
-    fn grant(&self) -> LoopbackGrant {
-        LoopbackGrant::new(self.addr, DEADLINE)
+    fn grant(&self) -> Grant {
+        Grant::new(self.addr, DEADLINE)
             .expect("loopback grant")
             .with_metadata("authorization", TOKEN)
             .expect("metadata")
@@ -300,7 +300,7 @@ fn context() -> Context {
 
 // Direct adapter side.
 
-fn exchange(document: &ConformantDocument, grant: &LoopbackGrant) -> (Inputs, Outputs) {
+fn exchange(document: &ConformantDocument, grant: &Grant) -> (Inputs, Outputs) {
     let binding =
         GrpcBinding::resolve(&document.binding(KEY).expect("binding key")).expect("resolves");
     match binding.authorize(grant).expect("authorized") {
@@ -697,11 +697,14 @@ async fn sdk_early_and_late_failure_after_demand() {
         .expect("admitted");
     let control = call.control();
     let (mut input, mut output) = call.split();
-    assert_eq!(sdk_error(Some(first(&mut output).await)), FAILED);
-    assert_eq!(
+    assert_eq!(sdk_error(Some(first(&mut output).await)), STATUS);
+    assert!(matches!(
         diagnostic(&control),
-        AdapterOutcome::Failed(Failure::Status(Code::PermissionDenied))
-    );
+        AdapterOutcome::Failed(Failure::Status {
+            code: Code::PermissionDenied,
+            ..
+        })
+    ));
     assert_eq!(
         bounded(input.send(note_value("late"))).await,
         Err(WriteError::Closed)
@@ -714,11 +717,14 @@ async fn sdk_early_and_late_failure_after_demand() {
     let control = call.control();
     let (_input, mut output) = call.split();
     expect_greeting(Some(first(&mut output).await));
-    assert_eq!(sdk_error(next(&mut output).await), FAILED);
-    assert_eq!(
+    assert_eq!(sdk_error(next(&mut output).await), STATUS);
+    assert!(matches!(
         diagnostic(&control),
-        AdapterOutcome::Failed(Failure::Status(Code::Aborted))
-    );
+        AdapterOutcome::Failed(Failure::Status {
+            code: Code::Aborted,
+            ..
+        })
+    ));
 
     peer.script(Script::Greet);
     let call = invoker
@@ -734,11 +740,14 @@ async fn sdk_early_and_late_failure_after_demand() {
     bounded(input.send(note_value("fail")))
         .await
         .expect("accepted");
-    assert_eq!(sdk_error(next(&mut output).await), FAILED);
-    assert_eq!(
+    assert_eq!(sdk_error(next(&mut output).await), STATUS);
+    assert!(matches!(
         diagnostic(&control),
-        AdapterOutcome::Failed(Failure::Status(Code::FailedPrecondition))
-    );
+        AdapterOutcome::Failed(Failure::Status {
+            code: Code::FailedPrecondition,
+            ..
+        })
+    ));
     assert_eq!(peer.end().await, End::Failed);
 
     settle().await;

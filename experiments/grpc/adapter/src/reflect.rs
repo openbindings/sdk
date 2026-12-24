@@ -4,14 +4,15 @@
 //! shape and route are the embedded path's own (`resolve.rs`), so a reflected binding
 //! is interpreted exactly as an embedded one.
 //!
-//! [`Reflection::authorize`] decides synchronously, before anything is dialed. Then
-//! `grpc.reflection.v1` is asked, and `v1alpha` if and only if the `v1` info stream
-//! fails with status `UNIMPLEMENTED`. Each version gets one stream with one request at
-//! a time: the service symbol first, then each import the answers leave missing, by
-//! name. Address, transport, destination and metadata handling are the adapter's own.
+//! [`Access::authorize`] decides synchronously, before anything is dialed. Address,
+//! transport, destination and metadata handling are the adapter's own. [`Access::run`]
+//! is the one place where a protocol version is chosen, for any [`Work`] on a server's
+//! reflection: `grpc.reflection.v1` is asked, and `v1alpha` if and only if the server
+//! itself ends the `v1` info stream with status `UNIMPLEMENTED`. Each version gets one
+//! stream with one request at a time. [`Schema`] is the work of one binding: the service
+//! symbol first, then each import the answers leave missing, by name.
 use std::{
-    collections::{BTreeMap, HashMap},
-    net::SocketAddr,
+    collections::{BTreeMap, BTreeSet, HashMap},
     pin::Pin,
     time::Duration,
 };
@@ -24,48 +25,63 @@ use tokio::{
     time::{Instant, timeout_at},
 };
 use tokio_stream::{Stream, StreamExt as _, wrappers::ReceiverStream};
-use tonic::{
-    Code, Request, Status,
-    transport::{Channel, Endpoint},
-};
+use tonic::{Code, Request, Status};
 
 use crate::{
     address::DialAddress,
-    bound::{self, Overflow},
-    budget, descriptor,
+    bound::{self, End, Observed},
+    connect::{Connection, Dial},
+    descriptor,
     error::{ReflectionFailure, ReflectionVersion, ResolveError},
-    host::{self, LoopbackGrant, Metadata},
+    host::{self, Grant, Metadata},
 };
 
-/// Implementation bound on the reflected closure, in files. Every follow-up request
-/// must add a file, so this also bounds requests at `MAX_FILES + 1` per stream.
-const MAX_FILES: usize = 32;
+/// The implementation's two bounds on everything held from one server, so a hostile one
+/// cannot make this side hold or parse without end. They are meant to stop nothing
+/// honest: the largest public service we know of, Google Ads, needs some hundreds of
+/// files and a few megabytes, because it has a file for every resource and enum. Files
+/// are bounded apart from bytes because each may cost a request: every request after the
+/// first must add a file, so there are at most `MAX_FILES + 1` per stream.
+const MAX_FILES: usize = 4096;
+/// The files' encoded size. Four answers of the default message bound.
+const MAX_BYTES: usize = 16 * 1024 * 1024;
 
-/// Reflection authorized for one resolution and not yet dialed. It holds a copy of the
+/// Reflection at one location, authorized and not yet dialed. It holds a copy of the
 /// grant's context and nothing from any other.
-pub(crate) struct Reflection {
-    destination: SocketAddr,
-    /// The selector's service: the one symbol asked for.
-    symbol: String,
-    selector: String,
+pub(crate) struct Access {
+    dial: Dial,
     metadata: Vec<Metadata>,
     deadline: Duration,
     max_message_bytes: usize,
 }
 
-impl Reflection {
+/// What is asked of one server's reflection, whatever the protocol version. It runs
+/// again from the start on `v1alpha`, so it keeps nothing between runs.
+pub(crate) trait Work: Sync {
+    type Found: Send;
+    fn run(
+        &self,
+        session: &mut Session<'_>,
+    ) -> impl Future<Output = Result<Self::Found, Stopped>> + Send;
+}
+
+/// Why a [`Work`] stopped on one version.
+pub(crate) enum Stopped {
+    /// The server itself ended the stream with `UNIMPLEMENTED`. Only [`Access::run`]
+    /// reads this.
+    Unimplemented,
+    Failed(ResolveError),
+}
+
+impl<E: Into<ResolveError>> From<E> for Stopped {
+    fn from(error: E) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+impl Access {
     /// Every refusal here precedes dialing.
-    pub(crate) fn authorize(
-        location: &DialAddress,
-        selector: &str,
-        grant: &LoopbackGrant,
-    ) -> Result<Self, ResolveError> {
-        let (service, _) = descriptor::split(selector)?;
-        if service.starts_with('.') {
-            // No declared full name begins with a dot, so the exact match `bind` applies
-            // cannot succeed; nothing is dialed to learn that.
-            return Err(ResolveError::UnknownSelector(selector.to_owned()));
-        }
+    pub(crate) fn authorize(location: &DialAddress, grant: &Grant) -> Result<Self, ResolveError> {
         let Some(covered) = grant.reflection else {
             return Err(ResolveError::ReflectionNotAuthorized(
                 "the grant does not separately authorize Server Reflection",
@@ -78,185 +94,53 @@ impl Reflection {
                 "metadata added after reflection was authorized is not covered by it",
             ));
         }
-        // The bound call's own transport and destination decision, not a copy of it:
-        // `grpcs://` is refused there whatever the grant elects.
-        let destination = host::authorize(location, grant).map_err(ResolveError::Refused)?;
+        // The bound call's own transport and destination decision, not a copy of it.
+        let dial = host::authorize(location, grant).map_err(ResolveError::Refused)?;
         Ok(Self {
-            destination,
-            symbol: service.to_owned(),
-            selector: selector.to_owned(),
+            dial,
             metadata: grant.metadata.clone(),
             deadline: grant.deadline,
             max_message_bytes: grant.max_message_bytes,
         })
     }
 
-    /// The descriptor closure of the selector's service, as a pool. One budget, the
-    /// grant's deadline from the first poll, covers both versions.
-    pub(crate) async fn pool(self) -> Result<DescriptorPool, ResolveError> {
-        let deadline = Instant::now() + self.deadline;
-        self.pool_until(deadline).await
-    }
-
-    /// As [`Self::pool`], within an instant the caller fixed: an attempt's, which its
-    /// bound call then draws on as well. Both versions draw on it; falling back
-    /// renews nothing.
-    pub(crate) async fn pool_until(
-        self,
+    /// `work` on the first version the server implements, over one connection and within
+    /// `deadline`. Falling back renews nothing.
+    pub(crate) async fn run<W: Work>(
+        &self,
+        work: &W,
         deadline: Instant,
-    ) -> Result<DescriptorPool, ResolveError> {
-        // Dialed as `call::interaction` dials: plaintext HTTP/2 to exactly the
-        // authorized socket address, lazily. Shared by this resolution's streams only.
-        let channel = Endpoint::from_shared(format!("http://{}", self.destination))
-            .expect("a socket address is a valid authority")
-            .connect_timeout(self.deadline)
-            .connect_lazy();
+    ) -> Result<W::Found, ResolveError> {
+        let mut connection = None;
         for version in [ReflectionVersion::V1, ReflectionVersion::V1Alpha] {
-            if let Some(closure) = self.attempt(version, &channel, deadline).await? {
-                return closure.into_pool();
+            let mut session = Session {
+                access: self,
+                version,
+                deadline,
+                connection: &mut connection,
+                stream: None,
+            };
+            match work.run(&mut session).await {
+                Ok(found) => return Ok(found),
+                Err(Stopped::Unimplemented) => {}
+                Err(Stopped::Failed(error)) => return Err(error),
             }
         }
         Err(ReflectionFailure::Unavailable.into())
     }
 
-    /// One info stream. `Ok(None)` means it failed with status `UNIMPLEMENTED`, the
-    /// only version signal; every other failure ends resolution.
-    async fn attempt(
-        &self,
-        version: ReflectionVersion,
-        channel: &Channel,
-        deadline: Instant,
-    ) -> Result<Option<Closure>, ResolveError> {
-        let mut asked = Ask::Symbol(self.symbol.clone());
-        // Before the stream opens: a first request over the bound dials nothing.
-        self.bounded(version, &asked)?;
-        let opening = open(
-            version,
-            channel.clone(),
-            self,
-            remaining(deadline)?,
-            asked.clone(),
-        );
-        let mut session = match timeout_at(deadline, opening).await {
-            Err(_) => return Err(ReflectionFailure::DeadlineElapsed.into()),
-            // No answer has passed the watch yet, so only the timer can be ours.
-            Ok(Err(status)) => return self.failed(version, &status, &asked),
-            Ok(Ok(session)) => session,
-        };
-        let mut closure = Closure::default();
-        // Answers tonic has yielded on this stream: the position the watch's record is
-        // read at. Bounded by the requests (`MAX_FILES + 1`), and saturating all the same:
-        // it could only stick past `usize::MAX` answers, where the watch has stopped and
-        // records nothing.
-        let mut answered = 0_usize;
-        loop {
-            let answer = match timeout_at(deadline, session.answers.next()).await {
-                Err(_) => return Err(ReflectionFailure::DeadlineElapsed.into()),
-                Ok(None) => {
-                    return Err(
-                        ReflectionFailure::Protocol("the stream ended without an answer").into(),
-                    );
-                }
-                Ok(Some(Err(status))) => {
-                    // tonic refuses an answer over the bound with a status of its own;
-                    // only the watch's record, at this position, tells it from the
-                    // source's. A record further on means tonic failed on an earlier
-                    // answer that arrived in the same frame: not the bound, so the
-                    // status is reported as it would be with no record.
-                    if let Some(bound) = session.overflow.cause(answered) {
-                        return Err(ReflectionFailure::MessageBound(bound).into());
-                    }
-                    return self.failed(version, &status, &asked);
-                }
-                Ok(Some(Ok(answer))) => answer,
-            };
-            answered = answered.saturating_add(1);
-            match answer {
-                Answer::Files(files) => {
-                    for bytes in files {
-                        let file =
-                            FileDescriptorProto::decode(bytes.as_slice()).map_err(|error| {
-                                ResolveError::Descriptor(format!(
-                                    "a reflected file does not decode: {error}"
-                                ))
-                            })?;
-                        closure.add(file)?;
-                    }
-                }
-                // An in-stream error response is not a stream status: never a version signal.
-                Answer::Error(code) => {
-                    return Err(match Code::from(code) {
-                        Code::NotFound => self.not_found(&asked),
-                        code => ReflectionFailure::ErrorResponse { version, code }.into(),
-                    });
-                }
-                Answer::Other => {
-                    return Err(ReflectionFailure::Protocol("an answer of another kind").into());
-                }
-            }
-            if let Ask::File(name) = &asked
-                && !closure.contains(name)
-            {
-                return Err(ReflectionFailure::MissingImport(name.clone()).into());
-            }
-            let Some(next) = closure.missing().map(str::to_owned) else {
-                return Ok(Some(closure));
-            };
-            asked = Ask::File(next);
-            // Never queued over the bound; returning drops the stream, cancelling it.
-            self.bounded(version, &asked)?;
-            match timeout_at(deadline, session.asks.send(asked.clone())).await {
-                Err(_) => return Err(ReflectionFailure::DeadlineElapsed.into()),
-                Ok(Err(_)) => {
-                    return Err(ReflectionFailure::Protocol("the request stream closed").into());
-                }
-                Ok(Ok(())) => {}
-            }
-        }
-    }
-
-    /// tonic's own timer for this stream's `grpc-timeout` is the local deadline, never
-    /// the source's status or a version signal. Every other status is reported as the
-    /// stream's, code only. tonic can also synthesize one, for example when an answer
-    /// does not decode; that origin is not known here (the adapter README's caveat).
-    fn failed(
-        &self,
-        version: ReflectionVersion,
-        status: &Status,
-        asked: &Ask,
-    ) -> Result<Option<Closure>, ResolveError> {
-        if budget::expired_locally(status) {
-            return Err(ReflectionFailure::DeadlineElapsed.into());
-        }
-        match status.code() {
-            Code::Unimplemented => Ok(None),
-            Code::NotFound => Err(self.not_found(asked)),
-            code => Err(ReflectionFailure::Status { version, code }.into()),
-        }
-    }
-
-    /// `NOT_FOUND` for the service symbol leaves the selector unresolvable, as the
-    /// embedded path reports it; for a file name it leaves an import missing.
-    fn not_found(&self, asked: &Ask) -> ResolveError {
-        match asked {
-            Ask::Symbol(_) => ResolveError::UnknownSelector(self.selector.clone()),
-            Ask::File(name) => ReflectionFailure::MissingImport(name.clone()).into(),
-        }
-    }
-
     /// The grant's bound on one request as `version` encodes it, checked as tonic's
     /// encoder would check it, but before the request is handed over.
-    fn bounded(&self, version: ReflectionVersion, ask: &Ask) -> Result<(), ResolveError> {
+    fn bounded(&self, version: ReflectionVersion, ask: &Ask) -> Result<(), ReflectionFailure> {
         let size = match version {
             ReflectionVersion::V1 => request_v1(ask.clone()).encoded_len(),
             ReflectionVersion::V1Alpha => request_v1alpha(ask.clone()).encoded_len(),
         };
-        bound::check(size, self.max_message_bytes)
-            .map_err(|bound| ReflectionFailure::MessageBound(bound).into())
+        bound::check(size, self.max_message_bytes).map_err(ReflectionFailure::MessageBound)
     }
 
     /// One info stream's request: the remaining budget as `grpc-timeout` and the
-    /// grant's metadata, applied as `call::drive` applies it to the bound call.
+    /// grant's metadata, applied as the bound call applies them.
     fn request<T>(&self, message: T, timeout: Duration) -> Request<T> {
         let mut request = Request::new(message);
         request.set_timeout(timeout);
@@ -267,35 +151,131 @@ impl Reflection {
     }
 }
 
-fn remaining(deadline: Instant) -> Result<Duration, ResolveError> {
-    deadline
-        .checked_duration_since(Instant::now())
-        .filter(|left| !left.is_zero())
-        .ok_or(ResolveError::Reflection(ReflectionFailure::DeadlineElapsed))
+/// One info stream on one protocol version, opened by the first [`Self::ask`].
+pub(crate) struct Session<'a> {
+    access: &'a Access,
+    version: ReflectionVersion,
+    deadline: Instant,
+    /// Shared by both versions, and dialed by whichever asks first.
+    connection: &'a mut Option<Connection>,
+    stream: Option<InfoStream>,
+}
+
+impl Session<'_> {
+    /// Ask, and wait for the one answer. A request over the bound is not sent, and
+    /// dials nothing when it is the first.
+    pub(crate) async fn ask(&mut self, ask: Ask) -> Result<Answer, Stopped> {
+        self.access.bounded(self.version, &ask)?;
+        match timeout_at(self.deadline, self.exchange(ask)).await {
+            Ok(answer) => answer,
+            Err(_) => Err(ReflectionFailure::DeadlineElapsed.into()),
+        }
+    }
+
+    async fn exchange(&mut self, ask: Ask) -> Result<Answer, Stopped> {
+        let version = self.version;
+        let stream = match &mut self.stream {
+            Some(stream) => {
+                // If the server has already ended the stream, its end is read below.
+                let _ = stream.asks.send(ask).await;
+                stream
+            }
+            None => {
+                let connection = match &mut *self.connection {
+                    Some(connection) => connection,
+                    none => none.insert(
+                        (self.access.dial.connect().await)
+                            .map_err(ReflectionFailure::NotConnected)?,
+                    ),
+                };
+                let left = self.deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(ReflectionFailure::DeadlineElapsed.into());
+                }
+                let opened = open(version, connection, self.access, left, ask).await;
+                self.stream.insert(opened.or_else(|end| {
+                    // An answer all the same, when the server found nothing.
+                    ended(version, end).map(InfoStream::over)
+                })?)
+            }
+        };
+        if let Some(answer) = stream.over.take() {
+            return Ok(answer);
+        }
+        let answer = match stream.answers.next().await {
+            None => return ended(version, stream.observed.end(stream.answered)),
+            Some(Err(_)) => return ended(version, stream.observed.failure(stream.answered)),
+            Some(Ok(answer)) => answer,
+        };
+        // Bounded by the requests, and saturating all the same: it could only stick past
+        // `usize::MAX` answers, where the watch has stopped and records nothing.
+        stream.answered = stream.answered.saturating_add(1);
+        match answer {
+            // An in-stream error response is not a stream status: never a version signal.
+            Answer::Error(Code::NotFound) => Ok(Answer::NotFound),
+            Answer::Error(code) => Err(ReflectionFailure::ErrorResponse { version, code }.into()),
+            answer => Ok(answer),
+        }
+    }
+}
+
+/// What the end of an info stream means to the one waiting for an answer. Only a status
+/// the server sent can be `NOT_FOUND` or select the other version.
+fn ended(version: ReflectionVersion, end: End) -> Result<Answer, Stopped> {
+    Err(match end {
+        End::Status(Code::Unimplemented, _) => return Err(Stopped::Unimplemented),
+        End::Status(Code::NotFound, _) => return Ok(Answer::NotFound),
+        End::Status(code, _) => ReflectionFailure::Status { version, code },
+        End::NoStatus(why) => ReflectionFailure::NoStatus { version, why },
+        End::Bound(bound) => ReflectionFailure::MessageBound(bound),
+        End::Completed => ReflectionFailure::Protocol("the stream ended without an answer"),
+        End::Compressed => ReflectionFailure::Protocol("an answer is compressed"),
+        End::Malformed => ReflectionFailure::Protocol("an answer cannot be read"),
+    }
+    .into())
 }
 
 /// One reflection request, in the two forms sent.
 #[derive(Clone)]
-enum Ask {
+pub(crate) enum Ask {
     Symbol(String),
     File(String),
 }
 
 /// One reflection response, version-neutral.
-enum Answer {
+pub(crate) enum Answer {
+    /// Encoded file descriptors.
     Files(Vec<Vec<u8>>),
-    Error(i32),
+    /// The server has nothing under the name asked for, said in either way it can be.
+    NotFound,
+    /// An error response. [`Session::ask`] never returns it.
+    Error(Code),
     Other,
 }
 
 type Answers = Pin<Box<dyn Stream<Item = Result<Answer, Status>> + Send>>;
 
 /// An open info stream. Dropping it before its end cancels the RPC.
-struct Session {
+struct InfoStream {
     asks: mpsc::Sender<Ask>,
     answers: Answers,
-    /// The first answer prefix over the grant's bound, if one arrived, and its position.
-    overflow: Overflow,
+    /// Answers tonic has yielded: the position the watch's record is read at.
+    answered: usize,
+    observed: Observed,
+    /// The last answer of a stream that ended as it opened.
+    over: Option<Answer>,
+}
+
+impl InfoStream {
+    fn over(answer: Answer) -> Self {
+        Self {
+            asks: mpsc::channel(1).0,
+            answers: Box::pin(tokio_stream::empty()),
+            answered: 0,
+            observed: Observed::default(),
+            over: Some(answer),
+        }
+    }
 }
 
 /// Open one `ServerReflectionInfo` stream with `first` already queued. The two
@@ -315,11 +295,11 @@ macro_rules! open_session {
         }
 
         async fn $name(
-            channel: Channel,
-            reflection: &Reflection,
+            connection: &Connection,
+            access: &Access,
             timeout: Duration,
             first: Ask,
-        ) -> Result<Session, Status> {
+        ) -> Result<InfoStream, End> {
             use $($pb)::+::{
                 server_reflection_client::ServerReflectionClient,
                 server_reflection_response::MessageResponse,
@@ -328,26 +308,36 @@ macro_rules! open_session {
             let requests = tokio_stream::once(first)
                 .chain(ReceiverStream::new(later))
                 .map($request);
-            // tonic still enforces the bound; the watch only records an answer over it.
-            let (transport, overflow) = bound::watch(channel, reflection.max_message_bytes);
-            let mut client = ServerReflectionClient::new(transport)
-                .max_decoding_message_size(reflection.max_message_bytes)
-                .max_encoding_message_size(reflection.max_message_bytes);
-            // One `Answer` per message tonic yields, so `attempt` can count positions.
+            // tonic still enforces the bound; the watch records what the server sent.
+            let (transport, observed) =
+                bound::watch(connection.requests(), access.max_message_bytes);
+            let mut client = ServerReflectionClient::with_origin(transport, access.dial.origin())
+                .max_decoding_message_size(access.max_message_bytes)
+                .max_encoding_message_size(access.max_message_bytes);
+            // One `Answer` per message tonic yields, so positions can be counted.
             let answers = client
-                .server_reflection_info(reflection.request(requests, timeout))
-                .await?
+                .server_reflection_info(access.request(requests, timeout))
+                .await
+                .map_err(|_| observed.failure(0))?
                 .into_inner()
                 .map(|response| {
                     response.map(|response| match response.message_response {
                         Some(MessageResponse::FileDescriptorResponse(files)) => {
                             Answer::Files(files.file_descriptor_proto)
                         }
-                        Some(MessageResponse::ErrorResponse(error)) => Answer::Error(error.error_code),
+                        Some(MessageResponse::ErrorResponse(error)) => {
+                            Answer::Error(Code::from(error.error_code))
+                        }
                         _ => Answer::Other,
                     })
                 });
-            Ok(Session { asks, answers: Box::pin(answers), overflow })
+            Ok(InfoStream {
+                asks,
+                answers: Box::pin(answers),
+                answered: 0,
+                observed,
+                over: None,
+            })
         }
     };
 }
@@ -357,27 +347,133 @@ open_session!(open_v1alpha, request_v1alpha, tonic_reflection::pb::v1alpha);
 
 async fn open(
     version: ReflectionVersion,
-    channel: Channel,
-    reflection: &Reflection,
+    connection: &Connection,
+    access: &Access,
     timeout: Duration,
     first: Ask,
-) -> Result<Session, Status> {
+) -> Result<InfoStream, End> {
     match version {
-        ReflectionVersion::V1 => open_v1(channel, reflection, timeout, first).await,
-        ReflectionVersion::V1Alpha => open_v1alpha(channel, reflection, timeout, first).await,
+        ReflectionVersion::V1 => open_v1(connection, access, timeout, first).await,
+        ReflectionVersion::V1Alpha => open_v1alpha(connection, access, timeout, first).await,
     }
 }
 
-/// A file-import closure keyed by file name and bounded by [`MAX_FILES`]. A name seen
-/// again must carry an equal descriptor; a different one is a conflict, never a
-/// replacement.
+/// The schema one selector needs, authorized for one resolution and not yet dialed.
+pub(crate) struct Reflection {
+    access: Access,
+    schema: Schema,
+}
+
+/// The descriptor closure of one selector's service.
+struct Schema {
+    /// The selector's service: the one symbol asked for.
+    symbol: String,
+    selector: String,
+}
+
+impl Reflection {
+    /// Every refusal here precedes dialing.
+    pub(crate) fn authorize(
+        location: &DialAddress,
+        selector: &str,
+        grant: &Grant,
+    ) -> Result<Self, ResolveError> {
+        let (service, _) = descriptor::split(selector)?;
+        if service.starts_with('.') {
+            // No declared full name begins with a dot, so the exact match `bind` applies
+            // cannot succeed; nothing is dialed to learn that.
+            return Err(ResolveError::UnknownSelector(selector.to_owned()));
+        }
+        Ok(Self {
+            access: Access::authorize(location, grant)?,
+            schema: Schema {
+                symbol: service.to_owned(),
+                selector: selector.to_owned(),
+            },
+        })
+    }
+
+    /// The closure as a pool. One budget, the grant's deadline from the first poll,
+    /// covers both versions.
+    pub(crate) async fn pool(self) -> Result<DescriptorPool, ResolveError> {
+        let deadline = Instant::now() + self.access.deadline;
+        self.pool_until(deadline).await
+    }
+
+    /// As [`Self::pool`], within an instant the caller fixed: an attempt's, which its
+    /// bound call then draws on as well.
+    pub(crate) async fn pool_until(
+        self,
+        deadline: Instant,
+    ) -> Result<DescriptorPool, ResolveError> {
+        let closure = self.access.run(&self.schema, deadline).await?;
+        closure.into_pool()
+    }
+}
+
+impl Work for Schema {
+    type Found = Closure;
+
+    async fn run(&self, session: &mut Session<'_>) -> Result<Closure, Stopped> {
+        let mut closure = Closure::default();
+        if !closure
+            .fetch(session, Ask::Symbol(self.symbol.clone()))
+            .await?
+        {
+            // As the embedded path reports a service the schema does not have.
+            return Err(ResolveError::UnknownSelector(self.selector.clone()).into());
+        }
+        closure.complete(session).await?;
+        Ok(closure)
+    }
+}
+
+/// A file-import closure keyed by file name, within [`MAX_FILES`] and [`MAX_BYTES`]. A
+/// name seen again must carry an equal descriptor; a different one is a conflict, never
+/// a replacement.
 #[derive(Default)]
-struct Closure {
+pub(crate) struct Closure {
     files: BTreeMap<String, FileDescriptorProto>,
+    /// The files' encoded size.
+    bytes: usize,
+    /// Imports that no held file supplies.
+    missing: BTreeSet<String>,
 }
 
 impl Closure {
-    fn add(&mut self, file: FileDescriptorProto) -> Result<(), ResolveError> {
+    /// Add the files `ask` is answered with. `false` if the server has none.
+    pub(crate) async fn fetch(
+        &mut self,
+        session: &mut Session<'_>,
+        ask: Ask,
+    ) -> Result<bool, Stopped> {
+        match session.ask(ask).await? {
+            Answer::Files(files) => {
+                for bytes in files {
+                    self.add(&bytes)?;
+                }
+                Ok(true)
+            }
+            Answer::NotFound => Ok(false),
+            _ => Err(ReflectionFailure::Protocol("an answer of another kind").into()),
+        }
+    }
+
+    /// Fetch every import still missing, by name.
+    pub(crate) async fn complete(&mut self, session: &mut Session<'_>) -> Result<(), Stopped> {
+        while let Some(name) = self.missing.first().cloned() {
+            let found = self.fetch(session, Ask::File(name.clone())).await?;
+            if !found || !self.files.contains_key(&name) {
+                return Err(ReflectionFailure::MissingImport(name).into());
+            }
+        }
+        Ok(())
+    }
+
+    fn add(&mut self, encoded: &[u8]) -> Result<(), ResolveError> {
+        let file = FileDescriptorProto::decode(encoded).map_err(|error| {
+            ResolveError::Descriptor(format!("a reflected file does not decode: {error}"))
+        })?;
         let name = file.name().to_owned();
         if name.is_empty() {
             return Err(ResolveError::Descriptor(
@@ -385,66 +481,152 @@ impl Closure {
             ));
         }
         match self.files.get(&name) {
-            Some(known) if *known == file => Ok(()),
-            Some(_) => Err(ReflectionFailure::ConflictingFile(name).into()),
-            None if self.files.len() >= MAX_FILES => {
-                Err(ReflectionFailure::ClosureBound { limit: MAX_FILES }.into())
-            }
-            None => {
-                self.files.insert(name, file);
-                Ok(())
+            Some(known) if *known == file => return Ok(()),
+            Some(_) => return Err(ReflectionFailure::ConflictingFile(name).into()),
+            None => {}
+        }
+        if self.files.len() >= MAX_FILES {
+            return Err(ReflectionFailure::ClosureBound { limit: MAX_FILES }.into());
+        }
+        self.bytes = self.bytes.saturating_add(encoded.len());
+        if self.bytes > MAX_BYTES {
+            return Err(ReflectionFailure::ClosureBytes { limit: MAX_BYTES }.into());
+        }
+        self.missing.remove(&name);
+        for import in &file.dependency {
+            if *import != name && !self.files.contains_key(import) {
+                self.missing.insert(import.clone());
             }
         }
-    }
-
-    fn contains(&self, name: &str) -> bool {
-        self.files.contains_key(name)
-    }
-
-    /// The first import, in file-name order, that no held file supplies.
-    fn missing(&self) -> Option<&str> {
-        self.files
-            .values()
-            .flat_map(|file| &file.dependency)
-            .find(|dependency| !self.files.contains_key(dependency.as_str()))
-            .map(String::as_str)
+        self.files.insert(name, file);
+        Ok(())
     }
 
     /// Every file after its imports, then the embedded path's pool builder. Missing
     /// imports and import cycles are refused here; the builder refuses symbols
     /// declared twice across files.
-    fn into_pool(self) -> Result<DescriptorPool, ResolveError> {
-        let mut marks = HashMap::new();
-        let mut ordered = Vec::with_capacity(self.files.len());
-        for name in self.files.keys() {
-            order(&self.files, name, &mut marks, &mut ordered)?;
-        }
-        let file = ordered.into_iter().cloned().collect();
+    pub(crate) fn into_pool(self) -> Result<DescriptorPool, ResolveError> {
+        let file = ordered(&self.files)?.into_iter().cloned().collect();
         descriptor::build(FileDescriptorSet { file })
     }
 }
 
-/// Depth-first, imports first. A mark of `false` is a file on the current path, so
-/// meeting it again is a cycle. Depth is bounded by the closure's file count.
-fn order<'a>(
-    files: &'a BTreeMap<String, FileDescriptorProto>,
-    name: &'a str,
-    marks: &mut HashMap<&'a str, bool>,
-    ordered: &mut Vec<&'a FileDescriptorProto>,
-) -> Result<(), ResolveError> {
-    match marks.get(name) {
-        Some(true) => return Ok(()),
-        Some(false) => return Err(ReflectionFailure::ImportCycle(name.to_owned()).into()),
-        None => {}
+/// Depth-first, imports first. The path is held here and not on the stack, because a
+/// server chooses its length.
+fn ordered(
+    files: &BTreeMap<String, FileDescriptorProto>,
+) -> Result<Vec<&FileDescriptorProto>, ResolveError> {
+    let mut ordered = Vec::with_capacity(files.len());
+    // `false` marks a file on the current path, so meeting it again is a cycle.
+    let mut done = HashMap::new();
+    // Each file on the path, with the position of its next import.
+    let mut path: Vec<(&str, &FileDescriptorProto, usize)> = Vec::new();
+    for (name, file) in files {
+        if !done.contains_key(name.as_str()) {
+            done.insert(name.as_str(), false);
+            path.push((name, file, 0));
+        }
+        while let Some((name, file, next)) = path.last_mut() {
+            let Some(import) = file.dependency.get(*next) else {
+                done.insert(*name, true);
+                ordered.push(*file);
+                path.pop();
+                continue;
+            };
+            *next += 1;
+            match done.get(import.as_str()) {
+                Some(true) => {}
+                Some(false) => return Err(ReflectionFailure::ImportCycle(import.clone()).into()),
+                None => {
+                    let file = files
+                        .get(import)
+                        .ok_or_else(|| ReflectionFailure::MissingImport(import.clone()))?;
+                    done.insert(import, false);
+                    path.push((import, file, 0));
+                }
+            }
+        }
     }
-    let file = files
-        .get(name)
-        .ok_or_else(|| ReflectionFailure::MissingImport(name.to_owned()))?;
-    marks.insert(name, false);
-    for dependency in &file.dependency {
-        order(files, dependency, marks, ordered)?;
+    Ok(ordered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(name: &str, imports: &[&str], padding: usize) -> Vec<u8> {
+        FileDescriptorProto {
+            name: Some(name.to_owned()),
+            syntax: Some("proto3".to_owned()),
+            package: (padding > 0).then(|| "p".repeat(padding)),
+            dependency: imports.iter().map(ToString::to_string).collect(),
+            ..FileDescriptorProto::default()
+        }
+        .encode_to_vec()
     }
-    marks.insert(name, true);
-    ordered.push(file);
-    Ok(())
+
+    fn name(index: usize) -> String {
+        format!("f{index}.proto")
+    }
+
+    /// Every file imports the next, as long as the bound allows, in a small stack.
+    #[test]
+    fn a_chain_as_long_as_the_bound_becomes_a_pool_and_one_more_file_is_refused() {
+        let work = || {
+            let mut closure = Closure::default();
+            for index in 0..MAX_FILES {
+                let next = name(index + 1);
+                let imports = [next.as_str()];
+                let last = index + 1 == MAX_FILES;
+                closure
+                    .add(&file(&name(index), if last { &[] } else { &imports }, 0))
+                    .expect("within the bounds");
+            }
+            assert!(closure.missing.is_empty(), "{:?}", closure.missing);
+            assert_eq!(
+                closure.add(&file("more.proto", &[], 0)),
+                Err(ReflectionFailure::ClosureBound { limit: MAX_FILES }.into())
+            );
+            let pool = closure.into_pool().expect("a pool");
+            assert_eq!(pool.files().len(), MAX_FILES);
+        };
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(work)
+            .expect("thread")
+            .join()
+            .expect("no overflow");
+    }
+
+    #[test]
+    fn the_files_encoded_size_is_bounded_and_a_repeated_file_costs_nothing() {
+        let mut closure = Closure::default();
+        let half = |name| file(name, &[], MAX_BYTES / 2 - 64);
+        closure.add(&half("a.proto")).expect("half");
+        for _ in 0..3 {
+            closure.add(&half("a.proto")).expect("the same file again");
+        }
+        closure.add(&half("b.proto")).expect("the other half");
+        assert_eq!(
+            closure.add(&file("c.proto", &[], 256)),
+            Err(ReflectionFailure::ClosureBytes { limit: MAX_BYTES }.into())
+        );
+    }
+
+    #[test]
+    fn missing_imports_are_those_no_held_file_supplies() {
+        let mut closure = Closure::default();
+        closure
+            .add(&file("a.proto", &["b.proto", "c.proto"], 0))
+            .expect("a");
+        assert_eq!(closure.missing.first().map(String::as_str), Some("b.proto"));
+        closure.add(&file("b.proto", &["a.proto"], 0)).expect("b");
+        assert_eq!(closure.missing.iter().collect::<Vec<_>>(), ["c.proto"]);
+        closure.add(&file("c.proto", &[], 0)).expect("c");
+        assert!(closure.missing.is_empty());
+        assert!(matches!(
+            closure.into_pool(),
+            Err(ResolveError::Reflection(ReflectionFailure::ImportCycle(_)))
+        ));
+    }
 }

@@ -1,5 +1,5 @@
-//! Binding context, supplied explicitly by the host: one authorized loopback
-//! destination, an optional plaintext election, outgoing metadata, a deadline, a
+//! Binding context, supplied explicitly by the host: one authorized destination, an
+//! optional transport election, TLS material, outgoing metadata, a deadline, a
 //! message-size bound and an optional, separate consent to Server Reflection. Nothing
 //! else is forwarded to the server.
 use std::{
@@ -14,8 +14,10 @@ use tonic::metadata::{
 };
 
 use crate::{
-    address::{DialAddress, Host, Scheme},
+    address::{Destination, DialAddress, Scheme},
+    connect::Dial,
     error::{GrantError, Refusal},
+    tls::Material,
 };
 
 const DEFAULT_MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
@@ -43,12 +45,16 @@ const PROTOCOL_OWNED_KEYS: [&str; 9] = [
 /// without holding any metadata value.
 static NEXT_CONTEXT: AtomicU64 = AtomicU64::new(0);
 
+/// The former name of [`Grant`], from when it could name only a loopback address.
+pub type LoopbackGrant = Grant;
+
 /// What the host authorizes for invocations through a binding.
 #[derive(Clone)]
-pub struct LoopbackGrant {
-    pub(crate) destination: SocketAddr,
+pub struct Grant {
+    pub(crate) destination: Destination,
     pub(crate) deadline: Duration,
     pub(crate) plaintext: bool,
+    pub(crate) tls: Material,
     pub(crate) metadata: Vec<Metadata>,
     pub(crate) max_message_bytes: usize,
     /// Consent to Server Reflection, covering this many leading metadata entries.
@@ -57,17 +63,30 @@ pub struct LoopbackGrant {
     pub(crate) context: u64,
 }
 
-impl LoopbackGrant {
-    /// Authorize exactly `destination`, which must be a loopback address. `deadline`
-    /// bounds each invocation from dispatch; it is required, never defaulted.
+impl Grant {
+    /// Authorize exactly the address `destination`, never a name that resolves to it.
+    /// `deadline` bounds each invocation from dispatch, name lookup and connecting
+    /// included; it is required, never defaulted.
     pub fn new(destination: SocketAddr, deadline: Duration) -> Result<Self, GrantError> {
-        if !destination.ip().is_loopback() {
-            return Err(GrantError::NotLoopback(destination));
+        Self::to(destination.into(), deadline)
+    }
+
+    /// As [`Self::new`], for a DNS name and port. The name is looked up when an RPC is
+    /// dispatched, and every address it then has is authorized with it.
+    pub fn named(host: &str, port: u16, deadline: Duration) -> Result<Self, GrantError> {
+        let destination = Destination::named(host, port).map_err(GrantError::Destination)?;
+        Self::to(destination, deadline)
+    }
+
+    fn to(destination: Destination, deadline: Duration) -> Result<Self, GrantError> {
+        if destination.port() == 0 {
+            return Err(GrantError::Destination("port 0 names no recipient".into()));
         }
         Ok(Self {
             destination,
             deadline,
             plaintext: false,
+            tls: Material::default(),
             metadata: Vec::new(),
             max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
             reflection: None,
@@ -76,12 +95,43 @@ impl LoopbackGrant {
     }
 
     /// Elect plaintext at the transport point. Required for a bare `host:port` and
-    /// redundant for `grpc://`. It never downgrades `grpcs://`: that location stays
-    /// TLS, which this prototype refuses, for the call and for reflection alike.
+    /// redundant for `grpc://`. It never downgrades `grpcs://` or a grant with TLS
+    /// material: both are refused, for the call and for reflection alike.
     #[must_use]
     pub fn elect_plaintext(mut self) -> Self {
         self.plaintext = true;
         self.renewed()
+    }
+
+    /// Elect TLS at the transport point: for a bare `host:port`, and in place of
+    /// `grpc://`. Redundant for `grpcs://`.
+    #[must_use]
+    pub fn elect_tls(mut self) -> Self {
+        self.tls.elected = true;
+        self.renewed()
+    }
+
+    /// Trust the certificate authorities in `pem`, and no others, to sign the server's
+    /// certificate. Without this the host's default trust applies. It elects TLS.
+    /// Refused unless every certificate in `pem` can be used.
+    pub fn with_tls_ca(mut self, pem: &[u8]) -> Result<Self, GrantError> {
+        self.tls.trust(pem).map_err(GrantError::Tls)?;
+        Ok(self.renewed())
+    }
+
+    /// Identify to a server that asks for a client certificate: the PEM chain and its
+    /// private key. It elects TLS. Refused unless the two belong together.
+    pub fn with_client_identity(mut self, chain: &[u8], key: &[u8]) -> Result<Self, GrantError> {
+        self.tls.identify(chain, key).map_err(GrantError::Tls)?;
+        Ok(self.renewed())
+    }
+
+    /// Verify the server's certificate against `name`, a DNS name or an address, instead
+    /// of the location's host. It changes neither where the call goes nor the authority
+    /// it names.
+    pub fn with_server_name(mut self, name: &str) -> Result<Self, GrantError> {
+        self.tls.name(name).map_err(GrantError::Tls)?;
+        Ok(self.renewed())
     }
 
     /// Add one ASCII metadata entry, sent with every invocation under this grant.
@@ -132,8 +182,8 @@ impl LoopbackGrant {
     }
 
     /// The authorized destination.
-    pub fn destination(&self) -> SocketAddr {
-        self.destination
+    pub fn destination(&self) -> &Destination {
+        &self.destination
     }
 
     /// The per-invocation deadline.
@@ -152,13 +202,14 @@ fn fresh_context() -> u64 {
     NEXT_CONTEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-// Metadata values can be credentials: show keys only.
-impl fmt::Debug for LoopbackGrant {
+// Metadata values can be credentials: show keys only. Of TLS material, show which is there.
+impl fmt::Debug for Grant {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LoopbackGrant")
+        f.debug_struct("Grant")
             .field("destination", &self.destination)
             .field("deadline", &self.deadline)
             .field("plaintext", &self.plaintext)
+            .field("tls", &self.tls)
             .field(
                 "metadata_keys",
                 &self.metadata.iter().map(Metadata::key).collect::<Vec<_>>(),
@@ -227,46 +278,56 @@ fn check_key(key: &str, binary: bool) -> Result<(), GrantError> {
     Ok(())
 }
 
-/// The transport and target points for this prototype: the one decision the bound
-/// call and Server Reflection both make, synchronously, before anything is dialed.
-/// Transport: `grpcs://` is TLS whatever the grant elects, and TLS is not covered; a
-/// bare address needs an election; `grpc://` is plaintext. Target: no override; the
-/// location's dial address must equal the authorized destination. The transport
-/// decision comes first, so a `grpcs://` location is refused as TLS at any recipient.
-pub(crate) fn authorize(
-    location: &DialAddress,
-    grant: &LoopbackGrant,
-) -> Result<SocketAddr, Refusal> {
-    match (location.scheme(), grant.plaintext) {
-        // A plaintext election never downgrades a location that asks for TLS.
-        (Some(Scheme::Tls), _) => return Err(Refusal::TransportNotCovered),
-        (None, false) => return Err(Refusal::TransportElectionRequired),
-        (Some(Scheme::Plaintext), _) | (None, true) => {}
-    }
-    let ip = match location.host() {
-        Host::Ip(ip) => *ip,
-        Host::Dns(name) => {
-            return Err(Refusal::DestinationNotAuthorized(format!(
-                "{name:?} would need name resolution, which this prototype never performs"
-            )));
-        }
-    };
-    let dial = SocketAddr::new(ip, location.port());
-    if dial != grant.destination {
+/// The transport and target points: the one decision the bound call and Server
+/// Reflection both make, synchronously, before anything is dialed. The transport
+/// decision comes first. Target: no override; the location's host and port must equal
+/// the authorized destination, and a DNS name never stands for an address or the reverse.
+pub(crate) fn authorize(location: &DialAddress, grant: &Grant) -> Result<Dial, Refusal> {
+    let secure = is_tls(location.scheme(), grant)?;
+    if *location.destination() != grant.destination {
         return Err(Refusal::DestinationMismatch {
             location: location.as_str().to_owned(),
-            authorized: grant.destination,
+            authorized: grant.destination.clone(),
         });
     }
-    Ok(dial)
+    let tls = if secure {
+        Some(grant.tls.to(location.host())?)
+    } else {
+        None
+    };
+    Ok(Dial {
+        to: location.destination().clone(),
+        tls,
+    })
+}
+
+/// `grpcs://` is TLS and nothing in a grant makes it plaintext. TLS material or an
+/// election of TLS makes any location TLS (§9.3). Otherwise `grpc://` is plaintext and a
+/// bare address needs an election.
+fn is_tls(scheme: Option<Scheme>, grant: &Grant) -> Result<bool, Refusal> {
+    let tls = scheme == Some(Scheme::Tls) || grant.tls.elects();
+    if tls && grant.plaintext {
+        return Err(Refusal::TransportConflict);
+    }
+    if tls {
+        return Ok(true);
+    }
+    if scheme.is_none() && !grant.plaintext {
+        return Err(Refusal::TransportElectionRequired);
+    }
+    if grant.tls.name.is_some() {
+        // A name to verify, on a connection that verifies none.
+        return Err(Refusal::TransportConflict);
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn grant() -> LoopbackGrant {
-        LoopbackGrant::new(
+    fn grant() -> Grant {
+        Grant::new(
             SocketAddr::from(([127, 0, 0, 1], 1)),
             Duration::from_secs(1),
         )
@@ -328,6 +389,8 @@ mod tests {
         assert_eq!(base.clone().context, base.context);
         let steps = [
             base.clone().elect_plaintext(),
+            base.clone().elect_tls(),
+            base.clone().with_server_name("a.example").expect("name"),
             base.clone().with_metadata("x-a", "v").expect("metadata"),
             base.clone()
                 .with_binary_metadata("x-a-bin", b"\x00")
@@ -357,65 +420,131 @@ mod tests {
     /// What `authorize` decides, as a verdict without its diagnostic text.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Verdict {
-        Dial,
+        Plaintext,
+        Tls,
         ElectionRequired,
-        TlsNotCovered,
-        Unresolved,
+        Conflict,
         Mismatch,
+    }
+
+    fn verdict(location: &str, grant: &Grant) -> Verdict {
+        let parsed = DialAddress::parse(location).expect("dial address");
+        match authorize(&parsed, grant) {
+            Ok(dial) => {
+                assert_eq!(dial.to, grant.destination, "{location}");
+                if dial.tls.is_some() {
+                    Verdict::Tls
+                } else {
+                    Verdict::Plaintext
+                }
+            }
+            Err(Refusal::TransportElectionRequired) => Verdict::ElectionRequired,
+            Err(Refusal::TransportConflict) => Verdict::Conflict,
+            Err(Refusal::DestinationMismatch {
+                location: reported,
+                authorized,
+            }) if reported == location && authorized == grant.destination => Verdict::Mismatch,
+            other => panic!("{location}: unexpected {other:?}"),
+        }
     }
 
     #[test]
     fn grpcs_is_never_downgraded_and_transport_precedes_the_recipient() {
-        use Verdict::{Dial, ElectionRequired, Mismatch, TlsNotCovered, Unresolved};
-        let authorized = SocketAddr::from(([127, 0, 0, 1], 1));
-        // (location, plaintext elected, verdict): every form and election, at the
-        // authorized recipient, another port, another loopback address and a DNS name.
+        use Verdict::{Conflict, ElectionRequired, Mismatch, Plaintext, Tls};
+        // (location, then the verdict with no election, plaintext, TLS, and both).
         let cases = [
-            ("127.0.0.1:1", false, ElectionRequired),
-            ("127.0.0.1:1", true, Dial),
-            ("127.0.0.1:2", false, ElectionRequired),
-            ("127.0.0.1:2", true, Mismatch),
-            ("[::1]:1", false, ElectionRequired),
-            ("[::1]:1", true, Mismatch),
-            ("localhost:1", false, ElectionRequired),
-            ("localhost:1", true, Unresolved),
-            ("grpc://127.0.0.1:1", false, Dial),
-            ("grpc://127.0.0.1:1", true, Dial),
-            ("grpc://127.0.0.1:2", false, Mismatch),
-            ("grpc://127.0.0.1:2", true, Mismatch),
-            ("grpc://[::1]:1", false, Mismatch),
-            ("grpc://[::1]:1", true, Mismatch),
-            ("grpc://localhost:1", false, Unresolved),
-            ("grpc://localhost:1", true, Unresolved),
-            ("grpcs://127.0.0.1:1", false, TlsNotCovered),
-            ("grpcs://127.0.0.1:1", true, TlsNotCovered),
-            ("grpcs://127.0.0.1:2", false, TlsNotCovered),
-            ("grpcs://127.0.0.1:2", true, TlsNotCovered),
-            ("grpcs://[::1]:1", false, TlsNotCovered),
-            ("grpcs://[::1]:1", true, TlsNotCovered),
-            ("grpcs://localhost:1", false, TlsNotCovered),
-            ("grpcs://localhost:1", true, TlsNotCovered),
+            ("127.0.0.1:1", [ElectionRequired, Plaintext, Tls, Conflict]),
+            (
+                "127.0.0.1:2",
+                [ElectionRequired, Mismatch, Mismatch, Conflict],
+            ),
+            ("[::1]:1", [ElectionRequired, Mismatch, Mismatch, Conflict]),
+            (
+                "localhost:1",
+                [ElectionRequired, Mismatch, Mismatch, Conflict],
+            ),
+            ("grpc://127.0.0.1:1", [Plaintext, Plaintext, Tls, Conflict]),
+            (
+                "grpc://127.0.0.1:2",
+                [Mismatch, Mismatch, Mismatch, Conflict],
+            ),
+            (
+                "grpc://localhost:1",
+                [Mismatch, Mismatch, Mismatch, Conflict],
+            ),
+            ("grpcs://127.0.0.1:1", [Tls, Conflict, Tls, Conflict]),
+            (
+                "grpcs://127.0.0.1:2",
+                [Mismatch, Conflict, Mismatch, Conflict],
+            ),
+            (
+                "grpcs://localhost:1",
+                [Mismatch, Conflict, Mismatch, Conflict],
+            ),
         ];
-        for (text, elect, want) in cases {
-            let location = DialAddress::parse(text).expect("dial address");
-            let grant = if elect {
-                grant().elect_plaintext()
-            } else {
-                grant()
-            };
-            let got = authorize(&location, &grant);
-            let verdict = match &got {
-                Ok(dial) if *dial == authorized => Dial,
-                Err(Refusal::TransportElectionRequired) => ElectionRequired,
-                Err(Refusal::TransportNotCovered) => TlsNotCovered,
-                Err(Refusal::DestinationNotAuthorized(_)) => Unresolved,
-                Err(Refusal::DestinationMismatch {
-                    location: reported,
-                    authorized: granted,
-                }) if reported == text && *granted == authorized => Mismatch,
-                other => panic!("{text} elect={elect}: unexpected {other:?}"),
-            };
-            assert_eq!(verdict, want, "{text} elect={elect}: {got:?}");
+        for (location, wanted) in cases {
+            let grants = [
+                grant(),
+                grant().elect_plaintext(),
+                grant().elect_tls(),
+                grant().elect_tls().elect_plaintext(),
+            ];
+            for (grant, want) in grants.iter().zip(wanted) {
+                assert_eq!(verdict(location, grant), want, "{location} {grant:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_is_its_own_destination_whatever_its_case() {
+        let named = Grant::named("LocalHost", 1, Duration::from_secs(1)).expect("grant");
+        for (location, want) in [
+            ("grpc://localhost:1", Verdict::Plaintext),
+            ("grpc://LOCALHOST:1", Verdict::Plaintext),
+            ("grpcs://localhost:1", Verdict::Tls),
+            ("grpc://localhost:2", Verdict::Mismatch),
+            ("grpc://127.0.0.1:1", Verdict::Mismatch),
+            ("grpc://localhost.example:1", Verdict::Mismatch),
+        ] {
+            assert_eq!(verdict(location, &named), want, "{location}");
+        }
+    }
+
+    #[test]
+    fn a_name_to_verify_needs_tls() {
+        let named = grant().with_server_name("other.example").expect("name");
+        for (location, want) in [
+            ("grpc://127.0.0.1:1", Verdict::Conflict),
+            ("127.0.0.1:1", Verdict::ElectionRequired),
+            ("grpcs://127.0.0.1:1", Verdict::Tls),
+        ] {
+            assert_eq!(verdict(location, &named), want, "{location}");
+        }
+        assert_eq!(
+            verdict("127.0.0.1:1", &named.elect_plaintext()),
+            Verdict::Conflict
+        );
+    }
+
+    #[test]
+    fn destinations_and_tls_material_that_cannot_be_used_are_refused_by_the_grant() {
+        let second = Duration::from_secs(1);
+        for (host, port) in [("", 1), ("a b", 1), ("a:1", 1), ("a/b", 1), ("a", 0)] {
+            let refused = Grant::named(host, port, second);
+            assert!(
+                matches!(refused, Err(GrantError::Destination(_))),
+                "{host:?} {port}: {refused:?}"
+            );
+        }
+        let zero = Grant::new(SocketAddr::from(([127, 0, 0, 1], 0)), second);
+        assert!(matches!(zero, Err(GrantError::Destination(_))), "{zero:?}");
+        for refused in [
+            grant().with_tls_ca(b"").map(|_| ()),
+            grant().with_tls_ca(b"not a certificate").map(|_| ()),
+            grant().with_client_identity(b"", b"").map(|_| ()),
+            grant().with_server_name("not a name").map(|_| ()),
+        ] {
+            assert!(matches!(refused, Err(GrantError::Tls(_))), "{refused:?}");
         }
     }
 }
