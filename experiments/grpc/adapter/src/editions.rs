@@ -282,8 +282,9 @@ fn lower_elements(file: &mut File, features: Inherited) -> Result<(), String> {
         "" => String::new(),
         package => format!(".{package}"),
     };
+    let proto3 = file.syntax() == "proto3";
     for message in &mut file.message_type {
-        lower_message(message, &scope, features)?;
+        lower_message(message, &scope, features, proto3)?;
     }
     for enumeration in &mut file.enum_type {
         lower_enum(enumeration, features)?;
@@ -295,7 +296,12 @@ fn lower_elements(file: &mut File, features: Inherited) -> Result<(), String> {
 }
 
 /// Recursive, over a file prost has decoded within its own nesting limit.
-fn lower_message(message: &mut Message, scope: &str, outer: Inherited) -> Result<(), String> {
+fn lower_message(
+    message: &mut Message,
+    scope: &str,
+    outer: Inherited,
+    proto3: bool,
+) -> Result<(), String> {
     let options = message.options.get_or_insert_default();
     let features = inherit(outer, options.features)?;
     options.features = features.map(|features| Features {
@@ -314,11 +320,13 @@ fn lower_message(message: &mut Message, scope: &str, outer: Inherited) -> Result
         let own = oneof.options.take().and_then(|options| options.features);
         oneofs.push(inherit(features, own)?);
     }
+    // protoc allows two fields with one JSON name in proto2 and `LEGACY_BEST_EFFORT`, with a
+    // warning. The library refuses the whole set, so the later field is set apart.
+    let may_share = features.map_or(!proto3, |features| features.json_format != Some(JSON_ALLOW));
     let mut json_names = HashSet::new();
     for field in &mut message.field {
-        // protoc allows this with a warning in proto2 and `LEGACY_BEST_EFFORT`. The
-        // library refuses the whole set, so the later field is set apart.
-        while field.json_name.is_some() && !json_names.insert(field.json_name.clone()) {
+        while may_share && field.json_name.is_some() && !json_names.insert(field.json_name.clone())
+        {
             field.json_name = Some(format!("{SHARED}{}", field.json_name()));
         }
         let oneof = (field.oneof_index)
@@ -335,7 +343,7 @@ fn lower_message(message: &mut Message, scope: &str, outer: Inherited) -> Result
         lower_field(extension, features, &entries)?;
     }
     for nested in &mut message.nested_type {
-        lower_message(nested, &scope, features)?;
+        lower_message(nested, &scope, features, proto3)?;
     }
     for enumeration in &mut message.enum_type {
         lower_enum(enumeration, features)?;

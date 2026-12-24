@@ -201,3 +201,20 @@ fn one_message_out_of_range_leaves_the_other_methods() {
     );
     assert_eq!(ranges[1].1, Ok(()));
 }
+
+/// Two fields with one JSON name, which protoc allows in proto2 and with `LEGACY_BEST_EFFORT`.
+#[test]
+fn a_shared_json_name_is_valid_where_protoc_allows_it() {
+    let both = r#""label":"LABEL_OPTIONAL"},{"name":"i_d","number":2,"type":"TYPE_STRING","jsonName":"id","label":"LABEL_OPTIONAL""#;
+    let legacy =
+        format!(r#"{EDITION}"options":{{"features":{{"jsonFormat":"LEGACY_BEST_EFFORT"}}}},"#);
+    for (head, valid) in [
+        ("", true),
+        (&legacy, true),
+        (EDITION, false),
+        (r#""syntax":"proto3","#, false),
+    ] {
+        let ranges = ranges(&set(head, both));
+        assert_eq!(ranges.is_ok(), valid, "{head} {ranges:?}");
+    }
+}
