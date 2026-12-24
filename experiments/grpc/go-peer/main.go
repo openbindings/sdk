@@ -87,6 +87,7 @@ var (
 	age       = flag.Duration("age", 0, "MaxConnectionAge: GOAWAY after this time")
 	grace     = flag.Duration("grace", 0, "MaxConnectionAgeGrace: close this long after the GOAWAY")
 	certs     = flag.String("tls", "", "a folder with server.pem and server-key.pem: serve TLS")
+	cases     = flag.Bool("cases", false, "serve one conformance case, told on stdin (cases.go)")
 	raw       = flag.Bool("raw", false, "answer with hand-written HTTP/2 frames instead of grpc-go")
 
 	out   sync.Mutex
@@ -108,6 +109,10 @@ func kv(key string, value any) string {
 
 func main() {
 	flag.Parse()
+	if *cases {
+		serveCase()
+		return
+	}
 	log.SetFlags(0)
 	time.AfterFunc(lifetime, func() { log.Fatalf("still running after %v", lifetime) })
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")

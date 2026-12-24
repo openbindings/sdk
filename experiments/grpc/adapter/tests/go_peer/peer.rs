@@ -51,7 +51,7 @@ pub fn name(method: &str) -> String {
     format!("{service}.{method}").to_lowercase()
 }
 
-fn built() -> &'static Path {
+pub fn built() -> &'static Path {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT.get_or_init(|| {
         if let Some(path) = std::env::var_os("TRAFFIC_PEER") {
