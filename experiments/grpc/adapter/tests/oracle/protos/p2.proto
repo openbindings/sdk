@@ -1,0 +1,45 @@
+syntax = "proto2";
+package vals.p2;
+
+enum Kind { KIND_A = 1; KIND_B = 2; KIND_NEG = -3; }
+// Closed as well. The value of a map must have a zero first.
+enum Zeroed { ZEROED_NONE = 0; ZEROED_ONE = 1; }
+
+message Scalars {
+  optional int32 i32 = 1;
+  optional string text = 2 [default = "x"];
+  repeated int32 packed = 3 [packed = true];
+  repeated int32 expanded = 4;
+  optional bytes raw = 5 [default = "\001\377"];
+  optional bool flag = 6 [default = true];
+}
+message Enums {
+  optional Kind one = 1;
+  repeated Kind many = 2;
+  repeated Kind tight = 3 [packed = true];
+  map<string, Zeroed> named = 4;
+  oneof pick { Kind chosen = 5; string text = 6; }
+  optional Kind fallback = 7 [default = KIND_B];
+}
+message Need { required string id = 1; optional int32 n = 2; }
+message NeedOuter { optional Need need = 1; repeated Need needs = 2; map<string, Need> by = 3; }
+message Grouped {
+  optional group Inner = 1 { optional string id = 1; }
+  repeated group Item = 2 { optional int32 n = 1; }
+}
+message Open { optional string id = 1; extensions 100 to 199; }
+extend Open {
+  optional string note = 100;
+  optional Need strict = 101;
+  repeated int32 nums = 102 [packed = true];
+  optional Kind ext_kind = 103;
+  optional group ExtGroup = 104 { optional int32 n = 1; }
+}
+
+service Probe {
+  rpc GetScalars(Scalars) returns (Scalars);
+  rpc GetEnums(Enums) returns (Enums);
+  rpc GetNeed(NeedOuter) returns (NeedOuter);
+  rpc GetGrouped(Grouped) returns (Grouped);
+  rpc GetOpen(Open) returns (Open);
+}

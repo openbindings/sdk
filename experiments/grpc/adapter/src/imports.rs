@@ -11,9 +11,7 @@
 //! Only the import lists handed to the builder change; nothing here reads or resolves a name.
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use prost_types::FileDescriptorProto;
-
-use crate::error::ResolveError;
+use crate::{editions::File, error::ResolveError};
 
 /// Implementation bound on the names copied below, in bytes. A chain of public imports passes
 /// on ever longer lists, so a small set could otherwise ask for quadratic memory.
@@ -23,7 +21,7 @@ const OVER_BOUND: &str = "a descriptor set whose public imports, written out as 
 
 /// Leaves an import that names no file in the set for the pool builder to refuse, and refuses
 /// a public mark on no import and files that import one another in a cycle.
-pub(crate) fn make_direct(files: &mut [FileDescriptorProto]) -> Result<(), ResolveError> {
+pub(crate) fn make_direct(files: &mut [File]) -> Result<(), ResolveError> {
     let added = {
         let by_name: HashMap<&str, usize> = (files.iter().enumerate())
             .map(|(index, file)| (file.name(), index))
@@ -77,7 +75,7 @@ pub(crate) fn make_direct(files: &mut [FileDescriptorProto]) -> Result<(), Resol
 }
 
 /// The places in `file`'s import list that it marks public.
-fn public_places(file: &FileDescriptorProto) -> Result<HashSet<usize>, ResolveError> {
+fn public_places(file: &File) -> Result<HashSet<usize>, ResolveError> {
     (file.public_dependency.iter())
         .map(|&place| {
             usize::try_from(place)
@@ -95,7 +93,7 @@ fn public_places(file: &FileDescriptorProto) -> Result<HashSet<usize>, ResolveEr
 
 /// Every file after its imports, with no recursion, since the set is untrusted.
 fn imports_first(
-    files: &[FileDescriptorProto],
+    files: &[File],
     imports: &[Vec<(usize, usize)>],
 ) -> Result<Vec<usize>, ResolveError> {
     let mut waiting: Vec<usize> = imports.iter().map(Vec::len).collect();
@@ -133,9 +131,9 @@ mod tests {
     use crate::descriptor;
 
     /// `imports` marks a public import with `+`.
-    fn file(name: &str, imports: &[&str]) -> FileDescriptorProto {
+    fn file(name: &str, imports: &[&str]) -> File {
         let public = |(place, import): (i32, &&str)| import.starts_with('+').then_some(place);
-        FileDescriptorProto {
+        File {
             name: Some(name.into()),
             syntax: Some("proto3".into()),
             public_dependency: (0..).zip(imports).filter_map(public).collect(),
@@ -146,7 +144,7 @@ mod tests {
         }
     }
 
-    fn direct(mut files: Vec<FileDescriptorProto>) -> Result<Vec<String>, ResolveError> {
+    fn direct(mut files: Vec<File>) -> Result<Vec<String>, ResolveError> {
         make_direct(&mut files)?;
         assert!(files.iter().all(|file| file.public_dependency.is_empty()));
         Ok((files.iter())
@@ -205,8 +203,7 @@ mod tests {
             vec![file("a", &["+b"]), file("b", &["+a"])],
             vec![file("a", &["b"]), file("b", &["a"])],
         ] {
-            let error = descriptor::build(prost_types::FileDescriptorSet { file: files })
-                .expect_err("a cycle");
+            let error = descriptor::build_files(files).expect_err("a cycle");
             assert!(
                 matches!(&error, ResolveError::Descriptor(why) if why.contains("cycle")),
                 "{error}"
@@ -219,16 +216,12 @@ mod tests {
         for place in [-1, 1] {
             let mut marked = file("a", &["b"]);
             marked.public_dependency = vec![place];
-            let error = descriptor::build(prost_types::FileDescriptorSet {
-                file: vec![file("b", &[]), marked],
-            })
-            .expect_err("no such import");
+            let error =
+                descriptor::build_files(vec![file("b", &[]), marked]).expect_err("no such import");
             assert!(matches!(error, ResolveError::Descriptor(_)), "{error}");
         }
-        let error = descriptor::build(prost_types::FileDescriptorSet {
-            file: vec![file("a", &["+gone"])],
-        })
-        .expect_err("a missing file");
+        let error =
+            descriptor::build_files(vec![file("a", &["+gone"])]).expect_err("a missing file");
         assert!(error.to_string().contains("gone"), "{error}");
     }
 
@@ -251,7 +244,7 @@ mod tests {
         let names: Vec<String> = files.iter().map(|file| file.name().to_owned()).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         files.push(file("top", &names));
-        descriptor::build(prost_types::FileDescriptorSet { file: files }).expect("a valid set");
+        descriptor::build_files(files).expect("a valid set");
     }
 
     #[test]

@@ -3,31 +3,35 @@
 //!
 //! Input reads the SDK value tree through a serde `Deserializer` into prost-reflect's
 //! ProtoJSON parser under its default options: unknown fields refused, no alternate
-//! coercions. Output feeds prost-reflect's ProtoJSON printer, under its default
-//! options, straight into the SDK's native value builder. The mapping's semantics
-//! (json_name, 64-bit integers as strings, enum names, omitted defaults) are the
-//! printer's and parser's, not properties of any text.
+//! coercions. Output feeds [`Printed`] straight into the SDK's native value builder.
+//! The mapping's semantics (json_name, 64-bit integers as strings, enum names, omitted
+//! defaults) are the printer's and parser's, not properties of any text.
+//!
+//! [`settle`] holds a message to what its schema says and the library does not know:
+//! required fields, closed enums, and Editions fields without presence.
 //!
 //! Integral fields are the exception to "the parser's semantics": a value an integral
 //! field (or an enum number) would receive must be an exact integer within that
 //! field's range, and it reaches the parser only as that exact integer. The field type
 //! comes from the descriptor ([`Slot`]). Float and double fields (and their wrappers)
-//! are the other exception: a number token is read once at the field's own width,
-//! never through binary64 first; a string there (`"1.5"`, `"NaN"`) is the parser's.
+//! are the other exception: a number, quoted or not, is read once at the field's own
+//! width, never through binary64 first.
 use std::{borrow::Cow, collections::HashSet, fmt, ops::RangeInclusive};
 
 use openbindings::{JsonKind, JsonLimits, JsonMember, JsonRef, JsonValue};
 use prost::bytes::Bytes;
 use prost_reflect::{
-    DeserializeOptions, DynamicMessage, Kind, MessageDescriptor, SerializeOptions,
+    Cardinality, DeserializeOptions, DynamicMessage, FieldDescriptor, Kind, MapKey,
+    MessageDescriptor, ReflectMessage as _, SerializeOptions, Syntax, Value,
 };
 use serde::{
     Serialize, Serializer,
     de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor},
     forward_to_deserialize_any,
+    ser::{Error as _, SerializeMap as _},
 };
 
-use crate::error::ValueError;
+use crate::{editions, error::ValueError};
 
 // Implementation bound, matching protobuf's default parser recursion limit.
 const MAX_NESTING: usize = 100;
@@ -38,8 +42,8 @@ pub(crate) fn message_from_json(
     value: JsonRef<'_>,
 ) -> Result<DynamicMessage, ValueError> {
     let slot = Slot::single(Kind::Message(descriptor.clone()));
-    check_integers(slot.clone(), value).map_err(ValueError::new)?;
-    DynamicMessage::deserialize_with_options(
+    check_members(slot.clone(), value).map_err(ValueError::new)?;
+    let mut message = DynamicMessage::deserialize_with_options(
         descriptor,
         ValueDe {
             value,
@@ -48,7 +52,9 @@ pub(crate) fn message_from_json(
         },
         &DeserializeOptions::new(),
     )
-    .map_err(|error| ValueError::new(error.0))
+    .map_err(|error| ValueError::new(error.0))?;
+    settle(&mut message, Settle::Sent).map_err(ValueError::new)?;
+    Ok(message)
 }
 
 /// Unmarshal one caller input value. Repeated member names are refused, as the
@@ -68,29 +74,323 @@ pub(crate) fn json_from_message(
     descriptor: &MessageDescriptor,
     wire: Bytes,
 ) -> Result<JsonValue, ValueError> {
-    let message = DynamicMessage::decode(descriptor.clone(), wire).map_err(|error| {
+    let mut message = DynamicMessage::decode(descriptor.clone(), wire).map_err(|error| {
         ValueError::new(format!(
             "response does not decode as {}: {error}",
             descriptor.full_name()
         ))
     })?;
-    JsonValue::from_native_with_limits(&ProtoJson(&message), JsonLimits::default())
+    settle(&mut message, Settle::Received).map_err(ValueError::new)?;
+    JsonValue::from_native_with_limits(&Printed(&message), JsonLimits::default())
         .map_err(|error| ValueError::new(format!("response has no JSON value: {error}")))
 }
 
-struct ProtoJson<'m>(&'m DynamicMessage);
+// ---------------------------------------------------------------------------
+// What the schema says and the library does not know
 
-impl Serialize for ProtoJson<'_> {
+/// Which message [`settle`] is given.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Settle {
+    Sent,
+    Received,
+    /// The payload of a received `Any`, whose required fields no parser checks.
+    Payload,
+}
+
+/// Refuses a message that misses a required field, as protobuf's parsers and serializers
+/// do. Clears an Editions field without presence that holds its default, which would
+/// otherwise be sent and shown. In a received message a number its closed enum does not
+/// declare is an unknown field, so it goes too, and its map entry with it. Recursion is
+/// bounded by the depth a message is read at.
+fn settle(message: &mut DynamicMessage, side: Settle) -> Result<(), String> {
+    let descriptor = message.descriptor();
+    // A proto3 file has neither required nor lowered fields.
+    if descriptor.parent_file().syntax() != Syntax::Proto3 {
+        let missing = (descriptor.fields())
+            .find(|field| field.cardinality() == Cardinality::Required && !message.has_field(field))
+            .filter(|_| side != Settle::Payload);
+        if let Some(field) = missing {
+            return Err(format!("{} is required and not set", field.full_name()));
+        }
+        let zeros: Vec<_> = (message.fields())
+            .filter(|(field, value)| editions::implicit(field) && is_zero(value))
+            .map(|(field, _)| field)
+            .collect();
+        for field in zeros {
+            message.clear_field(&field);
+        }
+    }
+    let mut undeclared = Vec::new();
+    for (field, value) in message.fields_mut() {
+        if !settle_value(&field.kind(), value, side)? {
+            undeclared.push(field);
+        }
+    }
+    for field in undeclared {
+        message.clear_field(&field);
+    }
+    let mut undeclared = Vec::new();
+    for (extension, value) in message.extensions_mut() {
+        if !settle_value(&extension.kind(), value, side)? {
+            undeclared.push(extension);
+        }
+    }
+    for extension in undeclared {
+        message.clear_extension(&extension);
+    }
+    Ok(())
+}
+
+/// Whether anything of the value remains.
+fn settle_value(kind: &Kind, value: &mut Value, side: Settle) -> Result<bool, String> {
+    match (value, kind) {
+        (Value::Message(message), _) => settle(message, side).map(|()| true),
+        (Value::List(list), Kind::Message(_)) => {
+            for value in list {
+                settle_value(kind, value, side)?;
+            }
+            Ok(true)
+        }
+        (Value::Map(map), Kind::Message(entry)) => {
+            let kind = entry.map_entry_value_field().kind();
+            for value in map.values_mut() {
+                if let Value::Message(message) = value {
+                    settle(message, side)?;
+                }
+            }
+            if let Some(declared) = declared(&kind, side) {
+                map.retain(|_, value| declared(value));
+            }
+            Ok(!map.is_empty())
+        }
+        (Value::List(list), kind) => {
+            if let Some(declared) = declared(kind, side) {
+                list.retain(declared);
+            }
+            Ok(!list.is_empty())
+        }
+        (value, kind) => Ok(declared(kind, side).is_none_or(|declared| declared(value))),
+    }
+}
+
+/// For a received value of a closed enum, whether the enum declares it.
+fn declared(kind: &Kind, side: Settle) -> Option<impl Fn(&Value) -> bool> {
+    let Kind::Enum(declaring) = kind else {
+        return None;
+    };
+    let declares = |value: &Value| {
+        (value.as_enum_number()).is_some_and(|number| declaring.get_value(number).is_some())
+    };
+    (side != Settle::Sent && editions::closed(declaring)).then_some(declares)
+}
+
+/// The default an absent field without presence reads as. Negative zero is another value.
+fn is_zero(value: &Value) -> bool {
+    match value {
+        Value::Bool(value) => !value,
+        Value::I32(value) | Value::EnumNumber(value) => *value == 0,
+        Value::I64(value) => *value == 0,
+        Value::U32(value) => *value == 0,
+        Value::U64(value) => *value == 0,
+        Value::F32(value) => value.to_bits() == 0,
+        Value::F64(value) => value.to_bits() == 0,
+        Value::String(value) => value.is_empty(),
+        Value::Bytes(value) => value.is_empty(),
+        Value::Message(_) | Value::List(_) | Value::Map(_) => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The printer
+
+const ANY: &str = "google.protobuf.Any";
+const VALUE: &str = "google.protobuf.Value";
+
+/// A settled message in its JSON form. The library's own printer is used for the types it
+/// has a text form for. It is not used for the rest because it hands the SDK a wrapper's NaN
+/// as a number, and prints a `Value` with nothing set as null.
+struct Printed<'m>(&'m DynamicMessage);
+
+impl Serialize for Printed<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0
-            .serialize_with_options(serializer, &SerializeOptions::new())
+        let message = self.0;
+        match message.descriptor().full_name() {
+            "google.protobuf.Timestamp"
+            | "google.protobuf.Duration"
+            | "google.protobuf.FieldMask" => {
+                message.serialize_with_options(serializer, &SerializeOptions::new())
+            }
+            ANY => print_any(message, serializer),
+            VALUE => match message.fields().next() {
+                None => Err(S::Error::custom("a google.protobuf.Value has no kind set")),
+                Some((_, Value::F64(number))) if !number.is_finite() => {
+                    Err(S::Error::custom(format_args!(
+                        "a google.protobuf.Value is {number}, which JSON has no number for"
+                    )))
+                }
+                Some((field, value)) => PrintedValue(value, &field.kind()).serialize(serializer),
+            },
+            name if is_bare(name) => {
+                let descriptor = message.descriptor();
+                let (field, value) = (descriptor.get_field(1))
+                    .and_then(|field| Some((field.kind(), message.get_field_by_number(1)?)))
+                    .ok_or_else(|| S::Error::custom(format_args!("{name} has no field 1")))?;
+                PrintedValue(&value, &field).serialize(serializer)
+            }
+            _ => {
+                let mut members = serializer.serialize_map(None)?;
+                print_fields(message, &mut members)?;
+                members.end()
+            }
+        }
+    }
+}
+
+/// The types with a JSON form of their own, which an `Any` carries in a `value` member.
+fn has_own_form(name: &str) -> bool {
+    is_bare(name)
+        || matches!(
+            name,
+            ANY | VALUE
+                | "google.protobuf.Timestamp"
+                | "google.protobuf.Duration"
+                | "google.protobuf.FieldMask"
+                | "google.protobuf.Empty"
+        )
+}
+
+/// The well-known types whose JSON form is that of their one field.
+fn is_bare(name: &str) -> bool {
+    (name.strip_prefix("google.protobuf.")).is_some_and(|name| {
+        matches!(
+            name,
+            "Struct"
+                | "ListValue"
+                | "BoolValue"
+                | "StringValue"
+                | "BytesValue"
+                | "FloatValue"
+                | "DoubleValue"
+                | "Int32Value"
+                | "Int64Value"
+                | "UInt32Value"
+                | "UInt64Value"
+        )
+    })
+}
+
+fn print_fields<M: serde::ser::SerializeMap>(
+    message: &DynamicMessage,
+    members: &mut M,
+) -> Result<(), M::Error> {
+    for (field, value) in message.fields() {
+        members.serialize_entry(field.json_name(), &PrintedValue(value, &field.kind()))?;
+    }
+    for (extension, value) in message.extensions() {
+        members.serialize_entry(
+            extension.json_name(),
+            &PrintedValue(value, &extension.kind()),
+        )?;
+    }
+    Ok(())
+}
+
+/// The payload is read in the pool the `Any` belongs to. The SDK's own limit on nested
+/// values bounds an `Any` within an `Any`.
+fn print_any<S: Serializer>(any: &DynamicMessage, serializer: S) -> Result<S::Ok, S::Error> {
+    let raw: prost_types::Any = any.transcode_to().map_err(S::Error::custom)?;
+    let descriptor = (raw.type_url.rsplit_once('/'))
+        .and_then(|(_, name)| any.descriptor().parent_pool().get_message_by_name(name))
+        .ok_or_else(|| {
+            S::Error::custom(format_args!(
+                "an Any names {:?}, which the schema does not have",
+                raw.type_url
+            ))
+        })?;
+    let mut payload =
+        DynamicMessage::decode(descriptor, raw.value.as_slice()).map_err(S::Error::custom)?;
+    settle(&mut payload, Settle::Payload).map_err(S::Error::custom)?;
+    let mut members = serializer.serialize_map(None)?;
+    members.serialize_entry("@type", &raw.type_url)?;
+    let descriptor = payload.descriptor();
+    if has_own_form(descriptor.full_name()) {
+        members.serialize_entry("value", &Printed(&payload))?;
+    } else {
+        print_fields(&payload, &mut members)?;
+    }
+    members.end()
+}
+
+/// One value of a field, an element or a map entry, with the kind that says how it reads.
+struct PrintedValue<'v>(&'v Value, &'v Kind);
+
+impl Serialize for PrintedValue<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let Self(value, kind) = *self;
+        match value {
+            Value::Bool(value) => serializer.serialize_bool(*value),
+            Value::I32(value) => serializer.serialize_i32(*value),
+            Value::U32(value) => serializer.serialize_u32(*value),
+            Value::I64(value) => serializer.collect_str(value),
+            Value::U64(value) => serializer.collect_str(value),
+            Value::F32(value) if value.is_finite() => serializer.serialize_f32(*value),
+            Value::F64(value) if value.is_finite() => serializer.serialize_f64(*value),
+            Value::F32(value) => serializer.serialize_str(not_finite(f64::from(*value))),
+            Value::F64(value) => serializer.serialize_str(not_finite(*value)),
+            Value::String(value) => serializer.serialize_str(value),
+            // As the library prints `google.protobuf.BytesValue`: a base64 string.
+            Value::Bytes(value) => (value.transcode_to_dynamic())
+                .serialize_with_options(serializer, &SerializeOptions::new()),
+            Value::EnumNumber(number) => match kind {
+                Kind::Enum(declaring) if declaring.full_name() == "google.protobuf.NullValue" => {
+                    serializer.serialize_none()
+                }
+                Kind::Enum(declaring) => match declaring.get_value(*number) {
+                    Some(value) => serializer.serialize_str(value.name()),
+                    None => serializer.serialize_i32(*number),
+                },
+                _ => serializer.serialize_i32(*number),
+            },
+            Value::Message(message) => Printed(message).serialize(serializer),
+            Value::List(list) => {
+                serializer.collect_seq(list.iter().map(|value| PrintedValue(value, kind)))
+            }
+            Value::Map(map) => {
+                let Kind::Message(entry) = kind else {
+                    return Err(S::Error::custom("a map field without an entry type"));
+                };
+                let kind = entry.map_entry_value_field().kind();
+                serializer.collect_map(
+                    (map.iter()).map(|(key, value)| (map_key(key), PrintedValue(value, &kind))),
+                )
+            }
+        }
+    }
+}
+
+fn map_key(key: &MapKey) -> Cow<'_, str> {
+    match key {
+        MapKey::Bool(key) => key.to_string().into(),
+        MapKey::I32(key) => key.to_string().into(),
+        MapKey::I64(key) => key.to_string().into(),
+        MapKey::U32(key) => key.to_string().into(),
+        MapKey::U64(key) => key.to_string().into(),
+        MapKey::String(key) => key.into(),
+    }
+}
+
+fn not_finite(value: f64) -> &'static str {
+    if value.is_nan() {
+        "NaN"
+    } else if value > 0.0 {
+        "Infinity"
+    } else {
+        "-Infinity"
     }
 }
 
 // ---------------------------------------------------------------------------
 // Integral fields
-
-const ANY: &str = "google.protobuf.Any";
 
 /// The integral protobuf types, by the range of their values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,8 +474,7 @@ enum Slot {
     Integer(Integral),
     /// An enum: a JSON number is its int32 number; a string is a name, not read here.
     Enum,
-    /// A float or double: a JSON number is read at this width; a string is the
-    /// parser's.
+    /// A float or double: a number, quoted or not, is read at this width.
     Real(Width),
     Message(MessageDescriptor),
     List(Box<Slot>),
@@ -252,10 +551,7 @@ impl Slot {
     fn member(&self, name: &str) -> Self {
         match self {
             Self::Message(message) => {
-                if let Some(field) = message
-                    .get_field_by_json_name(name)
-                    .or_else(|| message.get_field_by_name(name))
-                {
+                if let Some(field) = declared_field(message, name) {
                     Self::field(field.kind(), field.is_list(), field.is_map())
                 } else if let Some(extension) = message.get_extension_by_json_name(name) {
                     Self::field(extension.kind(), extension.is_list(), extension.is_map())
@@ -300,6 +596,11 @@ impl Slot {
             _ => None,
         }
     }
+}
+
+/// The field a member name stands for: its JSON name, then its name in the schema.
+fn declared_field(message: &MessageDescriptor, name: &str) -> Option<FieldDescriptor> {
+    (message.get_field_by_json_name(name)).or_else(|| message.get_field_by_name(name))
 }
 
 /// Why a value has no exact image in an integral field.
@@ -426,8 +727,9 @@ fn exact_numeral(text: &str) -> Result<i128, Inexact> {
 /// in singular, repeated, map-value and map-key positions, integral wrappers, enum
 /// numbers, and messages embedded in `Any` ([`Slot::object`]). Integral map keys that
 /// name the same integer twice are refused as well, since one would silently replace
-/// the other. Iterative: input depth costs no stack.
-fn check_integers(root: Slot, value: JsonRef<'_>) -> Result<(), String> {
+/// the other. For the same reason a field given under both its names is refused. Iterative:
+/// input depth costs no stack.
+fn check_members(root: Slot, value: JsonRef<'_>) -> Result<(), String> {
     let mut pending = vec![(root, value)];
     while let Some((slot, value)) = pending.pop() {
         if let Some(integral) = slot.scalar()
@@ -444,6 +746,7 @@ fn check_integers(root: Slot, value: JsonRef<'_>) -> Result<(), String> {
             (Slot::Message(_) | Slot::Map(..), JsonKind::Object) => {
                 let object = slot.object(value);
                 let mut keys = HashSet::new();
+                let mut fields = HashSet::new();
                 for JsonMember { name, value } in value.members().expect("object members") {
                     let Some(name) = name.as_str() else { continue };
                     if let Some(integral) = object.key() {
@@ -455,6 +758,12 @@ fn check_integers(root: Slot, value: JsonRef<'_>) -> Result<(), String> {
                         if !keys.insert(key) {
                             return Err(format!("two {} map keys name {key}", integral.name()));
                         }
+                    }
+                    if let Slot::Message(message) = &object
+                        && let Some(field) = declared_field(message, &name)
+                        && !fields.insert(field.number())
+                    {
+                        return Err(format!("{} is given twice", field.full_name()));
                     }
                     match object.member(&name) {
                         Slot::Opaque => {}
@@ -538,12 +847,22 @@ impl<'de> de::Deserializer<'de> for ValueDe<'_> {
                 None => {}
             }
         }
-        // In a float or double position a number token crosses at the field's width;
-        // a string (a quoted numeral, `NaN`, `Infinity`) is the parser's.
-        if let Some(width) = self.slot.width()
-            && value.kind() == JsonKind::Number
-        {
-            return visit_width(width, value, visitor);
+        // In a float or double position a number, quoted or not, crosses at the field's
+        // width. A string is otherwise one of the three names JSON has no number for.
+        if let Some(width) = self.slot.width() {
+            if let Some(token) = value.number_text() {
+                return visit_width(width, token, visitor);
+            }
+            if value.kind() == JsonKind::String {
+                let text = value.as_str().ok_or_else(DeError::unpaired)?;
+                return match &*text {
+                    "NaN" | "Infinity" | "-Infinity" => visitor.visit_str(&text),
+                    _ if exact_numeral(&text) == Err(Inexact::Malformed) => Err(DeError(format!(
+                        "{text:?} is no JSON number, nor NaN, Infinity or -Infinity"
+                    ))),
+                    _ => visit_width(width, &text, visitor),
+                };
+            }
         }
         match value.kind() {
             JsonKind::Null => visitor.visit_unit(),
@@ -607,10 +926,9 @@ fn visit_exact<'de, V: Visitor<'de>>(n: i128, visitor: V) -> Result<V::Value, De
 /// range is refused: `3.4028235e38` is `f32::MAX`, `3.4028236e38` is refused.
 fn visit_width<'de, V: Visitor<'de>>(
     width: Width,
-    value: JsonRef<'_>,
+    token: &str,
     visitor: V,
 ) -> Result<V::Value, DeError> {
-    let token = value.number_text().expect("number token");
     let outside = |name: &str| DeError(format!("{token} is outside the {name} range"));
     match width {
         Width::F32 => match token.parse::<f32>() {
@@ -811,7 +1129,7 @@ mod tests {
     }
     fn checked(input: &str) -> Result<(), String> {
         let input = JsonValue::parse(input).expect("test JSON");
-        check_integers(Slot::single(Kind::Message(numbers())), input.view())
+        check_members(Slot::single(Kind::Message(numbers())), input.view())
     }
     fn field(message: &DynamicMessage, name: &str) -> Value {
         message
@@ -2236,7 +2554,7 @@ mod map_choice {
     use std::collections::BTreeMap;
 
     use prost::Message as _;
-    use prost_reflect::{MapKey, ReflectMessage as _, Value};
+    use prost_reflect::{MapKey, Value};
 
     use super::*;
 
@@ -2816,7 +3134,6 @@ mod enum_imports {
 #[cfg(test)]
 mod enum_compiled_json {
     use prost::Message as _;
-    use prost_reflect::ReflectMessage as _;
     use prost_types::FileDescriptorSet;
 
     use super::*;

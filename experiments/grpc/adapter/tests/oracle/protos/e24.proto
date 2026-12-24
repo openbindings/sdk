@@ -1,0 +1,29 @@
+edition = "2024";
+package vals.e24;
+import "e23.proto";
+import "p2.proto";
+import "p3.proto";
+import option "opts.proto";
+
+export message Order {
+  string id = 1;
+  int32 count = 2 [features.field_presence = IMPLICIT];
+  Line line = 3;
+  Status status = 4;
+  repeated int32 marks = 5;
+  // Types from every other syntax.
+  vals.p2.Kind old_kind = 6;
+  vals.p2.Scalars old = 7;
+  vals.p3.Presence flat = 8;
+  vals.e23.Presence last = 9;
+  message Line { string sku = 1; }
+  enum Inner { INNER_UNSPECIFIED = 0; }
+}
+local message Hidden { string id = 1; }
+local enum Status { STATUS_UNSPECIFIED = 0; STATUS_OPEN = 1; }
+message Ref { Hidden hidden = 1; }
+
+service Probe {
+  rpc GetOrder(Order) returns (Order);
+  rpc GetRef(Ref) returns (Ref);
+}

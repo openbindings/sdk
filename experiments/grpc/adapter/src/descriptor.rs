@@ -1,48 +1,68 @@
 //! Descriptor machinery with no OpenBindings types beyond the JSON it reads: build a
 //! pool from object `content` or from a reflected set, resolve a selector, and check
 //! the bound closure.
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::LazyLock};
 
 use openbindings::{JsonKind, JsonRef};
-use prost_reflect::{Cardinality, DescriptorPool, Kind, MethodDescriptor, ReflectMessage as _};
+use prost::Message as _;
+use prost_reflect::{Cardinality, DescriptorPool, Kind, MethodDescriptor};
 
-use crate::{error::ResolveError, imports, protojson};
+use crate::{
+    editions::{self, File},
+    error::ResolveError,
+    imports, protojson,
+};
 
-/// Prototype limitation, not a defect of the set: the pinned `descriptor.proto` defines
-/// `"editions"`, but prost-reflect 0.16.5 cannot hold such a file in any pool.
-const EDITIONS_SET: &str = "a descriptor set carrying an Editions file (syntax \"editions\"); \
-     prost-reflect 0.16.5 cannot build it, so the whole set is withheld";
+/// prost-types drops a file's edition and features, so a caller holding its descriptors
+/// no longer has them. Callers that decode [`File`] use [`build_files`].
+const EDITIONS_LOST: &str = "a descriptor set carrying an Editions file (syntax \"editions\"), \
+     read without its features";
 /// Prototype limitation: an explicitly empty `syntax` is not decided here either way.
 const EMPTY_SYNTAX_SET: &str = "a descriptor set carrying a file with an explicitly empty syntax; \
      prost-reflect 0.16.5 cannot build it, so the whole set is withheld";
+
+/// `descriptor.proto` as protoc 33.4 compiles it. The copy in prost-reflect 0.16.5 is older
+/// and refuses the members a compiler writes for edition 2024.
+static DESCRIPTOR_PROTO: LazyLock<DescriptorPool> = LazyLock::new(|| {
+    DescriptorPool::decode(include_bytes!("descriptor_proto.binpb").as_slice())
+        .expect("the descriptor.proto in this crate builds")
+});
 
 /// GRPC-D-01 object carriage: a `google.protobuf.FileDescriptorSet` in canonical JSON.
 /// Unknown members are refused by the parser's default options; bracket-keyed
 /// extension members are refused here, before parsing.
 pub(crate) fn pool(content: JsonRef<'_>) -> Result<DescriptorPool, ResolveError> {
     refuse_extension_members(content)?;
-    let set_type = prost_types::FileDescriptorSet::default().descriptor();
+    let set_type = (DESCRIPTOR_PROTO.get_message_by_name("google.protobuf.FileDescriptorSet"))
+        .expect("descriptor.proto declares it");
     let set = protojson::message_from_json(set_type, content).map_err(|error| {
         ResolveError::Descriptor(format!(
             "not a FileDescriptorSet in canonical JSON: {error}"
         ))
     })?;
-    // Interim conversion: dynamic message to the typed prost-types set through
-    // protobuf binary (prost-reflect's transcode), because the pool builder takes
-    // the typed set. No JSON text is involved.
-    let set: prost_types::FileDescriptorSet = set
-        .transcode_to()
+    let set = editions::Set::decode(set.encode_to_vec().as_slice())
         .map_err(|error| ResolveError::Descriptor(error.to_string()))?;
-    build(set)
+    build_files(set.file)
+}
+
+/// As [`build_files`], for descriptors that are already prost-types values.
+pub(crate) fn build(set: prost_types::FileDescriptorSet) -> Result<DescriptorPool, ResolveError> {
+    let files = editions::Set::decode(set.encode_to_vec().as_slice())
+        .map_err(|error| ResolveError::Descriptor(error.to_string()))?
+        .file;
+    check_syntax(&files)?;
+    if files.iter().any(|file| file.syntax() == "editions") {
+        return Err(ResolveError::NotCovered(EDITIONS_LOST));
+    }
+    build_files(files)
 }
 
 /// The pool builder, for embedded and reflected sets alike.
-pub(crate) fn build(
-    mut set: prost_types::FileDescriptorSet,
-) -> Result<DescriptorPool, ResolveError> {
-    check_syntax(&set)?;
-    imports::make_direct(&mut set.file)?;
-    DescriptorPool::from_file_descriptor_set(set)
+pub(crate) fn build_files(mut file: Vec<File>) -> Result<DescriptorPool, ResolveError> {
+    check_syntax(&file)?;
+    file.iter_mut().try_for_each(editions::lower)?;
+    imports::make_direct(&mut file)?;
+    DescriptorPool::decode(editions::Set { file }.encode_to_vec().as_slice())
         .map_err(|error| ResolveError::Descriptor(error.to_string()))
 }
 
@@ -51,12 +71,11 @@ pub(crate) fn build(
 /// instead of returning its `UnknownSyntax` error: the error's label indexes the file
 /// it has not added yet. A value `descriptor.proto` does not define is invalid content
 /// and outranks a limitation found in another file of the same set.
-fn check_syntax(set: &prost_types::FileDescriptorSet) -> Result<(), ResolveError> {
+fn check_syntax(files: &[File]) -> Result<(), ResolveError> {
     let mut limitation = None;
-    for file in &set.file {
+    for file in files {
         match file.syntax.as_deref() {
-            None | Some("proto2" | "proto3") => {}
-            Some("editions") => limitation = limitation.or(Some(EDITIONS_SET)),
+            None | Some("proto2" | "proto3" | "editions") => {}
             Some("") => limitation = limitation.or(Some(EMPTY_SYNTAX_SET)),
             Some(other) => {
                 return Err(ResolveError::Descriptor(format!(
@@ -136,14 +155,7 @@ pub(crate) fn check_range(method: &MethodDescriptor) -> Result<(), ResolveError>
         if !seen.insert(message.full_name().to_owned()) {
             continue;
         }
-        if message.parent_file().file_descriptor_proto().syntax() == "editions" {
-            // Prototype limitation: resolving edition features (json_format,
-            // field_presence, message_encoding) is not implemented.
-            return Err(ResolveError::SchemaRange(format!(
-                "{} is declared in an Editions file, which this prototype does not cover",
-                message.full_name()
-            )));
-        }
+        check_json_format(message.full_name(), editions::json_format(&message))?;
         for field in message.fields() {
             if field.is_group() {
                 return Err(ResolveError::SchemaRange(format!(
@@ -157,10 +169,24 @@ pub(crate) fn check_range(method: &MethodDescriptor) -> Result<(), ResolveError>
                     field.full_name()
                 )));
             }
-            if let Kind::Message(nested) = field.kind() {
-                pending.push(nested);
+            match field.kind() {
+                Kind::Message(nested) => pending.push(nested),
+                Kind::Enum(declared) => {
+                    check_json_format(declared.full_name(), editions::enum_json_format(&declared))?;
+                }
+                _ => {}
             }
         }
     }
     Ok(())
+}
+
+/// `None` is a type outside Editions files, which carry no such setting.
+fn check_json_format(name: &str, format: Option<i32>) -> Result<(), ResolveError> {
+    match format {
+        None | Some(editions::JSON_ALLOW) => Ok(()),
+        Some(_) => Err(ResolveError::SchemaRange(format!(
+            "{name} is declared in an Editions file that does not give it a JSON form"
+        ))),
+    }
 }

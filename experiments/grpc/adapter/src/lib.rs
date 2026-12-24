@@ -27,6 +27,7 @@ mod call;
 mod connect;
 mod descriptor;
 mod discover;
+mod editions;
 mod error;
 mod host;
 mod imports;
@@ -55,3 +56,4 @@ pub use tonic::Code;
 pub const PROTOTYPE_KIND: &str = "local.grpc.ac13";
 
 mod protojson_examples;
+mod protojson_oracle;
