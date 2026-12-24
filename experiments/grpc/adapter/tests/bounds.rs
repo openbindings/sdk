@@ -18,6 +18,7 @@ use grpc_kind_trial::{
     Code, Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, MessageBound,
     Outputs, ReflectionFailure, ReflectionVersion, Refusal, ResolveError, SendError,
 };
+use h2::Reason;
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost::Message as _;
 use prost_types::FileDescriptorProto;
@@ -33,6 +34,10 @@ use tonic_reflection::pb::v1::{
     server_reflection_response::MessageResponse,
     server_reflection_server::{ServerReflection, ServerReflectionServer},
 };
+
+#[path = "input_end/mod.rs"]
+mod input_end;
+use input_end::{Telling, reset};
 
 mod b1 {
     include!(concat!(env!("OUT_DIR"), "/local.b1.rs"));
@@ -127,6 +132,7 @@ impl Stock for StockService {
                         _ => Ok(Note { text: text.clone() }),
                     },
                     Ok(None) => break "half-closed",
+                    Err(status) if reset(&status) == Some(Reason::CANCEL) => break "cancelled",
                     Err(_) => break "reset",
                 };
                 let failed = reply.is_err();
@@ -275,7 +281,7 @@ impl Loopback {
         );
         tokio::spawn(
             Server::builder()
-                .add_service(stock)
+                .add_service(Telling(stock))
                 .add_service(reflection)
                 .serve_with_incoming(incoming),
         );
@@ -476,7 +482,7 @@ async fn an_over_bound_later_input_is_not_sent_and_cancels_the_rpc() {
     );
     assert_eq!(inputs.send(&note("a")).await, Err(SendError::Closed));
     // The server saw a reset, never a half-close it could take for complete input.
-    assert_ne!(server.end().await, "half-closed");
+    assert_eq!(server.end().await, "cancelled");
     assert_eq!(
         server.probe.traffic(),
         (1, 0, 1),
