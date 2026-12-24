@@ -499,10 +499,13 @@ async fn late_failure_after_greeting_keeps_earlier_output() {
     // Both earlier values stand; the failure follows them and claims no cause.
     assert_eq!(delivered, [note_text(GREETING), note_text("a")]);
     assert_eq!(encoded(&error), FAILED);
-    assert_eq!(
+    assert!(matches!(
         outcome(&control),
-        AdapterOutcome::Failed(Failure::Status(Code::FailedPrecondition))
-    );
+        AdapterOutcome::Failed(Failure::Status {
+            code: Code::FailedPrecondition,
+            ..
+        })
+    ));
     assert!(bounded(output.next()).await.is_none());
     assert_eq!(peer.end().await, End::Failed);
     // Input after the terminal is refused to its supplier, not sent.

@@ -1,6 +1,8 @@
 //! Outcomes, kept apart by when they happen: resolution and refusal send nothing;
 //! a failure ends an invocation that may already have emitted output.
-use std::{fmt, net::SocketAddr};
+use std::fmt;
+
+use crate::address::Destination;
 
 /// Why a binding cannot be interpreted. Resolution sends nothing of the bound method;
 /// only the opt-in reflecting path may have opened reflection streams.
@@ -78,8 +80,8 @@ pub enum ReflectionVersion {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ReflectionFailure {
-    /// An info stream ended with this status. On `v1`, any code but `UNIMPLEMENTED`
-    /// and `NOT_FOUND` lands here and never triggers `v1alpha`.
+    /// The server ended an info stream with this status, which it sent itself. On `v1`,
+    /// any code but `UNIMPLEMENTED` and `NOT_FOUND` lands here and never triggers `v1alpha`.
     Status {
         /// The stream's protocol version.
         version: ReflectionVersion,
@@ -93,8 +95,18 @@ pub enum ReflectionFailure {
         /// The response's `error_code`.
         code: tonic::Code,
     },
-    /// Both `v1` and `v1alpha` failed with `UNIMPLEMENTED`.
+    /// The server ended both `v1` and `v1alpha` with `UNIMPLEMENTED`.
     Unavailable,
+    /// No connection was made, so no info stream was opened. Local, never a version signal.
+    NotConnected(ConnectFailure),
+    /// An info stream ended without a status from the server. Never a version signal,
+    /// also where gRPC's client rules would map it to `UNIMPLEMENTED`, as for HTTP 404.
+    NoStatus {
+        /// The stream's protocol version.
+        version: ReflectionVersion,
+        /// What ended it.
+        why: NoStatus,
+    },
     /// The server broke the reflection exchange.
     Protocol(&'static str),
     /// The grant's deadline, one budget for the whole resolution, elapsed. Local.
@@ -109,9 +121,14 @@ pub enum ReflectionFailure {
     ConflictingFile(String),
     /// The reflected files import one another in a cycle.
     ImportCycle(String),
-    /// The closure would exceed the implementation's file bound.
+    /// The closure would exceed the implementation's bound on files.
     ClosureBound {
         /// The bound.
+        limit: usize,
+    },
+    /// The closure would exceed the implementation's bound on the files' encoded size.
+    ClosureBytes {
+        /// The bound, in bytes.
         limit: usize,
     },
 }
@@ -124,6 +141,8 @@ impl fmt::Display for ReflectionFailure {
                 write!(f, "{version:?} error response {code:?}")
             }
             Self::Unavailable => f.write_str("the server implements neither v1 nor v1alpha"),
+            Self::NotConnected(why) => write!(f, "not connected: {why}"),
+            Self::NoStatus { version, why } => write!(f, "{version:?} stream: {why}"),
             Self::Protocol(why) => write!(f, "protocol: {why}"),
             Self::DeadlineElapsed => f.write_str("the grant's deadline elapsed"),
             Self::MessageBound(bound) => write!(f, "local bound: {bound}"),
@@ -131,6 +150,7 @@ impl fmt::Display for ReflectionFailure {
             Self::ConflictingFile(name) => write!(f, "two different descriptors for {name:?}"),
             Self::ImportCycle(name) => write!(f, "import cycle through {name:?}"),
             Self::ClosureBound { limit } => write!(f, "the closure exceeds {limit} files"),
+            Self::ClosureBytes { limit } => write!(f, "the closure exceeds {limit} bytes"),
         }
     }
 }
@@ -156,22 +176,179 @@ impl fmt::Display for MessageBound {
     }
 }
 
+/// Why no connection to the authorized destination was made. No RPC was sent, and a TLS
+/// failure was not followed by a plaintext attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ConnectFailure {
+    /// The DNS name has no address here.
+    NameLookup,
+    /// No address accepted a TCP connection.
+    Unreachable,
+    /// The certificate does not name the host, or the server name the grant supplies.
+    CertificateName,
+    /// The certificate is not accepted for another reason: an issuer that is not trusted,
+    /// or a certificate that is expired, revoked or unusable.
+    Certificate,
+    /// The TLS handshake failed for another reason, such as a server without TLS.
+    Tls,
+    /// The server did not select HTTP/2 in the TLS handshake.
+    Http2NotSelected,
+    /// The connection closed before the RPC could be sent.
+    Closed,
+}
+
+impl fmt::Display for ConnectFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NameLookup => "the name has no address here",
+            Self::Unreachable => "no address accepted a connection",
+            Self::CertificateName => "the server's certificate is for another name",
+            Self::Certificate => "the server's certificate is not accepted",
+            Self::Tls => "the TLS handshake failed",
+            Self::Http2NotSelected => "the server did not select HTTP/2",
+            Self::Closed => "the connection closed before the RPC was sent",
+        })
+    }
+}
+impl std::error::Error for ConnectFailure {}
+
+/// Why an RPC that was sent ended without a status from the server. Whether the server
+/// received or ran it is unknown, and it is not sent again. gRPC's client rules map some
+/// of these to status codes; such a code is this side's reading, so none is reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NoStatus {
+    /// The connection was lost, or the server closed it.
+    ConnectionLost,
+    /// The server reset the stream with this HTTP/2 error code.
+    Reset {
+        /// The error code (RFC 9113 §7).
+        code: u32,
+    },
+    /// The server broke HTTP/2, or does not speak it.
+    Protocol,
+    /// The server gave an HTTP answer that is not gRPC.
+    NotGrpc {
+        /// The HTTP status.
+        http_status: u16,
+    },
+    /// The server ended the response without a `grpc-status`. A reset with `NO_ERROR`
+    /// arrives like this too.
+    Missing,
+}
+
+impl fmt::Display for NoStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ConnectionLost => f.write_str("the connection was lost before a status"),
+            Self::Reset { code } => write!(f, "the server reset the stream, code {code}"),
+            Self::Protocol => f.write_str("the server broke HTTP/2"),
+            Self::NotGrpc { http_status } => {
+                write!(f, "the answer, HTTP status {http_status}, is not gRPC")
+            }
+            Self::Missing => f.write_str("the response ended without a status"),
+        }
+    }
+}
+impl std::error::Error for NoStatus {}
+
+/// How much of a [`ServerText`] is shown, in characters.
+const SHOWN: usize = 1024;
+
+/// Text the server wrote: a local diagnostic, never part of an output value. It can
+/// repeat what the call sent, credentials included, so `Debug` shows only its size. A
+/// host masks the secrets it knows with [`Self::masked_by`], then shows it with
+/// `Display`. In that order, because a cut or escaped secret no longer matches.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ServerText(String);
+
+impl ServerText {
+    /// `grpc-message` as it was sent: percent-encoded UTF-8. gRPC asks a reader to keep
+    /// what does not decode rather than drop it. `None` when empty, as when absent.
+    pub(crate) fn from_wire(sent: &[u8]) -> Option<Self> {
+        let hex = |byte: Option<&u8>| char::from(*byte?).to_digit(16);
+        let mut bytes = Vec::with_capacity(sent.len());
+        let mut at = 0;
+        while let Some(&byte) = sent.get(at) {
+            let pair = hex(sent.get(at + 1)).zip(hex(sent.get(at + 2)));
+            match pair.filter(|_| byte == b'%') {
+                Some((high, low)) => {
+                    bytes.push((high * 16 + low) as u8);
+                    at += 3;
+                }
+                None => {
+                    bytes.push(byte);
+                    at += 1;
+                }
+            }
+        }
+        (!bytes.is_empty()).then(|| Self(String::from_utf8_lossy(&bytes).into_owned()))
+    }
+
+    /// The whole text, unmasked and unescaped. HTTP/2's header limit bounds it.
+    pub fn as_untrusted_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The text after `mask` has replaced what must not be shown.
+    #[must_use]
+    pub fn masked_by(&self, mask: impl FnOnce(&str) -> String) -> Self {
+        Self(mask(&self.0))
+    }
+}
+
+/// Characters that would act on a terminal or reorder the text around them.
+fn acts(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{61c}')
+}
+
+/// The first 1024 characters, on one line, with control and direction characters
+/// escaped.
+impl fmt::Display for ServerText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for c in self.0.chars().take(SHOWN) {
+            if acts(c) {
+                write!(f, "{}", c.escape_unicode())?;
+            } else {
+                fmt::Write::write_char(f, c)?;
+            }
+        }
+        if self.0.chars().nth(SHOWN).is_some() {
+            write!(f, "... ({} bytes in all)", self.0.len())?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for ServerText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ServerText({} bytes)", self.0.len())
+    }
+}
+
 /// A refusal before dispatch: no RPC was opened and nothing was sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Refusal {
     /// A bare `host:port` makes no security claim and the host elected none.
     TransportElectionRequired,
-    /// TLS was determined; this prototype carries no TLS transport.
-    TransportNotCovered,
-    /// The location names a destination the host cannot authorize here.
+    /// The grant contradicts the location or itself about TLS: it elects plaintext for a
+    /// `grpcs://` location or beside its own TLS material, or it names a server to verify
+    /// on a connection that is not TLS.
+    TransportConflict,
+    /// The host's default trust, needed for TLS without a CA in the grant, cannot be used.
+    TrustUnavailable(String),
+    /// The location's host is not a name a certificate can be verified against.
     DestinationNotAuthorized(String),
     /// The location's dial address differs from the host's authorized destination.
     DestinationMismatch {
         /// The location as the source carries it.
         location: String,
         /// The destination the host authorized.
-        authorized: SocketAddr,
+        authorized: Destination,
     },
     /// The first input value does not unmarshal against the request message (GRPC-P-03).
     Input(ValueError),
@@ -188,9 +365,8 @@ impl fmt::Display for Refusal {
             Self::TransportElectionRequired => {
                 f.write_str("a bare host:port requires a transport election before dispatch")
             }
-            Self::TransportNotCovered => {
-                f.write_str("TLS transport is not covered by this prototype")
-            }
+            Self::TransportConflict => f.write_str("the grant and the location disagree about TLS"),
+            Self::TrustUnavailable(why) => write!(f, "the host's default trust: {why}"),
             Self::DestinationNotAuthorized(why) => write!(f, "destination not authorized: {why}"),
             Self::DestinationMismatch {
                 location,
@@ -217,8 +393,16 @@ impl std::error::Error for Refusal {}
 pub enum Failure {
     /// Nothing was dispatched (client-streaming and bidirectional first input).
     Refused(Refusal),
-    /// A non-OK final status, code only (GRPC-P-06).
-    Status(tonic::Code),
+    /// A non-OK final status that the server itself sent (GRPC-P-06). The code decides;
+    /// the message is a local diagnostic.
+    Status {
+        /// The status code.
+        code: tonic::Code,
+        /// The server's message, if it sent one.
+        message: Option<ServerText>,
+    },
+    /// The RPC was sent and ended without a status from the server.
+    NoStatus(NoStatus),
     /// Locally originated, distinct from any status the server may send.
     Local(LocalFailure),
 }
@@ -248,8 +432,13 @@ pub enum LocalFailure {
         /// Response messages received when the failure was detected.
         received: usize,
     },
-    /// The channel could not accept the call.
-    Transport,
+    /// A response message is compressed, which this side never offers to read. The
+    /// message was not read and the RPC was ended locally.
+    ResponseCompressed,
+    /// The response does not follow gRPC's message framing; the RPC was ended locally.
+    ResponseMalformed,
+    /// No connection was made. The RPC was not sent.
+    NotConnected(ConnectFailure),
 }
 
 /// A value that has no image on the other side of the ProtoJSON correspondence.
@@ -309,17 +498,62 @@ impl std::error::Error for SendError {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum GrantError {
-    /// The destination is not a loopback address.
-    NotLoopback(SocketAddr),
+    /// The destination is not a DNS name or address with a port.
+    Destination(String),
+    /// TLS material that cannot be used: a CA, a client identity or a server name.
+    Tls(String),
     /// Outgoing metadata violates the gRPC metadata rules (GRPC-P-07).
     Metadata(String),
 }
 impl fmt::Display for GrantError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotLoopback(address) => write!(f, "{address} is not a loopback destination"),
+            Self::Destination(why) => write!(f, "destination: {why}"),
+            Self::Tls(why) => write!(f, "TLS material: {why}"),
             Self::Metadata(why) => write!(f, "metadata: {why}"),
         }
     }
 }
 impl std::error::Error for GrantError {}
+
+#[cfg(test)]
+mod tests {
+    use super::ServerText;
+
+    fn text(sent: &[u8]) -> ServerText {
+        ServerText::from_wire(sent).expect("text")
+    }
+
+    #[test]
+    fn a_status_message_is_decoded_and_what_does_not_decode_is_kept() {
+        for (sent, want) in [
+            (&b"plain"[..], "plain"),
+            (b"caf%C3%A9 100%25", "caf\u{e9} 100%"),
+            (b"50% off %zz %4", "50% off %zz %4"),
+            (b"bad %FF end", "bad \u{fffd} end"),
+        ] {
+            assert_eq!(text(sent).as_untrusted_str(), want);
+        }
+        assert_eq!(ServerText::from_wire(b""), None);
+    }
+
+    #[test]
+    fn a_status_message_is_shown_on_one_line_bounded_and_without_acting() {
+        let hostile = text(b"a%1B[31m%0D%0Ab%E2%80%AEc");
+        assert_eq!(hostile.to_string(), "a\\u{1b}[31m\\u{d}\\u{a}b\\u{202e}c");
+        let long = text(&[b'x'; 5000]).to_string();
+        assert_eq!(long, format!("{}... (5000 bytes in all)", "x".repeat(1024)));
+        assert_eq!(text(&[b'x'; 1024]).to_string(), "x".repeat(1024));
+    }
+
+    #[test]
+    fn a_host_masks_the_whole_text_before_it_is_cut_and_debug_never_shows_it() {
+        // The secret lies across the cut, where a mask applied to the shown text misses it.
+        let sent = format!("{}token-abc", "x".repeat(1020));
+        let text = text(sent.as_bytes());
+        assert!(text.to_string().contains("toke"));
+        let masked = text.masked_by(|text| text.replace("token-abc", "[masked]"));
+        assert!(!masked.to_string().contains("toke"), "{masked}");
+        assert_eq!(format!("{text:?}"), "ServerText(1029 bytes)");
+    }
+}

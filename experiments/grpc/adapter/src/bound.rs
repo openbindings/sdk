@@ -1,34 +1,55 @@
-//! The grant's message bound, kept as the adapter's own decision (§2, §9.4).
+//! What this side saw of one response, recorded before tonic reads it. tonic reports
+//! every unsuccessful end as a `Status`: the server's own, its reading of a lost
+//! connection or an HTTP error, and its refusal of a message. The code cannot say which
+//! one it was, so it is not consulted. [`watch`] wraps the transport and records in
+//! [`Observed`]:
+//!
+//! - the `grpc-status` the server sent, in its headers or its trailers, with its
+//!   message. Only this is ever reported as a status (GRPC-P-06, §9.4);
+//! - how a response without one ended: a lost connection, a reset, an answer that is not
+//!   gRPC, or a missing status;
+//! - the first message this side does not read, because its prefix announces more than
+//!   the grant's bound or marks it as compressed. No compression is ever offered.
+//!
+//! Body bytes pass unchanged and unbuffered. tonic reads the same bytes in the same order
+//! and cannot get past the recorded prefix, but a frame can carry earlier messages with
+//! it, and tonic decodes those first. So a record explains tonic's error only once every
+//! earlier message has been yielded, which is why [`Observed::end`] takes their number.
 //!
 //! Outgoing messages are measured with [`check`] before they are queued, by the same
 //! comparison tonic's encoder applies afterwards, so a request over the bound is never
 //! handed to the transport.
-//!
-//! Incoming messages stay bounded by tonic's decoder, which refuses a length prefix over
-//! the bound before reading the body. It reports that as a `Status` whose code a server
-//! may also send, so the code cannot say which side decided. [`watch`] wraps the
-//! transport so that each response body passes through, unchanged and unbuffered, a
-//! reader of every message's 5-byte Length-Prefixed-Message header. The first header
-//! announcing more than the bound is recorded in [`Overflow`], with its position: the
-//! number of whole messages before it. tonic reads the same bytes in the same order and
-//! cannot get past that header, but a frame can carry earlier messages with it, and
-//! tonic decodes those first. So a status it yields after the record is the bound's only
-//! once every earlier message has been yielded ([`Overflow::cause`]).
 use std::{
+    error::Error,
     future::Future,
     pin::Pin,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     task::{Context, Poll, ready},
 };
 
 use http_body::{Body, Frame, SizeHint};
 use prost::bytes::Bytes;
-use tonic::codegen::{Service, http};
+use tonic::{
+    Code,
+    codegen::{
+        Service, StdError,
+        http::{self, HeaderMap, StatusCode, header::CONTENT_TYPE},
+    },
+};
 
-use crate::error::MessageBound;
+use crate::error::{MessageBound, NoStatus, ServerText};
 
 /// gRPC's message prefix: a compressed flag, then a big-endian `u32` length.
 const PREFIX: usize = 5;
+
+const STATUS: &str = "grpc-status";
+const MESSAGE: &str = "grpc-message";
+
+/// Response metadata removed before tonic parses it. tonic 0.14.9 panics on details that
+/// are not base64, and replaces the server's code when the message is not UTF-8. It also
+/// refuses any `grpc-encoding` it was not told to accept, even when no message is
+/// compressed; the prefix says whether one is.
+const UNREAD: [&str; 3] = ["grpc-status-details-bin", MESSAGE, "grpc-encoding"];
 
 /// `size` against the bound, compared as tonic compares it: equal to the bound fits.
 pub(crate) fn check(size: usize, limit: usize) -> Result<(), MessageBound> {
@@ -39,105 +60,231 @@ pub(crate) fn check(size: usize, limit: usize) -> Result<(), MessageBound> {
     }
 }
 
-/// The first response message over the bound, and how many whole messages came before
-/// it, once its prefix has passed the watch.
-#[derive(Clone, Default)]
-pub(crate) struct Overflow(Arc<OnceLock<Record>>);
+/// How a response ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum End {
+    /// The server's own `OK`, after whole messages only.
+    Completed,
+    /// The server's own status, other than `OK`, and its message.
+    Status(Code, Option<ServerText>),
+    /// The server sent no status.
+    NoStatus(NoStatus),
+    /// The next message is over the grant's bound. It was not read.
+    Bound(MessageBound),
+    /// The next message is compressed. It was not read.
+    Compressed,
+    /// The next message does not follow gRPC's framing, or does not decode.
+    Malformed,
+}
 
-struct Record {
-    bound: MessageBound,
-    /// Whole messages before the over-bound prefix.
+/// The record of one response.
+#[derive(Clone, Default)]
+pub(crate) struct Observed(Arc<Mutex<Seen>>);
+
+#[derive(Default)]
+struct Seen {
+    unread: Option<Unread>,
+    /// The first `grpc-status` the server sent, and the message beside it.
+    status: Option<(Code, Option<ServerText>)>,
+    /// Why there is none.
+    missing: Option<NoStatus>,
+    /// The body ended inside a message.
+    partial: bool,
+}
+
+/// The first message this side does not read.
+#[derive(Clone, Copy)]
+struct Unread {
+    /// The bound it exceeds. `None` for a compressed message.
+    bound: Option<MessageBound>,
+    /// Whole messages before it.
     index: usize,
 }
 
-impl Overflow {
-    /// The record, whatever its position. It names tonic's next status only where an
-    /// earlier message cannot fail to decode (the call path's `WireDecoder`).
-    pub(crate) fn get(&self) -> Option<MessageBound> {
-        self.0.get().map(|record| record.bound)
+impl Observed {
+    fn lock(&self) -> MutexGuard<'_, Seen> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The bound, if tonic's status after `yielded` messages is its refusal of the
-    /// recorded prefix. With fewer yielded, tonic failed on an earlier message, which
-    /// the bound did not decide; that status keeps the label it has without a record.
-    pub(crate) fn cause(&self, yielded: usize) -> Option<MessageBound> {
-        self.0
-            .get()
-            .filter(|record| record.index == yielded)
-            .map(|record| record.bound)
+    /// How the response ended, once tonic yields no further message after `yielded`.
+    pub(crate) fn end(&self, yielded: usize) -> End {
+        let seen = self.lock();
+        if let Some(unread) = seen.unread.filter(|unread| unread.index == yielded) {
+            return unread.bound.map_or(End::Compressed, End::Bound);
+        }
+        match (&seen.status, seen.missing) {
+            (Some((Code::Ok, _)), _) if !seen.partial => End::Completed,
+            (Some((Code::Ok, _)), _) => End::Malformed,
+            (Some((code, message)), _) => End::Status(*code, message.clone()),
+            (None, Some(missing)) => End::NoStatus(missing),
+            (None, None) => End::Malformed,
+        }
+    }
+
+    /// As [`Self::end`], when tonic reported an error, so the end is not a success.
+    pub(crate) fn failure(&self, yielded: usize) -> End {
+        match self.end(yielded) {
+            End::Completed => End::Malformed,
+            end => end,
+        }
+    }
+
+    fn missing(&self, why: NoStatus) {
+        self.lock().missing.get_or_insert(why);
+    }
+
+    /// Keep the server's status, and take out what tonic must not parse. Whether there
+    /// was a status.
+    fn read(&self, headers: &mut HeaderMap) -> bool {
+        let code = (headers.get(STATUS)).map(|value| Code::from_bytes(value.as_bytes()));
+        if let Some(code) = code {
+            let message = headers
+                .get(MESSAGE)
+                .and_then(|value| ServerText::from_wire(value.as_bytes()));
+            self.lock().status.get_or_insert((code, message));
+        }
+        for name in UNREAD {
+            headers.remove(name);
+        }
+        code.is_some()
     }
 }
 
-/// `inner` with its response bodies watched against `limit`. Used for one RPC (or one
-/// reflection stream), so the record belongs to that stream.
-pub(crate) fn watch<S>(inner: S, limit: usize) -> (Watched<S>, Overflow) {
-    let overflow = Overflow::default();
+/// What a transport error says about the server. Decided by type: tonic's and hyper's
+/// texts are not consulted.
+fn broken(error: &(dyn Error + 'static)) -> NoStatus {
+    let mut source = Some(error);
+    while let Some(error) = source {
+        if let Some(error) = error.downcast_ref::<h2::Error>() {
+            return match error.reason() {
+                Some(reason) if error.is_reset() && error.is_remote() => NoStatus::Reset {
+                    code: reason.into(),
+                },
+                _ if error.is_library() => NoStatus::Protocol,
+                // A failed read or write, or the server closing the whole connection.
+                _ => NoStatus::ConnectionLost,
+            };
+        }
+        source = error.source();
+    }
+    NoStatus::ConnectionLost
+}
+
+/// `application/grpc`, alone or with a message format or parameters.
+fn is_grpc(headers: &HeaderMap) -> bool {
+    headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.as_bytes().strip_prefix(b"application/grpc"))
+        .is_some_and(|rest| matches!(rest.first(), None | Some(b'+' | b';')))
+}
+
+/// `inner` with its responses watched. Used for one RPC (or one reflection stream), so
+/// the record belongs to that RPC.
+pub(crate) fn watch<S>(inner: S, limit: usize) -> (Watched<S>, Observed) {
+    let observed = Observed::default();
     let watched = Watched {
         inner,
         limit,
-        overflow: overflow.clone(),
+        observed: observed.clone(),
     };
-    (watched, overflow)
+    (watched, observed)
 }
 
-/// A transport whose response bodies are watched. Requests and readiness pass unchanged.
+/// A transport whose responses are watched. Requests and readiness pass unchanged.
 #[derive(Clone)]
 pub(crate) struct Watched<S> {
     inner: S,
     limit: usize,
-    overflow: Overflow,
+    observed: Observed,
 }
 
 impl<S, Req, Res> Service<http::Request<Req>> for Watched<S>
 where
     S: Service<http::Request<Req>, Response = http::Response<Res>>,
     S::Future: Send + 'static,
-    S::Error: 'static,
+    S::Error: Into<StdError>,
     Res: Send + 'static,
 {
     type Response = http::Response<WatchedBody<Res>>;
-    type Error = S::Error;
-    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, S::Error>> + Send>>;
+    type Error = StdError;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, StdError>> + Send>>;
 
-    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), S::Error>> {
-        self.inner.poll_ready(cx)
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), StdError>> {
+        self.inner.poll_ready(cx).map_err(Into::into)
     }
 
     fn call(&mut self, request: http::Request<Req>) -> Self::Future {
         let response = self.inner.call(request);
-        let prefixes = Prefixes::new(self.limit, self.overflow.clone());
+        let (limit, observed) = (self.limit, self.observed.clone());
         Box::pin(async move {
-            let response = response.await?;
+            let mut response = match response.await {
+                Ok(response) => response,
+                Err(error) => {
+                    let error = error.into();
+                    observed.missing(broken(&*error));
+                    return Err(error);
+                }
+            };
+            let status = response.status();
+            if !observed.read(response.headers_mut())
+                && !(status == StatusCode::OK && is_grpc(response.headers()))
+            {
+                let why = NoStatus::NotGrpc {
+                    http_status: status.as_u16(),
+                };
+                observed.missing(why);
+                return Err(why.into());
+            }
             Ok(response.map(|body| WatchedBody {
                 body: Box::pin(body),
-                prefixes,
+                prefixes: Prefixes::new(limit, observed),
             }))
         })
     }
 }
 
-/// A response body whose message prefixes are read as its data passes.
+/// A response body whose message prefixes and trailers are read as they pass.
 pub(crate) struct WatchedBody<B> {
     body: Pin<Box<B>>,
     prefixes: Prefixes,
 }
 
-impl<B: Body<Data = Bytes>> Body for WatchedBody<B> {
+impl<B> Body for WatchedBody<B>
+where
+    B: Body<Data = Bytes>,
+    B::Error: Into<StdError>,
+{
     type Data = Bytes;
-    type Error = B::Error;
+    type Error = StdError;
 
     fn poll_frame(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, B::Error>>> {
+    ) -> Poll<Option<Result<Frame<Bytes>, StdError>>> {
         let this = self.get_mut();
-        let frame = ready!(this.body.as_mut().poll_frame(cx));
-        if let Some(Ok(frame)) = &frame
-            && let Some(data) = frame.data_ref()
-        {
-            this.prefixes.read(data);
-        }
-        Poll::Ready(frame)
+        Poll::Ready(match ready!(this.body.as_mut().poll_frame(cx)) {
+            Some(Ok(mut frame)) => {
+                if let Some(data) = frame.data_ref() {
+                    this.prefixes.read(data);
+                } else if let Some(trailers) = frame.trailers_mut() {
+                    if !this.prefixes.observed.read(trailers) {
+                        this.prefixes.observed.missing(NoStatus::Missing);
+                    }
+                    this.prefixes.ended();
+                }
+                Some(Ok(frame))
+            }
+            Some(Err(error)) => {
+                let error = error.into();
+                this.prefixes.observed.missing(broken(&*error));
+                Some(Err(error))
+            }
+            None => {
+                this.prefixes.observed.missing(NoStatus::Missing);
+                this.prefixes.ended();
+                None
+            }
+        })
     }
 
     fn is_end_stream(&self) -> bool {
@@ -152,26 +299,24 @@ impl<B: Body<Data = Bytes>> Body for WatchedBody<B> {
 /// Follows the message framing of the passing bytes, holding at most one prefix.
 struct Prefixes {
     limit: usize,
-    overflow: Overflow,
+    observed: Observed,
     header: [u8; PREFIX],
     filled: usize,
     /// Body bytes of the current message still to pass.
     remaining: usize,
     /// Prefixes accepted within the bound: the position of the next message.
     accepted: usize,
-    /// The framing is no longer followed: past a recorded overflow, or past a nonzero
-    /// flag. This adapter negotiates no compression, and tonic refuses such a message
-    /// on its flag, so that status is never the bound's and nothing is recorded. Also
-    /// once `accepted` cannot count another message: nothing is recorded from then on,
-    /// so no position is ever wrong.
+    /// The framing is no longer followed: past a recorded message or an undefined flag,
+    /// where tonic stops too. Also once `accepted` cannot count another message: nothing
+    /// is recorded from then on, so no position is ever wrong.
     done: bool,
 }
 
 impl Prefixes {
-    fn new(limit: usize, overflow: Overflow) -> Self {
+    fn new(limit: usize, observed: Observed) -> Self {
         Self {
             limit,
-            overflow,
+            observed,
             header: [0; PREFIX],
             filled: 0,
             remaining: 0,
@@ -198,20 +343,33 @@ impl Prefixes {
             self.filled = 0;
             let [flag, length @ ..] = self.header;
             let size = u32::from_be_bytes(length) as usize;
-            if flag != 0 {
-                self.done = true;
-            } else if let Err(bound) = check(size, self.limit) {
-                let _ = self.overflow.0.set(Record {
-                    bound,
-                    index: self.accepted,
-                });
-                self.done = true;
-            } else if let Some(accepted) = self.accepted.checked_add(1) {
-                self.accepted = accepted;
-                self.remaining = size;
-            } else {
-                self.done = true;
+            match (flag, check(size, self.limit)) {
+                (0, Ok(())) => match self.accepted.checked_add(1) {
+                    Some(accepted) => {
+                        self.accepted = accepted;
+                        self.remaining = size;
+                    }
+                    None => self.done = true,
+                },
+                (0, Err(bound)) => self.unread(Some(bound)),
+                (1, _) => self.unread(None),
+                _ => self.done = true,
             }
+        }
+    }
+
+    fn unread(&mut self, bound: Option<MessageBound>) {
+        self.observed.lock().unread = Some(Unread {
+            bound,
+            index: self.accepted,
+        });
+        self.done = true;
+    }
+
+    /// The body is over. Bytes of an unfinished message make it a broken one.
+    fn ended(&self) {
+        if self.filled > 0 || self.remaining > 0 {
+            self.observed.lock().partial = true;
         }
     }
 }
@@ -222,7 +380,7 @@ mod tests {
     use prost::bytes::Buf as _;
     use std::collections::VecDeque;
     use tonic::{
-        Code, Status, Streaming,
+        Status, Streaming,
         codec::{Codec as _, DecodeBuf, Decoder},
     };
     use tonic_reflection::pb::v1::ServerReflectionResponse;
@@ -236,17 +394,32 @@ mod tests {
 
     /// Feeds `bytes` in chunks of `chunk` bytes and returns the record.
     fn watched(limit: usize, bytes: &[u8], chunk: usize) -> Option<MessageBound> {
-        recorded(limit, bytes, chunk).get()
+        recorded(limit, bytes, chunk).unread()
     }
 
     /// As [`watched`], keeping the record's position.
-    fn recorded(limit: usize, bytes: &[u8], chunk: usize) -> Overflow {
-        let overflow = Overflow::default();
-        let mut prefixes = Prefixes::new(limit, overflow.clone());
+    fn recorded(limit: usize, bytes: &[u8], chunk: usize) -> Observed {
+        let observed = Observed::default();
+        let mut prefixes = Prefixes::new(limit, observed.clone());
         for piece in bytes.chunks(chunk) {
             prefixes.read(piece);
         }
-        overflow
+        observed
+    }
+
+    impl Observed {
+        /// The bound recorded, whatever its position.
+        fn unread(&self) -> Option<MessageBound> {
+            self.lock().unread.and_then(|unread| unread.bound)
+        }
+
+        /// The bound, if it is what ended a response after `yielded` messages.
+        fn cause(&self, yielded: usize) -> Option<MessageBound> {
+            match self.failure(yielded) {
+                End::Bound(bound) => Some(bound),
+                _ => None,
+            }
+        }
     }
 
     #[test]
@@ -286,11 +459,70 @@ mod tests {
     }
 
     #[test]
-    fn a_nonzero_flag_ends_the_watch_without_a_record() {
-        for flag in [1, 2, 0xff] {
-            let bytes = [message(flag, &[0; 2]), message(0, &[0; 9])].concat();
-            assert_eq!(watched(4, &bytes, bytes.len()), None, "flag {flag}");
+    fn a_nonzero_flag_ends_the_watch_and_is_never_the_bounds() {
+        for (flag, end) in [
+            (1, End::Compressed),
+            (2, End::Malformed),
+            (0xff, End::Malformed),
+        ] {
+            let bytes = [
+                message(0, &[0; 2]),
+                message(flag, &[0; 9]),
+                message(0, &[0; 9]),
+            ]
+            .concat();
+            for chunk in 1..=bytes.len() {
+                let observed = recorded(4, &bytes, chunk);
+                assert_eq!(observed.unread(), None, "flag {flag}");
+                assert_eq!(observed.failure(1), end, "flag {flag}");
+                assert_eq!(observed.failure(0), End::Malformed, "flag {flag}");
+            }
         }
+    }
+
+    #[test]
+    fn a_status_counts_only_when_the_server_sent_it_after_whole_messages() {
+        let seen = |status: Option<Code>, missing, partial| {
+            let seen = Seen {
+                unread: None,
+                status: status.map(|code| (code, None)),
+                missing,
+                partial,
+            };
+            Observed(Arc::new(Mutex::new(seen)))
+        };
+        let (lost, aborted) = (NoStatus::ConnectionLost, Some(Code::Aborted));
+        let sent = End::Status(Code::Aborted, None);
+        for (observed, end) in [
+            (seen(Some(Code::Ok), None, false), End::Completed),
+            (seen(Some(Code::Ok), None, true), End::Malformed),
+            (seen(aborted, None, true), sent.clone()),
+            (seen(aborted, Some(lost), false), sent),
+            (seen(None, Some(lost), false), End::NoStatus(lost)),
+            (seen(None, None, false), End::Malformed),
+        ] {
+            assert_eq!(observed.end(0), end);
+        }
+        // An error from tonic is never a success, whatever status came with it.
+        assert_eq!(seen(Some(Code::Ok), None, false).failure(0), End::Malformed);
+    }
+
+    #[test]
+    fn only_grpc_content_types_are_grpc() {
+        let typed = |value: &'static str| {
+            HeaderMap::from_iter([(CONTENT_TYPE, http::HeaderValue::from_static(value))])
+        };
+        for value in [
+            "application/grpc",
+            "application/grpc+proto",
+            "application/grpc;charset=utf-8",
+        ] {
+            assert!(is_grpc(&typed(value)), "{value}");
+        }
+        for value in ["text/html", "application/grpc-web", "application/json", ""] {
+            assert!(!is_grpc(&typed(value)), "{value}");
+        }
+        assert!(!is_grpc(&HeaderMap::new()));
     }
 
     #[test]
@@ -306,38 +538,38 @@ mod tests {
         let bytes = [message(0, &[1; 4]), message(0, &[]), message(0, &[2; 9])].concat();
         let over = MessageBound { size: 9, limit: 4 };
         for chunk in 1..=bytes.len() {
-            let overflow = recorded(4, &bytes, chunk);
-            assert_eq!(overflow.get(), Some(over), "chunk {chunk}");
-            assert_eq!(overflow.cause(2), Some(over), "chunk {chunk}");
+            let observed = recorded(4, &bytes, chunk);
+            assert_eq!(observed.unread(), Some(over), "chunk {chunk}");
+            assert_eq!(observed.cause(2), Some(over), "chunk {chunk}");
             for yielded in [0, 1, 3] {
                 assert_eq!(
-                    overflow.cause(yielded),
+                    observed.cause(yielded),
                     None,
                     "chunk {chunk}, yielded {yielded}"
                 );
             }
         }
         assert_eq!(recorded(4, &message(0, &[0; 9]), 1).cause(0), Some(over));
-        assert_eq!(Overflow::default().cause(0), None);
+        assert_eq!(Observed::default().cause(0), None);
     }
 
     #[test]
     fn a_position_past_the_counter_is_never_recorded() {
         let over = MessageBound { size: 9, limit: 4 };
         // Control: the last position the counter holds is still recorded exactly.
-        let overflow = Overflow::default();
-        let mut prefixes = Prefixes::new(4, overflow.clone());
+        let observed = Observed::default();
+        let mut prefixes = Prefixes::new(4, observed.clone());
         prefixes.accepted = usize::MAX;
         prefixes.read(&message(0, &[0; 9]));
-        assert_eq!(overflow.cause(usize::MAX), Some(over));
+        assert_eq!(observed.cause(usize::MAX), Some(over));
 
         // One more in-bound message cannot be counted: the watch stops, so a later
         // prefix over the bound is not recorded at a wrapped or saturated position.
-        let overflow = Overflow::default();
-        let mut prefixes = Prefixes::new(4, overflow.clone());
+        let observed = Observed::default();
+        let mut prefixes = Prefixes::new(4, observed.clone());
         prefixes.accepted = usize::MAX;
         prefixes.read(&[message(0, &[1; 4]), message(0, &[0; 9])].concat());
-        assert_eq!(overflow.get(), None);
+        assert_eq!(observed.unread(), None);
         assert_eq!(prefixes.accepted, usize::MAX);
     }
 
@@ -389,18 +621,18 @@ mod tests {
         Bytes::from(frame)
     }
 
-    fn streaming<T, D>(decoder: D) -> (Streaming<T>, Overflow)
+    fn streaming<T, D>(decoder: D) -> (Streaming<T>, Observed)
     where
         D: Decoder<Item = T, Error = Status> + Send + 'static,
     {
-        let overflow = Overflow::default();
+        let observed = Observed::default();
         let body = WatchedBody {
             body: Box::pin(Frames(VecDeque::from([one_frame()]))),
-            prefixes: Prefixes::new(LIMIT, overflow.clone()),
+            prefixes: Prefixes::new(LIMIT, observed.clone()),
         };
         let streaming =
             Streaming::new_response(decoder, body, http::StatusCode::OK, None, Some(LIMIT));
-        (streaming, overflow)
+        (streaming, observed)
     }
 
     /// The counterexample, with reflection's decoder: the earlier answer fails to decode
@@ -411,7 +643,7 @@ mod tests {
             tonic_prost::ProstCodec::<ServerReflectionResponse, ServerReflectionResponse>::default(
             )
             .decoder();
-        let (mut answers, overflow) = streaming(decoder);
+        let (mut answers, observed) = streaming(decoder);
         let status = answers
             .message()
             .await
@@ -422,18 +654,18 @@ mod tests {
             "not tonic's limit refusal: {status:?}"
         );
         assert_eq!(
-            overflow.get(),
+            observed.unread(),
             Some(OVER),
             "recorded with the frame, before the failure"
         );
-        assert_eq!(overflow.cause(0), None, "the earlier answer's own failure");
+        assert_eq!(observed.cause(0), None, "the earlier answer's own failure");
     }
 
     /// The control: every earlier message is yielded, and the next status is tonic's
     /// refusal of the recorded prefix.
     #[tokio::test]
     async fn the_refusal_after_every_earlier_message_is_the_bounds() {
-        let (mut messages, overflow) = streaming(Identity);
+        let (mut messages, observed) = streaming(Identity);
         let first = messages.message().await.expect("the earlier message");
         assert_eq!(first.as_deref(), Some(&[0xff][..]));
         let status = messages
@@ -441,6 +673,6 @@ mod tests {
             .await
             .expect_err("tonic's own limit refusal");
         assert_eq!(status.code(), Code::OutOfRange, "{status:?}");
-        assert_eq!(overflow.cause(1), Some(OVER));
+        assert_eq!(observed.cause(1), Some(OVER));
     }
 }

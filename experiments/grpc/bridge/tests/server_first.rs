@@ -691,10 +691,13 @@ async fn sdk_early_and_late_failure_after_demand() {
     let control = call.control();
     let (mut input, mut output) = call.split();
     assert_eq!(sdk_error(Some(first(&mut output).await)), FAILED);
-    assert_eq!(
+    assert!(matches!(
         diagnostic(&control),
-        AdapterOutcome::Failed(Failure::Status(Code::PermissionDenied))
-    );
+        AdapterOutcome::Failed(Failure::Status {
+            code: Code::PermissionDenied,
+            ..
+        })
+    ));
     assert_eq!(
         bounded(input.send(note_value("late"))).await,
         Err(WriteError::Closed)
@@ -708,10 +711,13 @@ async fn sdk_early_and_late_failure_after_demand() {
     let (_input, mut output) = call.split();
     expect_greeting(Some(first(&mut output).await));
     assert_eq!(sdk_error(next(&mut output).await), FAILED);
-    assert_eq!(
+    assert!(matches!(
         diagnostic(&control),
-        AdapterOutcome::Failed(Failure::Status(Code::Aborted))
-    );
+        AdapterOutcome::Failed(Failure::Status {
+            code: Code::Aborted,
+            ..
+        })
+    ));
 
     peer.script(Script::Greet);
     let call = invoker
@@ -728,10 +734,13 @@ async fn sdk_early_and_late_failure_after_demand() {
         .await
         .expect("accepted");
     assert_eq!(sdk_error(next(&mut output).await), FAILED);
-    assert_eq!(
+    assert!(matches!(
         diagnostic(&control),
-        AdapterOutcome::Failed(Failure::Status(Code::FailedPrecondition))
-    );
+        AdapterOutcome::Failed(Failure::Status {
+            code: Code::FailedPrecondition,
+            ..
+        })
+    ));
     assert_eq!(peer.end().await, End::Failed);
 
     settle().await;

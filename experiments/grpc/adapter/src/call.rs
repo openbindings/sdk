@@ -17,7 +17,6 @@
 use std::{
     fmt,
     future::{Future, poll_fn},
-    net::SocketAddr,
     pin::{Pin, pin},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -35,7 +34,7 @@ use prost_reflect::{DynamicMessage, MessageDescriptor};
 use tokio::{
     sync::{mpsc, oneshot},
     task::AbortHandle,
-    time::Instant,
+    time::{Instant, timeout_at},
 };
 use tokio_stream::Stream;
 use tonic::{
@@ -43,14 +42,14 @@ use tonic::{
     client::Grpc,
     codec::{Codec, DecodeBuf, Decoder, EncodeBuf, Encoder},
     codegen::http::uri::PathAndQuery,
-    transport::{Channel, Endpoint},
 };
 
 use crate::{
-    bound::{self, Overflow},
-    budget::{self, Budget},
-    error::{Failure, LocalFailure, MessageBound, Refusal, SendError, ValueError},
-    host::{LoopbackGrant, Metadata},
+    bound::{self, End, Observed},
+    budget::Budget,
+    connect::Dial,
+    error::{ConnectFailure, Failure, LocalFailure, MessageBound, Refusal, SendError, ValueError},
+    host::{Grant, Metadata},
     protojson,
     resolve::{GrpcBinding, Shape},
 };
@@ -136,7 +135,7 @@ impl Bidirectional {
 }
 
 struct Target {
-    channel: Channel,
+    dial: Dial,
     path: PathAndQuery,
     request: MessageDescriptor,
     response: MessageDescriptor,
@@ -148,18 +147,12 @@ struct Target {
 
 pub(crate) fn interaction(
     binding: &GrpcBinding,
-    destination: SocketAddr,
-    grant: &LoopbackGrant,
+    dial: Dial,
+    grant: &Grant,
     budget: Budget,
 ) -> Interaction {
-    // Plaintext HTTP/2 to exactly the authorized socket address. Lazy: no I/O until
-    // the first dispatch. Connecting is also bounded by the budget's instant.
-    let channel = Endpoint::from_shared(format!("http://{destination}"))
-        .expect("a socket address is a valid authority")
-        .connect_timeout(grant.deadline)
-        .connect_lazy();
     let target = Target {
-        channel,
+        dial,
         path: binding.path.clone(),
         request: binding.method.input(),
         response: binding.method.output(),
@@ -604,20 +597,14 @@ async fn drive<S>(target: Target, messages: S, events: mpsc::Sender<Event>, shar
 where
     S: Stream<Item = Outgoing> + Send + 'static,
 {
-    let Some((deadline, timeout)) = target.budget.at(Instant::now()) else {
+    let Some((deadline, _)) = target.budget.at(Instant::now()) else {
         // An attempt's instant has passed: nothing is opened or sent, and the budget
         // is not renewed for the call.
         shared.finish(local(LocalFailure::DeadlineElapsed));
         return;
     };
-    let mut request = Request::new(messages);
-    // The time left rides as grpc-timeout, and the same instant bounds the RPC locally.
-    request.set_timeout(timeout);
-    for entry in &target.metadata {
-        entry.apply(request.metadata_mut());
-    }
     let mut undelivered = None;
-    let terminal = exchange(target, request, deadline, &events, &mut undelivered).await;
+    let terminal = exchange(target, messages, deadline, &events, &mut undelivered).await;
     // Recorded before the last delivery, so a handle dropped from here on cannot
     // replace it. The caller reads it once this sender drops.
     shared.finish(terminal);
@@ -626,6 +613,9 @@ where
     }
 }
 
+/// Connects, sends the one RPC and reads it to its end. The connection is this RPC's
+/// alone and is given up on return, before the last value waits for the caller.
+///
 /// Every wait on the peer is bounded by `deadline`. A wait on the caller is bounded
 /// by the same instant, but on expiry the peer's terminal stands if it has already
 /// arrived. `undelivered` then holds the output in hand, which arrived before it.
@@ -635,7 +625,7 @@ where
 /// failure ever follows it; any other terminal discards it.
 async fn exchange<S>(
     target: Target,
-    request: Request<S>,
+    messages: S,
     deadline: Instant,
     events: &mpsc::Sender<Event>,
     undelivered: &mut Option<JsonValue>,
@@ -644,40 +634,57 @@ where
     S: Stream<Item = Outgoing> + Send + 'static,
 {
     let single = matches!(target.shape, Shape::Unary | Shape::ClientStreaming);
-    // tonic still enforces the bound in both directions; the watch only records
-    // whether a response prefix exceeded it (`bound.rs`).
-    let (channel, overflow) = bound::watch(target.channel, target.max_message_bytes);
-    let mut grpc = Grpc::new(channel)
+    let connection = match timeout_at(deadline, target.dial.connect()).await {
+        Ok(Ok(connection)) => connection,
+        Ok(Err(why)) => return local(LocalFailure::NotConnected(why)),
+        Err(_) => return local(LocalFailure::DeadlineElapsed),
+    };
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return local(LocalFailure::DeadlineElapsed);
+    }
+    let mut request = Request::new(messages);
+    // The time left rides as grpc-timeout, and the same instant bounds the RPC locally.
+    request.set_timeout(left);
+    for entry in &target.metadata {
+        entry.apply(request.metadata_mut());
+    }
+    // tonic still enforces the bound in both directions; the watch records what the
+    // server sent, which alone says how the RPC ended (`bound.rs`).
+    let (transport, observed) = bound::watch(connection.requests(), target.max_message_bytes);
+    let mut grpc = Grpc::with_origin(transport, target.dial.origin())
         .max_decoding_message_size(target.max_message_bytes)
         .max_encoding_message_size(target.max_message_bytes);
-    match tokio::time::timeout_at(deadline, grpc.ready()).await {
-        Ok(Ok(_)) => {}
-        Ok(Err(_)) => return local(LocalFailure::Transport),
+    match timeout_at(deadline, grpc.ready()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(_)) => return local(LocalFailure::NotConnected(ConnectFailure::Closed)),
         Err(_) => return local(LocalFailure::DeadlineElapsed),
     }
     let call = grpc.streaming(request, target.path, WireCodec);
-    let mut responses = match tokio::time::timeout_at(deadline, call).await {
+    let mut responses = match timeout_at(deadline, call).await {
         Ok(Ok(response)) => response.into_inner(),
-        // No response body has passed the watch yet, so only the timer can be ours.
-        Ok(Err(status)) => return final_status(&status),
+        Ok(Err(_)) => return ended(observed.failure(0)),
         Err(_) => return local(LocalFailure::DeadlineElapsed),
     };
     let mut held = None;
     let mut received = 0;
     loop {
-        let Ok(next) = tokio::time::timeout_at(deadline, responses.message()).await else {
+        let Ok(next) = timeout_at(deadline, responses.message()).await else {
             return local(LocalFailure::DeadlineElapsed);
         };
         let wire = match next {
             Ok(Some(wire)) => wire,
-            Ok(None) if single && received == 0 => {
-                return local(LocalFailure::ResponseCardinality { received });
-            }
-            Ok(None) => {
-                *undelivered = held;
-                return Event::Completed;
-            }
-            Err(status) => return ended(&status, &overflow),
+            Ok(None) => match observed.end(received) {
+                End::Completed if single && received == 0 => {
+                    return local(LocalFailure::ResponseCardinality { received });
+                }
+                End::Completed => {
+                    *undelivered = held;
+                    return Event::Completed;
+                }
+                end => return ended(end),
+            },
+            Err(_) => return ended(observed.failure(received)),
         };
         received += 1;
         if single && received > 1 {
@@ -691,11 +698,11 @@ where
             held = Some(value);
             continue;
         }
-        match tokio::time::timeout_at(deadline, events.reserve()).await {
+        match timeout_at(deadline, events.reserve()).await {
             Ok(Ok(permit)) => permit.send(Event::Output(value)),
             Ok(Err(_)) => return local(LocalFailure::Cancelled),
             Err(_) => {
-                return match arrived_terminal(&mut responses, &overflow).await {
+                return match arrived_terminal(&mut responses, &observed, received).await {
                     Some(terminal) => {
                         *undelivered = Some(value);
                         terminal
@@ -709,34 +716,28 @@ where
 
 /// The peer's terminal if it can be read without waiting. A further response
 /// message is not read on: past the deadline it is discarded, as at any deadline.
-async fn arrived_terminal(responses: &mut Streaming<Bytes>, overflow: &Overflow) -> Option<Event> {
+async fn arrived_terminal(
+    responses: &mut Streaming<Bytes>,
+    observed: &Observed,
+    received: usize,
+) -> Option<Event> {
     let mut next = pin!(responses.message());
     match poll_fn(|cx| Poll::Ready(next.as_mut().poll(cx))).await {
-        Poll::Ready(Ok(None)) => Some(Event::Completed),
-        Poll::Ready(Err(status)) => Some(ended(&status, overflow)),
+        Poll::Ready(Ok(None)) => Some(ended(observed.end(received))),
+        Poll::Ready(Err(_)) => Some(ended(observed.failure(received))),
         Poll::Ready(Ok(Some(_))) | Poll::Pending => None,
     }
 }
 
-/// A status tonic yields while reading responses. If the watch recorded a response
-/// prefix over the grant's bound, tonic refused that message with a status of its own,
-/// whose code a server may also send. Otherwise it is classified as [`final_status`]
-/// classifies it. The two local records cannot both be present: tonic's timer covers
-/// only the wait for response headers, and the watch sees only body bytes.
-fn ended(status: &Status, overflow: &Overflow) -> Event {
-    match overflow.get() {
-        Some(bound) => local(LocalFailure::ResponseBound(bound)),
-        None => final_status(status),
-    }
-}
-
-/// A non-OK status as the terminal. tonic's own timer for this call's `grpc-timeout`
-/// is the local deadline; every other status is the peer's, code only.
-fn final_status(status: &Status) -> Event {
-    if budget::expired_locally(status) {
-        local(LocalFailure::DeadlineElapsed)
-    } else {
-        Event::Failed(Failure::Status(status.code()))
+/// How the response ended, as the terminal. Only what the server sent is its status.
+fn ended(end: End) -> Event {
+    match end {
+        End::Completed => Event::Completed,
+        End::Status(code, message) => Event::Failed(Failure::Status { code, message }),
+        End::NoStatus(why) => Event::Failed(Failure::NoStatus(why)),
+        End::Bound(bound) => local(LocalFailure::ResponseBound(bound)),
+        End::Compressed => local(LocalFailure::ResponseCompressed),
+        End::Malformed => local(LocalFailure::ResponseMalformed),
     }
 }
 

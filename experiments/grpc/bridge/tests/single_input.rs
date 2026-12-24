@@ -329,7 +329,16 @@ async fn close_with_no_value_is_the_empty_message() {
             Event::Failed(failure) => failure,
             other => panic!("{operation}: direct terminal {other:?}"),
         };
-        assert_eq!(direct, Failure::Status(Code::NotFound), "{operation}");
+        assert!(
+            matches!(
+                direct,
+                Failure::Status {
+                    code: Code::NotFound,
+                    ..
+                }
+            ),
+            "{operation}"
+        );
 
         let peer = Peer::start().await;
         let invoker = peer.invoker(InvocationLimits::default());

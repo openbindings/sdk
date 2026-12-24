@@ -16,7 +16,7 @@ use crate::{
     call::{self, Interaction},
     descriptor,
     error::{Refusal, ResolveError},
-    host::{self, LoopbackGrant},
+    host::{self, Grant},
     reflect::Reflection,
 };
 
@@ -75,8 +75,8 @@ impl GrpcBinding {
     /// With `content` present this is [`Self::resolve`]: reflection is never consulted
     /// and `grant` is not read. With `content` absent, this call decides everything
     /// before any stream is opened, and refuses without dialing: the selector grammar,
-    /// the grant's separate reflection consent ([`LoopbackGrant::authorize_reflection`])
-    /// and its coverage of the grant's metadata, no plaintext over `grpcs://`, and the
+    /// the grant's separate reflection consent ([`Grant::authorize_reflection`])
+    /// and its coverage of the grant's metadata, never plaintext over `grpcs://`, and the
     /// transport and destination decision [`Self::authorize`] makes for the call. The
     /// returned future then reflects, within the grant's deadline counted from its
     /// first poll, and binds the schema exactly as `resolve` binds embedded content.
@@ -86,7 +86,7 @@ impl GrpcBinding {
     /// borrows neither argument, so it can be spawned.
     pub fn resolve_reflecting(
         binding: &Binding,
-        grant: &LoopbackGrant,
+        grant: &Grant,
     ) -> impl Future<Output = Result<Self, ResolveError>> + Send + use<> {
         let prepared = prepare(binding, grant);
         async move {
@@ -127,7 +127,7 @@ impl GrpcBinding {
     /// attempt's time.
     pub fn attempt(
         binding: &Binding,
-        grant: &LoopbackGrant,
+        grant: &Grant,
     ) -> impl Future<Output = Result<(Self, Interaction), ResolveError>> + Send + use<> {
         let prepared = prepare(binding, grant);
         let grant = grant.clone();
@@ -159,25 +159,21 @@ impl GrpcBinding {
     /// Apply host-supplied binding context and obtain the handle the declared kind
     /// selects. Refuses before dispatch on a transport or destination it cannot
     /// authorize, or on a grant other than the one a reflected schema came under.
-    /// Builds a lazy channel, so it must run inside a Tokio runtime.
-    pub fn authorize(&self, grant: &LoopbackGrant) -> Result<Interaction, Refusal> {
+    /// Nothing is dialed before the call is dispatched.
+    pub fn authorize(&self, grant: &Grant) -> Result<Interaction, Refusal> {
         self.authorize_within(grant, Budget::FromDispatch(grant.deadline))
     }
 
     /// [`Self::authorize`], with the bound call's deadline falling as `budget` says.
-    fn authorize_within(
-        &self,
-        grant: &LoopbackGrant,
-        budget: Budget,
-    ) -> Result<Interaction, Refusal> {
+    fn authorize_within(&self, grant: &Grant, budget: Budget) -> Result<Interaction, Refusal> {
         if self
             .reflected_under
             .is_some_and(|context| context != grant.context)
         {
             return Err(Refusal::ReflectedUnderAnotherGrant);
         }
-        let destination = host::authorize(&self.location, grant)?;
-        Ok(call::interaction(self, destination, grant, budget))
+        let dial = host::authorize(&self.location, grant)?;
+        Ok(call::interaction(self, dial, grant, budget))
     }
 
     /// The binding's key in the document.
@@ -252,7 +248,7 @@ enum Prepared {
     },
 }
 
-fn prepare(binding: &Binding, grant: &LoopbackGrant) -> Result<Prepared, ResolveError> {
+fn prepare(binding: &Binding, grant: &Grant) -> Result<Prepared, ResolveError> {
     let data = source_data(binding)?;
     let (location, content) = source_parts(&data)?;
     if let Some(content) = content {

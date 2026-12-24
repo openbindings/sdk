@@ -1,6 +1,9 @@
 //! GRPC-D-02 dial addresses: `host:port`, `grpc://host:port` or `grpcs://host:port`,
 //! each with an explicit port and nothing else.
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::{
+    fmt,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+};
 
 /// Transport security an explicit scheme supplies (GRPC-P-02).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,21 +19,72 @@ pub enum Scheme {
 pub enum Host {
     /// An IPv4 literal or a bracketed IPv6 literal.
     Ip(IpAddr),
-    /// A DNS name. This prototype never resolves one.
+    /// A DNS name, looked up only when the RPC is dispatched.
     Dns(String),
+}
+
+/// One recipient: a host and a port, written `host:port`. A DNS name and an address it
+/// resolves to are different destinations. Names compare without regard to ASCII case.
+#[derive(Clone, Debug)]
+pub struct Destination {
+    host: Host,
+    port: u16,
+}
+
+impl Destination {
+    pub(crate) fn named(host: &str, port: u16) -> Result<Self, String> {
+        host_name(host).map(|host| Self { host, port })
+    }
+    /// The host.
+    pub fn host(&self) -> &Host {
+        &self.host
+    }
+    /// The port.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+impl PartialEq for Destination {
+    fn eq(&self, other: &Self) -> bool {
+        self.port == other.port
+            && match (&self.host, &other.host) {
+                (Host::Dns(a), Host::Dns(b)) => a.eq_ignore_ascii_case(b),
+                (a, b) => a == b,
+            }
+    }
+}
+impl Eq for Destination {}
+
+impl From<SocketAddr> for Destination {
+    fn from(address: SocketAddr) -> Self {
+        Self {
+            host: Host::Ip(address.ip()),
+            port: address.port(),
+        }
+    }
+}
+
+impl fmt::Display for Destination {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.host {
+            Host::Ip(ip) => SocketAddr::new(*ip, self.port).fmt(f),
+            Host::Dns(name) => write!(f, "{name}:{}", self.port),
+        }
+    }
 }
 
 /// A source `location` read as a dial address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DialAddress {
     scheme: Option<Scheme>,
-    host: Host,
-    port: u16,
+    destination: Destination,
     text: String,
 }
 
 impl DialAddress {
-    pub(crate) fn parse(location: &str) -> Result<Self, String> {
+    /// Read one of the three port-explicit forms (GRPC-D-02), or say why it is none.
+    pub fn parse(location: &str) -> Result<Self, String> {
         // One spelling per meaning: other schemes and other cases are not dial addresses.
         let (scheme, rest) = if let Some(rest) = location.strip_prefix("grpc://") {
             (Some(Scheme::Plaintext), rest)
@@ -74,8 +128,7 @@ impl DialAddress {
             .map_err(|_| format!("{port:?} is not a port number"))?;
         Ok(Self {
             scheme,
-            host,
-            port,
+            destination: Destination { host, port },
             text: location.to_owned(),
         })
     }
@@ -85,11 +138,15 @@ impl DialAddress {
     }
     /// The host.
     pub fn host(&self) -> &Host {
-        &self.host
+        &self.destination.host
     }
     /// The explicit port.
     pub fn port(&self) -> u16 {
-        self.port
+        self.destination.port
+    }
+    /// The host and port without the scheme.
+    pub fn destination(&self) -> &Destination {
+        &self.destination
     }
     /// The location exactly as the source carries it.
     pub fn as_str(&self) -> &str {

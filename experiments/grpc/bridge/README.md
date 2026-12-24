@@ -48,7 +48,7 @@ Terminal mapping. Only codes the SDK already defines are used:
 | `Event::Completed` | `Complete` |
 | `ResolveError`, `Refusal` from `authorize`/`start`, `Failure::Refused` (nothing dispatched) | `ERR_REFUSED` |
 | A second unary/server-streaming input (adapter not started; no diagnostic) | `ERR_REFUSED` |
-| Any other `Failure` (`Status(code)`, `Local(..)`) | `ERR_EXECUTION_FAILED` (makes no claim about the cause) |
+| Any other `Failure` (`Status { .. }`, `NoStatus(..)`, `Local(..)`) | `ERR_EXECUTION_FAILED` (makes no claim about the cause) |
 
 The adapter's exact outcome is reported unchanged as the attempt's local diagnostic,
 `AdapterOutcome`, via `report_diagnostic`. No gRPC status is encoded as a portable code.

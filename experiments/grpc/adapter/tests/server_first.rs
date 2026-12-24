@@ -735,10 +735,13 @@ async fn early_and_late_failure_with_input_open() {
     peer.script(Script::Deny);
     let (inputs, mut outputs) = exchange(&document, &peer.grant());
     for _ in 0..2 {
-        assert_eq!(
+        assert!(matches!(
             failure(bounded(outputs.next()).await),
-            Failure::Status(Code::PermissionDenied)
-        );
+            Failure::Status {
+                code: Code::PermissionDenied,
+                ..
+            }
+        ));
     }
     drop(inputs);
 
@@ -746,10 +749,13 @@ async fn early_and_late_failure_with_input_open() {
     peer.script(Script::GreetThenAbort);
     let (inputs, mut outputs) = exchange(&document, &peer.grant());
     expect_note(bounded(outputs.next()).await, GREETING);
-    assert_eq!(
+    assert!(matches!(
         failure(bounded(outputs.next()).await),
-        Failure::Status(Code::Aborted)
-    );
+        Failure::Status {
+            code: Code::Aborted,
+            ..
+        }
+    ));
     drop(inputs);
 
     // Late failure after the greeting and an echo: both outputs stand.
@@ -763,10 +769,13 @@ async fn early_and_late_failure_with_input_open() {
     bounded(inputs.send(&note_value("fail")))
         .await
         .expect("queued");
-    assert_eq!(
+    assert!(matches!(
         failure(bounded(outputs.next()).await),
-        Failure::Status(Code::FailedPrecondition)
-    );
+        Failure::Status {
+            code: Code::FailedPrecondition,
+            ..
+        }
+    ));
     assert_eq!(peer.end().await, End::Failed);
 
     settle().await;
@@ -795,7 +804,10 @@ async fn the_deadline_runs_from_demand_not_from_start() {
         matches!(
             &event,
             Event::Failed(Failure::Local(LocalFailure::DeadlineElapsed))
-                | Event::Failed(Failure::Status(Code::DeadlineExceeded | Code::Cancelled))
+                | Event::Failed(Failure::Status {
+                    code: Code::DeadlineExceeded | Code::Cancelled,
+                    ..
+                })
         ),
         "expected the deadline to end the exchange, got {event:?}"
     );

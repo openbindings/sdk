@@ -51,6 +51,8 @@ const EMBEDDED: &str = include_str!("fixtures/stock.obi.json");
 const LOCATION_ONLY: &str = include_str!("fixtures/stock.reflect.obi.json");
 /// Allowance for `grpc-timeout`'s unit rounding only, never for scheduling.
 const ROUNDING: Duration = Duration::from_millis(1);
+/// What connecting may take from a whole deadline before the RPC is sent.
+const CONNECTING: Duration = Duration::from_millis(900);
 /// How tonic words `CANCELLED` for its own client timer. A synthetic peer sends it too.
 const PEER_MESSAGE: &str = "Timeout expired";
 /// Longer than every deadline here. Never waited for: the client gives up first.
@@ -395,6 +397,11 @@ async fn terminal(mut outputs: Outputs) -> Event {
     }
 }
 
+/// Whether `sent` is all of `deadline` but the time spent connecting.
+fn whole(sent: Duration, deadline: Duration) -> bool {
+    sent <= deadline && sent > deadline - CONNECTING
+}
+
 fn completed(event: &Event) -> bool {
     matches!(event, Event::Completed)
 }
@@ -407,7 +414,13 @@ fn deadline_elapsed(event: &Event) -> bool {
 }
 
 fn peer_cancelled(event: &Event) -> bool {
-    matches!(event, Event::Failed(Failure::Status(Code::Cancelled)))
+    matches!(
+        event,
+        Event::Failed(Failure::Status {
+            code: Code::Cancelled,
+            ..
+        })
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -426,7 +439,7 @@ async fn reflection_time_is_charged_to_the_call_only_under_an_attempt() {
         .expect("reflected");
     let outcome = lookup(reflected.authorize(&grant).expect("authorized")).await;
     assert!(completed(&outcome), "{outcome:?}");
-    assert_eq!(server.calls.timeout(0), DEADLINE);
+    assert!(whole(server.calls.timeout(0), DEADLINE));
 
     // Attempt: the call gets only what reflection left.
     let (_, call) = attempt(&document, "lookup.rpc", &grant)
@@ -477,7 +490,7 @@ async fn a_fallback_spends_the_same_budget_and_never_renews_it() {
         .expect("reflected");
     let outcome = lookup(reflected.authorize(&grant).expect("authorized")).await;
     assert!(completed(&outcome), "{outcome:?}");
-    assert_eq!(server.calls.timeout(0), DEADLINE);
+    assert!(whole(server.calls.timeout(0), DEADLINE));
     let (_, call) = attempt(&document, "lookup.rpc", &grant)
         .await
         .expect("attempted");
@@ -517,10 +530,8 @@ async fn a_spent_attempt_is_never_dispatched_and_never_extended() {
     // Authorizing the same binding again is another invocation, with a whole deadline from dispatch.
     let outcome = lookup(reflected.authorize(&grant).expect("authorized")).await;
     assert!(completed(&outcome), "{outcome:?}");
-    assert_eq!(
-        (server.calls.count(), server.calls.timeout(0)),
-        (1, DEADLINE)
-    );
+    assert_eq!(server.calls.count(), 1);
+    assert!(whole(server.calls.timeout(0), DEADLINE));
 }
 
 #[tokio::test]
@@ -571,8 +582,8 @@ async fn supplied_content_and_consent_checks_stay_as_in_the_reference() {
     assert_eq!(binding.path(), "/local.b1.Stock/Lookup");
     let outcome = lookup(call).await;
     assert!(completed(&outcome), "{outcome:?}");
-    // Exactly the grant's span: counted from dispatch, as `authorize` counts it.
-    assert_eq!(server.calls.timeout(0), DEADLINE);
+    // The grant's span: counted from dispatch, as `authorize` counts it.
+    assert!(whole(server.calls.timeout(0), DEADLINE));
     // The call's own destination check refuses before anything is dialed.
     let elsewhere = SocketAddr::from(([127, 0, 0, 1], server.addr.port().wrapping_add(1)));
     let elsewhere = LoopbackGrant::new(elsewhere, DEADLINE).expect("loopback grant");

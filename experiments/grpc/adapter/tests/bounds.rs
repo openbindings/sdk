@@ -518,7 +518,13 @@ async fn an_over_bound_response_is_local_and_a_sent_out_of_range_stays_the_serve
     inputs.send(&note("range")).await.expect("sent");
     let event = next(&mut outputs).await;
     assert!(
-        matches!(event, Event::Failed(Failure::Status(Code::OutOfRange))),
+        matches!(
+            event,
+            Event::Failed(Failure::Status {
+                code: Code::OutOfRange,
+                ..
+            })
+        ),
         "{event:?}"
     );
     drop(inputs);
@@ -529,7 +535,13 @@ async fn an_over_bound_response_is_local_and_a_sent_out_of_range_stays_the_serve
         start_single(&lookup, &grant, &json(r#"{"sku":"range"}"#)).expect("dispatched");
     let event = next(&mut outputs).await;
     assert!(
-        matches!(event, Event::Failed(Failure::Status(Code::OutOfRange))),
+        matches!(
+            event,
+            Event::Failed(Failure::Status {
+                code: Code::OutOfRange,
+                ..
+            })
+        ),
         "{event:?}"
     );
 

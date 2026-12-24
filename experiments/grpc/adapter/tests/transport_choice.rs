@@ -12,10 +12,11 @@
 //! external service.
 //!
 //! Rows marked `[record]` go to stderr (`-- --nocapture`). The assertions pin the
-//! accepted rule: a plaintext election never downgrades `grpcs://`. With no TLS
-//! transport, `grpcs://` is refused as `TransportNotCovered` on every route, elected
-//! or not, at any recipient, before any accept, RPC or metadata. A bare address still
-//! needs the election, and `grpc://` still dials, only the authorized recipient.
+//! accepted rule: a plaintext election never downgrades `grpcs://`. With the election
+//! it is refused on every route, at any recipient, before any accept. Without, it is
+//! dialed as TLS once, and these listeners, which have no TLS, are sent no RPC. A bare
+//! address still needs the election, and `grpc://` still dials, only the authorized
+//! recipient. `tls.rs` holds the listeners that do have TLS.
 use std::{
     net::SocketAddr,
     pin::Pin,
@@ -27,7 +28,10 @@ use std::{
     time::Duration,
 };
 
-use grpc_kind_trial::{Event, GrpcBinding, Interaction, LoopbackGrant, Refusal, ResolveError};
+use grpc_kind_trial::{
+    ConnectFailure, Event, Failure, GrpcBinding, Interaction, LocalFailure, LoopbackGrant,
+    ReflectionFailure, Refusal, ResolveError,
+};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost_types::FileDescriptorSet;
 use tokio::net::TcpListener;
@@ -323,6 +327,8 @@ enum Outcome {
     /// Reflection's own consent refused. No case here expects it: consent always
     /// covers the grant, so seeing it means the transport decision was bypassed.
     ReflectionNotAuthorized,
+    /// Dialed, and TLS failed: a local failure, and nothing after it.
+    NoTls,
     /// Dispatched: `{"count":7}`, then `Completed`.
     Completed,
     /// Anything else the caller observed.
@@ -349,6 +355,9 @@ async fn run(route: Route, location: &str, grant: &LoopbackGrant) -> Outcome {
         Ok(interaction) => lookup(interaction).await,
         Err(ResolveError::Refused(refusal)) => Outcome::Refused(refusal),
         Err(ResolveError::ReflectionNotAuthorized(_)) => Outcome::ReflectionNotAuthorized,
+        Err(ResolveError::Reflection(ReflectionFailure::NotConnected(ConnectFailure::Tls))) => {
+            Outcome::NoTls
+        }
         Err(other) => Outcome::Other(vec![format!("{other:?}")]),
     }
 }
@@ -378,6 +387,9 @@ async fn lookup(interaction: Interaction) -> Outcome {
         {
             Outcome::Completed
         }
+        [Event::Failed(Failure::Local(LocalFailure::NotConnected(ConnectFailure::Tls)))] => {
+            Outcome::NoTls
+        }
         _ => Outcome::Other(seen.iter().map(|event| format!("{event:?}")).collect()),
     }
 }
@@ -403,15 +415,19 @@ fn dispatched_to(addr: SocketAddr, route: Route, accepted: usize, seen: &[Seen])
 fn transport(form: Form, elect: bool) -> Option<Refusal> {
     match (form, elect) {
         (Form::Bare, false) => Some(Refusal::TransportElectionRequired),
-        // TLS, not covered: the election never downgrades it.
-        (Form::Grpcs, _) => Some(Refusal::TransportNotCovered),
-        (Form::Bare, true) | (Form::Grpc, _) => None,
+        // The election never downgrades TLS.
+        (Form::Grpcs, true) => Some(Refusal::TransportConflict),
+        (Form::Bare, true) | (Form::Grpc, _) | (Form::Grpcs, false) => None,
     }
 }
 
 /// What every route does with the location's listener granted.
 fn matched(form: Form, elect: bool) -> Outcome {
-    transport(form, elect).map_or(Outcome::Completed, Outcome::Refused)
+    let dialed = match form {
+        Form::Grpcs => Outcome::NoTls,
+        Form::Bare | Form::Grpc => Outcome::Completed,
+    };
+    transport(form, elect).map_or(dialed, Outcome::Refused)
 }
 
 #[tokio::test]
@@ -431,6 +447,7 @@ async fn transport_choice_on_the_wire_for_the_call_and_for_reflection() {
                 );
                 let wire = match got {
                     Outcome::Completed => dispatched_to(server.addr, route, accepted, &seen),
+                    Outcome::NoTls => accepted == 1 && seen.is_empty(),
                     _ => accepted == 0 && seen.is_empty(),
                 };
                 if got != want || !wire {
@@ -449,9 +466,8 @@ async fn transport_choice_on_the_wire_for_the_call_and_for_reflection() {
 }
 
 #[tokio::test]
-async fn grpcs_is_refused_alike_with_and_without_the_election() {
-    // Both grants on one listener: the election adds nothing a grpcs:// location
-    // accepts, on any route, and neither grant reaches the wire.
+async fn grpcs_never_becomes_plaintext_with_or_without_the_election() {
+    // Both grants on one listener that has no TLS: neither brings it an RPC or a retry.
     let server = Listener::start().await;
     let location = Form::Grpcs.location(server.addr);
     for route in Route::ALL {
@@ -460,14 +476,14 @@ async fn grpcs_is_refused_alike_with_and_without_the_election() {
         assert_eq!(
             (&plain, &elected),
             (
-                &Outcome::Refused(Refusal::TransportNotCovered),
-                &Outcome::Refused(Refusal::TransportNotCovered)
+                &Outcome::NoTls,
+                &Outcome::Refused(Refusal::TransportConflict)
             ),
             "{route:?}"
         );
     }
     let (accepted, seen) = server.settled().await;
-    assert_eq!((accepted, seen.len()), (0, 0), "{seen:?}");
+    assert_eq!((accepted, seen.len()), (Route::ALL.len(), 0), "{seen:?}");
 }
 
 #[tokio::test]
@@ -483,7 +499,7 @@ async fn mismatched_local_authority_reaches_neither_paired_listener() {
                 || {
                     Outcome::Refused(Refusal::DestinationMismatch {
                         location: location.clone(),
-                        authorized: granted.addr,
+                        authorized: granted.addr.into(),
                     })
                 },
                 Outcome::Refused,

@@ -334,7 +334,13 @@ async fn operation_selection_delegates_unary_and_matches_direct() {
         .start(None)
         .expect("dispatched");
     let direct = direct_failure(bounded(absent.next()).await);
-    assert_eq!(direct, Failure::Status(Code::NotFound));
+    assert!(matches!(
+        direct,
+        Failure::Status {
+            code: Code::NotFound,
+            ..
+        }
+    ));
     let call = invoker
         .invoke(by_name(&document, "lookup"), CancellationToken::new())
         .expect("admitted");
@@ -463,7 +469,13 @@ async fn late_failure_keeps_earlier_output() {
         .await
         .expect("queued");
     let direct = direct_failure(bounded(outputs.next()).await);
-    assert_eq!(direct, Failure::Status(Code::FailedPrecondition));
+    assert!(matches!(
+        direct,
+        Failure::Status {
+            code: Code::FailedPrecondition,
+            ..
+        }
+    ));
     assert_eq!(server.exchange_end().await, "failed");
 
     let invoker = DefaultOperationInvoker::new(Bridge::new(server.grant()));
