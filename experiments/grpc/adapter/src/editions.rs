@@ -78,6 +78,9 @@ pub(crate) struct File {
     pub extension: Vec<Field>,
     #[prost(message, optional, tag = "8")]
     pub options: Option<FileOptions>,
+    /// The comments, which a source pull describes operations with.
+    #[prost(message, optional, tag = "9")]
+    pub source_code_info: Option<prost_types::SourceCodeInfo>,
     #[prost(string, optional, tag = "12")]
     pub syntax: Option<String>,
     #[prost(int32, optional, tag = "14")]

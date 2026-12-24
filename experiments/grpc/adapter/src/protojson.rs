@@ -933,14 +933,19 @@ fn check_members(root: Slot, value: JsonRef<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// What the library changes on the way instead of refusing it: digits below a nanosecond, and
-/// `FieldMask` paths that are empty or in the wrong case (GRPC-P-64).
+/// What the library changes on the way instead of refusing it: digits below a nanosecond, a leap
+/// second, which a `Timestamp` cannot hold, and `FieldMask` paths that are empty or in the wrong
+/// case (GRPC-P-64).
 fn check_text(name: &str, text: &str) -> Result<(), String> {
     match name {
         "google.protobuf.Timestamp" | "google.protobuf.Duration" => {
             let fraction = text.split_once('.').map_or("", |(_, fraction)| fraction);
             if fraction.bytes().take_while(u8::is_ascii_digit).count() > 9 {
                 return Err(format!("{text:?} is finer than a nanosecond"));
+            }
+            // `1972-06-30T23:59:60Z`
+            if name == "google.protobuf.Timestamp" && text.get(16..19) == Some(":60") {
+                return Err(format!("{text:?} is a leap second"));
             }
         }
         "google.protobuf.FieldMask" => {

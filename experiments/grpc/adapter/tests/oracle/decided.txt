@@ -138,3 +138,4 @@ vals.p3.Names	wire	0d00000000	refused
 vals.p2.Enums	wire	08010809	{}
 vals.p2.Enums	wire	3201742809	{}
 vals.e23.Enums	wire	2a01742009	{}
+vals.mixed.Bag	wire	1a0408010809	{"old":{}}
