@@ -236,9 +236,12 @@ impl Supplied {
     }
 
     /// Whether this context says by itself how to connect. Anything given for TLS elects
-    /// it, except a server name, which means nothing without it.
+    /// it (GRPC-P-49).
     pub(crate) fn settles_transport(&self) -> bool {
-        self.transport.is_some() || self.tls.ca.is_some() || self.tls.identity.is_some()
+        self.transport.is_some()
+            || self.tls.ca.is_some()
+            || self.tls.identity.is_some()
+            || self.tls.server_name.is_some()
     }
 }
 

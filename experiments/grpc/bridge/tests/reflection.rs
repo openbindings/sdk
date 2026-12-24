@@ -581,6 +581,22 @@ async fn tls_material_in_the_context_is_used_for_reflection_and_the_call() {
             assert_eq!(got.account, Some(expected));
         }
     }
+    // A server name elects TLS too, so the bare address is no question. The name is what
+    // the certificate is checked against.
+    let (ca, other) = (context(CA, true), "other.example");
+    let named = ca.replacen(
+        r#""tls":{"#,
+        &format!(r#""tls":{{"serverName":"{other}","#),
+        1,
+    );
+    let bare = self::document(LOCATION_ONLY, &peer.address.to_string());
+    let got = call(&peer.invoker(), request(&bare, "lookup", Some(&named)), TEA).await;
+    let mismatch = ReflectionFailure::NotConnected(ConnectFailure::Certificate);
+    let expected = AdapterOutcome::Unresolved(ResolveError::Reflection(mismatch));
+    assert_eq!(got.account, Some(expected));
+    let alone = r#"{"reflection":true,"tls":{"serverName":"localhost"}}"#;
+    let got = call(&peer.invoker(), request(&bare, "lookup", Some(alone)), TEA).await;
+    assert_eq!(got.code(), "ERR_REFUSED", "never a question about TLS");
     // Half an identity is a mistake to name, never a call without one.
     let got = lookup(r#"{"reflection":true,"tls":{"clientKey":"x"}}"#).await;
     assert!(matches!(got.account, Some(AdapterOutcome::Context(_))));

@@ -842,6 +842,45 @@ async fn a_plaintext_election_beside_tls_is_refused_before_any_dial() {
     assert_eq!(server.settled().await, Wire::default());
 }
 
+/// The grant's target replaces the source's location for the call and for reflection, and
+/// the source's `grpcs://` still requires TLS of it (G-080, G-102).
+#[tokio::test]
+async fn a_replaced_target_is_reached_over_the_tls_its_source_requires() {
+    for route in Route::ALL {
+        let source = Listener::start(Peer::Grpc).await;
+        // Its own case is kept in the authority, and the scheme's does not matter (G-029).
+        for scheme in ["", "GRPCS://"] {
+            let server = Listener::start(Peer::Grpc).await;
+            let authority = format!("LocalHost:{}", server.addr.port());
+            let target = format!("{scheme}{authority}");
+            let grant = Grant::replacing(&target, DEADLINE).expect("a target");
+            let got = run(route, &source.grpcs(), &trust(marked(grant), CA)).await;
+            let wire = server.settled().await;
+            assert_eq!(got, Outcome::Completed, "{target} {route:?}: {wire:?}");
+            assert_eq!(wire, completed(route, &authority), "{target} {route:?}");
+        }
+        // No TLS material: a bare target is still TLS, here refused by the system's trust.
+        let server = Listener::start(Peer::Grpc).await;
+        let bare = Grant::replacing(&server.addr.to_string(), DEADLINE).expect("a target");
+        assert_eq!(
+            run(route, &source.grpcs(), &marked(bare)).await,
+            Outcome::Unconnected(ConnectFailure::Certificate),
+            "{route:?}"
+        );
+        // One that says plaintext reaches nobody.
+        let server = Listener::start(Peer::Grpc).await;
+        let plaintext = format!("grpc://{}", server.addr);
+        let plaintext = Grant::replacing(&plaintext, DEADLINE).expect("a target");
+        assert_eq!(
+            run(route, &source.grpcs(), &marked(plaintext)).await,
+            Outcome::Refused(Refusal::TransportConflict),
+            "{route:?}"
+        );
+        assert_eq!(server.settled().await, Wire::default(), "{route:?}");
+        assert_eq!(source.settled().await, Wire::default(), "{route:?}");
+    }
+}
+
 /// TLS material makes `grpc://` and a bare address TLS, on every route. Nothing is sent
 /// in the clear first.
 #[tokio::test]

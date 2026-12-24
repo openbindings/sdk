@@ -29,7 +29,7 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    ConnectFailure, Event, Failure, GrpcBinding, Interaction, LocalFailure, LoopbackGrant,
+    ConnectFailure, Event, Failure, Grant, GrpcBinding, Interaction, LocalFailure,
     ReflectionFailure, Refusal, ResolveError,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
@@ -303,8 +303,8 @@ fn provided_set() -> FileDescriptorSet {
 /// One binding context for every route: the marker, the election if any, and
 /// reflection consent covering the marker. Consent is not read with supplied
 /// descriptors.
-fn grant(destination: SocketAddr, elect: bool) -> LoopbackGrant {
-    let grant = LoopbackGrant::new(destination, DEADLINE)
+fn grant(destination: SocketAddr, elect: bool) -> Grant {
+    let grant = Grant::new(destination, DEADLINE)
         .expect("loopback grant")
         .with_metadata(MARKER_KEY, MARKER)
         .expect("marker metadata");
@@ -335,7 +335,7 @@ enum Outcome {
     Other(Vec<String>),
 }
 
-async fn run(route: Route, location: &str, grant: &LoopbackGrant) -> Outcome {
+async fn run(route: Route, location: &str, grant: &Grant) -> Outcome {
     let document = document(route.fixture(), location);
     let binding = document.binding(KEY).expect("binding key");
     let interaction = match route {

@@ -24,6 +24,7 @@ identifier included.
 | `src/protojson_examples.rs` | Test only: ordinary values through that conversion, both ways, in memory. |
 | `src/address.rs` | GRPC-D-02 dial-address grammar. |
 | `src/host.rs`, `src/tls.rs` | Host-supplied binding context (`Grant`) and the single transport/target decision; its TLS material. |
+| `src/lookup.rs` | What a message needs beyond the reflected schema: `Any` types and extensions, asked for once for each binding. |
 | `src/connect.rs` | The connection: name lookup, TCP, TLS, HTTP/2. One per RPC, and one per reflection resolution. |
 | `src/budget.rs`, `src/bound.rs` | When the deadline falls; what the server sent, recorded before tonic reads it. |
 | `src/call.rs`, `src/error.rs` | Adapter: one typed handle per declared method kind, one RPC per invocation; its outcomes. |
@@ -32,6 +33,7 @@ identifier included.
 | `tests/transport_choice.rs` | What each location form sends, with and without a plaintext election, for the call and for reflection. |
 | `tests/tls.rs` | Certificates, names, client identity and refusals against a listener that has TLS. One ignored test asks for a name and is for a sandbox without lookups. |
 | `tests/outcomes.rs` | Scripted answers: what is the server's status and what is not, for the call and for reflection. |
+| `tests/lookup.rs` | `Any` types and extensions asked for by reflection, and lookups that fail, stall or are given up. |
 | `tests/connection.rs`, `sockets.rs` | A call or resolution that ends leaves no connection, whatever ends it. |
 | `tests/metadata.rs`, `bounds.rs`, `acceptance.rs`, `syntax.rs` | Metadata grants, message bounds, regressions for both, declared `syntax`. |
 | `tests/server_first.rs` | Bidirectional dispatch on output demand. |
@@ -146,29 +148,33 @@ These are the prototype's choices, open to change.
 4. **Dropping unclosed `Inputs` cancels the RPC.** It never half-closes, so a partial
    input sequence is never presented as complete. Implementation: the request stream
    yields an item that makes the encoder fail, which resets the HTTP/2 stream.
-5. **Target override not implemented.** The location's host and port must equal the one
-   destination the grant authorizes, an address or a DNS name, or the call is refused as
-   `DestinationMismatch`. A name never stands for the address it resolves to, nor the
+5. **Target point.** The location's host and port must equal the one destination the
+   grant authorizes, an address or a DNS name, or the call is refused as
+   `DestinationMismatch`. `Grant::replacing(target, ..)` sends to its own target instead of
+   the location, for the call and for reflection. The kind text leaves open what a
+   `grpcs://` location then requires. Here it still requires TLS: a bare target gets it and
+   a `grpc://` target is refused (`effective_scheme` in `src/host.rs`, and nowhere else). A name never stands for the address it resolves to, nor the
    reverse. A granted name is looked up at dispatch, within the deadline, and its addresses
    are tried in order, the next after 250 ms or a failure.
-6. **Transport point.** `grpcs://` is always TLS. A CA, a client identity or `elect_tls()`
-   makes `grpc://` and a bare address TLS too. An election of plaintext beside any of these
-   is refused as `TransportConflict`, and so is a server name to verify on a connection that
-   is not TLS. Without them a bare address needs the election; `grpc://` does not.
+6. **Transport point.** `grpcs://` is always TLS. A CA, a client identity, a server name or
+   `elect_tls()` makes `grpc://` and a bare address TLS too. An election of plaintext beside any of these
+   is refused as `TransportConflict`. Without them a bare address needs the election; `grpc://` does not.
    Transport is decided before the destination, in one synchronous step before anything is
    dialed, shared by the call and reflection. A TLS failure ends the call; nothing is sent
    in plaintext after it. Without a CA the operating system's trust decides, as in `ob`.
-   The authority sent is the location's host and port, whatever name is verified.
-7. **Single-response kinds.** The value is held and delivered only on final status `OK`.
-   Zero or more than one response message is a local `ResponseCardinality` failure.
+   The authority sent is the target's host and port, whatever name is verified.
+7. **Single-response kinds.** The message is held until the final status and is read only on
+   `OK`. Any other status decides, also over a message that cannot be read, and zero or more
+   than one message is then a local `ResponseCardinality` failure.
 8. **Deadline is required.** It runs from dispatch, rides as `grpc-timeout` and is also
-   enforced locally. Expiry cancels the RPC. Under `attempt` with a location-only source,
+   enforced locally. Expiry cancels the RPC, unless its whole answer had arrived: that answer
+   stands, however late the caller reads it. Under `attempt` with a location-only source,
    one instant fixed at the first poll covers both reflection and the call. If it has
    passed, the call is not dispatched and ends as a local `DeadlineElapsed`.
 9. **Metadata.** Only explicitly granted entries are sent: key grammar enforced,
    `grpc-` refused, binary only under `-bin`. Transport-owned keys (such as `te`,
-   `content-type`, `connection` and `host`) and empty or non-printable ASCII values are
-   refused at the grant. `Debug` shows keys, never values. tonic still adds its own
+   `content-type`, `connection` and `host`) and values that are empty, not printable ASCII or
+   have a space at either end are refused at the grant. `Debug` shows keys, never values. tonic still adds its own
    protocol headers (`te`, `content-type`, `grpc-timeout`), and this crate its `user-agent`.
 10. **Bounds.** Input nesting is limited to 100 levels (protobuf's default recursion
     limit). Messages are limited to 4 MiB unless the grant says otherwise, and exceeding
@@ -177,11 +183,15 @@ These are the prototype's choices, open to change.
     caps nesting at 128.
 11. **Reflection is separately authorized.** `Grant::authorize_reflection()`
     covers the metadata added so far; metadata added later refuses reflection before
-    dialing. `v1` is tried first, and `v1alpha` only after a status `UNIMPLEMENTED` that the
-    server itself sent, decided in one place (`Access::run`). The closure is limited to 4,096
+    dialing. `v1` is tried first, and `v1alpha` only when the server says it does not
+    implement `v1`, by its own status `UNIMPLEMENTED` or by HTTP 404 without one, decided in one place (`Access::run`). The closure is limited to 4,096
     files and 16 MiB encoded, against a hostile server and far above any honest service we
     know of. A reflected binding can be authorized only under the same grant or a clone of
     it.
+    A type that an `Any` names, or an extension that an input names or a response numbers,
+    is asked for when a message needs it, under the same grant and within the call's
+    deadline. An input that needs one is refused before the bound RPC opens. A unary or
+    server-streaming call then reports the refusal through its outputs.
 12. **One connection per RPC.** It is made at dispatch and closed when the RPC ends, at the
     latest one second later if the server no longer reads. Nothing is dialed or sent twice.
 
@@ -194,7 +204,7 @@ All of these are refused before dispatch unless noted:
 - Location-only sources through `resolve`. Reflection needs `resolve_reflecting` or
   `attempt` (decision 11).
 - String `content` (single-file `.proto` text).
-- Target override; proxies; connection reuse between calls.
+- Proxies; connection reuse between calls.
 - Any descriptor set carrying an Editions file, or a file with an explicitly empty
   `syntax`. The whole set is withheld, because prost-reflect 0.16.5 cannot build it.
   Groups and required presence are checked and refused per the candidate.
@@ -221,6 +231,10 @@ cargo test --locked
 
 The first build fetches the locked crates and the pinned SDK revision. Once they are fetched,
 add `--offline`. The tests bind 127.0.0.1 only.
+
+`python3 faults.py` puts each of a list of deliberate faults into the code, one at a time, and
+passes only if the test that guards against it then fails. The workflow `grpc-experiment.yml`
+runs the tests on Linux and Windows and the faults on Linux.
 
 ### Enum values behind public imports
 

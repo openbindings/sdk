@@ -20,8 +20,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Event, Failure, GrpcBinding, Interaction, LocalFailure, LoopbackGrant, Outputs,
-    ReflectionFailure, ReflectionVersion, Refusal, ResolveError,
+    Event, Failure, Grant, GrpcBinding, Interaction, LocalFailure, Outputs, ReflectionFailure,
+    ReflectionVersion, Refusal, ResolveError,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost::Message as _;
@@ -324,8 +324,8 @@ fn document(fixture: &str, port: u16) -> ConformantDocument {
 }
 
 /// A grant that also authorizes reflection, with no metadata.
-fn consent(addr: SocketAddr, deadline: Duration) -> LoopbackGrant {
-    LoopbackGrant::new(addr, deadline)
+fn consent(addr: SocketAddr, deadline: Duration) -> Grant {
+    Grant::new(addr, deadline)
         .expect("loopback grant")
         .authorize_reflection()
 }
@@ -334,7 +334,7 @@ fn consent(addr: SocketAddr, deadline: Duration) -> LoopbackGrant {
 async fn reflect(
     document: &ConformantDocument,
     key: &str,
-    grant: &LoopbackGrant,
+    grant: &Grant,
 ) -> Result<GrpcBinding, ResolveError> {
     let pending =
         GrpcBinding::resolve_reflecting(&document.binding(key).expect("binding key"), grant);
@@ -344,7 +344,7 @@ async fn reflect(
 async fn attempt(
     document: &ConformantDocument,
     key: &str,
-    grant: &LoopbackGrant,
+    grant: &Grant,
 ) -> Result<(GrpcBinding, Interaction), ResolveError> {
     let pending = GrpcBinding::attempt(&document.binding(key).expect("binding key"), grant);
     pending.await
@@ -575,7 +575,7 @@ async fn supplied_content_and_consent_checks_stay_as_in_the_reference() {
     const DEADLINE: Duration = Duration::from_secs(4);
     let server = Loopback::start(Version::Serve(Duration::ZERO), Version::Absent).await;
     // Content present: no reflection consent is needed, and none is consulted.
-    let plain = LoopbackGrant::new(server.addr, DEADLINE).expect("loopback grant");
+    let plain = Grant::new(server.addr, DEADLINE).expect("loopback grant");
     let (binding, call) = attempt(&server.embedded(), "lookup.rpc", &plain)
         .await
         .expect("attempted");
@@ -586,7 +586,7 @@ async fn supplied_content_and_consent_checks_stay_as_in_the_reference() {
     assert!(whole(server.calls.timeout(0), DEADLINE));
     // The call's own destination check refuses before anything is dialed.
     let elsewhere = SocketAddr::from(([127, 0, 0, 1], server.addr.port().wrapping_add(1)));
-    let elsewhere = LoopbackGrant::new(elsewhere, DEADLINE).expect("loopback grant");
+    let elsewhere = Grant::new(elsewhere, DEADLINE).expect("loopback grant");
     let refused = attempt(&server.embedded(), "lookup.rpc", &elsewhere)
         .await
         .expect_err("refused");

@@ -12,8 +12,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Code, Event, Failure, GrpcBinding, Inputs, Interaction, LocalFailure, LoopbackGrant,
-    MessageBound, Outputs, ReflectionFailure, Refusal, ResolveError, SendError,
+    Code, Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, MessageBound,
+    Outputs, ReflectionFailure, Refusal, ResolveError, SendError,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost::Message as _;
@@ -233,8 +233,8 @@ impl Loopback {
     }
 
     /// Reflection consent with `deadline`, bounded at exactly the reflection answer.
-    fn grant(&self, deadline: Duration) -> LoopbackGrant {
-        LoopbackGrant::new(self.addr, deadline)
+    fn grant(&self, deadline: Duration) -> Grant {
+        Grant::new(self.addr, deadline)
             .expect("loopback grant")
             .with_max_message_bytes(self.bound)
             .authorize_reflection()
@@ -263,7 +263,7 @@ fn document(fixture: &str, port: u16) -> ConformantDocument {
 async fn attempt(
     document: &ConformantDocument,
     key: &str,
-    grant: &LoopbackGrant,
+    grant: &Grant,
 ) -> Result<(GrpcBinding, Interaction), ResolveError> {
     let pending = GrpcBinding::attempt(&document.binding(key).expect("binding key"), grant);
     pending.await
@@ -463,7 +463,7 @@ async fn a_spent_attempt_still_refuses_an_over_bound_input_by_its_size() {
 async fn an_attempts_reflection_answer_over_the_bound_is_local_and_dispatches_nothing() {
     let server = Loopback::start().await;
     let document = server.location_only();
-    let under = LoopbackGrant::new(server.addr, DEADLINE)
+    let under = Grant::new(server.addr, DEADLINE)
         .expect("loopback grant")
         .with_max_message_bytes(server.bound - 1)
         .authorize_reflection();

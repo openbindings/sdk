@@ -16,8 +16,7 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    GrantError, GrpcBinding, Host, LoopbackGrant, PROTOTYPE_KIND, Refusal, ResolveError, Scheme,
-    Shape,
+    Grant, GrantError, GrpcBinding, Host, PROTOTYPE_KIND, Refusal, ResolveError, Scheme, Shape,
 };
 use openbindings::{ConformantDocument, Document, Edit, JsonKind, JsonRef, JsonValue};
 
@@ -84,9 +83,9 @@ fn resolve(document: &ConformantDocument, key: &str) -> Result<GrpcBinding, Reso
     GrpcBinding::resolve(&binding)
 }
 
-fn grant(destination: &str, plaintext: bool) -> LoopbackGrant {
+fn grant(destination: &str, plaintext: bool) -> Grant {
     let destination: SocketAddr = destination.parse().expect("socket address");
-    let grant = LoopbackGrant::new(destination, DEADLINE).unwrap_or_else(|error| panic!("{error}"));
+    let grant = Grant::new(destination, DEADLINE).unwrap_or_else(|error| panic!("{error}"));
     if plaintext {
         grant.elect_plaintext()
     } else {
@@ -95,7 +94,7 @@ fn grant(destination: &str, plaintext: bool) -> LoopbackGrant {
 }
 
 /// Authorize and drop the handle undriven: no RPC is opened.
-fn authorize(grpc: &GrpcBinding, grant: &LoopbackGrant) -> Result<(), Refusal> {
+fn authorize(grpc: &GrpcBinding, grant: &Grant) -> Result<(), Refusal> {
     grpc.authorize(grant).map(drop)
 }
 
@@ -553,7 +552,20 @@ const LOCATIONS: &[(&str, &str, Dial)] = &[
     ("L-101", "grpc://127.0.0.1", None),
     ("L-102", "127.0.0.1", None),
     ("L-103", "http://127.0.0.1:50051", None),
-    ("L-104", "GRPC://127.0.0.1:50051", None),
+    // The kind's G-029: the scheme compares ignoring case.
+    (
+        "L-104",
+        "GRPC://127.0.0.1:50051",
+        Some((Some(Scheme::Plaintext), "127.0.0.1", false, 50051)),
+    ),
+    // The kind's G-024.
+    ("L-115", "grpc://127.0.0.1:0", None),
+    // GRPC-D-02: one to five digits, whatever the first is.
+    (
+        "L-201",
+        "grpc://127.0.0.1:080",
+        Some((Some(Scheme::Plaintext), "127.0.0.1", false, 80)),
+    ),
     ("L-105", "dns:///127.0.0.1:50051", None),
     ("L-106", "unix:///tmp/stock.sock", None),
     ("L-107", "grpc://127.0.0.1:50051/", None),
@@ -629,43 +641,6 @@ fn location_cases() {
             };
             incorrect.push(format!("{id} {location:.80?}: expected {want:?}, {got}"));
         }
-    }
-    // L-201 is pending (Q-06): a leading-zero port may be refused or read as decimal.
-    let document = edit(
-        &base,
-        &[set(
-            "/sources/rpc/data/location",
-            r#""grpc://127.0.0.1:080""#,
-        )],
-    );
-    match resolve(&conformant(&document, "L-201"), "lookupStock.rpc") {
-        Ok(grpc) => {
-            assert_eq!(grpc.location().port(), 80, "L-201");
-            eprintln!("locations: pending L-201: leading-zero port accepted as 80");
-        }
-        Err(ResolveError::Location(_)) => eprintln!("locations: pending L-201: refused"),
-        Err(error) => incorrect.push(format!("L-201: refused as {error:?}")),
-    }
-    // L-115 is unresolved: the draft does not say whether port 0 is a syntax error or
-    // valid syntax that no grant can authorize. Only the syntax verdict is observed here;
-    // an acceptance is not evidence of a dial capability, and authorization is not run.
-    let document = edit(
-        &base,
-        &[set("/sources/rpc/data/location", r#""grpc://127.0.0.1:0""#)],
-    );
-    match resolve(&conformant(&document, "L-115"), "lookupStock.rpc") {
-        Ok(grpc)
-            if grpc.location().port() == 0 && grpc.location().as_str() == "grpc://127.0.0.1:0" =>
-        {
-            eprintln!(
-                "locations: unresolved L-115: port 0 accepted as syntax; authorization not inferred"
-            )
-        }
-        Ok(grpc) => incorrect.push(format!("L-115: accepted as {:?}", grpc.location())),
-        Err(ResolveError::Location(_)) => {
-            eprintln!("locations: unresolved L-115: port 0 refused as syntax")
-        }
-        Err(error) => incorrect.push(format!("L-115: refused as {error:?}")),
     }
     assert!(
         incorrect.is_empty(),

@@ -348,7 +348,7 @@ impl Catalog {
         let listed = access.run(&Listing, deadline).await?;
         Ok(Reflected {
             catalog: Self {
-                pool: listed.closure.into_pool()?,
+                pool: listed.closure.pool()?,
             },
             described: listed.described,
             undescribed: listed.undescribed,

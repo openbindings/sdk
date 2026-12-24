@@ -22,15 +22,17 @@ use crate::{
 
 const DEFAULT_MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 
-/// Keys the transport owns: the stack replaces `te`, `content-type` and `user-agent`;
+/// Keys the transport owns (GRPC-P-54): the stack sets `te`, `content-type`,
+/// `content-length` and `user-agent`;
 /// HTTP/2 forbids the connection-specific `connection`, `keep-alive`,
 /// `proxy-connection`, `transfer-encoding` and `upgrade` (RFC 9113 §8.2.2); and `host`
 /// would name an authority beside the authorized `:authority` (§8.3.1). A granted value
 /// would not ride as granted, or would ride to another recipient, so these are refused
 /// like `grpc-`.
-const PROTOCOL_OWNED_KEYS: [&str; 9] = [
+const PROTOCOL_OWNED_KEYS: [&str; 10] = [
     "te",
     "content-type",
+    "content-length",
     "user-agent",
     "connection",
     "keep-alive",
@@ -45,13 +47,12 @@ const PROTOCOL_OWNED_KEYS: [&str; 9] = [
 /// without holding any metadata value.
 static NEXT_CONTEXT: AtomicU64 = AtomicU64::new(0);
 
-/// The former name of [`Grant`], from when it could name only a loopback address.
-pub type LoopbackGrant = Grant;
-
 /// What the host authorizes for invocations through a binding.
 #[derive(Clone)]
 pub struct Grant {
     pub(crate) destination: Destination,
+    /// Used in place of every source's `location`. Its host and port are `destination`.
+    pub(crate) target: Option<DialAddress>,
     pub(crate) deadline: Duration,
     pub(crate) plaintext: bool,
     pub(crate) tls: Material,
@@ -78,12 +79,24 @@ impl Grant {
         Self::to(destination, deadline)
     }
 
+    /// Send to `target`, in one of the three forms of a `location`, in place of the
+    /// location the source has, and authorize nothing else (GRPC-P-48). It replaces where
+    /// reflection goes too, never the schema or the method. A `grpcs://` location still
+    /// requires TLS: a bare target gets it, and a `grpc://` target is refused.
+    pub fn replacing(target: &str, deadline: Duration) -> Result<Self, GrantError> {
+        let target = DialAddress::parse(target).map_err(GrantError::Destination)?;
+        let mut grant = Self::to(target.destination().clone(), deadline)?;
+        grant.target = Some(target);
+        Ok(grant)
+    }
+
     fn to(destination: Destination, deadline: Duration) -> Result<Self, GrantError> {
         if destination.port() == 0 {
             return Err(GrantError::Destination("port 0 names no recipient".into()));
         }
         Ok(Self {
             destination,
+            target: None,
             deadline,
             plaintext: false,
             tls: Material::default(),
@@ -127,8 +140,8 @@ impl Grant {
     }
 
     /// Verify the server's certificate against `name`, a DNS name or an address, instead
-    /// of the location's host. It changes neither where the call goes nor the authority
-    /// it names.
+    /// of the target's host. It elects TLS, and changes neither where the call goes nor
+    /// the authority it names.
     pub fn with_server_name(mut self, name: &str) -> Result<Self, GrantError> {
         self.tls.name(name).map_err(GrantError::Tls)?;
         Ok(self.renewed())
@@ -137,9 +150,14 @@ impl Grant {
     /// Add one ASCII metadata entry, sent with every invocation under this grant.
     pub fn with_metadata(mut self, key: &str, value: &str) -> Result<Self, GrantError> {
         check_key(key, false)?;
-        if value.is_empty() || !value.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        // gRPC lets a receiver trim spaces at the ends, so what arrived could differ.
+        if value.is_empty()
+            || !value.bytes().all(|b| (0x20..=0x7e).contains(&b))
+            || value.starts_with(' ')
+            || value.ends_with(' ')
+        {
             return Err(GrantError::Metadata(format!(
-                "the value for {key:?} is not printable ASCII"
+                "the value for {key:?} is not printable ASCII without spaces at its ends"
             )));
         }
         let key = AsciiMetadataKey::from_bytes(key.as_bytes())
@@ -207,6 +225,7 @@ impl fmt::Debug for Grant {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Grant")
             .field("destination", &self.destination)
+            .field("replaces_location", &self.target.is_some())
             .field("deadline", &self.deadline)
             .field("plaintext", &self.plaintext)
             .field("tls", &self.tls)
@@ -280,46 +299,52 @@ fn check_key(key: &str, binary: bool) -> Result<(), GrantError> {
 
 /// The transport and target points: the one decision the bound call and Server
 /// Reflection both make, synchronously, before anything is dialed. The transport
-/// decision comes first. Target: no override; the location's host and port must equal
-/// the authorized destination, and a DNS name never stands for an address or the reverse.
+/// decision comes first. The effective target is the grant's, or the source's location.
+/// Its host and port must equal the authorized destination, and a DNS name never stands
+/// for an address or the reverse.
 pub(crate) fn authorize(location: &DialAddress, grant: &Grant) -> Result<Dial, Refusal> {
-    let secure = is_tls(location.scheme(), grant)?;
-    if *location.destination() != grant.destination {
+    let target = grant.target.as_ref().unwrap_or(location);
+    let secure = is_tls(effective_scheme(location, target)?, grant)?;
+    if *target.destination() != grant.destination {
         return Err(Refusal::DestinationMismatch {
-            location: location.as_str().to_owned(),
+            location: target.as_str().to_owned(),
             authorized: grant.destination.clone(),
         });
     }
     let tls = if secure {
-        Some(grant.tls.to(location.host())?)
+        Some(grant.tls.to(target.host())?)
     } else {
         None
     };
     Ok(Dial {
-        to: location.destination().clone(),
+        to: target.destination().clone(),
         tls,
     })
 }
 
-/// `grpcs://` is TLS and nothing in a grant makes it plaintext. TLS material or an
-/// election of TLS makes any location TLS (§9.3). Otherwise `grpc://` is plaintext and a
-/// bare address needs an election.
+/// What a source's `grpcs://` still requires of the target that replaces it. This is the
+/// only place that decides it, because the kind text leaves it open (its question 1): the
+/// target may leave the scheme out, and may not contradict it.
+fn effective_scheme(source: &DialAddress, target: &DialAddress) -> Result<Option<Scheme>, Refusal> {
+    match (source.scheme(), target.scheme()) {
+        (Some(Scheme::Tls), None) => Ok(Some(Scheme::Tls)),
+        (Some(Scheme::Tls), Some(Scheme::Plaintext)) => Err(Refusal::TransportConflict),
+        (_, scheme) => Ok(scheme),
+    }
+}
+
+/// GRPC-P-02's table. `grpcs://` is TLS and nothing in a grant makes it plaintext. TLS
+/// material or an election of TLS makes any target TLS (GRPC-P-49). Otherwise `grpc://`
+/// is plaintext and a bare address needs an election.
 fn is_tls(scheme: Option<Scheme>, grant: &Grant) -> Result<bool, Refusal> {
     let tls = scheme == Some(Scheme::Tls) || grant.tls.elects();
     if tls && grant.plaintext {
         return Err(Refusal::TransportConflict);
     }
-    if tls {
-        return Ok(true);
-    }
-    if scheme.is_none() && !grant.plaintext {
+    if !tls && scheme.is_none() && !grant.plaintext {
         return Err(Refusal::TransportElectionRequired);
     }
-    if grant.tls.name.is_some() {
-        // A name to verify, on a connection that verifies none.
-        return Err(Refusal::TransportConflict);
-    }
-    Ok(false)
+    Ok(tls)
 }
 
 #[cfg(test)]
@@ -510,20 +535,57 @@ mod tests {
         }
     }
 
+    /// GRPC-P-49: any TLS material elects TLS.
     #[test]
-    fn a_name_to_verify_needs_tls() {
+    fn a_name_to_verify_elects_tls() {
         let named = grant().with_server_name("other.example").expect("name");
-        for (location, want) in [
-            ("grpc://127.0.0.1:1", Verdict::Conflict),
-            ("127.0.0.1:1", Verdict::ElectionRequired),
-            ("grpcs://127.0.0.1:1", Verdict::Tls),
-        ] {
-            assert_eq!(verdict(location, &named), want, "{location}");
+        for location in ["grpc://127.0.0.1:1", "127.0.0.1:1", "grpcs://127.0.0.1:1"] {
+            assert_eq!(verdict(location, &named), Verdict::Tls, "{location}");
+            let elected = named.clone().elect_plaintext();
+            assert_eq!(verdict(location, &elected), Verdict::Conflict, "{location}");
         }
-        assert_eq!(
-            verdict("127.0.0.1:1", &named.elect_plaintext()),
-            Verdict::Conflict
-        );
+    }
+
+    /// G-102 to G-105, and what a `grpcs://` source requires of its replacement.
+    #[test]
+    fn a_replaced_target_keeps_the_tls_its_source_requires() {
+        use Verdict::{Conflict, ElectionRequired, Plaintext, Tls};
+        let sources = ["grpcs://a.example:1", "grpc://a.example:1", "a.example:1"];
+        // (target, then the verdict for each source).
+        let cases = [
+            ("grpcs://b.example:2", [Tls, Tls, Tls]),
+            ("b.example:2", [Tls, ElectionRequired, ElectionRequired]),
+            ("grpc://b.example:2", [Conflict, Plaintext, Plaintext]),
+        ];
+        for (target, wanted) in cases {
+            let grant = Grant::replacing(target, Duration::from_secs(1)).expect("a target");
+            for (source, want) in sources.iter().zip(wanted) {
+                assert_eq!(verdict(source, &grant), want, "{source} to {target}");
+            }
+            // An election of plaintext does not lift the requirement either.
+            let elected = grant.elect_plaintext();
+            assert_eq!(verdict(sources[0], &elected), Conflict, "{target}");
+        }
+        for target in ["https://b.example", "b.example", ""] {
+            let refused = Grant::replacing(target, Duration::from_secs(1));
+            assert!(
+                matches!(refused, Err(GrantError::Destination(_))),
+                "{target:?}: {refused:?}"
+            );
+        }
+    }
+
+    /// GRPC-P-54, G-257 to G-260.
+    #[test]
+    fn a_metadata_value_that_might_not_arrive_as_given_is_refused() {
+        for value in ["", " a", "a ", " ", "a\nb", "\u{e9}"] {
+            let refused = grant().with_metadata("x-tag", value);
+            assert!(
+                matches!(refused, Err(GrantError::Metadata(_))),
+                "{value:?}: {refused:?}"
+            );
+        }
+        assert!(grant().with_metadata("x-tag", "a b").is_ok());
     }
 
     #[test]

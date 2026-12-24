@@ -339,7 +339,8 @@ async fn relay(mut outputs: Outputs, sink: &mut ProviderOutput) -> Result<(), In
 /// - `ERR_REFUSED`: the call was never opened, and that is known.
 /// - [`STATUS`]: the server itself ended the call with a status other than `OK`.
 /// - [`RESPONSE`]: what the server sent cannot become the values that the method promises.
-/// - `ERR_EXECUTION_FAILED`: anything else. Whether the method ran is not known.
+/// - `ERR_EXECUTION_FAILED`: anything else. Whether the method ran is not known. A response
+///   that needs a declaration the server gave no answer about is one of these (GRPC-P-52).
 ///
 /// The adapter's outcome itself stays a local diagnostic: no gRPC status leaves with the
 /// error.

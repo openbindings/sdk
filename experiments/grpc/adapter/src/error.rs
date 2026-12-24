@@ -241,13 +241,17 @@ pub enum NoStatus {
 impl fmt::Display for NoStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ConnectionLost => f.write_str("the connection was lost before a status"),
+            Self::ConnectionLost => f.write_str(
+                "the connection was lost after the RPC was sent; its outcome is unknown",
+            ),
             Self::Reset { code } => write!(f, "the server reset the stream, code {code}"),
             Self::Protocol => f.write_str("the server broke HTTP/2"),
             Self::NotGrpc { http_status } => {
                 write!(f, "the answer, HTTP status {http_status}, is not gRPC")
             }
-            Self::Missing => f.write_str("the response ended without a status"),
+            Self::Missing => {
+                f.write_str("the response ended without a status; the RPC's outcome is unknown")
+            }
         }
     }
 }
@@ -336,12 +340,12 @@ pub enum Refusal {
     /// A bare `host:port` makes no security claim and the host elected none.
     TransportElectionRequired,
     /// The grant contradicts the location or itself about TLS: it elects plaintext for a
-    /// `grpcs://` location or beside its own TLS material, or it names a server to verify
-    /// on a connection that is not TLS.
+    /// `grpcs://` location or beside its own TLS material, or replaces a `grpcs://`
+    /// location with a `grpc://` target.
     TransportConflict,
     /// The host's default trust, needed for TLS without a CA in the grant, cannot be used.
     TrustUnavailable(String),
-    /// The location's host is not a name a certificate can be verified against.
+    /// The target's host is not a name a certificate can be verified against.
     DestinationNotAuthorized(String),
     /// The location's dial address differs from the host's authorized destination.
     DestinationMismatch {
@@ -354,6 +358,9 @@ pub enum Refusal {
     Input(ValueError),
     /// The first input value unmarshals, but its encoding exceeds the grant's message bound.
     InputBound(MessageBound),
+    /// The first input value names a type or an extension that the reflected schema lacks,
+    /// and asking the server for it failed.
+    InputLookup(Box<ResolveError>),
     /// The binding's schema was reflected under another grant. A reflected schema is
     /// used only with the grant, or a clone of it, whose context fetched it.
     ReflectedUnderAnotherGrant,
@@ -379,6 +386,7 @@ impl fmt::Display for Refusal {
             }
             Self::Input(error) => write!(f, "input refused before dispatch: {error}"),
             Self::InputBound(bound) => write!(f, "input refused before dispatch: {bound}"),
+            Self::InputLookup(error) => write!(f, "input refused before dispatch: {error}"),
             Self::ReflectedUnderAnotherGrant => {
                 f.write_str("the schema was reflected under another grant; reflect under this one")
             }
@@ -420,10 +428,16 @@ pub enum LocalFailure {
     /// A later input value exceeds the grant's message bound; it was not sent, and the
     /// RPC was cancelled.
     InputBound(MessageBound),
+    /// A later input value names a type or an extension that the reflected schema lacks,
+    /// and asking the server for it failed; the RPC was cancelled.
+    InputLookup(Box<ResolveError>),
     /// The host's deadline elapsed; the RPC was cancelled.
     DeadlineElapsed,
     /// A response message did not unmarshal against its descriptor (GRPC-P-05).
     ResponseDecode(ValueError),
+    /// A response message names a type or an extension that the reflected schema lacks, and
+    /// asking the server for it failed, so the message cannot be read (GRPC-P-17).
+    ResponseLookup(Box<ResolveError>),
     /// A response message's length prefix exceeds the grant's message bound; the
     /// message was not read and the RPC was ended locally.
     ResponseBound(MessageBound),
@@ -473,6 +487,11 @@ pub enum SendError {
     RefusedBound(MessageBound),
     /// A later value exceeds the grant's message bound; the RPC was cancelled.
     RejectedBound(MessageBound),
+    /// The first value names something the reflected schema lacks, and asking for it
+    /// failed; nothing was dispatched.
+    RefusedLookup(Box<ResolveError>),
+    /// As [`Self::RefusedLookup`], for a later value; the RPC was cancelled.
+    RejectedLookup(Box<ResolveError>),
     /// Input was already closed or the invocation already ended.
     Closed,
     /// The RPC no longer accepts input.
@@ -486,6 +505,12 @@ impl fmt::Display for SendError {
             Self::RefusedBound(bound) => write!(f, "first input refused before dispatch: {bound}"),
             Self::RejectedBound(bound) => {
                 write!(f, "input not sent; the RPC was cancelled: {bound}")
+            }
+            Self::RefusedLookup(error) => {
+                write!(f, "first input refused before dispatch: {error}")
+            }
+            Self::RejectedLookup(error) => {
+                write!(f, "input not sent; the RPC was cancelled: {error}")
             }
             Self::Closed => f.write_str("input is closed"),
             Self::Ended => f.write_str("the RPC no longer accepts input"),

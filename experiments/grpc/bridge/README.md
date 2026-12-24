@@ -15,7 +15,7 @@ context and go with it, so the context of one caller or registration cannot reac
 | Context member | Meaning |
 | --- | --- |
 | `transport` | `"plaintext"` or `"tls"`, for a source whose address does not say which |
-| `tls` | Any of `ca`, `clientCertificate` with `clientKey`, and `serverName`, as text. The first three elect TLS |
+| `tls` | Any of `ca`, `clientCertificate` with `clientKey`, and `serverName`, as text. Each of them elects TLS |
 | `metadata` | An object of strings, or of arrays of strings for a repeated key. Values of `-bin` keys are base64 |
 | `timeoutMillis` | A shorter deadline than the host's |
 | `reflection` | `true` lets the call ask the server for its schema, `false` refuses that |

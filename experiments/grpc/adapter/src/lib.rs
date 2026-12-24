@@ -30,6 +30,7 @@ mod discover;
 mod error;
 mod host;
 mod imports;
+mod lookup;
 mod protojson;
 mod reflect;
 mod resolve;
@@ -46,7 +47,7 @@ pub use error::{
     ConnectFailure, Failure, GrantError, LocalFailure, MessageBound, NoStatus, ReflectionFailure,
     ReflectionVersion, Refusal, ResolveError, SendError, ServerText, ValueError,
 };
-pub use host::{Grant, LoopbackGrant};
+pub use host::Grant;
 pub use resolve::{GrpcBinding, Shape};
 pub use tonic::Code;
 

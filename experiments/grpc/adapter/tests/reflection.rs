@@ -11,8 +11,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Code, Event, GrpcBinding, Interaction, LoopbackGrant, ReflectionFailure, ReflectionVersion,
-    Refusal, ResolveError, Shape,
+    Code, Event, Grant, GrpcBinding, Interaction, ReflectionFailure, ReflectionVersion, Refusal,
+    ResolveError, Shape,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost::Message;
@@ -419,24 +419,24 @@ fn resolve(document: &ConformantDocument, key: &str) -> Result<GrpcBinding, Reso
 async fn reflect(
     document: &ConformantDocument,
     key: &str,
-    grant: &LoopbackGrant,
+    grant: &Grant,
 ) -> Result<GrpcBinding, ResolveError> {
     let pending =
         GrpcBinding::resolve_reflecting(&document.binding(key).expect("binding key"), grant);
     pending.await
 }
 
-fn grant(addr: SocketAddr) -> LoopbackGrant {
-    LoopbackGrant::new(addr, DEADLINE).expect("loopback grant")
+fn grant(addr: SocketAddr) -> Grant {
+    Grant::new(addr, DEADLINE).expect("loopback grant")
 }
 
 /// A grant that also authorizes reflection, with no metadata.
-fn reflecting(addr: SocketAddr) -> LoopbackGrant {
+fn reflecting(addr: SocketAddr) -> Grant {
     grant(addr).authorize_reflection()
 }
 
 /// A grant carrying `x-trial: value` that also authorizes reflection.
-fn granted(addr: SocketAddr, value: &str) -> LoopbackGrant {
+fn granted(addr: SocketAddr, value: &str) -> Grant {
     grant(addr)
         .with_metadata("x-trial", value)
         .expect("metadata")
@@ -453,7 +453,7 @@ fn json(text: &str) -> JsonValue {
 
 /// Drive one invocation through whichever handle the binding's shape selects and
 /// record what the caller observes: each output's text, then the terminal event.
-async fn transcript(binding: &GrpcBinding, grant: &LoopbackGrant, inputs: &[&str]) -> Vec<String> {
+async fn transcript(binding: &GrpcBinding, grant: &Grant, inputs: &[&str]) -> Vec<String> {
     let mut seen = Vec::new();
     let single = inputs.first().copied().map(json);
     let mut outputs = match binding.authorize(grant).expect("authorized") {
@@ -589,6 +589,35 @@ async fn a_reflected_type_two_public_imports_away_is_bound() {
     let kind = tone.expect("Ask.tone").kind();
     let shade = kind.as_enum().expect("an enum").full_name().to_owned();
     assert_eq!(shade, "demo.cart.Shade");
+}
+
+/// A service whose schema is a thousand files, from a server that sends one at a time, as
+/// tonic's own does.
+#[tokio::test]
+async fn a_large_schema_resolves_one_file_at_a_time() {
+    const FILES: usize = 1000;
+    let mut stock = provided_set().file.remove(0);
+    (stock.dependency).extend((1..FILES).map(|index| format!("large/{index}.proto")));
+    let server = Loopback::scripted(move |request| {
+        Reply::Files(vec![match request {
+            MessageRequest::FileByFilename(name) => FileDescriptorProto {
+                name: Some(name.clone()),
+                syntax: Some("proto3".into()),
+                ..FileDescriptorProto::default()
+            },
+            _ => stock.clone(),
+        }])
+    })
+    .await;
+    let binding = reflect(
+        &location_only(server.addr.port(), &[]),
+        "lookup.rpc",
+        &reflecting(server.addr),
+    )
+    .await
+    .expect("resolves");
+    assert_eq!(binding.method().parent_pool().files().len(), FILES);
+    assert_eq!(server.probe.streams(), (1, 0), "one stream");
 }
 
 #[tokio::test]
@@ -924,7 +953,7 @@ async fn cancelled_or_failed_reflection_never_dispatches_the_call() {
 
     // The grant's deadline bounds reflection, rides as grpc-timeout and expires locally.
     let mut server = Loopback::scripted(|_| Reply::Hang).await;
-    let short = LoopbackGrant::new(server.addr, Duration::from_millis(500))
+    let short = Grant::new(server.addr, Duration::from_millis(500))
         .expect("grant")
         .authorize_reflection();
     let error = reflect(

@@ -85,15 +85,15 @@ pub struct DialAddress {
 impl DialAddress {
     /// Read one of the three port-explicit forms (GRPC-D-02), or say why it is none.
     pub fn parse(location: &str) -> Result<Self, String> {
-        // One spelling per meaning: other schemes and other cases are not dial addresses.
-        let (scheme, rest) = if let Some(rest) = location.strip_prefix("grpc://") {
-            (Some(Scheme::Plaintext), rest)
-        } else if let Some(rest) = location.strip_prefix("grpcs://") {
-            (Some(Scheme::Tls), rest)
-        } else if location.contains("://") {
-            return Err("only the grpc:// and grpcs:// scheme spellings are defined".into());
-        } else {
-            (None, location)
+        let (scheme, rest) = match location.split_once("://") {
+            None => (None, location),
+            Some((scheme, rest)) if scheme.eq_ignore_ascii_case("grpc") => {
+                (Some(Scheme::Plaintext), rest)
+            }
+            Some((scheme, rest)) if scheme.eq_ignore_ascii_case("grpcs") => {
+                (Some(Scheme::Tls), rest)
+            }
+            Some(_) => return Err("the scheme can only be grpc or grpcs".into()),
         };
         if let Some(found) = rest.chars().find(|c| matches!(c, '/' | '?' | '#' | '@')) {
             return Err(format!(
@@ -120,12 +120,12 @@ impl DialAddress {
             }
             (host_name(host)?, port)
         };
-        if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(format!("{port:?} is not a port number"));
-        }
-        let port = port
-            .parse()
-            .map_err(|_| format!("{port:?} is not a port number"))?;
+        // One to five digits. A sign is no digit, though the number parser takes one.
+        let port = Some(port)
+            .filter(|port| port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|port| port.parse().ok())
+            .filter(|port| *port != 0)
+            .ok_or_else(|| format!("{port:?} is not a port from 1 to 65535"))?;
         Ok(Self {
             scheme,
             destination: Destination { host, port },

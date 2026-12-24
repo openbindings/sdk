@@ -8,8 +8,9 @@
 //! transport, destination and metadata handling are the adapter's own. [`Access::run`]
 //! is the one place where a protocol version is chosen, for any [`Work`] on a server's
 //! reflection: `grpc.reflection.v1` is asked, and `v1alpha` if and only if the server
-//! itself ends the `v1` info stream with status `UNIMPLEMENTED`. Each version gets one
-//! stream with one request at a time. [`Schema`] is the work of one binding: the service
+//! says that it does not implement `v1`: by status `UNIMPLEMENTED`, or by HTTP 404 with no
+//! gRPC status, which gRPC maps to it. Each version gets one stream with one request at a
+//! time. [`Schema`] is the work of one binding: the service
 //! symbol first, then each import the answers leave missing, by name.
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -32,8 +33,9 @@ use crate::{
     bound::{self, End, Observed},
     connect::{Connection, Dial},
     descriptor,
-    error::{ReflectionFailure, ReflectionVersion, ResolveError},
+    error::{NoStatus, ReflectionFailure, ReflectionVersion, ResolveError},
     host::{self, Grant, Metadata},
+    lookup::Lookup,
 };
 
 /// The implementation's two bounds on everything held from one server, so a hostile one
@@ -42,7 +44,7 @@ use crate::{
 /// files and a few megabytes, because it has a file for every resource and enum. Files
 /// are bounded apart from bytes because each may cost a request: every request after the
 /// first must add a file, so there are at most `MAX_FILES + 1` per stream.
-const MAX_FILES: usize = 4096;
+pub(crate) const MAX_FILES: usize = 4096;
 /// The files' encoded size. Four answers of the default message bound.
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
@@ -67,8 +69,7 @@ pub(crate) trait Work: Sync {
 
 /// Why a [`Work`] stopped on one version.
 pub(crate) enum Stopped {
-    /// The server itself ended the stream with `UNIMPLEMENTED`. Only [`Access::run`]
-    /// reads this.
+    /// The server does not implement this version. Only [`Access::run`] reads this.
     Unimplemented,
     Failed(ResolveError),
 }
@@ -219,11 +220,16 @@ impl Session<'_> {
     }
 }
 
-/// What the end of an info stream means to the one waiting for an answer. Only a status
-/// the server sent can be `NOT_FOUND` or select the other version.
+/// What the end of an info stream means to the one waiting for an answer. Only what the
+/// server said can be `NOT_FOUND` or select the other version, never what a client library
+/// makes of a failure. HTTP 404 is the server's own, and the only HTTP status that gRPC
+/// maps to `UNIMPLEMENTED` (GRPC-P-01).
 fn ended(version: ReflectionVersion, end: End) -> Result<Answer, Stopped> {
     Err(match end {
-        End::Status(Code::Unimplemented, _) => return Err(Stopped::Unimplemented),
+        End::Status(Code::Unimplemented, _)
+        | End::NoStatus(NoStatus::NotGrpc { http_status: 404 }) => {
+            return Err(Stopped::Unimplemented);
+        }
         End::Status(Code::NotFound, _) => return Ok(Answer::NotFound),
         End::Status(code, _) => ReflectionFailure::Status { version, code },
         End::NoStatus(why) => ReflectionFailure::NoStatus { version, why },
@@ -242,6 +248,11 @@ pub(crate) enum Ask {
     Services,
     Symbol(String),
     File(String),
+    /// The file that declares the extension of `message` with this number.
+    Extension {
+        message: String,
+        number: u32,
+    },
 }
 
 /// One reflection response, version-neutral.
@@ -288,13 +299,24 @@ macro_rules! open_session {
     ($name:ident, $request:ident, $($pb:ident)::+) => {
         /// `ask` as this version's request message.
         fn $request(ask: Ask) -> $($pb)::+::ServerReflectionRequest {
-            use $($pb)::+::{ServerReflectionRequest, server_reflection_request::MessageRequest};
+            use $($pb)::+::{
+                ExtensionRequest, ServerReflectionRequest,
+                server_reflection_request::MessageRequest,
+            };
             ServerReflectionRequest {
                 host: String::new(),
                 message_request: Some(match ask {
                     Ask::Services => MessageRequest::ListServices(String::new()),
                     Ask::Symbol(symbol) => MessageRequest::FileContainingSymbol(symbol),
                     Ask::File(name) => MessageRequest::FileByFilename(name),
+                    Ask::Extension { message, number } => {
+                        // Protobuf's largest field number is far below.
+                        let extension_number = i32::try_from(number).unwrap_or(i32::MAX);
+                        MessageRequest::FileContainingExtension(ExtensionRequest {
+                            containing_type: message,
+                            extension_number,
+                        })
+                    }
                 }),
             }
         }
@@ -315,7 +337,7 @@ macro_rules! open_session {
                 .map($request);
             // tonic still enforces the bound; the watch records what the server sent.
             let (transport, observed) =
-                bound::watch(connection.requests(), access.max_message_bytes);
+                bound::watch(connection.requests(), access.max_message_bytes, false);
             let mut client = ServerReflectionClient::with_origin(transport, access.dial.origin())
                 .max_decoding_message_size(access.max_message_bytes)
                 .max_encoding_message_size(access.max_message_bytes);
@@ -401,21 +423,18 @@ impl Reflection {
         })
     }
 
-    /// The closure as a pool. One budget, the grant's deadline from the first poll,
-    /// covers both versions.
-    pub(crate) async fn pool(self) -> Result<DescriptorPool, ResolveError> {
+    /// The closure, and the way to more of the server's schema. One budget, the grant's
+    /// deadline from the first poll, covers both versions.
+    pub(crate) async fn fetch(self) -> Result<Lookup, ResolveError> {
         let deadline = Instant::now() + self.access.deadline;
-        self.pool_until(deadline).await
+        self.fetch_until(deadline).await
     }
 
-    /// As [`Self::pool`], within an instant the caller fixed: an attempt's, which its
+    /// As [`Self::fetch`], within an instant the caller fixed: an attempt's, which its
     /// bound call then draws on as well.
-    pub(crate) async fn pool_until(
-        self,
-        deadline: Instant,
-    ) -> Result<DescriptorPool, ResolveError> {
+    pub(crate) async fn fetch_until(self, deadline: Instant) -> Result<Lookup, ResolveError> {
         let closure = self.access.run(&self.schema, deadline).await?;
-        closure.into_pool()
+        Lookup::new(self.access, closure)
     }
 }
 
@@ -489,7 +508,7 @@ impl Work for Listing {
 /// A file-import closure keyed by file name, within [`MAX_FILES`] and [`MAX_BYTES`]. A
 /// name seen again must carry an equal descriptor; a different one is a conflict, never
 /// a replacement.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Closure {
     files: BTreeMap<String, FileDescriptorProto>,
     /// The files' encoded size.
@@ -571,7 +590,7 @@ impl Closure {
     /// Every file after its imports, then the embedded path's pool builder. Missing
     /// imports and import cycles are refused here; the builder refuses symbols
     /// declared twice across files.
-    pub(crate) fn into_pool(self) -> Result<DescriptorPool, ResolveError> {
+    pub(crate) fn pool(&self) -> Result<DescriptorPool, ResolveError> {
         let file = ordered(&self.files)?.into_iter().cloned().collect();
         descriptor::build(FileDescriptorSet { file })
     }
@@ -653,7 +672,7 @@ mod tests {
                 closure.add(&file("more.proto", &[], 0)),
                 Err(ReflectionFailure::ClosureBound { limit: MAX_FILES }.into())
             );
-            let pool = closure.into_pool().expect("a pool");
+            let pool = closure.pool().expect("a pool");
             assert_eq!(pool.files().len(), MAX_FILES);
         };
         std::thread::Builder::new()
@@ -691,7 +710,7 @@ mod tests {
         closure.add(&file("c.proto", &[], 0)).expect("c");
         assert!(closure.missing.is_empty());
         assert!(matches!(
-            closure.into_pool(),
+            closure.pool(),
             Err(ResolveError::Reflection(ReflectionFailure::ImportCycle(_)))
         ));
     }
