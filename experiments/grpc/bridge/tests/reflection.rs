@@ -17,12 +17,15 @@ use grpc_kind_trial::{
     Code, ConnectFailure, Failure, GrpcBinding, LocalFailure, ReflectionFailure, ReflectionVersion,
     ResolveError,
 };
-use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach, STATUS};
+use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, PullProblem, Puller, Reach, STATUS};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use openbindings_context::Context;
 use openbindings_invocation::{
     BindingInvokerExt, BindingRequest, CancellationToken, DefaultOperationInvoker,
     OperationRequest, OutputEvent,
+};
+use openbindings_source_pull::{
+    PullError, PullOutcome, PullRequest, PullResult, SourcePullerExt as _,
 };
 use prost_types::FileDescriptorSet;
 use tokio::{
@@ -153,6 +156,8 @@ enum Serve {
     Absent,
     Reject(Code),
     Reflect,
+    /// Lists these services, whatever its schema declares.
+    List(&'static [&'static str]),
 }
 
 fn gate(
@@ -189,16 +194,24 @@ impl Peer {
             connections.fetch_add(1, Ordering::SeqCst);
             stream
         });
-        let builder = || {
-            Builder::configure()
+        let builder = |serve: Serve| {
+            let names = match serve {
+                Serve::List(names) => names,
+                _ => &[],
+            };
+            let builder = Builder::configure()
                 .include_reflection_service(false)
-                .register_file_descriptor_set(schema())
+                .register_file_descriptor_set(schema());
+            (names.iter()).fold(builder, |builder, name| builder.with_service_name(*name))
         };
         let first = (v1 != Serve::Absent).then(|| {
-            InterceptedService::new(builder().build_v1().expect("v1"), gate(seen.v1.clone(), v1))
+            InterceptedService::new(
+                builder(v1).build_v1().expect("v1"),
+                gate(seen.v1.clone(), v1),
+            )
         });
         let second = (v1alpha != Serve::Absent).then(|| {
-            let service = builder().build_v1alpha().expect("v1alpha");
+            let service = builder(v1alpha).build_v1alpha().expect("v1alpha");
             InterceptedService::new(service, gate(seen.v1alpha.clone(), v1alpha))
         });
         let router = Server::builder()
@@ -783,4 +796,148 @@ async fn cancelling_during_reflection_makes_no_call() {
     };
     assert_eq!(error.code(), "ERR_CANCELLED");
     bounded(closed.notified()).await;
+}
+
+// ---------------------------------------------------------------------------
+// Source pull
+
+async fn pull(
+    document: &ConformantDocument,
+    context: Option<&str>,
+) -> Result<PullOutcome<(PullResult, ConformantDocument)>, PullError<PullProblem>> {
+    let mut request = PullRequest::new(document.clone(), "rpc");
+    if let Some(text) = context {
+        request = request.with_context(Context::try_from(json(text)).expect("context"));
+    }
+    let puller = Puller::new(Host::new(Reach::AnyLoopback, DEADLINE));
+    bounded(puller.pull_source(request, CancellationToken::new())).await
+}
+
+/// The fixture's source alone, as an author who knows only an address has it.
+fn address_only(location: &str) -> ConformantDocument {
+    let text = format!(
+        r#"{{"openbindings":"0.2.0","operations":{{}},"sources":{{"rpc":{{"kind":"local.grpc.ac13","data":{{"location":"{location}"}}}}}}}}"#
+    );
+    validate_document(text.as_bytes())
+        .expect("supported version")
+        .conformant()
+        .expect("a conformant OBI")
+}
+
+#[tokio::test]
+async fn an_address_is_enough_to_pull_from_and_call() {
+    let peer = Peer::reflecting().await;
+    let document = address_only(&peer.address.to_string());
+    let Ok(PullOutcome::Challenge(asked)) = pull(&document, None).await else {
+        panic!("a schema was read without consent");
+    };
+    let asked = asked.challenge().value().value().to_owned();
+    assert_eq!(
+        at(&asked, "/schema/required"),
+        r#"["transport","reflection"]"#
+    );
+    assert_eq!(peer.seen.counts(), (0, 0, 0, 0));
+
+    let context = r#"{"transport":"plaintext","reflection":true,"metadata":{"authorization":"a"}}"#;
+    let pulled = pull(&document, Some(context)).await;
+    let Ok(PullOutcome::Pulled((result, after))) = pulled else {
+        panic!("no report");
+    };
+    let report = result.report();
+    assert_eq!((report.added().len(), report.is_complete()), (4, true));
+    // The question carried this pull's metadata, and no method was called.
+    let (_, v1, v1alpha, calls) = peer.seen.counts();
+    assert_eq!((v1, v1alpha, calls), (1, 0, 0));
+    assert_eq!(peer.seen.v1.entries(), ["a"]);
+
+    let ask = request(&after, "local.b1.Stock.Lookup", Some(context));
+    let got = call(&peer.invoker(), ask, TEA).await;
+    assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
+}
+
+#[tokio::test]
+async fn a_recorded_schema_is_read_without_asking_the_server() {
+    let peer = Peer::reflecting().await;
+    let document = plaintext(EMBEDDED, &peer);
+    assert!(matches!(
+        pull(&document, None).await,
+        Ok(PullOutcome::Pulled(_))
+    ));
+    assert_eq!(peer.seen.counts(), (0, 0, 0, 0));
+}
+
+/// The recorded schema has `StockLevel.count` at number 2 and the server at 1. The two
+/// give the same operation schemas, so only the descriptors show it.
+#[tokio::test]
+async fn drift_that_no_schema_shows_is_a_notice() {
+    let peer = Peer::reflecting().await;
+    let level = EMBEDDED.split_once("\"count\"").expect("the count field");
+    let (before, after) = (
+        level.0,
+        level.1.replacen("\"number\": 1", "\"number\": 2", 1),
+    );
+    let moved = format!("{before}\"count\"{after}");
+    assert_ne!(moved, EMBEDDED);
+    let document = plaintext(&moved, &peer);
+
+    // What the caller gets from such a server: a value with the count missing.
+    let got = call(&peer.invoker(), request(&document, "lookup", None), TEA).await;
+    assert_eq!(got, Got::values(&["{}"]));
+
+    let Ok(PullOutcome::Pulled((result, after))) =
+        pull(&document, Some(r#"{"reflection":true}"#)).await
+    else {
+        panic!("no report");
+    };
+    let row = |name: &str| {
+        let report = result.value().value().at("/report/existing").unwrap();
+        let mut rows = report.elements().unwrap();
+        let row = rows.find(|row| {
+            let binding = row.get("binding");
+            binding.is_some_and(|b| b.as_str().as_deref() == Some(name))
+        });
+        row.expect("the binding's row").to_owned()
+    };
+    let lookup = row("lookup.rpc");
+    assert_eq!(at(&lookup, "/notices/0/code"), r#""grpc.wire-drift""#);
+    assert!(at(&lookup, "/notices/0/message").contains("count was number 2 and is 1"));
+    // Notes did not change, so nothing is said about them.
+    assert!(row("exchange.rpc").at("/notices").is_none());
+    // The recorded schema still says what the binding means.
+    let source = |document: &ConformantDocument| at(&document.value().to_owned(), "/sources/rpc");
+    assert_eq!(source(&after), source(&document));
+}
+
+/// A server can list a service without having its schema, and have the schema of one that
+/// it does not list. The first is a gap that the report names, the second no offer.
+#[tokio::test]
+async fn only_what_the_server_lists_is_offered_and_a_gap_is_named() {
+    let context = Some(r#"{"reflection":true}"#);
+    let peer = Peer::start(Serve::List(&["t.Ghost", "local.b1.Stock"]), Serve::Absent).await;
+    let ghost = LOCATION_ONLY.replacen("local.b1.Stock/Lookup", "t.Ghost/Do", 1);
+    let document = plaintext(&ghost, &peer);
+    let Ok(PullOutcome::Pulled((result, _))) = pull(&document, context).await else {
+        panic!("no report");
+    };
+    let report = result.value().value().at("/report").unwrap().to_owned();
+    assert_eq!(at(&report, "/exhaustive"), "false");
+    assert_eq!(
+        at(&report, "/limitation/details/services"),
+        r#"["t.Ghost"]"#
+    );
+    assert_eq!(
+        at(&report, "/omitted/0/reasonCode"),
+        r#""service-not-described""#
+    );
+    // The method may well be there, so its binding is not said to be gone.
+    let existing = at(&report, "/existing");
+    assert!(existing.contains("service-not-described"), "{existing}");
+    assert!(!existing.contains("no-such-method"), "{existing}");
+
+    let peer = Peer::start(Serve::List(&["t.Ghost"]), Serve::Absent).await;
+    let document = address_only(&format!("grpc://{}", peer.address));
+    let Ok(PullOutcome::Pulled((result, _))) = pull(&document, context).await else {
+        panic!("no report");
+    };
+    assert_eq!(result.report().added().len(), 0);
 }

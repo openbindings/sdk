@@ -17,6 +17,8 @@
 #![warn(missing_docs)]
 
 mod context;
+mod pull;
+mod schema;
 
 use std::{
     fmt,
@@ -38,6 +40,7 @@ use openbindings_invocation::{
     BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, ContextChallenge,
     InvocationError, ProviderInput, ProviderIo, ProviderOutput,
 };
+pub use pull::{PullProblem, Puller};
 
 /// The kind's identifier for a call that the server ended with a status other than `OK`.
 pub const STATUS: &str = "openbindings.grpc.status";

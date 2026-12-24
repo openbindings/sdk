@@ -1,23 +1,56 @@
 # grpc-sdk-bridge-trial (isolated experiment)
 
-Question: can the voluntary Rust SDK invocation layer (`openbindings-invocation` at
-`aa7bffa2`) consume the sibling adapter (`../adapter`, crate `grpc-kind-trial`) through
-its public API? The crate is `publish = false` and has its own `[workspace]`.
+The sibling adapter (`../adapter`, crate `grpc-kind-trial`) behind the Rust SDK's ordinary
+roles at `aa7bffa2`: `Bridge` is a `BindingInvoker`, `Puller` is a `SourcePuller`. The crate is
+`publish = false` and has its own `[workspace]`. The kind is the private test identifier
+`local.grpc.ac13`. Calls go to loopback addresses only.
 
-**Answer:** yes, for everything tested. An earlier SDK revision (`66da8938`) read dropped
-input as finished input, so a call that broke off looked complete to the server. Since
-`fe6098b3` the SDK cancels the attempt instead, as the adapter does.
+## Host and context
 
-## What the bridge is
+`Host::new(reach, deadline)` holds the host's limits and nothing else: where calls may go
+(`Reach::Only(address)` or `Reach::AnyLoopback`), how long one may take, and optionally the size
+of a message. It holds no credential and no consent. Those belong to one attempt, arrive as its
+context and go with it, so the context of one caller or registration cannot reach another.
 
-`src/lib.rs` holds `Bridge { grant: LoopbackGrant }`. It implements `BindingInvoker`
-and `CanActOnKind`:
+| Context member | Meaning |
+| --- | --- |
+| `transport` | `"plaintext"` or `"tls"`, for a source whose address does not say which |
+| `tls` | Any of `ca`, `clientCertificate` with `clientKey`, and `serverName`, as text. The first three elect TLS |
+| `metadata` | An object of strings, or of arrays of strings for a repeated key. Values of `-bin` keys are base64 |
+| `timeoutMillis` | A shorter deadline than the host's |
+| `reflection` | `true` lets the call ask the server for its schema, `false` refuses that |
 
-- `can_act_on(kind)` is `kind == PROTOTYPE_KIND` (`local.grpc.ac13`). It does no other
-  routing.
-- `handle_invoke` reads `request.interface.binding(&request.binding)` and passes it to
-  `GrpcBinding::resolve`, then to `authorize(&grant)`, before any input is read. It does
-  nothing else to the source or binding data. The method kind the adapter returns picks
+Any other member is refused, and so is a value of another form. The candidate text gives context no
+JSON form yet, so this one is the trial's own.
+
+What a call lacks is reported as one `CONTEXT_REQUIRED` with a message and a schema, before
+anything is dialed. It asks for `transport` when the source names a bare `host:port`, and for
+`reflection` when the source holds no schema. `handle_preflight` gives the same answer.
+
+Reflection asks `grpc.reflection.v1`, and `v1alpha` only if the server ends `v1` with
+`UNIMPLEMENTED`. It carries the attempt's own metadata. A source with a schema is never reflected.
+
+## Source pull
+
+`Puller` offers every method of a source as an operation named `package.Service.Method`, with
+input and output schemas for ProtoJSON's form of the messages. A source with a schema is read as it
+is written, without dialing. A source with only an address is read by reflection once the caller
+agrees. A source with a schema and `"reflection": true` is compared with its server. The recorded
+schema stays what bindings mean, and differences are notices.
+
+- One named schema for each message and enum, under its full protobuf name. What a schema cannot
+  state is a `lossy` row naming the fields, such as that only one field of a `oneof` can be set.
+- Author edits are kept. A row says that an entry reads otherwise, with a proposal.
+- A method whose schema cannot be stated, or that needs a key the document uses otherwise, is
+  omitted with the reason. The reflection and health services are left out.
+- A service that the server lists without a schema is named, and the pull is not called complete.
+- Streaming methods carry a notice, since an operation has nowhere to say how many values it takes.
+
+## How a call runs
+
+- `can_act_on(kind)` is `kind == PROTOTYPE_KIND`. It does no other routing.
+- `handle_invoke` builds the attempt's grant, resolves the binding, reflects if it must, and
+  authorizes the call, before any input is read. It does nothing else to the source or binding data. The method kind the adapter returns picks
   the path:
   - **Unary / server-streaming:** read SDK input until its graceful end. Zero values
     become `None`, and one value becomes `Some`, as the adapter's
@@ -39,25 +72,23 @@ and `CanActOnKind`:
     output is polled.
   - Each `Event::Output` is committed with `ProviderOutput::send` as it arrives.
     Nothing is buffered beyond the SDK and adapter bounds.
-- `handle_preflight` returns `Ok(None)` (no prediction).
 
-Terminal mapping. Only codes the SDK already defines are used:
+How a call ends, by the candidate text's sections 9.4 and 12:
 
-| Adapter | SDK terminal |
+| The caller gets | When |
 | --- | --- |
-| `Event::Completed` | `Complete` |
-| `ResolveError`, `Refusal` from `authorize`/`start`, `Failure::Refused` (nothing dispatched) | `ERR_REFUSED` |
-| A second unary/server-streaming input (adapter not started; no diagnostic) | `ERR_REFUSED` |
-| Any other `Failure` (`Status { .. }`, `NoStatus(..)`, `Local(..)`) | `ERR_EXECUTION_FAILED` (makes no claim about the cause) |
+| `Complete` | The server ended the call with `OK` |
+| `CONTEXT_REQUIRED` | The attempt lacks something named above. Nothing was dialed |
+| `ERR_REFUSED` | The call was never opened, and that is known: bad data, context or first input, a second value for a method that takes one, a failed reflection, or no connection |
+| `openbindings.grpc.status` | The server itself ended the call with another status |
+| `openbindings.grpc.response` | What the server sent cannot become the values that the method promises |
+| `ERR_EXECUTION_FAILED` | Anything else. Whether the method ran is not known |
 
-The adapter's exact outcome is reported unchanged as the attempt's local diagnostic,
-`AdapterOutcome`, via `report_diagnostic`. No gRPC status is encoded as a portable code.
+The adapter's exact outcome is the attempt's local diagnostic, `AdapterOutcome`. No gRPC status
+code or text leaves with the error.
 
-Not done: retries, schema validation, aggregation or a registry, and forwarding beyond
-the grant. `request.context` is not read. The adapter decides transport, target and
-startup. It refuses `grpcs://` whatever the grant elects, so secure destinations are not
-reachable through the bridge. The bridge does not use reflection, so location-only
-sources are refused.
+Not done: retries, schema validation and aggregation. Everything the grant does not
+name stays with this side.
 
 ## Tests
 
@@ -65,6 +96,11 @@ The OBI is `../adapter/tests/fixtures/stock.obi.json`, read in place with the po
 substituted. The tonic server is generated by `build.rs` from
 `../adapter/proto/stock.proto` and listens on 127.0.0.1. The grant is the listener's exact
 `SocketAddr`; the scheme makes the connection plaintext. All data is synthetic.
+
+`tests/reflection.rs` covers context, consent, reflection and pull from a server, and compares what
+the peer logged with what the caller got. `tests/pull.rs` covers pull from a recorded schema.
+`examples/stock_peer.rs` is the same service as a program that says what it sees, for trying `ob`
+and graphs against it.
 
 Each test in `tests/sdk_bridge.rs` runs the direct adapter and then
 `DefaultOperationInvoker::new(Bridge)`, invoked **by operation name**, so the SDK
@@ -76,11 +112,11 @@ exchange end it observed (`half-closed`, `reset`, `failed`).
 
 | Test | Compared |
 | --- | --- |
-| `operation_selection_delegates_unary_and_matches_direct` | `select` → `lookup.rpc`. The first frame names `lookup.rpc`. Output text is identical to the direct call. `undelivered_inputs == Some(0)`. Absent input (close only) gives the same `Failure::Status(NotFound)` as direct, shown as `ERR_EXECUTION_FAILED`. |
+| `operation_selection_delegates_unary_and_matches_direct` | `select` → `lookup.rpc`. The first frame names `lookup.rpc`. Output text is identical to the direct call. `undelivered_inputs == Some(0)`. Absent input (close only) gives the same `Failure::Status(NotFound)` as direct, shown as `openbindings.grpc.status`. |
 | `explicit_authority_mismatch_is_refused_before_dispatch` | Grant on port+1: `ERR_REFUSED`, diagnostic equals direct `DestinationMismatch`, server calls = 0. No input is consumed. |
 | `bidirectional_reply_arrives_before_the_next_input` | Each reply is read before the next send while SDK input is open. The output sequence equals direct. The server sees a half-close. |
 | `empty_half_close_matches_direct` | Collect with zero inputs gives `{}` then Complete. Exchange gives Complete, and the server sees a half-close. |
-| `late_failure_keeps_earlier_output` | Output `a` stands, then `ERR_EXECUTION_FAILED` with the diagnostic `Status(FailedPrecondition)`, same as direct. The server reports `failed`. |
+| `late_failure_keeps_earlier_output` | Output `a` stands, then `openbindings.grpc.status` with the diagnostic `Status(FailedPrecondition)`, same as direct. The server reports `failed`. |
 | `cancel_and_output_drop_reset_rather_than_half_close` | `InvocationControl::cancel` gives `ERR_CANCELLED`, and dropping the SDK output also cancels. In both, the server does **not** see a half-close, matching direct `Outputs::cancel`. |
 | `dropping_unclosed_input_resets_the_call_directly_and_through_the_sdk` | Direct: `Local(InputAbandoned)`. SDK: `ERR_CANCELLED`, no diagnostic. In both the server sees a reset, never a half-close. |
 
@@ -94,12 +130,12 @@ driven while input stays open.
 | Test | Asserted |
 | --- | --- |
 | `accepted_value_dispatches_only_after_sdk_close` | Over `HOLD` with input open: peer records all 0, no frame, input not closed. After close: values equal direct, Complete, one connection and one call, 0 calls before the close, credential sent once, `undelivered_inputs == Some(0)`. |
-| `close_with_no_value_is_the_empty_message` | `ERR_EXECUTION_FAILED`, with diagnostic `Failed(Status(NotFound))` equal to direct. One call, after the close. |
+| `close_with_no_value_is_the_empty_message` | `openbindings.grpc.status`, with diagnostic `Failed(Status(NotFound))` equal to direct. One call, after the close. |
 | `second_value_is_refused_before_any_connection` | Default capacity. The second send is accepted (`Ok`) and the terminal is `ERR_REFUSED`. 0 connections, 0 calls, credential never sent, no diagnostic, `undelivered_inputs == Some(0)`. |
 | `values_after_the_second_stay_undelivered` | `input_capacity = 3`, three values accepted, then close: `ERR_REFUSED`, peer all 0, `undelivered_inputs == Some(1)` (the third value is released unread). |
 | `cancellation_after_an_accepted_value_dispatches_nothing` | One value is accepted with input still open, then `cancel` or an output drop, then a late close. Result: `ERR_CANCELLED`, `undelivered_inputs == Some(0)`, and after a further `HOLD` the peer records are all 0. |
 
-`tests/gate_start.rs` covers bidirectional startup and the `grpcs://` refusal. Its peer
+`tests/gate_start.rs` covers bidirectional startup and the transport refusals. Its peer
 greets before reading, and records accepted connections, RPCs, notes, credentials and
 how each exchange ended.
 
@@ -107,7 +143,7 @@ how each exchange ended.
 | --- | --- |
 | `dispatch_waits_for_output_demand_then_greets_before_any_value` | Nothing is dialed before output is polled. Polling alone brings the greeting, with no note sent and input still open. A value queued earlier is sent only on demand, and its echo follows the greeting. |
 | `greeting_then_interleaved_input_half_closes_once` | After the greeting, each value is echoed before the next is sent. One RPC, one half-close. |
-| `late_failure_after_greeting_keeps_earlier_output` | The greeting and `a` stand, then `ERR_EXECUTION_FAILED`. One RPC, no replay. |
+| `late_failure_after_greeting_keeps_earlier_output` | The greeting and `a` stand, then `openbindings.grpc.status`. One RPC, no replay. |
 | `cancellation_before_first_demand_dials_nothing_and_after_greeting_resets` | Cancelled before demand: `ERR_CANCELLED`, peer untouched. Cancelled after the greeting: the peer sees a reset, not a half-close. |
 | `prequeued_malformed_first_value_never_dials_despite_demand` | A malformed value queued before demand gives `ERR_REFUSED`, and the peer is untouched. |
 | `bad_grants_refuse_on_demand_without_dialing` | `grpcs://` with a plaintext election, and an authority mismatch: `ERR_REFUSED`, diagnostic equal to direct, queued values undelivered, nothing dialed. The same election over `grpc://` reaches the peer. |
@@ -155,8 +191,7 @@ half-close. The two report it differently:
 - Client-streaming with values goes through the same code path but is not compared
   value by value.
 - Not exercised through the bridge: client-streaming first-input refusal and later-input
-  rejection (mapped as in the table), deadline, metadata beyond the credential records,
-  preflight beyond `Ok(None)`, and explicit-binding or ordered-selection addressing.
+  rejection (mapped as in the table), and explicit-binding or ordered-selection addressing.
 - `Send`: the `Invoke` future is declared non-`Send`, to avoid assuming the adapter's
   handles are `Send`. So `BoxBindingInvoker` is not exercised; only
   `LocalBoxBindingInvoker` would apply.
