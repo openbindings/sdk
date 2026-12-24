@@ -20,7 +20,6 @@ import (
 	"math/big"
 	"net"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -490,11 +489,7 @@ func (s *caseStream) message(message []byte) {
 }
 
 func answered(status int, more ...[2]string) [][2]string {
-	head := [][2]string{{":status", strconv.Itoa(status)}}
-	if !slices.ContainsFunc(more, func(one [2]string) bool { return one[0] == "content-type" }) {
-		head = append(head, [2]string{"content-type", "application/grpc"})
-	}
-	return append(head, more...)
+	return append([][2]string{{":status", strconv.Itoa(status)}, {"content-type", "application/grpc"}}, more...)
 }
 
 // lost closes the connection. What was sent before still arrives: the end follows it.
@@ -643,10 +638,8 @@ func (s *caseStream) do(does serverStep) {
 			log.Fatal("another HTTP status after the response headers")
 		}
 		c.write(func() error { return c.framer.WriteData(s.id, true, nil) })
-	case does.HTTP != nil && *does.HTTP == 200:
-		s.headers(true, answered(200)...)
-	case does.HTTP != nil: // an answer that is not gRPC's, as an intermediary gives
-		s.headers(true, [2]string{":status", strconv.Itoa(*does.HTTP)})
+	case does.HTTP != nil:
+		s.headers(true, answered(*does.HTTP)...)
 	case does.Message != nil:
 		s.message(unhex(*does.Message))
 	default:
