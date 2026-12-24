@@ -249,6 +249,57 @@ async fn an_expression_the_host_cannot_evaluate_is_refused_before_anything_is_di
     assert!(dialed.is_err(), "nothing was dialed");
 }
 
+/// G-311: whether an input can be sent is known before the transport is settled, so a host can
+/// refuse it instead of asking for context (GRPC-P-53). The bare address elects none here.
+#[tokio::test]
+async fn an_input_is_judged_before_the_transport_is_settled() {
+    let mut peer = Peer::start().await;
+    let (grant, _) = evaluating(peer.addr, LONG);
+    let grant = grant.with_max_message_bytes(8);
+    let resolved = |method, members| {
+        let location = peer.addr.to_string();
+        let document = document(&location, Some(&schema()), &data(method, members));
+        let binding = document.binding("call.api").expect("the binding");
+        GrpcBinding::resolve(&binding).expect("resolves")
+    };
+    let (map, expression) = (
+        r#""input":{"s":"id"}"#,
+        r#""input":"{'s': $uppercase(id)}""#,
+    );
+    for members in [map, expression] {
+        for method in ["U", "B"] {
+            let binding = resolved(method, members);
+            let check = |input: &str| binding.check_input(Some(&json(input)), &grant);
+            assert_eq!(check(r#"{"id":"a"}"#), Ok(()), "{method} {members}");
+            // No request value of the type, and one past the host's bound.
+            let refused = check(r#"{"id":["a"]}"#);
+            assert!(matches!(refused, Err(Refusal::Input(_))), "{refused:?}");
+            let refused = check(r#"{"id":"abcdefgh"}"#);
+            assert!(
+                matches!(refused, Err(Refusal::InputBound(_))),
+                "{refused:?}"
+            );
+            assert!(binding.authorize(&grant).is_err(), "no transport yet");
+        }
+    }
+    // Without a value a unary call still applies `input`, and a stream never does.
+    let fails = r#""input":"{'s': $error('no')}""#;
+    let refused = resolved("U", fails).check_input(None, &grant);
+    assert!(matches!(refused, Err(Refusal::Input(_))), "{refused:?}");
+    assert_eq!(resolved("B", fails).check_input(None, &grant), Ok(()));
+    assert_eq!(resolved("U", map).check_input(None, &grant), Ok(()));
+    assert_eq!(peer.now().connections, 0);
+
+    // The call says the same once it can start.
+    let grant = grant.elect_plaintext();
+    let Interaction::Unary(call) = resolved("U", map).authorize(&grant).expect("authorized") else {
+        panic!("U is unary");
+    };
+    let _outputs = call.start(Some(&json(r#"{"id":"a"}"#))).expect("sent");
+    let seen = peer.until("the message", |seen| seen.half_closed).await;
+    assert_eq!(seen.messages, [A]);
+}
+
 /// `input` sees one value at a time and in order, also on a call whose server spoke first, and
 /// a repeated member name is refused as it is without `input`.
 #[tokio::test]
