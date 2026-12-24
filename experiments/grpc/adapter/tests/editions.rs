@@ -186,12 +186,13 @@ fn a_later_edition_is_out_of_range_and_does_not_withhold_the_set() {
     }
 }
 
-/// Message sets are not covered yet. That refuses the method reaching one and no other.
+/// An extension number that only a message set can have is not covered. That refuses the method
+/// reaching the set and no other.
 #[test]
 fn one_message_out_of_range_leaves_the_other_methods() {
     let set = set(
         "",
-        r#""label":"LABEL_OPTIONAL"}]},{"name":"Bag","options":{"messageSetWireFormat":true},"field":[{"name":"n","number":1,"type":"TYPE_INT32","label":"LABEL_OPTIONAL""#,
+        r#""label":"LABEL_OPTIONAL"}]},{"name":"Bag","options":{"messageSetWireFormat":true},"field":[],"extension":[{"name":"far","extendee":".matrix.Bag","number":536870912,"type":"TYPE_MESSAGE","typeName":".matrix.Bag","label":"LABEL_OPTIONAL""#,
     )
     .replace(
         r#""inputType":".matrix.Ask""#,

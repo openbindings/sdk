@@ -634,3 +634,107 @@ vals.mixed.Bag	wire	0a0410003009
 vals.mixed.Bag	wire	1a0408010809
 vals.mixed.Bag	wire	22021800
 vals.mixed.Bag	wire	2a070a016b12021000
+
+# message sets, by their encoding and by value
+# one item
+oracle.sets.Set	wire	0b10e8071a030a01610c
+# two extensions of one set
+oracle.sets.Set	wire	0b10e8071a030a01610c0b10e9071a0208000c
+# the bytes before the number
+oracle.sets.Set	wire	0b1a030a016110e8070c
+# one number twice, as one item: the first counts
+oracle.sets.Set	wire	0b10e80710e9071a030a01610c
+# bytes, number, number
+oracle.sets.Set	wire	0b1a030a016110e80710ed070c
+# number, bytes, bytes: the first counts
+oracle.sets.Set	wire	0b10e8071a030a01611a030a01620c
+# bytes, bytes, number
+oracle.sets.Set	wire	0b1a030a01611a030a016210e8070c
+# number, bytes, number, bytes
+oracle.sets.Set	wire	0b10e8071a030a016110e8071a0210070c
+# no bytes
+oracle.sets.Set	wire	0b10e8070c
+# no number
+oracle.sets.Set	wire	0b1a030a01610c
+# nothing
+oracle.sets.Set	wire	0b0c
+# no bytes, then a whole item
+oracle.sets.Set	wire	0b10e8070c0b10e8071a030a01610c
+# number 0
+oracle.sets.Set	wire	0b10001a030a01610c
+# number 0 after the bytes
+oracle.sets.Set	wire	0b1a030a016110000c
+# a number past 32 bits, of which the low ones count
+oracle.sets.Set	wire	0b10e8878080101a030a01610c
+# two items with one number merge
+oracle.sets.Set	wire	0b10e8071a030a01610c0b10e8071a0210070c
+# and the last wins
+oracle.sets.Set	wire	0b10e8071a030a01610c0b10e8071a030a01620c
+# no item but the extension as an ordinary field
+oracle.sets.Set	wire	c23e030a0161
+# both forms, in order
+oracle.sets.Set	wire	c23e030a01610b10e8071a030a01620c
+# the other order
+oracle.sets.Set	wire	0b10e8071a030a01620cc23e030a0161
+# an unknown number, whose bytes are no message
+oracle.sets.Set	wire	0b10ed071a0200630c0b10e8071a030a01610c
+# unknown above the field numbers
+oracle.sets.Set	wire	0b10808c8d9e021a0200630c0b10e8071a030a01610c
+# the highest there is
+oracle.sets.Set	wire	0b10ffffffff071a030a01610c0b10e8071a030a01610c
+# above 31 bits
+oracle.sets.Set	wire	0b10ffffffff0f1a030a01610c0b10e8071a030a01610c
+# the highest a field has
+oracle.sets.Set	wire	0b10ffffffff011a030a01610c
+# another field in the item
+oracle.sets.Set	wire	0b10e80748051a030a016142027a7a0c
+# an extension as an ordinary field in the item
+oracle.sets.Set	wire	0b10e907c23e030a01611a0208010c
+# an item in the item
+oracle.sets.Set	wire	0b0b10e8071a030a01610c10e8071a0210070c
+# the number as fixed32
+oracle.sets.Set	wire	0b15e80300001a030a01610c
+# the bytes as a group
+oracle.sets.Set	wire	0b10e8071b0a01611c0c
+# the item as bytes
+oracle.sets.Set	wire	0a0810e8071a030a0161
+# another field beside the item
+oracle.sets.Set	wire	10e8071a030a01610b10e8071a030a01610c
+# bytes that are no message of the type
+oracle.sets.Set	wire	0b10e8071a030a09610c
+# the same before the number
+oracle.sets.Set	wire	0b1a030a096110e8070c
+# an item without its end
+oracle.sets.Set	wire	0b10e8071a030a0161
+# another end
+oracle.sets.Set	wire	0b10e8071a030a016114
+# a required field unset
+oracle.sets.Set	wire	0b10e9071a000c
+# a required field given by two items
+oracle.sets.Set	wire	0b10e9071a000c0b10e9071a0208030c
+# a set in an item of a set
+oracle.sets.Set	wire	0b10e8071a1a0a01611a150b10e8071a0e0a01621a090b10e8071a0210070c0c0c
+# in a message, a list and a map
+oracle.sets.Holder	wire	0a0a0b10e8071a030a01610c120a0b10e8071a030a01620c12001a0e0a016b12090b10e8071a0210070c22017a
+# 33 sets in one another
+oracle.sets.Set	wire	0b10e8071ac7021ac4020b10e8071abc021ab9020b10e8071ab1021aae020b10e8071aa6021aa3020b10e8071a9b021a98020b10e8071a90021a8d020b10e8071a85021a82020b10e8071afa011af7010b10e8071aef011aec010b10e8071ae4011ae1010b10e8071ad9011ad6010b10e8071ace011acb010b10e8071ac3011ac0010b10e8071ab8011ab5010b10e8071aad011aaa010b10e8071aa2011a9f010b10e8071a97011a94010b10e8071a8c011a89010b10e8071a81011a7f0b10e8071a781a760b10e8071a6f1a6d0b10e8071a661a640b10e8071a5d1a5b0b10e8071a541a520b10e8071a4b1a490b10e8071a421a400b10e8071a391a370b10e8071a301a2e0b10e8071a271a250b10e8071a1e1a1c0b10e8071a151a130b10e8071a0c1a0a0b10e8071a030a01610c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c
+# 34 sets in one another
+oracle.sets.Set	wire	0b10e8071ad2021acf020b10e8071ac7021ac4020b10e8071abc021ab9020b10e8071ab1021aae020b10e8071aa6021aa3020b10e8071a9b021a98020b10e8071a90021a8d020b10e8071a85021a82020b10e8071afa011af7010b10e8071aef011aec010b10e8071ae4011ae1010b10e8071ad9011ad6010b10e8071ace011acb010b10e8071ac3011ac0010b10e8071ab8011ab5010b10e8071aad011aaa010b10e8071aa2011a9f010b10e8071a97011a94010b10e8071a8c011a89010b10e8071a81011a7f0b10e8071a781a760b10e8071a6f1a6d0b10e8071a661a640b10e8071a5d1a5b0b10e8071a541a520b10e8071a4b1a490b10e8071a421a400b10e8071a391a370b10e8071a301a2e0b10e8071a271a250b10e8071a1e1a1c0b10e8071a151a130b10e8071a0c1a0a0b10e8071a030a01610c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c
+# an empty set
+oracle.sets.Holder	json	{"set":{}}
+# one item
+oracle.sets.Set	json	{"[oracle.sets.Item.item]":{"s":"a"}}
+# three
+oracle.sets.Set	json	{"[oracle.sets.Item.item]":{"s":"a"},"[oracle.sets.Strict.strict]":{"r":0},"[oracle.sets.last]":{"n":-1}}
+# an empty item
+oracle.sets.Set	json	{"[oracle.sets.Item.item]":{}}
+# a required field unset
+oracle.sets.Set	json	{"[oracle.sets.Strict.strict]":{}}
+# in a message, a list and a map
+oracle.sets.Holder	json	{"set":{"[oracle.sets.Item.item]":{"s":"a"}},"sets":[{},{"[oracle.sets.Item.item]":{"n":7}}],"named":{"k":{"[oracle.sets.Item.item]":{"s":"b"}}},"after":"z"}
+# in one another
+oracle.sets.Set	json	{"[oracle.sets.Item.item]":{"s":"a","inner":{"[oracle.sets.Item.item]":{"s":"b","inner":{"[oracle.sets.Item.item]":{"n":7}}}}}}
+# no such extension
+oracle.sets.Set	json	{"[oracle.sets.none]":{}}
+# no field either
+oracle.sets.Set	json	{"item":{}}

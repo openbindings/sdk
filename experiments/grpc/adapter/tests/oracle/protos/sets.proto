@@ -1,0 +1,37 @@
+// Message sets, whose items are extensions in an encoding of their own.
+syntax = "proto2";
+
+package oracle.sets;
+
+message Set {
+  option message_set_wire_format = true;
+  extensions 4 to max;
+}
+
+message Holder {
+  optional Set set = 1;
+  repeated Set sets = 2;
+  map<string, Set> named = 3;
+  optional string after = 4;
+}
+
+message Item {
+  extend Set {
+    optional Item item = 1000;
+  }
+  optional string s = 1;
+  optional int32 n = 2;
+  optional Set inner = 3;
+  extensions 100 to 200;
+}
+
+message Strict {
+  extend Set {
+    optional Strict strict = 1001;
+  }
+  required int32 r = 1;
+}
+
+extend Set {
+  optional Item last = 536870911;
+}

@@ -142,6 +142,12 @@ fn settle(message: &mut DynamicMessage, side: Settle) -> Result<(), String> {
     for (extension, value) in message.extensions_mut() {
         settle_value(&extension.kind(), value, side)?;
     }
+    if matches!(side, Settle::Sent | Settle::Packed) {
+        wire::form_items(message)?;
+    } else if message.unknown_fields().any(|field| wire::number(field).1) {
+        // Left out if nothing declares it, as other unknown fields are (GRPC-P-43).
+        covered(descriptor.full_name(), editions::uncovered(&descriptor))?;
+    }
     // No proto3 field is required, and most messages are proto3.
     if matches!(side, Settle::Sent | Settle::Received)
         && descriptor.parent_file().syntax() != Syntax::Proto3
@@ -183,7 +189,7 @@ fn payload(any: &DynamicMessage, raw: &prost_types::Any) -> Result<DynamicMessag
                 raw.type_url
             )
         })?;
-    wire::decode(descriptor, raw.value.clone().into()).map_err(|error| error.to_string())
+    wire::decode(descriptor, raw.value.clone().into())
 }
 
 fn covered(name: &str, why_not: Option<(Class, &str)>) -> Result<(), String> {

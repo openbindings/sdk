@@ -393,8 +393,8 @@ FAULTS = [
         ['--test', 'loopback'],
         'a_type_nothing_declares_refuses_only_the_binding_that_needs_it',
         'src/editions.rs',
-        'source\'s schema declares";\n        return Some((Class::Unusable, why))',
-        'source\'s schema declares";\n        return Some((Class::Excluded, why))',
+        '            Class::Unusable,\n            "needs a type that nothing in the source\'s schema declares",\n',
+        '            Class::Excluded,\n            "needs a type that nothing in the source\'s schema declares",\n',
     ),
     # the connection outlives its call
     Fault(
@@ -1002,6 +1002,105 @@ FAULTS = [
         'src/finished.rs',
         'usize = 20_000_000',
         'usize = usize::MAX',
+    ),
+    # a message set is sent as an ordinary message
+    Fault(
+        'set-sent',
+        ['--lib'],
+        'an_item_of_a_message_set_is_an_extension',
+        'src/protojson.rs',
+        '        wire::form_items(message)?;\n',
+        '        let _ = wire::form_items;\n',
+    ),
+    # a received message set reads as empty
+    Fault(
+        'set-received',
+        ['--lib'],
+        'an_item_of_a_message_set_is_an_extension',
+        'src/wire.rs',
+        '            GROUP if number == ITEM && message.is_some_and(is_set) => {',
+        '            GROUP if false && number == ITEM && message.is_some_and(is_set) => {',
+    ),
+    # a malformed item goes unread, as the library leaves it
+    Fault(
+        'set-malformed',
+        ['--lib'],
+        'items_in_one_another_count_towards_the_depth',
+        'src/wire.rs',
+        '        return Err(DynamicMessage::decode(descriptor, wire).map_or_else(\n            |error| error.to_string(),\n            |_| "an item of a message set is malformed or too deep".to_owned(),\n        ));\n',
+        '        return DynamicMessage::decode(descriptor, wire).map_err(|error| error.to_string());\n',
+    ),
+    # an item does not count towards the depth
+    Fault(
+        'set-depth',
+        ['--lib'],
+        'items_in_one_another_count_towards_the_depth',
+        'src/wire.rs',
+        'declared.of_length(bytes, depth + 1)?',
+        'declared.of_length(bytes, depth)?',
+    ),
+    # of two numbers in an item the last counts
+    Fault(
+        'set-last-number',
+        ['--lib'],
+        'the_adapter_answers_as_protobuf_does',
+        'src/wire.rs',
+        'number = number.or(Some(given));',
+        'number = Some(given);',
+    ),
+    # of two messages in an item the last counts
+    Fault(
+        'set-last-message',
+        ['--lib'],
+        'the_adapter_answers_as_protobuf_does',
+        'src/wire.rs',
+        'message = message.or(Some(bytes(wire, &mut at)?))',
+        'message = Some(bytes(wire, &mut at)?)',
+    ),
+    # an item above the field numbers is dropped without a trace
+    Fault(
+        'set-high-dropped',
+        ['--lib'],
+        'an_item_above_the_field_numbers_is_unknown_and_not_lost',
+        'src/wire.rs',
+        '        return Some(Kept::Replaced(field));\n    }\n    let held',
+        '        return Some(Kept::Nothing);\n    }\n    let held',
+    ),
+    # a declared item above the field numbers is left out of the answer
+    Fault(
+        'set-high-left-out',
+        ['--lib'],
+        'an_item_above_the_field_numbers_is_unknown_and_not_lost',
+        'src/protojson.rs',
+        '.any(|field| wire::number(field).1)',
+        '.any(|field| false && wire::number(field).1)',
+    ),
+    # a declared number above the field numbers refuses nothing
+    Fault(
+        'set-high-declared',
+        ['--lib'],
+        'an_item_above_the_field_numbers_is_unknown_and_not_lost',
+        'src/finished.rs',
+        '                    mark(message, HIGH_NUMBER);\n',
+        '                    let _ = HIGH_NUMBER;\n',
+    ),
+    # a set may declare names of any length together
+    Fault(
+        'names-too-long',
+        ['--lib'],
+        'names_that_are_too_long_together_are_not_covered',
+        'src/undeclared.rs',
+        'const MAX_DECLARED: usize = 64 * 1024 * 1024;',
+        'const MAX_DECLARED: usize = usize::MAX;',
+    ),
+    # a text the parser has no numbers for reads like a fault of the text
+    Fault(
+        'text-high-number',
+        ['--lib'],
+        'a_number_only_a_message_set_can_have_is_not_supported',
+        'src/proto_text.rs',
+        '&& rewritten.text.contains("message_set_wire_format")',
+        '&& false && rewritten.text.contains("message_set_wire_format")',
     ),
     # a field with another wire type refuses the message
     Fault(

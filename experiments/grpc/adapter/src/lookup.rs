@@ -344,7 +344,7 @@ fn message_needs(
         return;
     }
     for field in message.unknown_fields() {
-        let number = field.number();
+        let (number, _) = wire::number(field);
         if (descriptor.extension_ranges()).any(|range| range.contains(&number))
             // More than are ever asked for: no need to hold them all.
             && needs.len() <= MAX_FILES

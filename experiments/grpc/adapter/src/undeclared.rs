@@ -13,7 +13,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::{
-    editions::{Features, Field, File, INCOMPLETE, Message, MessageOptions},
+    editions::{Enum, Features, Field, File, INCOMPLETE, Message, MessageOptions},
     error::ResolveError,
 };
 
@@ -32,6 +32,45 @@ const MAX_WALKED: usize = 20_000_000;
 const OVER_WALKED: &str =
     "a descriptor set whose type names without a leading dot can mean too much";
 
+/// Implementation bound on the bytes of all full names a set declares, which the pool builder
+/// forms as well. Each repeats the package and whatever it stands in, so a small set can declare
+/// far more than it holds. Sets a compiler wrote stay below this at the bound on their own size.
+const MAX_DECLARED: usize = 64 * 1024 * 1024;
+const OVER_DECLARED: &str = "a descriptor set whose full names are too long together";
+
+/// The bytes of all full names `file` declares.
+fn declared_by(file: &File) -> usize {
+    let scope = scope(file).len();
+    let services = (file.service.iter()).map(|service| {
+        let name = scope + 1 + service.name().len();
+        name + within(name, service.method.iter().map(|method| method.name()))
+    });
+    declared_in(&file.message_type, &file.enum_type, scope)
+        + within(scope, file.extension.iter().map(Field::name))
+        + services.sum::<usize>()
+}
+
+/// Recursive, over a file prost has decoded within its own nesting limit.
+fn declared_in(messages: &[Message], enums: &[Enum], scope: usize) -> usize {
+    let messages = messages.iter().map(|message| {
+        let name = scope + 1 + message.name().len();
+        let fields = message.field.iter().chain(&message.extension);
+        name + within(name, fields.map(Field::name))
+            + within(name, message.oneof_decl.iter().map(|oneof| oneof.name()))
+            + declared_in(&message.nested_type, &message.enum_type, name)
+    });
+    // The values stand beside their enum.
+    let enums = enums.iter().map(|one| {
+        let values = one.value.iter().map(|value| value.name());
+        within(scope, [one.name()]) + within(scope, values)
+    });
+    messages.sum::<usize>() + enums.sum::<usize>()
+}
+
+fn within<'a>(scope: usize, names: impl IntoIterator<Item = &'a str>) -> usize {
+    names.into_iter().map(|name| scope + 1 + name.len()).sum()
+}
+
 /// The full names, each with a leading dot, that `name` can mean where it is written in
 /// `scope`, the innermost first. A scope is a full name too, or empty.
 pub(crate) fn meanings<'a>(name: &'a str, scope: &'a str) -> impl Iterator<Item = String> + 'a {
@@ -45,6 +84,9 @@ pub(crate) fn meanings<'a>(name: &'a str, scope: &'a str) -> impl Iterator<Item 
 /// Writes every type name of the set out in full. Returns, for each file, the places of the
 /// files that declare what it names.
 pub(crate) fn set_aside(files: &mut [File]) -> Result<Vec<BTreeSet<usize>>, ResolveError> {
+    if files.iter().map(declared_by).sum::<usize>() > MAX_DECLARED {
+        return Err(ResolveError::NotCovered(OVER_DECLARED));
+    }
     let mut declared = Declared::new();
     for (place, file) in files.iter().enumerate() {
         let scope = scope(file);
@@ -498,6 +540,37 @@ mod finding {
             set(&[], &["T"], "T"),
             Err(ResolveError::Descriptor(_))
         ));
+    }
+
+    #[test]
+    fn names_that_are_too_long_together_are_not_covered() {
+        let package = "p".repeat(100_000);
+        let set = |messages: usize, fields: usize| {
+            let mut file = file("long.proto", &package, &[], &[], "");
+            file.message_type = (0..messages)
+                .map(|at| Message {
+                    name: Some(format!("M{at}")),
+                    field: (0..fields)
+                        .map(|at| Field {
+                            name: Some(format!("f{at}")),
+                            number: Some(1 + at as i32),
+                            label: Some(1),
+                            r#type: Some(9),
+                            ..Field::default()
+                        })
+                        .collect(),
+                    ..Message::default()
+                })
+                .collect();
+            descriptor::build_files(vec![file])
+        };
+        assert!(set(100, 1).is_ok());
+        for (messages, fields) in [(700, 0), (1, 700)] {
+            assert!(
+                matches!(set(messages, fields), Err(ResolveError::NotCovered(_))),
+                "{messages} {fields}"
+            );
+        }
     }
 
     /// A public import is in sight, at any distance.

@@ -125,3 +125,64 @@ vals.p3.Numbers	wire	2dffff7f7f	{"f":3.4028235e+38}
 # OPEN, prost-reflect: it reads no number but 0 for google.protobuf.NullValue, whose only name is that of 0.
 vals.p3.Free	json	{"nothing":1}	refused
 vals.p3.Free	json	{"nothing":5}	refused
+
+# Go keeps a number that a closed enum does not declare in its field. The enum guide makes it an unknown field
+# (GRPC-P-44), as C++ does.
+vals.p2.Enums	wire	0809	{}
+vals.p2.Enums	wire	08010809	{"one":"KIND_A"}
+vals.p2.Enums	wire	100110091002	{"many":["KIND_A","KIND_B"]}
+vals.p2.Enums	wire	1a03010902	{"tight":["KIND_A","KIND_B"]}
+vals.p2.Enums	wire	22050a016b1009	{}
+vals.p2.Enums	wire	2809	{}
+vals.p2.Enums	wire	3201742809	{"text":"t"}
+vals.p2.Open	wire	b80609	{}
+vals.p3.Free	wire	52270a21747970652e676f6f676c65617069732e636f6d2f76616c732e70322e456e756d7312020809	{"any":{"@type":"type.googleapis.com/vals.p2.Enums"}}
+vals.e23.Enums	wire	0800	{}
+vals.e23.Enums	wire	0809	{}
+vals.e23.Enums	wire	12020109	{"many":["SHUT_ONE"]}
+vals.e23.Enums	wire	1a050a016b1009	{}
+vals.e23.Enums	wire	2009	{}
+vals.e23.Enums	wire	2a01742009	{"text":"t"}
+vals.e23.Open	wire	b00609	{}
+vals.e23file.Whole	wire	431001100944	{"nested":{"deep":["DEEP_ONE"]}}
+vals.e23file.Whole	wire	48014809	{"shuts":["SHUT_ONE"]}
+vals.e23file.Prefixed	wire	0a0012030a01611a060a016b12017620012009	{"prefixed":{"id":"a"},"by":{"k":"v"},"shuts":["SHUT_ONE"]}
+vals.e24.Order	wire	0a0010001a0020092a02010230093a02080042040a0012004a040a001200	{"id":"","line":{},"status":9,"marks":[1,2],"old":{"i32":0},"flat":{"maybe":""},"last":{"maybe":""}}
+vals.mixed.Bag	wire	0a0410003009	{"order":{}}
+vals.mixed.Bag	wire	1a0408010809	{"old":{"one":"KIND_A"}}
+
+# Go also takes the name of a group's type, which is neither the field's name nor its JSON name.
+vals.p2.Grouped	json	{"Inner":{"id":"a"}}	refused
+
+# Go reads durations the guide gives no form for, and refuses a mask of `*`, which is a path without anything to convert.
+vals.p3.Times	json	{"wait":"+1s"}	refused
+vals.p3.Times	json	{"wait":".5s"}	refused
+vals.p3.Times	json	{"wait":"1.s"}	refused
+vals.p3.Times	json	{"mask":"*"}	1a030a012a
+
+# any.proto: a type URL holds at least one `/`.
+vals.p3.Free	json	{"any":{"@type":"vals.p3.Sub","id":"a"}}	refused
+
+# One NaN is as good as another.
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.DoubleValue","value":"NaN"}}	523c0a2f747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e446f75626c6556616c7565120909000000000000f87f
+
+# Forms of message set items that no library writes. Go lets the last number and the last bytes count or joins the
+# bytes, gives an item without bytes, reads no item written as an ordinary field, takes no number past 31 bits, and
+# counts depth another way. C++ has the format from its authors.
+oracle.sets.Set	wire	0b10e80710e9071a030a01610c	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b1a030a016110e80710ed070c	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b10e8071a030a01611a030a01620c	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b1a030a01611a030a016210e8070c	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b10e8071a030a016110e8071a0210070c	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b10e8070c	{}
+oracle.sets.Set	wire	0b10e8878080101a030a01610c	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	c23e030a0161	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b10e8071a030a01620cc23e030a0161	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b10ffffffff0f1a030a01610c0b10e8071a030a01610c	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b10e8071b0a01611c0c	{}
+oracle.sets.Set	wire	0b10e8071ad2021acf020b10e8071ac7021ac4020b10e8071abc021ab9020b10e8071ab1021aae020b10e8071aa6021aa3020b10e8071a9b021a98020b10e8071a90021a8d020b10e8071a85021a82020b10e8071afa011af7010b10e8071aef011aec010b10e8071ae4011ae1010b10e8071ad9011ad6010b10e8071ace011acb010b10e8071ac3011ac0010b10e8071ab8011ab5010b10e8071aad011aaa010b10e8071aa2011a9f010b10e8071a97011a94010b10e8071a8c011a89010b10e8071a81011a7f0b10e8071a781a760b10e8071a6f1a6d0b10e8071a661a640b10e8071a5d1a5b0b10e8071a541a520b10e8071a4b1a490b10e8071a421a400b10e8071a391a370b10e8071a301a2e0b10e8071a271a250b10e8071a1e1a1c0b10e8071a151a130b10e8071a0c1a0a0b10e8071a030a01610c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c	refused
+
+# The first of two names for one field was null. Go refuses both together, C++ lets the last value count.
+vals.p3.Names	json	{"fooBar":null,"foo_bar":"b"}	0a0162
+vals.p3.Names	json	{"foo_bar":"b","fooBar":null}	0a0162
+vals.p3.Names	json	{"fooBar":null,"foo_bar":null}	

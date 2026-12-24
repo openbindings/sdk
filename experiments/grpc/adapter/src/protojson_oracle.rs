@@ -1,4 +1,4 @@
-//! What protobuf's own C++ implementation answers, against this adapter.
+//! What protobuf's own C++ and Go implementations answer, against this adapter.
 //!
 //! `tests/oracle` holds proto2, proto3, Editions 2023 and 2024 and mixed schemas, one
 //! descriptor set protoc compiled from them, and a list of JSON values and encoded messages.
@@ -21,7 +21,7 @@ const DECIDED: &str = include_str!("../tests/oracle/decided.txt");
 /// The input and output rows of the kind's own corpus, by `kind_rows.py`.
 const KIND_ROWS: &str = include_str!("../tests/oracle/kind-rows.txt");
 /// Rows this adapter does not pass, and why.
-const GAPS: &[(&str, &str)] = &[("G-169", "message sets")];
+const GAPS: &[(&str, &str)] = &[];
 
 fn pool() -> DescriptorPool {
     let set = editions::Set::decode(SET).expect("a descriptor set");

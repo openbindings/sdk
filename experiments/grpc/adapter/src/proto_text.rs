@@ -130,10 +130,18 @@ fn parse_refusal(error: &protox_parse::ParseError, rewritten: &Rewritten<'_>) ->
     // Of two places the second is the one too many. None is the end of the text.
     let labeled = (error.labels()).and_then(|labels| labels.last().map(|label| label.offset()));
     let at = labeled.unwrap_or(rewritten.text.len());
+    let why = error.to_string();
+    // The parser allows a message set no higher numbers than any other message.
+    let is_limit = why == "message numbers must be between 1 and 536870911"
+        && rewritten.text.contains("message_set_wire_format");
     Refusal {
-        class: Class::NotValid,
+        class: if is_limit {
+            Class::NotSupported
+        } else {
+            Class::NotValid
+        },
         at: rewritten.source(at),
-        why: error.to_string().into(),
+        why: why.into(),
     }
 }
 
@@ -602,6 +610,18 @@ mod tests {
             let refused = refused.expect_err(edition);
             assert_eq!(refused.class(), Some(expected), "{refused}");
         }
+    }
+
+    /// Only a message set can have such numbers, and the parser has none (GRPC-D-08).
+    #[test]
+    fn a_number_only_a_message_set_can_have_is_not_supported() {
+        let class = |options: &str| {
+            let text = format!("message M {{ {options} extensions 4 to 2147483646; }}");
+            read(&text).expect_err(options).class()
+        };
+        let set = "option message_set_wire_format = true;";
+        assert_eq!(class(set), Some(Class::NotSupported));
+        assert_eq!(class(""), Some(Class::NotValid));
     }
 
     #[test]

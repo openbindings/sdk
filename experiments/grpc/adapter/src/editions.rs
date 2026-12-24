@@ -47,10 +47,13 @@ pub(crate) const STYLE2024: i32 = 1;
 const STYLE_LEGACY: i32 = 2;
 
 /// In place of `json_format`, on what no method may reach: a file of a later edition, a
-/// message that names a type nothing declares, and one that has an extension number twice.
+/// message that names a type nothing declares, one that has an extension number twice, and a
+/// message set with an extension whose number the library cannot carry.
 const LATER_EDITION: i32 = 0;
 pub(crate) const INCOMPLETE: i32 = -1;
 pub(crate) const SHARED_NUMBER: i32 = -2;
+pub(crate) const HIGH_NUMBER: i32 = -3;
+const MARKS: [i32; 3] = [INCOMPLETE, SHARED_NUMBER, HIGH_NUMBER];
 
 pub(crate) const LABEL_REQUIRED: i32 = 2;
 pub(crate) const LABEL_REPEATED: i32 = 3;
@@ -453,7 +456,7 @@ fn lower_elements(file: &mut File, features: Inherited) -> Result<(), String> {
 fn lower_message(message: &mut Message, scope: &str, outer: Inherited) -> Result<(), String> {
     let options = message.options.get_or_insert_default();
     let (mark, own) = match options.features.take() {
-        Some(mark) if [Some(INCOMPLETE), Some(SHARED_NUMBER)].contains(&mark.json_format) => {
+        Some(mark) if (mark.json_format).is_some_and(|mark| MARKS.contains(&mark)) => {
             (Some(mark), None)
         }
         own => (None, own),
@@ -603,20 +606,24 @@ pub(crate) fn ambiguous(message: &MessageDescriptor, name: &str) -> bool {
 
 /// Why a message cannot be sent or read here, if it cannot.
 pub(crate) fn uncovered(message: &MessageDescriptor) -> Option<(Class, &'static str)> {
-    let options = read::<MessageOptions>(message.options());
-    if options.message_set_wire_format() {
-        let why = "is a message set, whose encoding prost-reflect does not have";
-        return Some((Class::NotSupported, why));
-    }
-    if options.features.and_then(|features| features.json_format) == Some(INCOMPLETE) {
-        let why = "needs a type that nothing in the source's schema declares";
-        return Some((Class::Unusable, why));
-    }
-    if options.features.and_then(|features| features.json_format) == Some(SHARED_NUMBER) {
-        let why = "has one number for two extensions, or for an extension and a field";
-        return Some((Class::Unusable, why));
-    }
-    withheld(&message.parent_file())
+    let features = read::<MessageOptions>(message.options()).features;
+    let (class, why) = match features.and_then(|features| features.json_format) {
+        Some(INCOMPLETE) => (
+            Class::Unusable,
+            "needs a type that nothing in the source's schema declares",
+        ),
+        Some(SHARED_NUMBER) => (
+            Class::Unusable,
+            "has one number for two extensions, or for an extension and a field",
+        ),
+        Some(HIGH_NUMBER) => (
+            Class::NotSupported,
+            "is a message set with an extension whose number is 1 or above 536870911, which \
+             prost-reflect cannot carry",
+        ),
+        _ => return withheld(&message.parent_file()),
+    };
+    Some((class, why))
 }
 
 /// Why nothing `file` declares can be used, if so.

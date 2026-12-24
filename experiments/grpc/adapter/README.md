@@ -24,7 +24,7 @@ identifier included.
 | `src/proto_text.rs`, `src/editions_text.rs` | One `.proto` file as text (GRPC-D-08): read by protox-parse, which knows proto2 and proto3, after what it does not know is written another way, and put back afterwards. |
 | `src/text_names.rs`, `src/text_check.rs` | What a compiler does with that text: names by protoc's rules, and the checks protoc makes. |
 | `tests/text/` | Texts with what protoc 33.4 made of each. `python3 tests/text/judge.py tests/text/cases.txt` asks it again. |
-| `src/wire.rs` | Takes out of a received message what protobuf reads as unknown and prost-reflect does not: a field with another wire type, and a closed enum's undeclared number. |
+| `src/wire.rs` | Takes out of a received message what protobuf reads as unknown and prost-reflect does not: a field with another wire type, and a closed enum's undeclared number. Turns the items of message sets into fields and back. |
 | `src/descriptor.rs` | Native machinery: descriptors to a `DescriptorPool`, selector to `MethodDescriptor`, bound-closure range check. |
 | `src/google_protobuf.binpb` | The files under `google/protobuf/` that protobuf distributes, for reading `content` and for imports a set leaves out. |
 | `src/discover.rs` | Offline catalog and drift reports. Never dials and never edits a document. |
@@ -243,7 +243,10 @@ All of these are refused before dispatch unless noted:
 - `.proto` text over 1 MiB, with brackets more than 100 deep, or with more fields times number
   ranges in one message than 20 million. `tests/text/cases.txt` names the few texts that protoc
   takes and this adapter refuses, each as `differs:`.
-- A method that reaches a message set or a message of an edition after 2024. One that reaches a type
+- A method that reaches a message of an edition after 2024, or a message set that the schema extends
+  with number 1 or one above 536,870,911, which prost has no room for. A received item with such a
+  number is left out like any unknown field if nothing declares it. A reflecting server is asked
+  first, and if it declares the item the response fails. One that reaches a type
   nothing declares is refused by the kind as well (GRPC-P-15).
 - A number other than 0 for a `google.protobuf.NullValue`.
 - Custom options are dropped from a set, whatever their value.

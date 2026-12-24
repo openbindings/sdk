@@ -569,10 +569,16 @@ fn the_schema_range_applies_to_the_bound_closure_only() {
                 r#""name": "Item","#,
                 r#""name": "Item", "options": {"messageSetWireFormat": true},"#,
             ),
-            (r#""syntax": "proto3""#, r#""syntax": "proto2""#),
+            (
+                r#""syntax": "proto3""#,
+                r#""syntax": "proto2", "extension": [{"name": "far", "number": 536870912,
+                   "extendee": ".local.b1.Item", "label": "LABEL_OPTIONAL",
+                   "type": "TYPE_MESSAGE", "typeName": ".local.b1.Item"}]"#,
+            ),
         ],
     );
-    // Item is now a message set: bindings whose closure reaches it refuse...
+    // Item is now a message set with a number out of range: bindings whose closure reaches it
+    // refuse...
     for key in ["lookup.rpc", "watch.rpc"] {
         let error = resolve(&document, key).unwrap_err();
         assert!(

@@ -1,618 +1,669 @@
-vals.p2.Scalars	json	{}	
-vals.p2.Scalars	json	{"i32":0}	0800
-vals.p2.Scalars	json	{"text":""}	1200
-vals.p2.Scalars	json	{"text":"x"}	120178
-vals.p2.Scalars	json	{"packed":[1,2],"expanded":[1,2]}	1a02010220012002
-vals.p2.Scalars	json	{"raw":""}	2a00
-vals.p2.Scalars	json	{"flag":false}	3000
-vals.p2.Scalars	json	{"i32":null}	
-vals.p2.Scalars	wire		{}
-vals.p2.Scalars	wire	0800	{"i32":0}
-vals.p2.Scalars	wire	1200	{"text":""}
-vals.p2.Scalars	wire	1a020102	{"packed":[1,2]}
-vals.p2.Scalars	wire	18011802	{"packed":[1,2]}
-vals.p2.Scalars	wire	20012002	{"expanded":[1,2]}
-vals.p2.Scalars	wire	22020102	{"expanded":[1,2]}
-vals.p2.Enums	json	{"one":"KIND_A"}	0801
-vals.p2.Enums	json	{"one":2}	0802
-vals.p2.Enums	json	{"one":-3}	08fdffffffffffffffff01
-vals.p2.Enums	json	{"one":0}	0800
-vals.p2.Enums	json	{"one":9}	0809
-vals.p2.Enums	json	{"one":"KIND_X"}	refused
-vals.p2.Enums	json	{"one":"2"}	0802
-vals.p2.Enums	json	{"many":["KIND_A",9]}	10011009
-vals.p2.Enums	json	{"many":["KIND_A","KIND_B"],"tight":[1,2]}	100110021a020102
-vals.p2.Enums	json	{"named":{"k":9}}	22070a016b10001009
-vals.p2.Enums	json	{"named":{"k":"ZEROED_ONE"}}	22050a016b1001
-vals.p2.Enums	json	{"chosen":9}	2809
-vals.p2.Enums	json	{"fallback":"KIND_B"}	3802
-vals.p2.Enums	wire	0801	{"one":"KIND_A"}
-vals.p2.Enums	wire	0809	{}
-vals.p2.Enums	wire	08010809	{"one":"KIND_A"}
-vals.p2.Enums	wire	08fdffffffffffffffff01	{"one":"KIND_NEG"}
-vals.p2.Enums	wire	100110091002	{"many":["KIND_A","KIND_B"]}
-vals.p2.Enums	wire	1a03010902	{"tight":["KIND_A","KIND_B"]}
-vals.p2.Enums	wire	22050a016b1001	{"named":{"k":"ZEROED_ONE"}}
-vals.p2.Enums	wire	22050a016b1009	{}
-vals.p2.Enums	wire	22030a016b	{"named":{"k":"ZEROED_NONE"}}
-vals.p2.Enums	wire	2809	{}
-vals.p2.Enums	wire	3201742809	{"text":"t"}
-vals.p2.Enums	wire	2801	{"chosen":"KIND_A"}
-vals.p2.Enums	wire		{}
-vals.p2.NeedOuter	json	{"need":{"id":"a"}}	0a030a0161
-vals.p2.NeedOuter	json	{"need":{}}	refused
-vals.p2.NeedOuter	json	{"need":{"n":1}}	refused
-vals.p2.NeedOuter	json	{"needs":[{"id":"a"},{}]}	refused
-vals.p2.NeedOuter	json	{"by":{"k":{}}}	refused
-vals.p2.NeedOuter	json	{}	
-vals.p2.NeedOuter	wire	0a030a0161	{"need":{"id":"a"}}
-vals.p2.NeedOuter	wire	0a00	refused
-vals.p2.NeedOuter	wire	1200	refused
-vals.p2.NeedOuter	wire	1a050a016b1200	refused
-vals.p2.Grouped	json	{"inner":{"id":"a"}}	0b0a01610c
-vals.p2.Grouped	json	{"Inner":{"id":"a"}}	refused
-vals.p2.Grouped	json	{"item":[{"n":1},{}]}	130801141314
-vals.p2.Grouped	json	{"inner":{}}	0b0c
-vals.p2.Grouped	wire	0b0a01610c	{"inner":{"id":"a"}}
-vals.p2.Grouped	wire	0b0c	{"inner":{}}
-vals.p2.Grouped	wire	130801141314	{"item":[{"n":1},{}]}
-vals.p2.Grouped	wire	0a030a0161	{}
-vals.p2.Open	json	{"id":"a","[vals.p2.note]":"n"}	0a0161a206016e
-vals.p2.Open	json	{"[vals.p2.nums]":[1,2]}	b206020102
-vals.p2.Open	json	{"[vals.p2.strict]":{"id":"a"}}	aa06030a0161
-vals.p2.Open	json	{"[vals.p2.strict]":{}}	refused
-vals.p2.Open	json	{"[vals.p2.ext_kind]":"KIND_B"}	b80602
-vals.p2.Open	json	{"[vals.p2.ext_kind]":9}	b80609
-vals.p2.Open	json	{"[vals.p2.gone]":1}	refused
-vals.p2.Open	json	{"note":"n"}	refused
-vals.p2.Open	json	{"[vals.p2.extgroup]":{"n":1}}	c3060801c406
-vals.p2.Open	json	{"[vals.p2.note]":null}	
-vals.p2.Open	wire	a206016e	{"[vals.p2.note]":"n"}
-vals.p2.Open	wire	aa0600	refused
-vals.p2.Open	wire	b206020102	{"[vals.p2.nums]":[1,2]}
-vals.p2.Open	wire	b00601	{"[vals.p2.nums]":[1]}
-vals.p2.Open	wire	b80602	{"[vals.p2.ext_kind]":"KIND_B"}
-vals.p2.Open	wire	b80609	{}
-vals.p2.Open	wire	c3060801c406	{"[vals.p2.extgroup]":{"n":1}}
-vals.p2.Open	wire	c80601	{}
-vals.p3.Presence	json	{"plain":"","n":0}	
-vals.p3.Presence	json	{"maybe":"","maybeN":0,"maybeKind":"KIND_ZERO"}	120020004000
-vals.p3.Presence	json	{"sub":{}}	2a00
-vals.p3.Presence	json	{"a":""}	3200
-vals.p3.Presence	json	{"b":0}	3800
-vals.p3.Presence	json	{"a":"x","b":1}	refused
-vals.p3.Presence	json	{"a":null,"b":1}	3801
-vals.p3.Presence	json	{"sub":null}	
-vals.p3.Presence	json	{"plain":null}	
-vals.p3.Presence	wire		{}
-vals.p3.Presence	wire	0a00	{}
-vals.p3.Presence	wire	1200	{"maybe":""}
-vals.p3.Presence	wire	1800	{}
-vals.p3.Presence	wire	2000	{"maybeN":0}
-vals.p3.Presence	wire	2a00	{"sub":{}}
-vals.p3.Presence	wire	3200	{"a":""}
-vals.p3.Presence	wire	3800	{"b":0}
-vals.p3.Presence	wire	3201783801	{"b":1}
-vals.p3.Presence	wire	4000	{"maybeKind":"KIND_ZERO"}
-vals.p3.Presence	wire	4005	{"maybeKind":5}
-vals.p3.Enums	json	{"one":9}	0809
-vals.p3.Enums	json	{"one":0}	
-vals.p3.Enums	json	{"many":["KIND_ONE",9]}	12020109
-vals.p3.Enums	json	{"named":{"k":9}}	1a050a016b1009
-vals.p3.Enums	json	{"chosen":9}	2009
-vals.p3.Enums	json	{"one":1.0}	0801
-vals.p3.Enums	json	{"one":1.5}	refused
-vals.p3.Enums	json	{"one":2147483648}	refused
-vals.p3.Enums	json	{"one":-1}	08ffffffffffffffffff01
-vals.p3.Enums	json	{"one":"kind_one"}	refused
-vals.p3.Enums	json	{"one":null}	
-vals.p3.Enums	json	{"many":[null]}	120100
-vals.p3.Enums	wire	0809	{"one":9}
-vals.p3.Enums	wire	12020109	{"many":["KIND_ONE",9]}
-vals.p3.Enums	wire	10011009	{"many":["KIND_ONE",9]}
-vals.p3.Enums	wire	1a050a016b1009	{"named":{"k":9}}
-vals.p3.Enums	wire	2009	{"chosen":9}
-vals.p3.Enums	wire	2000	{"chosen":"KIND_ZERO"}
-vals.p3.Enums	wire	08ffffffffffffffffff01	{"one":-1}
-vals.p3.Numbers	json	{"i32":2147483647}	08ffffffff07
-vals.p3.Numbers	json	{"i32":2147483648}	refused
-vals.p3.Numbers	json	{"i32":-2147483648}	0880808080f8ffffffff01
-vals.p3.Numbers	json	{"i32":-2147483649}	refused
-vals.p3.Numbers	json	{"i32":"5"}	0805
-vals.p3.Numbers	json	{"i32":"2147483648"}	refused
-vals.p3.Numbers	json	{"i32":1.0}	0801
-vals.p3.Numbers	json	{"i32":1e2}	0864
-vals.p3.Numbers	json	{"i32":1.5}	refused
-vals.p3.Numbers	json	{"i32":"1.0"}	0801
-vals.p3.Numbers	json	{"i32":"1e2"}	0864
-vals.p3.Numbers	json	{"i32":"1.5"}	refused
-vals.p3.Numbers	json	{"i32":""}	refused
-vals.p3.Numbers	json	{"i32":" 1"}	refused
-vals.p3.Numbers	json	{"i32":"1 "}	refused
-vals.p3.Numbers	json	{"i32":"+1"}	0801
-vals.p3.Numbers	json	{"i32":"01"}	0801
-vals.p3.Numbers	json	{"i32":"0x1"}	0801
-vals.p3.Numbers	json	{"i32":-0}	
-vals.p3.Numbers	json	{"i32":"-0"}	
-vals.p3.Numbers	json	{"i32":true}	refused
-vals.p3.Numbers	json	{"i32":null}	
-vals.p3.Numbers	json	{"i32":"abc"}	refused
-vals.p3.Numbers	json	{"i32":1e400}	refused
-vals.p3.Numbers	json	{"i32":"1e400"}	refused
-vals.p3.Numbers	json	{"i64":"9223372036854775807"}	10ffffffffffffffff7f
-vals.p3.Numbers	json	{"i64":"9223372036854775808"}	refused
-vals.p3.Numbers	json	{"i64":9223372036854775807}	10ffffffffffffffff7f
-vals.p3.Numbers	json	{"i64":9007199254740993}	108180808080808010
-vals.p3.Numbers	json	{"i64":"-9223372036854775808"}	1080808080808080808001
-vals.p3.Numbers	json	{"i64":"1e3"}	10e807
-vals.p3.Numbers	json	{"i64":9.223372036854775807e18}	refused
-vals.p3.Numbers	json	{"u32":4294967295}	18ffffffff0f
-vals.p3.Numbers	json	{"u32":4294967296}	refused
-vals.p3.Numbers	json	{"u32":-1}	refused
-vals.p3.Numbers	json	{"u32":"-1"}	refused
-vals.p3.Numbers	json	{"u64":"18446744073709551615"}	20ffffffffffffffffff01
-vals.p3.Numbers	json	{"u64":"18446744073709551616"}	refused
-vals.p3.Numbers	json	{"u64":18446744073709551615}	20ffffffffffffffffff01
-vals.p3.Numbers	json	{"u64":-1}	refused
-vals.p3.Numbers	json	{"d":1.5}	31000000000000f83f
-vals.p3.Numbers	json	{"d":"1.5"}	31000000000000f83f
-vals.p3.Numbers	json	{"d":1e308}	31a0c8eb85f3cce17f
-vals.p3.Numbers	json	{"d":1e309}	refused
-vals.p3.Numbers	json	{"d":"1e308"}	31a0c8eb85f3cce17f
-vals.p3.Numbers	json	{"d":"1e309"}	31000000000000f07f
-vals.p3.Numbers	json	{"d":"-1e309"}	31000000000000f0ff
-vals.p3.Numbers	json	{"d":1e-400}	
-vals.p3.Numbers	json	{"d":"1e-400"}	
-vals.p3.Numbers	json	{"d":"NaN"}	31000000000000f87f
-vals.p3.Numbers	json	{"d":"Infinity"}	31000000000000f07f
-vals.p3.Numbers	json	{"d":"-Infinity"}	31000000000000f0ff
-vals.p3.Numbers	json	{"d":"nan"}	31000000000000f87f
-vals.p3.Numbers	json	{"d":"inf"}	31000000000000f07f
-vals.p3.Numbers	json	{"d":"INFINITY"}	31000000000000f07f
-vals.p3.Numbers	json	{"d":"infinity"}	31000000000000f07f
-vals.p3.Numbers	json	{"d":"+1.5"}	31000000000000f83f
-vals.p3.Numbers	json	{"d":"1."}	31000000000000f03f
-vals.p3.Numbers	json	{"d":".5"}	31000000000000e03f
-vals.p3.Numbers	json	{"d":" 1.5"}	31000000000000f83f
-vals.p3.Numbers	json	{"d":"1.5 "}	31000000000000f83f
-vals.p3.Numbers	json	{"d":""}	refused
-vals.p3.Numbers	json	{"d":"0x10"}	310000000000003040
-vals.p3.Numbers	json	{"d":-0.0}	310000000000000080
-vals.p3.Numbers	json	{"d":"-0.0"}	310000000000000080
-vals.p3.Numbers	json	{"d":"-0"}	310000000000000080
-vals.p3.Numbers	json	{"d":0}	
-vals.p3.Numbers	json	{"d":null}	
-vals.p3.Numbers	json	{"d":true}	refused
-vals.p3.Numbers	json	{"d":"+Infinity"}	31000000000000f07f
-vals.p3.Numbers	json	{"d":"-NaN"}	31000000000000f8ff
-vals.p3.Numbers	json	{"d":"1e5"}	3100000000006af840
-vals.p3.Numbers	json	{"d":"01.5"}	31000000000000f83f
-vals.p3.Numbers	json	{"d":1E+2}	310000000000005940
-vals.p3.Numbers	json	{"f":3.4028235e38}	2dffff7f7f
-vals.p3.Numbers	json	{"f":3.4028236e38}	refused
-vals.p3.Numbers	json	{"f":"3.4028235e38"}	2dffff7f7f
-vals.p3.Numbers	json	{"f":"3.4028236e38"}	refused
-vals.p3.Numbers	json	{"f":"-3.5e38"}	refused
-vals.p3.Numbers	json	{"f":3.5e38}	refused
-vals.p3.Numbers	json	{"f":1e39}	refused
-vals.p3.Numbers	json	{"f":"1e39"}	refused
-vals.p3.Numbers	json	{"f":"1e-50"}	
-vals.p3.Numbers	json	{"f":0.1}	2dcdcccc3d
-vals.p3.Numbers	json	{"f":"0.1"}	2dcdcccc3d
-vals.p3.Numbers	json	{"f":16777217}	2d0000804b
-vals.p3.Numbers	json	{"f":"16777217"}	2d0000804b
-vals.p3.Numbers	json	{"f":"NaN"}	2d0000c07f
-vals.p3.Numbers	json	{"f":"-Infinity"}	2d000080ff
-vals.p3.Numbers	json	{"f":"Inf"}	2d0000807f
-vals.p3.Numbers	json	{"s32":-1}	3801
-vals.p3.Numbers	json	{"s32":"-1"}	3801
-vals.p3.Numbers	json	{"x64":"1"}	410100000000000000
-vals.p3.Numbers	json	{"ds":[1,"NaN","1e400"]}	4a18000000000000f03f000000000000f87f000000000000f07f
-vals.p3.Numbers	json	{"ds":[1,"NaN"]}	4a10000000000000f03f000000000000f87f
-vals.p3.Numbers	json	{"ds":[null]}	4a080000000000000000
-vals.p3.Numbers	json	{"fs":{"k":"1e39"}}	refused
-vals.p3.Numbers	json	{"fs":{"k":"Infinity"}}	52080a016b150000807f
-vals.p3.Numbers	json	{"fs":{"k":null}}	52080a016b1500000000
-vals.p3.Numbers	wire	08ffffffffffffffffff01	{"i32":-1}
-vals.p3.Numbers	wire	10ffffffffffffffff7f	{"i64":"9223372036854775807"}
-vals.p3.Numbers	wire	20ffffffffffffffffff01	{"u64":"18446744073709551615"}
-vals.p3.Numbers	wire	2d0000c07f	{"f":"NaN"}
-vals.p3.Numbers	wire	2d0000807f	{"f":"Infinity"}
-vals.p3.Numbers	wire	2d000080ff	{"f":"-Infinity"}
-vals.p3.Numbers	wire	2dcdcccc3d	{"f":0.1}
-vals.p3.Numbers	wire	2dffff7f7f	{"f":3.40282347e+38}
-vals.p3.Numbers	wire	31000000000000f87f	{"d":"NaN"}
-vals.p3.Numbers	wire	31000000000000f07f	{"d":"Infinity"}
-vals.p3.Numbers	wire	319a9999999999b93f	{"d":0.1}
-vals.p3.Numbers	wire	310000000000000080	{"d":-0}
-vals.p3.Numbers	wire	2d00000080	{"f":-0}
-vals.p3.Numbers	wire	4a08000000000000f0ff	{"ds":["-Infinity"]}
-vals.p3.Numbers	wire	3801	{"s32":-1}
-vals.p3.Numbers	wire	41ffffffffffffffff	{"x64":"18446744073709551615"}
-vals.p3.Wrapped	json	{"d":1.5}	0a0909000000000000f83f
-vals.p3.Wrapped	json	{"d":"1.5"}	0a0909000000000000f83f
-vals.p3.Wrapped	json	{"d":"NaN"}	0a0909000000000000f87f
-vals.p3.Wrapped	json	{"d":"Infinity"}	0a0909000000000000f07f
-vals.p3.Wrapped	json	{"d":"1e400"}	0a0909000000000000f07f
-vals.p3.Wrapped	json	{"d":null}	
-vals.p3.Wrapped	json	{"d":0}	0a00
-vals.p3.Wrapped	json	{"d":"-Infinity"}	0a0909000000000000f0ff
-vals.p3.Wrapped	json	{"f":"NaN"}	12050d0000c07f
-vals.p3.Wrapped	json	{"f":"1e39"}	refused
-vals.p3.Wrapped	json	{"f":3.5e38}	refused
-vals.p3.Wrapped	json	{"f":0}	1200
-vals.p3.Wrapped	json	{"i64":"1"}	1a020801
-vals.p3.Wrapped	json	{"i64":1}	1a020801
-vals.p3.Wrapped	json	{"i64":"9223372036854775808"}	refused
-vals.p3.Wrapped	json	{"i64":0}	1a00
-vals.p3.Wrapped	json	{"i64":null}	
-vals.p3.Wrapped	json	{"u64":"18446744073709551615"}	220b08ffffffffffffffffff01
-vals.p3.Wrapped	json	{"i32":0}	2a00
-vals.p3.Wrapped	json	{"i32":"2147483648"}	refused
-vals.p3.Wrapped	json	{"i32":1.5}	refused
-vals.p3.Wrapped	json	{"u32":-1}	refused
-vals.p3.Wrapped	json	{"u32":1}	32020801
-vals.p3.Wrapped	json	{"flag":false}	3a00
-vals.p3.Wrapped	json	{"flag":"true"}	3a020801
-vals.p3.Wrapped	json	{"flag":null}	
-vals.p3.Wrapped	json	{"text":""}	4200
-vals.p3.Wrapped	json	{"text":null}	
-vals.p3.Wrapped	json	{"text":1}	refused
-vals.p3.Wrapped	json	{"raw":""}	4a00
-vals.p3.Wrapped	json	{"raw":"AQI="}	4a040a020102
-vals.p3.Wrapped	json	{"raw":"AQI"}	4a040a020102
-vals.p3.Wrapped	json	{"raw":"_-8="}	4a040a02ffef
-vals.p3.Wrapped	json	{"raw":"A"}	refused
-vals.p3.Wrapped	json	{"raw":"AQ=I"}	refused
-vals.p3.Wrapped	json	{"raw":null}	
-vals.p3.Wrapped	json	{"ds":[1,"NaN"]}	520909000000000000f03f520909000000000000f87f
-vals.p3.Wrapped	json	{"ds":[null]}	5200
-vals.p3.Wrapped	json	{"d":{"value":1}}	0a0909000000000000f03f
-vals.p3.Wrapped	wire	0a00	{"d":0}
-vals.p3.Wrapped	wire	0a0909000000000000f87f	{"d":"NaN"}
-vals.p3.Wrapped	wire	0a0909000000000000f07f	{"d":"Infinity"}
-vals.p3.Wrapped	wire	0a0909000000000000f0ff	{"d":"-Infinity"}
-vals.p3.Wrapped	wire	12050d0000c07f	{"f":"NaN"}
-vals.p3.Wrapped	wire	12050d0000807f	{"f":"Infinity"}
-vals.p3.Wrapped	wire	1a00	{"i64":"0"}
-vals.p3.Wrapped	wire	1a020801	{"i64":"1"}
-vals.p3.Wrapped	wire	22020801	{"u64":"1"}
-vals.p3.Wrapped	wire	2a00	{"i32":0}
-vals.p3.Wrapped	wire	3a00	{"flag":false}
-vals.p3.Wrapped	wire	3a020801	{"flag":true}
-vals.p3.Wrapped	wire	4200	{"text":""}
-vals.p3.Wrapped	wire	4a00	{"raw":""}
-vals.p3.Wrapped	wire	4a040a020102	{"raw":"AQI="}
-vals.p3.Wrapped	wire	520909000000000000f87f	{"ds":["NaN"]}
-vals.p3.Wrapped	wire	5200	{"ds":[0]}
-vals.p3.Free	json	{"value":null}	0a020800
-vals.p3.Free	json	{"value":1}	0a0911000000000000f03f
-vals.p3.Free	json	{"value":"a"}	0a031a0161
-vals.p3.Free	json	{"value":true}	0a022001
-vals.p3.Free	json	{"value":[]}	0a023200
-vals.p3.Free	json	{"value":{}}	0a022a00
-vals.p3.Free	json	{"value":[null]}	0a0632040a020800
-vals.p3.Free	json	{"value":{"a":null}}	0a0b2a090a070a016112020800
-vals.p3.Free	json	{"value":[[null],{"b":[null]}]}	0a1b32190a0632040a0208000a0f2a0d0a0b0a0162120632040a020800
-vals.p3.Free	json	{"value":1e400}	refused
-vals.p3.Free	json	{"value":"NaN"}	0a051a034e614e
-vals.p3.Free	json	{"value":9007199254740993}	0a09110000000000004043
-vals.p3.Free	json	{"value":-0.0}	0a09110000000000000080
-vals.p3.Free	json	{"value":""}	0a021a00
-vals.p3.Free	json	{}	
-vals.p3.Free	json	{"object":{"a":null,"b":[null,1]}}	12210a070a0161120208000a160a01621211320f0a0208000a0911000000000000f03f
-vals.p3.Free	json	{"object":null}	
-vals.p3.Free	json	{"object":[]}	refused
-vals.p3.Free	json	{"object":1}	refused
-vals.p3.Free	json	{"list":[null,{"a":null}]}	1a110a0208000a0b2a090a070a016112020800
-vals.p3.Free	json	{"list":null}	
-vals.p3.Free	json	{"list":{}}	1a00
-vals.p3.Free	json	{"nothing":null}	
-vals.p3.Free	json	{"nothing":"NULL_VALUE"}	
-vals.p3.Free	json	{"nothing":0}	
-vals.p3.Free	json	{"nothing":1}	2001
-vals.p3.Free	json	{"nothing":5}	2005
-vals.p3.Free	json	{"values":[null,1]}	2a0208002a0911000000000000f03f
-vals.p3.Free	json	{"values":null}	2a020800
-vals.p3.Free	json	{"by":{"k":null}}	32070a016b12020800
-vals.p3.Free	json	{"chosen":null}	3a020800
-vals.p3.Free	json	{"none":null}	4000
-vals.p3.Free	json	{"none":null,"text":"a"}	refused
-vals.p3.Free	json	{"text":null}	
-vals.p3.Free	json	{"maybeNothing":null}	5800
-vals.p3.Free	json	{"maybeNothing":0}	5800
-vals.p3.Free	wire	0a00	{}
-vals.p3.Free	wire	0a020800	{"value":null}
-vals.p3.Free	wire	0a020805	{"value":null}
-vals.p3.Free	wire	0a022000	{"value":false}
-vals.p3.Free	wire	0a0911000000000000f87f	refused
-vals.p3.Free	wire	0a0911000000000000f07f	refused
-vals.p3.Free	wire	0a021a00	{"value":""}
-vals.p3.Free	wire	0a023200	{"value":[]}
-vals.p3.Free	wire	0a0432020a00	{"value":[]}
-vals.p3.Free	wire	0a0632040a020800	{"value":[null]}
-vals.p3.Free	wire	0a022a00	{"value":{}}
-vals.p3.Free	wire	0a092a070a050a01611200	{"value":{}}
-vals.p3.Free	wire	0a0b2a090a070a016112020800	{"value":{"a":null}}
-vals.p3.Free	wire	0a072a050a030a0161	{"value":{}}
-vals.p3.Free	wire	1200	{"object":{}}
-vals.p3.Free	wire	12070a050a01611200	{"object":{}}
-vals.p3.Free	wire	12050a030a0161	{"object":{}}
-vals.p3.Free	wire	1a00	{"list":[]}
-vals.p3.Free	wire	1a020a00	{"list":[]}
-vals.p3.Free	wire	1a040a020800	{"list":[null]}
-vals.p3.Free	wire	2000	{}
-vals.p3.Free	wire	2005	{"nothing":null}
-vals.p3.Free	wire	2a00	{"values":[]}
-vals.p3.Free	wire	2a020800	{"values":[null]}
-vals.p3.Free	wire	32050a016b1200	{"by":{}}
-vals.p3.Free	wire	32030a016b	{"by":{}}
-vals.p3.Free	wire	32070a016b12020800	{"by":{"k":null}}
-vals.p3.Free	wire	3a00	{}
-vals.p3.Free	wire	3a020800	{"chosen":null}
-vals.p3.Free	wire	4000	{"none":null}
-vals.p3.Free	wire	5800	{"maybeNothing":null}
-vals.p3.Free	wire	0a027801	{}
-vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/vals.p3.Sub","id":"a"}}	52260a1f747970652e676f6f676c65617069732e636f6d2f76616c732e70332e53756212030a0161
-vals.p3.Free	json	{"any":{"id":"a","@type":"type.googleapis.com/vals.p3.Sub"}}	52260a1f747970652e676f6f676c65617069732e636f6d2f76616c732e70332e53756212030a0161
-vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.DoubleValue","value":"NaN"}}	523c0a2f747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e446f75626c6556616c7565120909000000000000f87f
-vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.DoubleValue","value":"1e400"}}	523c0a2f747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e446f75626c6556616c7565120909000000000000f07f
-vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Value","value":null}}	522f0a29747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e56616c756512020800
-vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Struct","value":{"a":null}}}	52370a2a747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e53747275637412090a070a016112020800
-vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/vals.p3.Gone"}}	refused
-vals.p3.Free	json	{"any":{}}	5200
-vals.p3.Free	json	{"any":null}	
-vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/vals.p2.Enums","one":9}}	52270a21747970652e676f6f676c65617069732e636f6d2f76616c732e70322e456e756d7312020809
-vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/vals.p2.Need","n":1}}	52260a20747970652e676f6f676c65617069732e636f6d2f76616c732e70322e4e65656412021001
-vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/vals.e23.Presence","n":0,"sub":{"n":0}}}	522b0a25747970652e676f6f676c65617069732e636f6d2f76616c732e6532332e50726573656e636512024200
-vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/vals.p3.Names","foo_bar":"a","fooBar":"b"}}	52280a21747970652e676f6f676c65617069732e636f6d2f76616c732e70332e4e616d657312030a0162
-vals.p3.Free	json	{"any":{"@type":"vals.p3.Sub","id":"a"}}	refused
-vals.p3.Free	json	{"any":{"id":"a"}}	refused
-vals.p3.Free	wire	5200	{"any":{}}
-vals.p3.Free	wire	52260a1f747970652e676f6f676c65617069732e636f6d2f76616c732e70332e53756212030a0161	{"any":{"@type":"type.googleapis.com/vals.p3.Sub","id":"a"}}
-vals.p3.Free	wire	52210a1f747970652e676f6f676c65617069732e636f6d2f76616c732e70332e537562	{"any":{"@type":"type.googleapis.com/vals.p3.Sub"}}
-vals.p3.Free	wire	523c0a2f747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e446f75626c6556616c7565120909000000000000f87f	{"any":{"@type":"type.googleapis.com/google.protobuf.DoubleValue","value":"NaN"}}
-vals.p3.Free	wire	522b0a29747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e56616c7565	aborts
-vals.p3.Free	wire	522f0a29747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e56616c756512020800	{"any":{"@type":"type.googleapis.com/google.protobuf.Value","value":null}}
-vals.p3.Free	wire	52330a2d747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e4c69737456616c756512020a00	{"any":{"@type":"type.googleapis.com/google.protobuf.ListValue","value":[]}}
-vals.p3.Free	wire	52270a20747970652e676f6f676c65617069732e636f6d2f76616c732e70332e476f6e6512030a0161	refused
-vals.p3.Free	wire	52270a21747970652e676f6f676c65617069732e636f6d2f76616c732e70322e456e756d7312020809	{"any":{"@type":"type.googleapis.com/vals.p2.Enums"}}
-vals.p3.Free	wire	52260a20747970652e676f6f676c65617069732e636f6d2f76616c732e70322e4e65656412021001	{"any":{"@type":"type.googleapis.com/vals.p2.Need","n":1}}
-vals.p3.Free	wire	522b0a25747970652e676f6f676c65617069732e636f6d2f76616c732e6532332e50726573656e636512021800	{"any":{"@type":"type.googleapis.com/vals.e23.Presence"}}
-vals.p3.Free	wire	52370a2e747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e466c6f617456616c756512050d0000807f	{"any":{"@type":"type.googleapis.com/google.protobuf.FloatValue","value":"Infinity"}}
-vals.p3.Free	wire	52330a2d747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e54696d657374616d7012020801	{"any":{"@type":"type.googleapis.com/google.protobuf.Timestamp","value":"1970-01-01T00:00:01Z"}}
-vals.p3.Free	wire	522b0a29747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e456d707479	refused
-vals.p3.Times	json	{"at":"1970-01-01T00:00:00Z"}	0a00
-vals.p3.Times	json	{"at":"1970-01-01T00:00:00.5Z"}	0a061080cab5ee01
-vals.p3.Times	json	{"at":"1970-01-01T01:00:00+01:00"}	0a00
-vals.p3.Times	json	{"at":"0001-01-01T00:00:00Z"}	0a0b088092b8c398feffffff01
-vals.p3.Times	json	{"at":"0000-12-31T23:59:59Z"}	refused
-vals.p3.Times	json	{"at":"9999-12-31T23:59:59.999999999Z"}	0a0d08ff82d1ffaf0710ff93ebdc03
-vals.p3.Times	json	{"at":"1970-01-01T00:00:00"}	refused
-vals.p3.Times	json	{"at":"1970-01-01t00:00:00z"}	refused
-vals.p3.Times	json	{"at":"1970-02-30T00:00:00Z"}	0a050880b4bc02
-vals.p3.Times	json	{"at":"1970-01-01T00:00:00.1234567891Z"}	refused
-vals.p3.Times	json	{"at":"1972-06-30T23:59:60Z"}	0a050880b0c925
-vals.p3.Times	json	{"at":"1970-01-01T24:00:00Z"}	0a040880a305
-vals.p3.Times	json	{"at":""}	refused
-vals.p3.Times	json	{"wait":"1s"}	12020801
-vals.p3.Times	json	{"wait":"1.5s"}	120808011080cab5ee01
-vals.p3.Times	json	{"wait":"-1.5s"}	121608ffffffffffffffffff011080b6ca91feffffffff01
-vals.p3.Times	json	{"wait":"-0.5s"}	120b1080b6ca91feffffffff01
-vals.p3.Times	json	{"wait":"0s"}	1200
-vals.p3.Times	json	{"wait":"315576000000s"}	12070880bcaece9709
-vals.p3.Times	json	{"wait":"315576000001s"}	refused
-vals.p3.Times	json	{"wait":"1"}	refused
-vals.p3.Times	json	{"wait":"1.0000000001s"}	refused
-vals.p3.Times	json	{"wait":"1ms"}	refused
-vals.p3.Times	json	{"wait":"+1s"}	refused
-vals.p3.Times	json	{"wait":".5s"}	refused
-vals.p3.Times	json	{"wait":"1.s"}	refused
-vals.p3.Times	json	{"wait":"s"}	refused
-vals.p3.Times	json	{"wait":""}	refused
-vals.p3.Times	json	{"mask":""}	1a00
-vals.p3.Times	json	{"mask":"fooBar"}	1a090a07666f6f5f626172
-vals.p3.Times	json	{"mask":"foo.barBaz,x"}	1a100a0b666f6f2e6261725f62617a0a0178
-vals.p3.Times	json	{"mask":"foo_bar"}	1a090a07666f6f5f626172
-vals.p3.Times	json	{"mask":"a,,b"}	1a080a01610a000a0162
-vals.p3.Times	json	{"mask":"Foo"}	1a060a045f666f6f
-vals.p3.Times	json	{"mask":"*"}	1a030a012a
-vals.p3.Times	json	{"mask":{"paths":["a"]}}	1a030a0161
-vals.p3.Times	json	{"at":null}	
-vals.p3.Times	json	{"wait":1}	refused
-vals.p3.Times	wire	0a00	{"at":"1970-01-01T00:00:00Z"}
-vals.p3.Times	wire	0a020801	{"at":"1970-01-01T00:00:01Z"}
-vals.p3.Times	wire	0a061080e59a7701	refused
-vals.p3.Times	wire	0a051080a8d6b907	refused
-vals.p3.Times	wire	1200	{"wait":"0s"}
-vals.p3.Times	wire	12020801	{"wait":"1s"}
-vals.p3.Times	wire	120b10ffffffffffffffffff01	{"wait":"-0.000000001s"}
-vals.p3.Times	wire	120d080110ffffffffffffffffff01	refused
-vals.p3.Times	wire	1a00	{"mask":""}
-vals.p3.Times	wire	1a090a07666f6f5f626172	{"mask":"fooBar"}
-vals.p3.Times	wire	1a080a06666f6f426172	{"mask":"fooBar"}
-vals.p3.Times	wire	1a050a03612e62	{"mask":"a.b"}
-vals.p3.Keys	json	{"i32":{"1":"v"}}	0a050801120176
-vals.p3.Keys	json	{"i32":{"-1":"v"}}	0a0e08ffffffffffffffffff01120176
-vals.p3.Keys	json	{"i32":{"0":"v"}}	0a050800120176
-vals.p3.Keys	json	{"i32":{"2147483648":"v"}}	refused
-vals.p3.Keys	json	{"i32":{"01":"v"}}	0a050801120176
-vals.p3.Keys	json	{"i32":{"+1":"v"}}	0a050801120176
-vals.p3.Keys	json	{"i32":{" 1":"v"}}	0a050801120176
-vals.p3.Keys	json	{"i32":{"1.0":"v"}}	refused
-vals.p3.Keys	json	{"i32":{"1e1":"v"}}	refused
-vals.p3.Keys	json	{"i32":{"":"v"}}	refused
-vals.p3.Keys	json	{"i32":{"a":"v"}}	refused
-vals.p3.Keys	json	{"i32":{"-0":"v"}}	0a050800120176
-vals.p3.Keys	json	{"i64":{"9223372036854775807":"v"}}	120d08ffffffffffffffff7f120176
-vals.p3.Keys	json	{"i64":{"9223372036854775808":"v"}}	refused
-vals.p3.Keys	json	{"u64":{"18446744073709551615":"v"}}	1a0e08ffffffffffffffffff01120176
-vals.p3.Keys	json	{"u64":{"-1":"v"}}	refused
-vals.p3.Keys	json	{"flag":{"true":"v"}}	22050801120176
-vals.p3.Keys	json	{"flag":{"false":"v"}}	22050800120176
-vals.p3.Keys	json	{"flag":{"True":"v"}}	refused
-vals.p3.Keys	json	{"flag":{"1":"v"}}	refused
-vals.p3.Keys	json	{"flag":{"":"v"}}	refused
-vals.p3.Keys	json	{"text":{"":"v"}}	2a050a00120176
-vals.p3.Keys	json	{"text":{"a":null}}	2a050a01611200
-vals.p3.Keys	json	{"i32":null}	
-vals.p3.Keys	json	{"i32":[]}	refused
-vals.p3.Keys	wire	0a03120176	{"i32":{"0":"v"}}
-vals.p3.Keys	wire	0a050805120176	{"i32":{"5":"v"}}
-vals.p3.Keys	wire	0a020805	{"i32":{"5":""}}
-vals.p3.Keys	wire	0a00	{"i32":{"0":""}}
-vals.p3.Keys	wire	22050801120176	{"flag":{"true":"v"}}
-vals.p3.Keys	wire	2a00	{"text":{"":""}}
-vals.p3.Keys	wire	2a050a01611200	{"text":{"a":""}}
-vals.p3.Keys	wire	0a0708051201761801	{"i32":{"5":"v"}}
-vals.p3.Names	json	{"fooBar":"a"}	0a0161
-vals.p3.Names	json	{"foo_bar":"a"}	0a0161
-vals.p3.Names	json	{"foo_bar":"a","fooBar":"b"}	0a0162
-vals.p3.Names	json	{"fooBar":"a","foo_bar":"b"}	0a0162
-vals.p3.Names	json	{"fooBar":null,"foo_bar":"b"}	0a0162
-vals.p3.Names	json	{"foo_bar":"b","fooBar":null}	0a0162
-vals.p3.Names	json	{"fooBar":null,"foo_bar":null}	
-vals.p3.Names	json	{"custom":1}	1001
-vals.p3.Names	json	{"other":1}	1001
-vals.p3.Names	json	{"custom":1,"other":2}	1002
-vals.p3.Names	json	{"listOf":[1],"list_of":[2]}	1a020102
-vals.p3.Names	json	{"subOne":{"id":"a"},"sub_one":{"n":1}}	22050a01611001
-vals.p3.Names	json	{"FooBar":"a"}	refused
-vals.p3.Names	json	{"nope":1}	refused
-vals.p3.Names	json	{"nope":null}	refused
-vals.p3.Names	json	{"subOne":{"nope":1}}	refused
-vals.p3.Names	json	{"rawText":"\u0000"}	2a0100
-vals.p3.Names	json	[]	refused
-vals.p3.Names	json	null	refused
-vals.p3.Names	json	1	refused
-vals.p3.Names	json	"a"	refused
-vals.p3.Names	wire	7801	{}
-vals.p3.Names	wire	0a01617801	{"fooBar":"a"}
-vals.p3.Names	wire	22027801	{"subOne":{}}
-vals.p3.Names	wire	22037a0162	{"subOne":{}}
-vals.p3.Names	wire	0a01ff	refused
-vals.p3.Names	wire	2a01ff	refused
-vals.p3.Names	wire	0a	refused
-vals.p3.Names	wire	0801	{}
-vals.p3.Names	wire	0d00000000	{}
-vals.p3.Names	wire	ff	refused
-vals.p3.Names	wire	7b7c	{}
-vals.p3.Names	wire	7b	refused
-vals.e23.Presence	json	{"plain":""}	
-vals.e23.Presence	json	{"maybe":""}	1200
-vals.e23.Presence	json	{"n":0}	
-vals.e23.Presence	json	{"real":0}	
-vals.e23.Presence	json	{"real":-0.0}	210000000000000080
-vals.e23.Presence	json	{"kind":"KIND_ZERO"}	
-vals.e23.Presence	json	{"kind":9}	2809
-vals.e23.Presence	json	{"raw":""}	
-vals.e23.Presence	json	{"text":"x"}	3a0178
-vals.e23.Presence	json	{"text":""}	3a00
-vals.e23.Presence	json	{"sub":{"id":"","n":0}}	42020a00
-vals.e23.Presence	json	{"subs":[{"n":0}]}	4a00
-vals.e23.Presence	json	{"by":{"k":{"n":0}}}	52050a016b1200
-vals.e23.Presence	json	{"a":""}	5a00
-vals.e23.Presence	json	{"b":0}	6000
-vals.e23.Presence	json	{"plain":"p","maybe":"m","n":1,"real":0.5,"kind":"KIND_ONE","raw":"AQ==","sub":{"id":"s","n":2}}	0a017012016d180121000000000000e03f280132010142050a01731002
-vals.e23.Presence	wire		{}
-vals.e23.Presence	wire	0a00	{}
-vals.e23.Presence	wire	1200	{"maybe":""}
-vals.e23.Presence	wire	1800	{}
-vals.e23.Presence	wire	210000000000000000	{}
-vals.e23.Presence	wire	210000000000000080	{"real":-0}
-vals.e23.Presence	wire	2800	{}
-vals.e23.Presence	wire	2809	{"kind":9}
-vals.e23.Presence	wire	3200	{}
-vals.e23.Presence	wire	3a00	{"text":""}
-vals.e23.Presence	wire	42040a001000	{"sub":{"id":""}}
-vals.e23.Presence	wire	4a021000	{"subs":[{}]}
-vals.e23.Presence	wire	52070a016b12021000	{"by":{"k":{}}}
-vals.e23.Presence	wire	5a00	{"a":""}
-vals.e23.Presence	wire	6000	{"b":0}
-vals.e23.Lists	json	{"packed":[1,2],"expanded":[1,2],"texts":["a",""]}	0a020102100110021a01611a00
-vals.e23.Lists	json	{"packed":[],"expanded":[]}	
-vals.e23.Lists	wire	08010802	{"packed":[1,2]}
-vals.e23.Lists	wire	0a020102	{"packed":[1,2]}
-vals.e23.Lists	wire	10011002	{"expanded":[1,2]}
-vals.e23.Lists	wire	12020102	{"expanded":[1,2]}
-vals.e23.Enums	json	{"one":"SHUT_ONE"}	0801
-vals.e23.Enums	json	{"one":0}	0800
-vals.e23.Enums	json	{"one":9}	0809
-vals.e23.Enums	json	{"many":[1,9]}	1201011009
-vals.e23.Enums	json	{"named":{"k":9}}	1a070a016b10001009
-vals.e23.Enums	json	{"named":{"k":1}}	1a050a016b1001
-vals.e23.Enums	json	{"chosen":9}	2009
-vals.e23.Enums	json	{"open":9}	3009
-vals.e23.Enums	wire	0801	{"one":"SHUT_ONE"}
-vals.e23.Enums	wire	0800	{}
-vals.e23.Enums	wire	0809	{}
-vals.e23.Enums	wire	12020109	{"many":["SHUT_ONE"]}
-vals.e23.Enums	wire	12020102	{"many":["SHUT_ONE","SHUT_TWO"]}
-vals.e23.Enums	wire	1a050a016b1009	{}
-vals.e23.Enums	wire	1a050a016b1001	{"named":{"k":"ZEROED_ONE"}}
-vals.e23.Enums	wire	2009	{}
-vals.e23.Enums	wire	2a01742009	{"text":"t"}
-vals.e23.Enums	wire	3009	{"open":9}
-vals.e23.Delimited	json	{"plain":{"id":"a"},"delim":{"id":"a"},"many":[{"id":"a"},{}]}	0a030a0161130a0161141b0a01611c1b1c
-vals.e23.Delimited	wire	130a016114	{"delim":{"id":"a"}}
-vals.e23.Delimited	wire	1b1c1b10011c	{"many":[{},{"n":1}]}
-vals.e23.Delimited	wire	12030a0161	{}
-vals.e23.Needy	json	{"id":"a"}	0a0161
-vals.e23.Needy	json	{"id":""}	0a00
-vals.e23.Needy	json	{"n":1}	refused
-vals.e23.Needy	json	{}	refused
-vals.e23.Needy	wire	0a0161	{"id":"a"}
-vals.e23.Needy	wire	0a00	{"id":""}
-vals.e23.Needy	wire	1001	refused
-vals.e23.Needy	wire		refused
-vals.e23.Loose	json	{"loose":"a","strict":"b"}	0a0161120162
-vals.e23.Loose	wire	0a01ff	{"loose":" "}
-vals.e23.Loose	wire	1201ff	refused
-vals.e23.Loose	wire	0a0161	{"loose":"a"}
-vals.e23.Legacy	json	{"id":"a"}	0a0161
-vals.e23.Open	json	{"[vals.e23.note]":"n","[vals.e23.nums]":[1,2]}	a206016eaa06020102
-vals.e23.Open	json	{"[vals.e23.ext_shut]":1}	b00601
-vals.e23.Open	json	{"[vals.e23.ext_shut]":9}	b00609
-vals.e23.Open	json	{"[vals.e23.strict]":{"id":"a"}}	ba06030a0161
-vals.e23.Open	json	{"[vals.e23.strict]":{"n":1}}	refused
-vals.e23.Open	wire	a206016e	{"[vals.e23.note]":"n"}
-vals.e23.Open	wire	aa06020102	{"[vals.e23.nums]":[1,2]}
-vals.e23.Open	wire	b00601	{"[vals.e23.ext_shut]":"SHUT_ONE"}
-vals.e23.Open	wire	b00609	{}
-vals.e23.Open	wire	ba06021001	refused
-vals.e23file.Whole	json	{"plain":"","maybe":""}	1200
-vals.e23file.Whole	json	{"expanded":[1,2],"packed":[1,2]}	1801180222020102
-vals.e23file.Whole	json	{"delim":{"id":"a"},"prefixed":{"id":"a"}}	2b0a01612c32030a0161
-vals.e23file.Whole	json	{"by":{"k":{"id":"a"}}}	3a080a016b12030a0161
-vals.e23file.Whole	json	{"nested":{"id":"a","deep":["DEEP_ONE"]}}	430a0161100144
-vals.e23file.Whole	json	{"nested":{"deep":[9]}}	43100944
-vals.e23file.Whole	json	{"shuts":[1]}	4801
-vals.e23file.Whole	json	{"shuts":[9]}	4809
-vals.e23file.Whole	json	{"kinds":[1,9]}	50015009
-vals.e23file.Whole	json	{"a":""}	5a00
-vals.e23file.Whole	json	{"sub":{"id":"a"}}	630a016164
-vals.e23file.Whole	wire	0a00	{}
-vals.e23file.Whole	wire	1200	{"maybe":""}
-vals.e23file.Whole	wire	2b0a01612c	{"delim":{"id":"a"}}
-vals.e23file.Whole	wire	32030a0161	{"prefixed":{"id":"a"}}
-vals.e23file.Whole	wire	3a080a016b12030a0161	{"by":{"k":{"id":"a"}}}
-vals.e23file.Whole	wire	431001100944	{"nested":{"deep":["DEEP_ONE"]}}
-vals.e23file.Whole	wire	48014809	{"shuts":["SHUT_ONE"]}
-vals.e23file.Whole	wire	50015009	{"kinds":["KIND_ONE",9]}
-vals.e23file.Whole	wire	5a00	{"a":""}
-vals.e23file.Whole	wire	6364	{"sub":{}}
-vals.e23file.Prefixed	json	{"plain":"","prefixed":{"id":"a"},"by":{"k":"v"},"shuts":["SHUT_ONE"]}	12030a01611a060a016b1201762001
-vals.e23file.Prefixed	wire	0a0012030a01611a060a016b12017620012009	{"prefixed":{"id":"a"},"by":{"k":"v"},"shuts":["SHUT_ONE"]}
-vals.e24.Order	json	{"id":"","count":0,"line":{"sku":"s"},"status":"STATUS_OPEN","marks":[1,2]}	0a001a030a017320012a020102
-vals.e24.Order	json	{"status":9,"oldKind":"KIND_NEG","old":{"i32":0,"expanded":[1,2]},"flat":{"plain":"","maybe":""},"last":{"plain":"","maybe":""}}	200930fdffffffffffffffff013a06080020012002420212004a021200
-vals.e24.Order	json	{"oldKind":9}	3009
-vals.e24.Order	wire	0a0010001a0020092a02010230093a02080042040a0012004a040a001200	{"id":"","line":{},"status":9,"marks":[1,2],"old":{"i32":0},"flat":{"maybe":""},"last":{"maybe":""}}
-vals.e24.Order	wire	3001	{"oldKind":"KIND_A"}
-vals.e24.Ref	json	{"hidden":{"id":"a"}}	0a030a0161
-vals.mixed.Bag	json	{"order":{"count":0,"oldKind":2},"lists":{"expanded":[1,2]},"old":{"many":["KIND_A"]},"many":[{"n":0},{"n":1}],"by":{"k":{"count":0}}}	0a0230021204100110021a0210012200220218012a050a016b1200
-vals.mixed.Bag	json	{"old":{"one":9}}	1a020809
-vals.mixed.Bag	json	{"many":[{"plain":""},{"maybe":""}]}	220022021200
-vals.mixed.Bag	wire	0a0410003009	{"order":{}}
-vals.mixed.Bag	wire	1a0408010809	{"old":{"one":"KIND_A"}}
-vals.mixed.Bag	wire	22021800	{"many":[{}]}
-vals.mixed.Bag	wire	2a070a016b12021000	{"by":{"k":{}}}
+vals.p2.Scalars	json	{}		
+vals.p2.Scalars	json	{"i32":0}	0800	0800
+vals.p2.Scalars	json	{"text":""}	1200	1200
+vals.p2.Scalars	json	{"text":"x"}	120178	120178
+vals.p2.Scalars	json	{"packed":[1,2],"expanded":[1,2]}	1a02010220012002	1a02010220012002
+vals.p2.Scalars	json	{"raw":""}	2a00	2a00
+vals.p2.Scalars	json	{"flag":false}	3000	3000
+vals.p2.Scalars	json	{"i32":null}		
+vals.p2.Scalars	wire		{}	{}
+vals.p2.Scalars	wire	0800	{"i32":0}	{"i32":0}
+vals.p2.Scalars	wire	1200	{"text":""}	{"text":""}
+vals.p2.Scalars	wire	1a020102	{"packed":[1,2]}	{"packed":[1,2]}
+vals.p2.Scalars	wire	18011802	{"packed":[1,2]}	{"packed":[1,2]}
+vals.p2.Scalars	wire	20012002	{"expanded":[1,2]}	{"expanded":[1,2]}
+vals.p2.Scalars	wire	22020102	{"expanded":[1,2]}	{"expanded":[1,2]}
+vals.p2.Enums	json	{"one":"KIND_A"}	0801	0801
+vals.p2.Enums	json	{"one":2}	0802	0802
+vals.p2.Enums	json	{"one":-3}	08fdffffffffffffffff01	08fdffffffffffffffff01
+vals.p2.Enums	json	{"one":0}	0800	0800
+vals.p2.Enums	json	{"one":9}	0809	0809
+vals.p2.Enums	json	{"one":"KIND_X"}	refused	refused
+vals.p2.Enums	json	{"one":"2"}	0802	refused
+vals.p2.Enums	json	{"many":["KIND_A",9]}	10011009	10011009
+vals.p2.Enums	json	{"many":["KIND_A","KIND_B"],"tight":[1,2]}	100110021a020102	100110021a020102
+vals.p2.Enums	json	{"named":{"k":9}}	22070a016b10001009	22050a016b1009
+vals.p2.Enums	json	{"named":{"k":"ZEROED_ONE"}}	22050a016b1001	22050a016b1001
+vals.p2.Enums	json	{"chosen":9}	2809	2809
+vals.p2.Enums	json	{"fallback":"KIND_B"}	3802	3802
+vals.p2.Enums	wire	0801	{"one":"KIND_A"}	{"one":"KIND_A"}
+vals.p2.Enums	wire	0809	{}	{"one":9}
+vals.p2.Enums	wire	08010809	{"one":"KIND_A"}	{"one":9}
+vals.p2.Enums	wire	08fdffffffffffffffff01	{"one":"KIND_NEG"}	{"one":"KIND_NEG"}
+vals.p2.Enums	wire	100110091002	{"many":["KIND_A","KIND_B"]}	{"many":["KIND_A",9,"KIND_B"]}
+vals.p2.Enums	wire	1a03010902	{"tight":["KIND_A","KIND_B"]}	{"tight":["KIND_A",9,"KIND_B"]}
+vals.p2.Enums	wire	22050a016b1001	{"named":{"k":"ZEROED_ONE"}}	{"named":{"k":"ZEROED_ONE"}}
+vals.p2.Enums	wire	22050a016b1009	{}	{"named":{"k":9}}
+vals.p2.Enums	wire	22030a016b	{"named":{"k":"ZEROED_NONE"}}	{"named":{"k":"ZEROED_NONE"}}
+vals.p2.Enums	wire	2809	{}	{"chosen":9}
+vals.p2.Enums	wire	3201742809	{"text":"t"}	{"chosen":9}
+vals.p2.Enums	wire	2801	{"chosen":"KIND_A"}	{"chosen":"KIND_A"}
+vals.p2.Enums	wire		{}	{}
+vals.p2.NeedOuter	json	{"need":{"id":"a"}}	0a030a0161	0a030a0161
+vals.p2.NeedOuter	json	{"need":{}}	refused	refused
+vals.p2.NeedOuter	json	{"need":{"n":1}}	refused	refused
+vals.p2.NeedOuter	json	{"needs":[{"id":"a"},{}]}	refused	refused
+vals.p2.NeedOuter	json	{"by":{"k":{}}}	refused	refused
+vals.p2.NeedOuter	json	{}		
+vals.p2.NeedOuter	wire	0a030a0161	{"need":{"id":"a"}}	{"need":{"id":"a"}}
+vals.p2.NeedOuter	wire	0a00	refused	refused
+vals.p2.NeedOuter	wire	1200	refused	refused
+vals.p2.NeedOuter	wire	1a050a016b1200	refused	refused
+vals.p2.Grouped	json	{"inner":{"id":"a"}}	0b0a01610c	0b0a01610c
+vals.p2.Grouped	json	{"Inner":{"id":"a"}}	refused	0b0a01610c
+vals.p2.Grouped	json	{"item":[{"n":1},{}]}	130801141314	130801141314
+vals.p2.Grouped	json	{"inner":{}}	0b0c	0b0c
+vals.p2.Grouped	wire	0b0a01610c	{"inner":{"id":"a"}}	{"inner":{"id":"a"}}
+vals.p2.Grouped	wire	0b0c	{"inner":{}}	{"inner":{}}
+vals.p2.Grouped	wire	130801141314	{"item":[{"n":1},{}]}	{"item":[{"n":1},{}]}
+vals.p2.Grouped	wire	0a030a0161	{}	{}
+vals.p2.Open	json	{"id":"a","[vals.p2.note]":"n"}	0a0161a206016e	a206016e0a0161
+vals.p2.Open	json	{"[vals.p2.nums]":[1,2]}	b206020102	b206020102
+vals.p2.Open	json	{"[vals.p2.strict]":{"id":"a"}}	aa06030a0161	aa06030a0161
+vals.p2.Open	json	{"[vals.p2.strict]":{}}	refused	refused
+vals.p2.Open	json	{"[vals.p2.ext_kind]":"KIND_B"}	b80602	b80602
+vals.p2.Open	json	{"[vals.p2.ext_kind]":9}	b80609	b80609
+vals.p2.Open	json	{"[vals.p2.gone]":1}	refused	refused
+vals.p2.Open	json	{"note":"n"}	refused	refused
+vals.p2.Open	json	{"[vals.p2.extgroup]":{"n":1}}	c3060801c406	c3060801c406
+vals.p2.Open	json	{"[vals.p2.note]":null}		
+vals.p2.Open	wire	a206016e	{"[vals.p2.note]":"n"}	{"[vals.p2.note]":"n"}
+vals.p2.Open	wire	aa0600	refused	refused
+vals.p2.Open	wire	b206020102	{"[vals.p2.nums]":[1,2]}	{"[vals.p2.nums]":[1,2]}
+vals.p2.Open	wire	b00601	{"[vals.p2.nums]":[1]}	{"[vals.p2.nums]":[1]}
+vals.p2.Open	wire	b80602	{"[vals.p2.ext_kind]":"KIND_B"}	{"[vals.p2.ext_kind]":"KIND_B"}
+vals.p2.Open	wire	b80609	{}	{"[vals.p2.ext_kind]":9}
+vals.p2.Open	wire	c3060801c406	{"[vals.p2.extgroup]":{"n":1}}	{"[vals.p2.extgroup]":{"n":1}}
+vals.p2.Open	wire	c80601	{}	{}
+vals.p3.Presence	json	{"plain":"","n":0}		
+vals.p3.Presence	json	{"maybe":"","maybeN":0,"maybeKind":"KIND_ZERO"}	120020004000	120020004000
+vals.p3.Presence	json	{"sub":{}}	2a00	2a00
+vals.p3.Presence	json	{"a":""}	3200	3200
+vals.p3.Presence	json	{"b":0}	3800	3800
+vals.p3.Presence	json	{"a":"x","b":1}	refused	refused
+vals.p3.Presence	json	{"a":null,"b":1}	3801	3801
+vals.p3.Presence	json	{"sub":null}		
+vals.p3.Presence	json	{"plain":null}		
+vals.p3.Presence	wire		{}	{}
+vals.p3.Presence	wire	0a00	{}	{}
+vals.p3.Presence	wire	1200	{"maybe":""}	{"maybe":""}
+vals.p3.Presence	wire	1800	{}	{}
+vals.p3.Presence	wire	2000	{"maybeN":0}	{"maybeN":0}
+vals.p3.Presence	wire	2a00	{"sub":{}}	{"sub":{}}
+vals.p3.Presence	wire	3200	{"a":""}	{"a":""}
+vals.p3.Presence	wire	3800	{"b":0}	{"b":0}
+vals.p3.Presence	wire	3201783801	{"b":1}	{"b":1}
+vals.p3.Presence	wire	4000	{"maybeKind":"KIND_ZERO"}	{"maybeKind":"KIND_ZERO"}
+vals.p3.Presence	wire	4005	{"maybeKind":5}	{"maybeKind":5}
+vals.p3.Enums	json	{"one":9}	0809	0809
+vals.p3.Enums	json	{"one":0}		
+vals.p3.Enums	json	{"many":["KIND_ONE",9]}	12020109	12020109
+vals.p3.Enums	json	{"named":{"k":9}}	1a050a016b1009	1a050a016b1009
+vals.p3.Enums	json	{"chosen":9}	2009	2009
+vals.p3.Enums	json	{"one":1.0}	0801	0801
+vals.p3.Enums	json	{"one":1.5}	refused	refused
+vals.p3.Enums	json	{"one":2147483648}	refused	refused
+vals.p3.Enums	json	{"one":-1}	08ffffffffffffffffff01	08ffffffffffffffffff01
+vals.p3.Enums	json	{"one":"kind_one"}	refused	refused
+vals.p3.Enums	json	{"one":null}		
+vals.p3.Enums	json	{"many":[null]}	120100	refused
+vals.p3.Enums	wire	0809	{"one":9}	{"one":9}
+vals.p3.Enums	wire	12020109	{"many":["KIND_ONE",9]}	{"many":["KIND_ONE",9]}
+vals.p3.Enums	wire	10011009	{"many":["KIND_ONE",9]}	{"many":["KIND_ONE",9]}
+vals.p3.Enums	wire	1a050a016b1009	{"named":{"k":9}}	{"named":{"k":9}}
+vals.p3.Enums	wire	2009	{"chosen":9}	{"chosen":9}
+vals.p3.Enums	wire	2000	{"chosen":"KIND_ZERO"}	{"chosen":"KIND_ZERO"}
+vals.p3.Enums	wire	08ffffffffffffffffff01	{"one":-1}	{"one":-1}
+vals.p3.Numbers	json	{"i32":2147483647}	08ffffffff07	08ffffffff07
+vals.p3.Numbers	json	{"i32":2147483648}	refused	refused
+vals.p3.Numbers	json	{"i32":-2147483648}	0880808080f8ffffffff01	0880808080f8ffffffff01
+vals.p3.Numbers	json	{"i32":-2147483649}	refused	refused
+vals.p3.Numbers	json	{"i32":"5"}	0805	0805
+vals.p3.Numbers	json	{"i32":"2147483648"}	refused	refused
+vals.p3.Numbers	json	{"i32":1.0}	0801	0801
+vals.p3.Numbers	json	{"i32":1e2}	0864	0864
+vals.p3.Numbers	json	{"i32":1.5}	refused	refused
+vals.p3.Numbers	json	{"i32":"1.0"}	0801	0801
+vals.p3.Numbers	json	{"i32":"1e2"}	0864	0864
+vals.p3.Numbers	json	{"i32":"1.5"}	refused	refused
+vals.p3.Numbers	json	{"i32":""}	refused	refused
+vals.p3.Numbers	json	{"i32":" 1"}	refused	refused
+vals.p3.Numbers	json	{"i32":"1 "}	refused	refused
+vals.p3.Numbers	json	{"i32":"+1"}	0801	refused
+vals.p3.Numbers	json	{"i32":"01"}	0801	refused
+vals.p3.Numbers	json	{"i32":"0x1"}	0801	refused
+vals.p3.Numbers	json	{"i32":-0}		
+vals.p3.Numbers	json	{"i32":"-0"}		
+vals.p3.Numbers	json	{"i32":true}	refused	refused
+vals.p3.Numbers	json	{"i32":null}		
+vals.p3.Numbers	json	{"i32":"abc"}	refused	refused
+vals.p3.Numbers	json	{"i32":1e400}	refused	refused
+vals.p3.Numbers	json	{"i32":"1e400"}	refused	refused
+vals.p3.Numbers	json	{"i64":"9223372036854775807"}	10ffffffffffffffff7f	10ffffffffffffffff7f
+vals.p3.Numbers	json	{"i64":"9223372036854775808"}	refused	refused
+vals.p3.Numbers	json	{"i64":9223372036854775807}	10ffffffffffffffff7f	10ffffffffffffffff7f
+vals.p3.Numbers	json	{"i64":9007199254740993}	108180808080808010	108180808080808010
+vals.p3.Numbers	json	{"i64":"-9223372036854775808"}	1080808080808080808001	1080808080808080808001
+vals.p3.Numbers	json	{"i64":"1e3"}	10e807	10e807
+vals.p3.Numbers	json	{"i64":9.223372036854775807e18}	refused	10ffffffffffffffff7f
+vals.p3.Numbers	json	{"u32":4294967295}	18ffffffff0f	18ffffffff0f
+vals.p3.Numbers	json	{"u32":4294967296}	refused	refused
+vals.p3.Numbers	json	{"u32":-1}	refused	refused
+vals.p3.Numbers	json	{"u32":"-1"}	refused	refused
+vals.p3.Numbers	json	{"u64":"18446744073709551615"}	20ffffffffffffffffff01	20ffffffffffffffffff01
+vals.p3.Numbers	json	{"u64":"18446744073709551616"}	refused	refused
+vals.p3.Numbers	json	{"u64":18446744073709551615}	20ffffffffffffffffff01	20ffffffffffffffffff01
+vals.p3.Numbers	json	{"u64":-1}	refused	refused
+vals.p3.Numbers	json	{"d":1.5}	31000000000000f83f	31000000000000f83f
+vals.p3.Numbers	json	{"d":"1.5"}	31000000000000f83f	31000000000000f83f
+vals.p3.Numbers	json	{"d":1e308}	31a0c8eb85f3cce17f	31a0c8eb85f3cce17f
+vals.p3.Numbers	json	{"d":1e309}	refused	refused
+vals.p3.Numbers	json	{"d":"1e308"}	31a0c8eb85f3cce17f	31a0c8eb85f3cce17f
+vals.p3.Numbers	json	{"d":"1e309"}	31000000000000f07f	refused
+vals.p3.Numbers	json	{"d":"-1e309"}	31000000000000f0ff	refused
+vals.p3.Numbers	json	{"d":1e-400}		
+vals.p3.Numbers	json	{"d":"1e-400"}		
+vals.p3.Numbers	json	{"d":"NaN"}	31000000000000f87f	31010000000000f87f
+vals.p3.Numbers	json	{"d":"Infinity"}	31000000000000f07f	31000000000000f07f
+vals.p3.Numbers	json	{"d":"-Infinity"}	31000000000000f0ff	31000000000000f0ff
+vals.p3.Numbers	json	{"d":"nan"}	31000000000000f87f	refused
+vals.p3.Numbers	json	{"d":"inf"}	31000000000000f07f	refused
+vals.p3.Numbers	json	{"d":"INFINITY"}	31000000000000f07f	refused
+vals.p3.Numbers	json	{"d":"infinity"}	31000000000000f07f	refused
+vals.p3.Numbers	json	{"d":"+1.5"}	31000000000000f83f	refused
+vals.p3.Numbers	json	{"d":"1."}	31000000000000f03f	refused
+vals.p3.Numbers	json	{"d":".5"}	31000000000000e03f	refused
+vals.p3.Numbers	json	{"d":" 1.5"}	31000000000000f83f	refused
+vals.p3.Numbers	json	{"d":"1.5 "}	31000000000000f83f	refused
+vals.p3.Numbers	json	{"d":""}	refused	refused
+vals.p3.Numbers	json	{"d":"0x10"}	310000000000003040	refused
+vals.p3.Numbers	json	{"d":-0.0}	310000000000000080	310000000000000080
+vals.p3.Numbers	json	{"d":"-0.0"}	310000000000000080	310000000000000080
+vals.p3.Numbers	json	{"d":"-0"}	310000000000000080	310000000000000080
+vals.p3.Numbers	json	{"d":0}		
+vals.p3.Numbers	json	{"d":null}		
+vals.p3.Numbers	json	{"d":true}	refused	refused
+vals.p3.Numbers	json	{"d":"+Infinity"}	31000000000000f07f	refused
+vals.p3.Numbers	json	{"d":"-NaN"}	31000000000000f8ff	refused
+vals.p3.Numbers	json	{"d":"1e5"}	3100000000006af840	3100000000006af840
+vals.p3.Numbers	json	{"d":"01.5"}	31000000000000f83f	refused
+vals.p3.Numbers	json	{"d":1E+2}	310000000000005940	310000000000005940
+vals.p3.Numbers	json	{"f":3.4028235e38}	2dffff7f7f	2dffff7f7f
+vals.p3.Numbers	json	{"f":3.4028236e38}	refused	refused
+vals.p3.Numbers	json	{"f":"3.4028235e38"}	2dffff7f7f	2dffff7f7f
+vals.p3.Numbers	json	{"f":"3.4028236e38"}	refused	refused
+vals.p3.Numbers	json	{"f":"-3.5e38"}	refused	refused
+vals.p3.Numbers	json	{"f":3.5e38}	refused	refused
+vals.p3.Numbers	json	{"f":1e39}	refused	refused
+vals.p3.Numbers	json	{"f":"1e39"}	refused	refused
+vals.p3.Numbers	json	{"f":"1e-50"}		
+vals.p3.Numbers	json	{"f":0.1}	2dcdcccc3d	2dcdcccc3d
+vals.p3.Numbers	json	{"f":"0.1"}	2dcdcccc3d	2dcdcccc3d
+vals.p3.Numbers	json	{"f":16777217}	2d0000804b	2d0000804b
+vals.p3.Numbers	json	{"f":"16777217"}	2d0000804b	2d0000804b
+vals.p3.Numbers	json	{"f":"NaN"}	2d0000c07f	2d0000c07f
+vals.p3.Numbers	json	{"f":"-Infinity"}	2d000080ff	2d000080ff
+vals.p3.Numbers	json	{"f":"Inf"}	2d0000807f	refused
+vals.p3.Numbers	json	{"s32":-1}	3801	3801
+vals.p3.Numbers	json	{"s32":"-1"}	3801	3801
+vals.p3.Numbers	json	{"x64":"1"}	410100000000000000	410100000000000000
+vals.p3.Numbers	json	{"ds":[1,"NaN","1e400"]}	4a18000000000000f03f000000000000f87f000000000000f07f	refused
+vals.p3.Numbers	json	{"ds":[1,"NaN"]}	4a10000000000000f03f000000000000f87f	4a10000000000000f03f010000000000f87f
+vals.p3.Numbers	json	{"ds":[null]}	4a080000000000000000	refused
+vals.p3.Numbers	json	{"fs":{"k":"1e39"}}	refused	refused
+vals.p3.Numbers	json	{"fs":{"k":"Infinity"}}	52080a016b150000807f	52080a016b150000807f
+vals.p3.Numbers	json	{"fs":{"k":null}}	52080a016b1500000000	refused
+vals.p3.Numbers	wire	08ffffffffffffffffff01	{"i32":-1}	{"i32":-1}
+vals.p3.Numbers	wire	10ffffffffffffffff7f	{"i64":"9223372036854775807"}	{"i64":"9223372036854775807"}
+vals.p3.Numbers	wire	20ffffffffffffffffff01	{"u64":"18446744073709551615"}	{"u64":"18446744073709551615"}
+vals.p3.Numbers	wire	2d0000c07f	{"f":"NaN"}	{"f":"NaN"}
+vals.p3.Numbers	wire	2d0000807f	{"f":"Infinity"}	{"f":"Infinity"}
+vals.p3.Numbers	wire	2d000080ff	{"f":"-Infinity"}	{"f":"-Infinity"}
+vals.p3.Numbers	wire	2dcdcccc3d	{"f":0.1}	{"f":0.1}
+vals.p3.Numbers	wire	2dffff7f7f	{"f":3.40282347e+38}	{"f":3.4028235e+38}
+vals.p3.Numbers	wire	31000000000000f87f	{"d":"NaN"}	{"d":"NaN"}
+vals.p3.Numbers	wire	31000000000000f07f	{"d":"Infinity"}	{"d":"Infinity"}
+vals.p3.Numbers	wire	319a9999999999b93f	{"d":0.1}	{"d":0.1}
+vals.p3.Numbers	wire	310000000000000080	{"d":-0}	{"d":-0}
+vals.p3.Numbers	wire	2d00000080	{"f":-0}	{"f":-0}
+vals.p3.Numbers	wire	4a08000000000000f0ff	{"ds":["-Infinity"]}	{"ds":["-Infinity"]}
+vals.p3.Numbers	wire	3801	{"s32":-1}	{"s32":-1}
+vals.p3.Numbers	wire	41ffffffffffffffff	{"x64":"18446744073709551615"}	{"x64":"18446744073709551615"}
+vals.p3.Wrapped	json	{"d":1.5}	0a0909000000000000f83f	0a0909000000000000f83f
+vals.p3.Wrapped	json	{"d":"1.5"}	0a0909000000000000f83f	0a0909000000000000f83f
+vals.p3.Wrapped	json	{"d":"NaN"}	0a0909000000000000f87f	0a0909010000000000f87f
+vals.p3.Wrapped	json	{"d":"Infinity"}	0a0909000000000000f07f	0a0909000000000000f07f
+vals.p3.Wrapped	json	{"d":"1e400"}	0a0909000000000000f07f	refused
+vals.p3.Wrapped	json	{"d":null}		
+vals.p3.Wrapped	json	{"d":0}	0a00	0a00
+vals.p3.Wrapped	json	{"d":"-Infinity"}	0a0909000000000000f0ff	0a0909000000000000f0ff
+vals.p3.Wrapped	json	{"f":"NaN"}	12050d0000c07f	12050d0000c07f
+vals.p3.Wrapped	json	{"f":"1e39"}	refused	refused
+vals.p3.Wrapped	json	{"f":3.5e38}	refused	refused
+vals.p3.Wrapped	json	{"f":0}	1200	1200
+vals.p3.Wrapped	json	{"i64":"1"}	1a020801	1a020801
+vals.p3.Wrapped	json	{"i64":1}	1a020801	1a020801
+vals.p3.Wrapped	json	{"i64":"9223372036854775808"}	refused	refused
+vals.p3.Wrapped	json	{"i64":0}	1a00	1a00
+vals.p3.Wrapped	json	{"i64":null}		
+vals.p3.Wrapped	json	{"u64":"18446744073709551615"}	220b08ffffffffffffffffff01	220b08ffffffffffffffffff01
+vals.p3.Wrapped	json	{"i32":0}	2a00	2a00
+vals.p3.Wrapped	json	{"i32":"2147483648"}	refused	refused
+vals.p3.Wrapped	json	{"i32":1.5}	refused	refused
+vals.p3.Wrapped	json	{"u32":-1}	refused	refused
+vals.p3.Wrapped	json	{"u32":1}	32020801	32020801
+vals.p3.Wrapped	json	{"flag":false}	3a00	3a00
+vals.p3.Wrapped	json	{"flag":"true"}	3a020801	refused
+vals.p3.Wrapped	json	{"flag":null}		
+vals.p3.Wrapped	json	{"text":""}	4200	4200
+vals.p3.Wrapped	json	{"text":null}		
+vals.p3.Wrapped	json	{"text":1}	refused	refused
+vals.p3.Wrapped	json	{"raw":""}	4a00	4a00
+vals.p3.Wrapped	json	{"raw":"AQI="}	4a040a020102	4a040a020102
+vals.p3.Wrapped	json	{"raw":"AQI"}	4a040a020102	4a040a020102
+vals.p3.Wrapped	json	{"raw":"_-8="}	4a040a02ffef	4a040a02ffef
+vals.p3.Wrapped	json	{"raw":"A"}	refused	refused
+vals.p3.Wrapped	json	{"raw":"AQ=I"}	refused	refused
+vals.p3.Wrapped	json	{"raw":null}		
+vals.p3.Wrapped	json	{"ds":[1,"NaN"]}	520909000000000000f03f520909000000000000f87f	520909000000000000f03f520909010000000000f87f
+vals.p3.Wrapped	json	{"ds":[null]}	5200	refused
+vals.p3.Wrapped	json	{"d":{"value":1}}	0a0909000000000000f03f	refused
+vals.p3.Wrapped	wire	0a00	{"d":0}	{"d":0}
+vals.p3.Wrapped	wire	0a0909000000000000f87f	{"d":"NaN"}	{"d":"NaN"}
+vals.p3.Wrapped	wire	0a0909000000000000f07f	{"d":"Infinity"}	{"d":"Infinity"}
+vals.p3.Wrapped	wire	0a0909000000000000f0ff	{"d":"-Infinity"}	{"d":"-Infinity"}
+vals.p3.Wrapped	wire	12050d0000c07f	{"f":"NaN"}	{"f":"NaN"}
+vals.p3.Wrapped	wire	12050d0000807f	{"f":"Infinity"}	{"f":"Infinity"}
+vals.p3.Wrapped	wire	1a00	{"i64":"0"}	{"i64":"0"}
+vals.p3.Wrapped	wire	1a020801	{"i64":"1"}	{"i64":"1"}
+vals.p3.Wrapped	wire	22020801	{"u64":"1"}	{"u64":"1"}
+vals.p3.Wrapped	wire	2a00	{"i32":0}	{"i32":0}
+vals.p3.Wrapped	wire	3a00	{"flag":false}	{"flag":false}
+vals.p3.Wrapped	wire	3a020801	{"flag":true}	{"flag":true}
+vals.p3.Wrapped	wire	4200	{"text":""}	{"text":""}
+vals.p3.Wrapped	wire	4a00	{"raw":""}	{"raw":""}
+vals.p3.Wrapped	wire	4a040a020102	{"raw":"AQI="}	{"raw":"AQI="}
+vals.p3.Wrapped	wire	520909000000000000f87f	{"ds":["NaN"]}	{"ds":["NaN"]}
+vals.p3.Wrapped	wire	5200	{"ds":[0]}	{"ds":[0]}
+vals.p3.Free	json	{"value":null}	0a020800	0a020800
+vals.p3.Free	json	{"value":1}	0a0911000000000000f03f	0a0911000000000000f03f
+vals.p3.Free	json	{"value":"a"}	0a031a0161	0a031a0161
+vals.p3.Free	json	{"value":true}	0a022001	0a022001
+vals.p3.Free	json	{"value":[]}	0a023200	0a023200
+vals.p3.Free	json	{"value":{}}	0a022a00	0a022a00
+vals.p3.Free	json	{"value":[null]}	0a0632040a020800	0a0632040a020800
+vals.p3.Free	json	{"value":{"a":null}}	0a0b2a090a070a016112020800	0a0b2a090a070a016112020800
+vals.p3.Free	json	{"value":[[null],{"b":[null]}]}	0a1b32190a0632040a0208000a0f2a0d0a0b0a0162120632040a020800	0a1b32190a0632040a0208000a0f2a0d0a0b0a0162120632040a020800
+vals.p3.Free	json	{"value":1e400}	refused	refused
+vals.p3.Free	json	{"value":"NaN"}	0a051a034e614e	0a051a034e614e
+vals.p3.Free	json	{"value":9007199254740993}	0a09110000000000004043	0a09110000000000004043
+vals.p3.Free	json	{"value":-0.0}	0a09110000000000000080	0a09110000000000000080
+vals.p3.Free	json	{"value":""}	0a021a00	0a021a00
+vals.p3.Free	json	{}		
+vals.p3.Free	json	{"object":{"a":null,"b":[null,1]}}	12210a070a0161120208000a160a01621211320f0a0208000a0911000000000000f03f	12210a070a0161120208000a160a01621211320f0a0208000a0911000000000000f03f
+vals.p3.Free	json	{"object":null}		
+vals.p3.Free	json	{"object":[]}	refused	refused
+vals.p3.Free	json	{"object":1}	refused	refused
+vals.p3.Free	json	{"list":[null,{"a":null}]}	1a110a0208000a0b2a090a070a016112020800	1a110a0208000a0b2a090a070a016112020800
+vals.p3.Free	json	{"list":null}		
+vals.p3.Free	json	{"list":{}}	1a00	refused
+vals.p3.Free	json	{"nothing":null}		
+vals.p3.Free	json	{"nothing":"NULL_VALUE"}		
+vals.p3.Free	json	{"nothing":0}		
+vals.p3.Free	json	{"nothing":1}	2001	2001
+vals.p3.Free	json	{"nothing":5}	2005	2005
+vals.p3.Free	json	{"values":[null,1]}	2a0208002a0911000000000000f03f	2a0208002a0911000000000000f03f
+vals.p3.Free	json	{"values":null}	2a020800	refused
+vals.p3.Free	json	{"by":{"k":null}}	32070a016b12020800	32070a016b12020800
+vals.p3.Free	json	{"chosen":null}	3a020800	3a020800
+vals.p3.Free	json	{"none":null}	4000	4000
+vals.p3.Free	json	{"none":null,"text":"a"}	refused	refused
+vals.p3.Free	json	{"text":null}		
+vals.p3.Free	json	{"maybeNothing":null}	5800	5800
+vals.p3.Free	json	{"maybeNothing":0}	5800	5800
+vals.p3.Free	wire	0a00	{}	refused
+vals.p3.Free	wire	0a020800	{"value":null}	{"value":null}
+vals.p3.Free	wire	0a020805	{"value":null}	{"value":null}
+vals.p3.Free	wire	0a022000	{"value":false}	{"value":false}
+vals.p3.Free	wire	0a0911000000000000f87f	refused	refused
+vals.p3.Free	wire	0a0911000000000000f07f	refused	refused
+vals.p3.Free	wire	0a021a00	{"value":""}	{"value":""}
+vals.p3.Free	wire	0a023200	{"value":[]}	{"value":[]}
+vals.p3.Free	wire	0a0432020a00	{"value":[]}	refused
+vals.p3.Free	wire	0a0632040a020800	{"value":[null]}	{"value":[null]}
+vals.p3.Free	wire	0a022a00	{"value":{}}	{"value":{}}
+vals.p3.Free	wire	0a092a070a050a01611200	{"value":{}}	refused
+vals.p3.Free	wire	0a0b2a090a070a016112020800	{"value":{"a":null}}	{"value":{"a":null}}
+vals.p3.Free	wire	0a072a050a030a0161	{"value":{}}	refused
+vals.p3.Free	wire	1200	{"object":{}}	{"object":{}}
+vals.p3.Free	wire	12070a050a01611200	{"object":{}}	refused
+vals.p3.Free	wire	12050a030a0161	{"object":{}}	refused
+vals.p3.Free	wire	1a00	{"list":[]}	{"list":[]}
+vals.p3.Free	wire	1a020a00	{"list":[]}	refused
+vals.p3.Free	wire	1a040a020800	{"list":[null]}	{"list":[null]}
+vals.p3.Free	wire	2000	{}	{}
+vals.p3.Free	wire	2005	{"nothing":null}	{"nothing":null}
+vals.p3.Free	wire	2a00	{"values":[]}	refused
+vals.p3.Free	wire	2a020800	{"values":[null]}	{"values":[null]}
+vals.p3.Free	wire	32050a016b1200	{"by":{}}	refused
+vals.p3.Free	wire	32030a016b	{"by":{}}	refused
+vals.p3.Free	wire	32070a016b12020800	{"by":{"k":null}}	{"by":{"k":null}}
+vals.p3.Free	wire	3a00	{}	refused
+vals.p3.Free	wire	3a020800	{"chosen":null}	{"chosen":null}
+vals.p3.Free	wire	4000	{"none":null}	{"none":null}
+vals.p3.Free	wire	5800	{"maybeNothing":null}	{"maybeNothing":null}
+vals.p3.Free	wire	0a027801	{}	refused
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/vals.p3.Sub","id":"a"}}	52260a1f747970652e676f6f676c65617069732e636f6d2f76616c732e70332e53756212030a0161	52260a1f747970652e676f6f676c65617069732e636f6d2f76616c732e70332e53756212030a0161
+vals.p3.Free	json	{"any":{"id":"a","@type":"type.googleapis.com/vals.p3.Sub"}}	52260a1f747970652e676f6f676c65617069732e636f6d2f76616c732e70332e53756212030a0161	52260a1f747970652e676f6f676c65617069732e636f6d2f76616c732e70332e53756212030a0161
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.DoubleValue","value":"NaN"}}	523c0a2f747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e446f75626c6556616c7565120909000000000000f87f	523c0a2f747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e446f75626c6556616c7565120909010000000000f87f
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.DoubleValue","value":"1e400"}}	523c0a2f747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e446f75626c6556616c7565120909000000000000f07f	refused
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Value","value":null}}	522f0a29747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e56616c756512020800	522f0a29747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e56616c756512020800
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Struct","value":{"a":null}}}	52370a2a747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e53747275637412090a070a016112020800	52370a2a747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e53747275637412090a070a016112020800
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/vals.p3.Gone"}}	refused	refused
+vals.p3.Free	json	{"any":{}}	5200	5200
+vals.p3.Free	json	{"any":null}		
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/vals.p2.Enums","one":9}}	52270a21747970652e676f6f676c65617069732e636f6d2f76616c732e70322e456e756d7312020809	52270a21747970652e676f6f676c65617069732e636f6d2f76616c732e70322e456e756d7312020809
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/vals.p2.Need","n":1}}	52260a20747970652e676f6f676c65617069732e636f6d2f76616c732e70322e4e65656412021001	52260a20747970652e676f6f676c65617069732e636f6d2f76616c732e70322e4e65656412021001
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/vals.e23.Presence","n":0,"sub":{"n":0}}}	522b0a25747970652e676f6f676c65617069732e636f6d2f76616c732e6532332e50726573656e636512024200	522b0a25747970652e676f6f676c65617069732e636f6d2f76616c732e6532332e50726573656e636512024200
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/vals.p3.Names","foo_bar":"a","fooBar":"b"}}	52280a21747970652e676f6f676c65617069732e636f6d2f76616c732e70332e4e616d657312030a0162	refused
+vals.p3.Free	json	{"any":{"@type":"vals.p3.Sub","id":"a"}}	refused	52120a0b76616c732e70332e53756212030a0161
+vals.p3.Free	json	{"any":{"id":"a"}}	refused	refused
+vals.p3.Free	wire	5200	{"any":{}}	{"any":{}}
+vals.p3.Free	wire	52260a1f747970652e676f6f676c65617069732e636f6d2f76616c732e70332e53756212030a0161	{"any":{"@type":"type.googleapis.com/vals.p3.Sub","id":"a"}}	{"any":{"@type":"type.googleapis.com/vals.p3.Sub","id":"a"}}
+vals.p3.Free	wire	52210a1f747970652e676f6f676c65617069732e636f6d2f76616c732e70332e537562	{"any":{"@type":"type.googleapis.com/vals.p3.Sub"}}	{"any":{"@type":"type.googleapis.com/vals.p3.Sub"}}
+vals.p3.Free	wire	523c0a2f747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e446f75626c6556616c7565120909000000000000f87f	{"any":{"@type":"type.googleapis.com/google.protobuf.DoubleValue","value":"NaN"}}	{"any":{"@type":"type.googleapis.com/google.protobuf.DoubleValue","value":"NaN"}}
+vals.p3.Free	wire	522b0a29747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e56616c7565	aborts	refused
+vals.p3.Free	wire	522f0a29747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e56616c756512020800	{"any":{"@type":"type.googleapis.com/google.protobuf.Value","value":null}}	{"any":{"@type":"type.googleapis.com/google.protobuf.Value","value":null}}
+vals.p3.Free	wire	52330a2d747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e4c69737456616c756512020a00	{"any":{"@type":"type.googleapis.com/google.protobuf.ListValue","value":[]}}	refused
+vals.p3.Free	wire	52270a20747970652e676f6f676c65617069732e636f6d2f76616c732e70332e476f6e6512030a0161	refused	refused
+vals.p3.Free	wire	52270a21747970652e676f6f676c65617069732e636f6d2f76616c732e70322e456e756d7312020809	{"any":{"@type":"type.googleapis.com/vals.p2.Enums"}}	{"any":{"@type":"type.googleapis.com/vals.p2.Enums","one":9}}
+vals.p3.Free	wire	52260a20747970652e676f6f676c65617069732e636f6d2f76616c732e70322e4e65656412021001	{"any":{"@type":"type.googleapis.com/vals.p2.Need","n":1}}	{"any":{"@type":"type.googleapis.com/vals.p2.Need","n":1}}
+vals.p3.Free	wire	522b0a25747970652e676f6f676c65617069732e636f6d2f76616c732e6532332e50726573656e636512021800	{"any":{"@type":"type.googleapis.com/vals.e23.Presence"}}	{"any":{"@type":"type.googleapis.com/vals.e23.Presence"}}
+vals.p3.Free	wire	52370a2e747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e466c6f617456616c756512050d0000807f	{"any":{"@type":"type.googleapis.com/google.protobuf.FloatValue","value":"Infinity"}}	{"any":{"@type":"type.googleapis.com/google.protobuf.FloatValue","value":"Infinity"}}
+vals.p3.Free	wire	52330a2d747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e54696d657374616d7012020801	{"any":{"@type":"type.googleapis.com/google.protobuf.Timestamp","value":"1970-01-01T00:00:01Z"}}	{"any":{"@type":"type.googleapis.com/google.protobuf.Timestamp","value":"1970-01-01T00:00:01Z"}}
+vals.p3.Free	wire	522b0a29747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e456d707479	refused	refused
+vals.p3.Times	json	{"at":"1970-01-01T00:00:00Z"}	0a00	0a00
+vals.p3.Times	json	{"at":"1970-01-01T00:00:00.5Z"}	0a061080cab5ee01	0a061080cab5ee01
+vals.p3.Times	json	{"at":"1970-01-01T01:00:00+01:00"}	0a00	0a00
+vals.p3.Times	json	{"at":"0001-01-01T00:00:00Z"}	0a0b088092b8c398feffffff01	0a0b088092b8c398feffffff01
+vals.p3.Times	json	{"at":"0000-12-31T23:59:59Z"}	refused	refused
+vals.p3.Times	json	{"at":"9999-12-31T23:59:59.999999999Z"}	0a0d08ff82d1ffaf0710ff93ebdc03	0a0d08ff82d1ffaf0710ff93ebdc03
+vals.p3.Times	json	{"at":"1970-01-01T00:00:00"}	refused	refused
+vals.p3.Times	json	{"at":"1970-01-01t00:00:00z"}	refused	refused
+vals.p3.Times	json	{"at":"1970-02-30T00:00:00Z"}	0a050880b4bc02	refused
+vals.p3.Times	json	{"at":"1970-01-01T00:00:00.1234567891Z"}	refused	refused
+vals.p3.Times	json	{"at":"1972-06-30T23:59:60Z"}	0a050880b0c925	refused
+vals.p3.Times	json	{"at":"1970-01-01T24:00:00Z"}	0a040880a305	refused
+vals.p3.Times	json	{"at":""}	refused	refused
+vals.p3.Times	json	{"wait":"1s"}	12020801	12020801
+vals.p3.Times	json	{"wait":"1.5s"}	120808011080cab5ee01	120808011080cab5ee01
+vals.p3.Times	json	{"wait":"-1.5s"}	121608ffffffffffffffffff011080b6ca91feffffffff01	121608ffffffffffffffffff011080b6ca91feffffffff01
+vals.p3.Times	json	{"wait":"-0.5s"}	120b1080b6ca91feffffffff01	120b1080b6ca91feffffffff01
+vals.p3.Times	json	{"wait":"0s"}	1200	1200
+vals.p3.Times	json	{"wait":"315576000000s"}	12070880bcaece9709	12070880bcaece9709
+vals.p3.Times	json	{"wait":"315576000001s"}	refused	refused
+vals.p3.Times	json	{"wait":"1"}	refused	refused
+vals.p3.Times	json	{"wait":"1.0000000001s"}	refused	refused
+vals.p3.Times	json	{"wait":"1ms"}	refused	refused
+vals.p3.Times	json	{"wait":"+1s"}	refused	12020801
+vals.p3.Times	json	{"wait":".5s"}	refused	12061080cab5ee01
+vals.p3.Times	json	{"wait":"1.s"}	refused	12020801
+vals.p3.Times	json	{"wait":"s"}	refused	refused
+vals.p3.Times	json	{"wait":""}	refused	refused
+vals.p3.Times	json	{"mask":""}	1a00	1a00
+vals.p3.Times	json	{"mask":"fooBar"}	1a090a07666f6f5f626172	1a090a07666f6f5f626172
+vals.p3.Times	json	{"mask":"foo.barBaz,x"}	1a100a0b666f6f2e6261725f62617a0a0178	1a100a0b666f6f2e6261725f62617a0a0178
+vals.p3.Times	json	{"mask":"foo_bar"}	1a090a07666f6f5f626172	refused
+vals.p3.Times	json	{"mask":"a,,b"}	1a080a01610a000a0162	refused
+vals.p3.Times	json	{"mask":"Foo"}	1a060a045f666f6f	1a060a045f666f6f
+vals.p3.Times	json	{"mask":"*"}	1a030a012a	refused
+vals.p3.Times	json	{"mask":{"paths":["a"]}}	1a030a0161	refused
+vals.p3.Times	json	{"at":null}		
+vals.p3.Times	json	{"wait":1}	refused	refused
+vals.p3.Times	wire	0a00	{"at":"1970-01-01T00:00:00Z"}	{"at":"1970-01-01T00:00:00Z"}
+vals.p3.Times	wire	0a020801	{"at":"1970-01-01T00:00:01Z"}	{"at":"1970-01-01T00:00:01Z"}
+vals.p3.Times	wire	0a061080e59a7701	refused	refused
+vals.p3.Times	wire	0a051080a8d6b907	refused	refused
+vals.p3.Times	wire	1200	{"wait":"0s"}	{"wait":"0s"}
+vals.p3.Times	wire	12020801	{"wait":"1s"}	{"wait":"1s"}
+vals.p3.Times	wire	120b10ffffffffffffffffff01	{"wait":"-0.000000001s"}	{"wait":"-0.000000001s"}
+vals.p3.Times	wire	120d080110ffffffffffffffffff01	refused	refused
+vals.p3.Times	wire	1a00	{"mask":""}	{"mask":""}
+vals.p3.Times	wire	1a090a07666f6f5f626172	{"mask":"fooBar"}	{"mask":"fooBar"}
+vals.p3.Times	wire	1a080a06666f6f426172	{"mask":"fooBar"}	refused
+vals.p3.Times	wire	1a050a03612e62	{"mask":"a.b"}	{"mask":"a.b"}
+vals.p3.Keys	json	{"i32":{"1":"v"}}	0a050801120176	0a050801120176
+vals.p3.Keys	json	{"i32":{"-1":"v"}}	0a0e08ffffffffffffffffff01120176	0a0e08ffffffffffffffffff01120176
+vals.p3.Keys	json	{"i32":{"0":"v"}}	0a050800120176	0a050800120176
+vals.p3.Keys	json	{"i32":{"2147483648":"v"}}	refused	refused
+vals.p3.Keys	json	{"i32":{"01":"v"}}	0a050801120176	0a050801120176
+vals.p3.Keys	json	{"i32":{"+1":"v"}}	0a050801120176	0a050801120176
+vals.p3.Keys	json	{"i32":{" 1":"v"}}	0a050801120176	refused
+vals.p3.Keys	json	{"i32":{"1.0":"v"}}	refused	refused
+vals.p3.Keys	json	{"i32":{"1e1":"v"}}	refused	refused
+vals.p3.Keys	json	{"i32":{"":"v"}}	refused	refused
+vals.p3.Keys	json	{"i32":{"a":"v"}}	refused	refused
+vals.p3.Keys	json	{"i32":{"-0":"v"}}	0a050800120176	0a050800120176
+vals.p3.Keys	json	{"i64":{"9223372036854775807":"v"}}	120d08ffffffffffffffff7f120176	120d08ffffffffffffffff7f120176
+vals.p3.Keys	json	{"i64":{"9223372036854775808":"v"}}	refused	refused
+vals.p3.Keys	json	{"u64":{"18446744073709551615":"v"}}	1a0e08ffffffffffffffffff01120176	1a0e08ffffffffffffffffff01120176
+vals.p3.Keys	json	{"u64":{"-1":"v"}}	refused	refused
+vals.p3.Keys	json	{"flag":{"true":"v"}}	22050801120176	22050801120176
+vals.p3.Keys	json	{"flag":{"false":"v"}}	22050800120176	22050800120176
+vals.p3.Keys	json	{"flag":{"True":"v"}}	refused	refused
+vals.p3.Keys	json	{"flag":{"1":"v"}}	refused	refused
+vals.p3.Keys	json	{"flag":{"":"v"}}	refused	refused
+vals.p3.Keys	json	{"text":{"":"v"}}	2a050a00120176	2a050a00120176
+vals.p3.Keys	json	{"text":{"a":null}}	2a050a01611200	refused
+vals.p3.Keys	json	{"i32":null}		
+vals.p3.Keys	json	{"i32":[]}	refused	refused
+vals.p3.Keys	wire	0a03120176	{"i32":{"0":"v"}}	{"i32":{"0":"v"}}
+vals.p3.Keys	wire	0a050805120176	{"i32":{"5":"v"}}	{"i32":{"5":"v"}}
+vals.p3.Keys	wire	0a020805	{"i32":{"5":""}}	{"i32":{"5":""}}
+vals.p3.Keys	wire	0a00	{"i32":{"0":""}}	{"i32":{"0":""}}
+vals.p3.Keys	wire	22050801120176	{"flag":{"true":"v"}}	{"flag":{"true":"v"}}
+vals.p3.Keys	wire	2a00	{"text":{"":""}}	{"text":{"":""}}
+vals.p3.Keys	wire	2a050a01611200	{"text":{"a":""}}	{"text":{"a":""}}
+vals.p3.Keys	wire	0a0708051201761801	{"i32":{"5":"v"}}	{"i32":{"5":"v"}}
+vals.p3.Names	json	{"fooBar":"a"}	0a0161	0a0161
+vals.p3.Names	json	{"foo_bar":"a"}	0a0161	0a0161
+vals.p3.Names	json	{"foo_bar":"a","fooBar":"b"}	0a0162	refused
+vals.p3.Names	json	{"fooBar":"a","foo_bar":"b"}	0a0162	refused
+vals.p3.Names	json	{"fooBar":null,"foo_bar":"b"}	0a0162	refused
+vals.p3.Names	json	{"foo_bar":"b","fooBar":null}	0a0162	refused
+vals.p3.Names	json	{"fooBar":null,"foo_bar":null}		refused
+vals.p3.Names	json	{"custom":1}	1001	1001
+vals.p3.Names	json	{"other":1}	1001	1001
+vals.p3.Names	json	{"custom":1,"other":2}	1002	refused
+vals.p3.Names	json	{"listOf":[1],"list_of":[2]}	1a020102	refused
+vals.p3.Names	json	{"subOne":{"id":"a"},"sub_one":{"n":1}}	22050a01611001	refused
+vals.p3.Names	json	{"FooBar":"a"}	refused	refused
+vals.p3.Names	json	{"nope":1}	refused	refused
+vals.p3.Names	json	{"nope":null}	refused	refused
+vals.p3.Names	json	{"subOne":{"nope":1}}	refused	refused
+vals.p3.Names	json	{"rawText":"\u0000"}	2a0100	2a0100
+vals.p3.Names	json	[]	refused	refused
+vals.p3.Names	json	null	refused	refused
+vals.p3.Names	json	1	refused	refused
+vals.p3.Names	json	"a"	refused	refused
+vals.p3.Names	wire	7801	{}	{}
+vals.p3.Names	wire	0a01617801	{"fooBar":"a"}	{"fooBar":"a"}
+vals.p3.Names	wire	22027801	{"subOne":{}}	{"subOne":{}}
+vals.p3.Names	wire	22037a0162	{"subOne":{}}	{"subOne":{}}
+vals.p3.Names	wire	0a01ff	refused	refused
+vals.p3.Names	wire	2a01ff	refused	refused
+vals.p3.Names	wire	0a	refused	refused
+vals.p3.Names	wire	0801	{}	{}
+vals.p3.Names	wire	0d00000000	{}	{}
+vals.p3.Names	wire	ff	refused	refused
+vals.p3.Names	wire	7b7c	{}	{}
+vals.p3.Names	wire	7b	refused	refused
+vals.e23.Presence	json	{"plain":""}		
+vals.e23.Presence	json	{"maybe":""}	1200	1200
+vals.e23.Presence	json	{"n":0}		
+vals.e23.Presence	json	{"real":0}		
+vals.e23.Presence	json	{"real":-0.0}	210000000000000080	210000000000000080
+vals.e23.Presence	json	{"kind":"KIND_ZERO"}		
+vals.e23.Presence	json	{"kind":9}	2809	2809
+vals.e23.Presence	json	{"raw":""}		
+vals.e23.Presence	json	{"text":"x"}	3a0178	3a0178
+vals.e23.Presence	json	{"text":""}	3a00	3a00
+vals.e23.Presence	json	{"sub":{"id":"","n":0}}	42020a00	42020a00
+vals.e23.Presence	json	{"subs":[{"n":0}]}	4a00	4a00
+vals.e23.Presence	json	{"by":{"k":{"n":0}}}	52050a016b1200	52050a016b1200
+vals.e23.Presence	json	{"a":""}	5a00	5a00
+vals.e23.Presence	json	{"b":0}	6000	6000
+vals.e23.Presence	json	{"plain":"p","maybe":"m","n":1,"real":0.5,"kind":"KIND_ONE","raw":"AQ==","sub":{"id":"s","n":2}}	0a017012016d180121000000000000e03f280132010142050a01731002	0a017012016d180121000000000000e03f280132010142050a01731002
+vals.e23.Presence	wire		{}	{}
+vals.e23.Presence	wire	0a00	{}	{}
+vals.e23.Presence	wire	1200	{"maybe":""}	{"maybe":""}
+vals.e23.Presence	wire	1800	{}	{}
+vals.e23.Presence	wire	210000000000000000	{}	{}
+vals.e23.Presence	wire	210000000000000080	{"real":-0}	{"real":-0}
+vals.e23.Presence	wire	2800	{}	{}
+vals.e23.Presence	wire	2809	{"kind":9}	{"kind":9}
+vals.e23.Presence	wire	3200	{}	{}
+vals.e23.Presence	wire	3a00	{"text":""}	{"text":""}
+vals.e23.Presence	wire	42040a001000	{"sub":{"id":""}}	{"sub":{"id":""}}
+vals.e23.Presence	wire	4a021000	{"subs":[{}]}	{"subs":[{}]}
+vals.e23.Presence	wire	52070a016b12021000	{"by":{"k":{}}}	{"by":{"k":{}}}
+vals.e23.Presence	wire	5a00	{"a":""}	{"a":""}
+vals.e23.Presence	wire	6000	{"b":0}	{"b":0}
+vals.e23.Lists	json	{"packed":[1,2],"expanded":[1,2],"texts":["a",""]}	0a020102100110021a01611a00	0a020102100110021a01611a00
+vals.e23.Lists	json	{"packed":[],"expanded":[]}		
+vals.e23.Lists	wire	08010802	{"packed":[1,2]}	{"packed":[1,2]}
+vals.e23.Lists	wire	0a020102	{"packed":[1,2]}	{"packed":[1,2]}
+vals.e23.Lists	wire	10011002	{"expanded":[1,2]}	{"expanded":[1,2]}
+vals.e23.Lists	wire	12020102	{"expanded":[1,2]}	{"expanded":[1,2]}
+vals.e23.Enums	json	{"one":"SHUT_ONE"}	0801	0801
+vals.e23.Enums	json	{"one":0}	0800	0800
+vals.e23.Enums	json	{"one":9}	0809	0809
+vals.e23.Enums	json	{"many":[1,9]}	1201011009	12020109
+vals.e23.Enums	json	{"named":{"k":9}}	1a070a016b10001009	1a050a016b1009
+vals.e23.Enums	json	{"named":{"k":1}}	1a050a016b1001	1a050a016b1001
+vals.e23.Enums	json	{"chosen":9}	2009	2009
+vals.e23.Enums	json	{"open":9}	3009	3009
+vals.e23.Enums	wire	0801	{"one":"SHUT_ONE"}	{"one":"SHUT_ONE"}
+vals.e23.Enums	wire	0800	{}	{"one":0}
+vals.e23.Enums	wire	0809	{}	{"one":9}
+vals.e23.Enums	wire	12020109	{"many":["SHUT_ONE"]}	{"many":["SHUT_ONE",9]}
+vals.e23.Enums	wire	12020102	{"many":["SHUT_ONE","SHUT_TWO"]}	{"many":["SHUT_ONE","SHUT_TWO"]}
+vals.e23.Enums	wire	1a050a016b1009	{}	{"named":{"k":9}}
+vals.e23.Enums	wire	1a050a016b1001	{"named":{"k":"ZEROED_ONE"}}	{"named":{"k":"ZEROED_ONE"}}
+vals.e23.Enums	wire	2009	{}	{"chosen":9}
+vals.e23.Enums	wire	2a01742009	{"text":"t"}	{"chosen":9}
+vals.e23.Enums	wire	3009	{"open":9}	{"open":9}
+vals.e23.Delimited	json	{"plain":{"id":"a"},"delim":{"id":"a"},"many":[{"id":"a"},{}]}	0a030a0161130a0161141b0a01611c1b1c	0a030a0161130a0161141b0a01611c1b1c
+vals.e23.Delimited	wire	130a016114	{"delim":{"id":"a"}}	{"delim":{"id":"a"}}
+vals.e23.Delimited	wire	1b1c1b10011c	{"many":[{},{"n":1}]}	{"many":[{},{"n":1}]}
+vals.e23.Delimited	wire	12030a0161	{}	{}
+vals.e23.Needy	json	{"id":"a"}	0a0161	0a0161
+vals.e23.Needy	json	{"id":""}	0a00	0a00
+vals.e23.Needy	json	{"n":1}	refused	refused
+vals.e23.Needy	json	{}	refused	refused
+vals.e23.Needy	wire	0a0161	{"id":"a"}	{"id":"a"}
+vals.e23.Needy	wire	0a00	{"id":""}	{"id":""}
+vals.e23.Needy	wire	1001	refused	refused
+vals.e23.Needy	wire		refused	refused
+vals.e23.Loose	json	{"loose":"a","strict":"b"}	0a0161120162	0a0161120162
+vals.e23.Loose	wire	0a01ff	{"loose":" "}	refused
+vals.e23.Loose	wire	1201ff	refused	refused
+vals.e23.Loose	wire	0a0161	{"loose":"a"}	{"loose":"a"}
+vals.e23.Legacy	json	{"id":"a"}	0a0161	0a0161
+vals.e23.Open	json	{"[vals.e23.note]":"n","[vals.e23.nums]":[1,2]}	a206016eaa06020102	a206016eaa06020102
+vals.e23.Open	json	{"[vals.e23.ext_shut]":1}	b00601	b00601
+vals.e23.Open	json	{"[vals.e23.ext_shut]":9}	b00609	b00609
+vals.e23.Open	json	{"[vals.e23.strict]":{"id":"a"}}	ba06030a0161	ba06030a0161
+vals.e23.Open	json	{"[vals.e23.strict]":{"n":1}}	refused	refused
+vals.e23.Open	wire	a206016e	{"[vals.e23.note]":"n"}	{"[vals.e23.note]":"n"}
+vals.e23.Open	wire	aa06020102	{"[vals.e23.nums]":[1,2]}	{"[vals.e23.nums]":[1,2]}
+vals.e23.Open	wire	b00601	{"[vals.e23.ext_shut]":"SHUT_ONE"}	{"[vals.e23.ext_shut]":"SHUT_ONE"}
+vals.e23.Open	wire	b00609	{}	{"[vals.e23.ext_shut]":9}
+vals.e23.Open	wire	ba06021001	refused	refused
+vals.e23file.Whole	json	{"plain":"","maybe":""}	1200	1200
+vals.e23file.Whole	json	{"expanded":[1,2],"packed":[1,2]}	1801180222020102	1801180222020102
+vals.e23file.Whole	json	{"delim":{"id":"a"},"prefixed":{"id":"a"}}	2b0a01612c32030a0161	2b0a01612c32030a0161
+vals.e23file.Whole	json	{"by":{"k":{"id":"a"}}}	3a080a016b12030a0161	3a080a016b12030a0161
+vals.e23file.Whole	json	{"nested":{"id":"a","deep":["DEEP_ONE"]}}	430a0161100144	430a0161100144
+vals.e23file.Whole	json	{"nested":{"deep":[9]}}	43100944	43100944
+vals.e23file.Whole	json	{"shuts":[1]}	4801	4801
+vals.e23file.Whole	json	{"shuts":[9]}	4809	4809
+vals.e23file.Whole	json	{"kinds":[1,9]}	50015009	50015009
+vals.e23file.Whole	json	{"a":""}	5a00	5a00
+vals.e23file.Whole	json	{"sub":{"id":"a"}}	630a016164	630a016164
+vals.e23file.Whole	wire	0a00	{}	{}
+vals.e23file.Whole	wire	1200	{"maybe":""}	{"maybe":""}
+vals.e23file.Whole	wire	2b0a01612c	{"delim":{"id":"a"}}	{"delim":{"id":"a"}}
+vals.e23file.Whole	wire	32030a0161	{"prefixed":{"id":"a"}}	{"prefixed":{"id":"a"}}
+vals.e23file.Whole	wire	3a080a016b12030a0161	{"by":{"k":{"id":"a"}}}	{"by":{"k":{"id":"a"}}}
+vals.e23file.Whole	wire	431001100944	{"nested":{"deep":["DEEP_ONE"]}}	{"nested":{"deep":["DEEP_ONE",9]}}
+vals.e23file.Whole	wire	48014809	{"shuts":["SHUT_ONE"]}	{"shuts":["SHUT_ONE",9]}
+vals.e23file.Whole	wire	50015009	{"kinds":["KIND_ONE",9]}	{"kinds":["KIND_ONE",9]}
+vals.e23file.Whole	wire	5a00	{"a":""}	{"a":""}
+vals.e23file.Whole	wire	6364	{"sub":{}}	{"sub":{}}
+vals.e23file.Prefixed	json	{"plain":"","prefixed":{"id":"a"},"by":{"k":"v"},"shuts":["SHUT_ONE"]}	12030a01611a060a016b1201762001	12030a01611a060a016b1201762001
+vals.e23file.Prefixed	wire	0a0012030a01611a060a016b12017620012009	{"prefixed":{"id":"a"},"by":{"k":"v"},"shuts":["SHUT_ONE"]}	{"prefixed":{"id":"a"},"by":{"k":"v"},"shuts":["SHUT_ONE",9]}
+vals.e24.Order	json	{"id":"","count":0,"line":{"sku":"s"},"status":"STATUS_OPEN","marks":[1,2]}	0a001a030a017320012a020102	0a001a030a017320012a020102
+vals.e24.Order	json	{"status":9,"oldKind":"KIND_NEG","old":{"i32":0,"expanded":[1,2]},"flat":{"plain":"","maybe":""},"last":{"plain":"","maybe":""}}	200930fdffffffffffffffff013a06080020012002420212004a021200	200930fdffffffffffffffff013a06080020012002420212004a021200
+vals.e24.Order	json	{"oldKind":9}	3009	3009
+vals.e24.Order	wire	0a0010001a0020092a02010230093a02080042040a0012004a040a001200	{"id":"","line":{},"status":9,"marks":[1,2],"old":{"i32":0},"flat":{"maybe":""},"last":{"maybe":""}}	{"id":"","line":{},"status":9,"marks":[1,2],"oldKind":9,"old":{"i32":0},"flat":{"maybe":""},"last":{"maybe":""}}
+vals.e24.Order	wire	3001	{"oldKind":"KIND_A"}	{"oldKind":"KIND_A"}
+vals.e24.Ref	json	{"hidden":{"id":"a"}}	0a030a0161	0a030a0161
+vals.mixed.Bag	json	{"order":{"count":0,"oldKind":2},"lists":{"expanded":[1,2]},"old":{"many":["KIND_A"]},"many":[{"n":0},{"n":1}],"by":{"k":{"count":0}}}	0a0230021204100110021a0210012200220218012a050a016b1200	0a0230021204100110021a0210012200220218012a050a016b1200
+vals.mixed.Bag	json	{"old":{"one":9}}	1a020809	1a020809
+vals.mixed.Bag	json	{"many":[{"plain":""},{"maybe":""}]}	220022021200	220022021200
+vals.mixed.Bag	wire	0a0410003009	{"order":{}}	{"order":{"oldKind":9}}
+vals.mixed.Bag	wire	1a0408010809	{"old":{"one":"KIND_A"}}	{"old":{"one":9}}
+vals.mixed.Bag	wire	22021800	{"many":[{}]}	{"many":[{}]}
+vals.mixed.Bag	wire	2a070a016b12021000	{"by":{"k":{}}}	{"by":{"k":{}}}
+oracle.sets.Set	wire	0b10e8071a030a01610c	{"[oracle.sets.Item.item]":{"s":"a"}}	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b10e8071a030a01610c0b10e9071a0208000c	{"[oracle.sets.Item.item]":{"s":"a"},"[oracle.sets.Strict.strict]":{"r":0}}	{"[oracle.sets.Item.item]":{"s":"a"},"[oracle.sets.Strict.strict]":{"r":0}}
+oracle.sets.Set	wire	0b1a030a016110e8070c	{"[oracle.sets.Item.item]":{"s":"a"}}	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b10e80710e9071a030a01610c	{"[oracle.sets.Item.item]":{"s":"a"}}	refused
+oracle.sets.Set	wire	0b1a030a016110e80710ed070c	{"[oracle.sets.Item.item]":{"s":"a"}}	{}
+oracle.sets.Set	wire	0b10e8071a030a01611a030a01620c	{"[oracle.sets.Item.item]":{"s":"a"}}	{"[oracle.sets.Item.item]":{"s":"b"}}
+oracle.sets.Set	wire	0b1a030a01611a030a016210e8070c	{"[oracle.sets.Item.item]":{"s":"a"}}	{"[oracle.sets.Item.item]":{"s":"b"}}
+oracle.sets.Set	wire	0b10e8071a030a016110e8071a0210070c	{"[oracle.sets.Item.item]":{"s":"a"}}	{"[oracle.sets.Item.item]":{"s":"a","n":7}}
+oracle.sets.Set	wire	0b10e8070c	{}	{"[oracle.sets.Item.item]":{}}
+oracle.sets.Set	wire	0b1a030a01610c	{}	{}
+oracle.sets.Set	wire	0b0c	{}	{}
+oracle.sets.Set	wire	0b10e8070c0b10e8071a030a01610c	{"[oracle.sets.Item.item]":{"s":"a"}}	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b10001a030a01610c	refused	refused
+oracle.sets.Set	wire	0b1a030a016110000c	refused	refused
+oracle.sets.Set	wire	0b10e8878080101a030a01610c	{"[oracle.sets.Item.item]":{"s":"a"}}	refused
+oracle.sets.Set	wire	0b10e8071a030a01610c0b10e8071a0210070c	{"[oracle.sets.Item.item]":{"s":"a","n":7}}	{"[oracle.sets.Item.item]":{"s":"a","n":7}}
+oracle.sets.Set	wire	0b10e8071a030a01610c0b10e8071a030a01620c	{"[oracle.sets.Item.item]":{"s":"b"}}	{"[oracle.sets.Item.item]":{"s":"b"}}
+oracle.sets.Set	wire	c23e030a0161	{"[oracle.sets.Item.item]":{"s":"a"}}	{}
+oracle.sets.Set	wire	c23e030a01610b10e8071a030a01620c	{"[oracle.sets.Item.item]":{"s":"b"}}	{"[oracle.sets.Item.item]":{"s":"b"}}
+oracle.sets.Set	wire	0b10e8071a030a01620cc23e030a0161	{"[oracle.sets.Item.item]":{"s":"a"}}	{"[oracle.sets.Item.item]":{"s":"b"}}
+oracle.sets.Set	wire	0b10ed071a0200630c0b10e8071a030a01610c	{"[oracle.sets.Item.item]":{"s":"a"}}	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b10808c8d9e021a0200630c0b10e8071a030a01610c	{"[oracle.sets.Item.item]":{"s":"a"}}	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b10ffffffff071a030a01610c0b10e8071a030a01610c	{"[oracle.sets.Item.item]":{"s":"a"}}	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b10ffffffff0f1a030a01610c0b10e8071a030a01610c	{"[oracle.sets.Item.item]":{"s":"a"}}	refused
+oracle.sets.Set	wire	0b10ffffffff011a030a01610c	{"[oracle.sets.last]":{"s":"a"}}	{"[oracle.sets.last]":{"s":"a"}}
+oracle.sets.Set	wire	0b10e80748051a030a016142027a7a0c	{"[oracle.sets.Item.item]":{"s":"a"}}	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b10e907c23e030a01611a0208010c	{"[oracle.sets.Strict.strict]":{"r":1}}	{"[oracle.sets.Strict.strict]":{"r":1}}
+oracle.sets.Set	wire	0b0b10e8071a030a01610c10e8071a0210070c	{"[oracle.sets.Item.item]":{"n":7}}	{"[oracle.sets.Item.item]":{"n":7}}
+oracle.sets.Set	wire	0b15e80300001a030a01610c	{}	{}
+oracle.sets.Set	wire	0b10e8071b0a01611c0c	{}	{"[oracle.sets.Item.item]":{}}
+oracle.sets.Set	wire	0a0810e8071a030a0161	{}	{}
+oracle.sets.Set	wire	10e8071a030a01610b10e8071a030a01610c	{"[oracle.sets.Item.item]":{"s":"a"}}	{"[oracle.sets.Item.item]":{"s":"a"}}
+oracle.sets.Set	wire	0b10e8071a030a09610c	refused	refused
+oracle.sets.Set	wire	0b1a030a096110e8070c	refused	refused
+oracle.sets.Set	wire	0b10e8071a030a0161	refused	refused
+oracle.sets.Set	wire	0b10e8071a030a016114	refused	refused
+oracle.sets.Set	wire	0b10e9071a000c	refused	refused
+oracle.sets.Set	wire	0b10e9071a000c0b10e9071a0208030c	{"[oracle.sets.Strict.strict]":{"r":3}}	{"[oracle.sets.Strict.strict]":{"r":3}}
+oracle.sets.Set	wire	0b10e8071a1a0a01611a150b10e8071a0e0a01621a090b10e8071a0210070c0c0c	{"[oracle.sets.Item.item]":{"s":"a","inner":{"[oracle.sets.Item.item]":{"s":"b","inner":{"[oracle.sets.Item.item]":{"n":7}}}}}}	{"[oracle.sets.Item.item]":{"s":"a","inner":{"[oracle.sets.Item.item]":{"s":"b","inner":{"[oracle.sets.Item.item]":{"n":7}}}}}}
+oracle.sets.Holder	wire	0a0a0b10e8071a030a01610c120a0b10e8071a030a01620c12001a0e0a016b12090b10e8071a0210070c22017a	{"set":{"[oracle.sets.Item.item]":{"s":"a"}},"sets":[{"[oracle.sets.Item.item]":{"s":"b"}},{}],"named":{"k":{"[oracle.sets.Item.item]":{"n":7}}},"after":"z"}	{"set":{"[oracle.sets.Item.item]":{"s":"a"}},"sets":[{"[oracle.sets.Item.item]":{"s":"b"}},{}],"named":{"k":{"[oracle.sets.Item.item]":{"n":7}}},"after":"z"}
+oracle.sets.Set	wire	0b10e8071ac7021ac4020b10e8071abc021ab9020b10e8071ab1021aae020b10e8071aa6021aa3020b10e8071a9b021a98020b10e8071a90021a8d020b10e8071a85021a82020b10e8071afa011af7010b10e8071aef011aec010b10e8071ae4011ae1010b10e8071ad9011ad6010b10e8071ace011acb010b10e8071ac3011ac0010b10e8071ab8011ab5010b10e8071aad011aaa010b10e8071aa2011a9f010b10e8071a97011a94010b10e8071a8c011a89010b10e8071a81011a7f0b10e8071a781a760b10e8071a6f1a6d0b10e8071a661a640b10e8071a5d1a5b0b10e8071a541a520b10e8071a4b1a490b10e8071a421a400b10e8071a391a370b10e8071a301a2e0b10e8071a271a250b10e8071a1e1a1c0b10e8071a151a130b10e8071a0c1a0a0b10e8071a030a01610c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c	{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"s":"a"}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}	{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"s":"a"}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}
+oracle.sets.Set	wire	0b10e8071ad2021acf020b10e8071ac7021ac4020b10e8071abc021ab9020b10e8071ab1021aae020b10e8071aa6021aa3020b10e8071a9b021a98020b10e8071a90021a8d020b10e8071a85021a82020b10e8071afa011af7010b10e8071aef011aec010b10e8071ae4011ae1010b10e8071ad9011ad6010b10e8071ace011acb010b10e8071ac3011ac0010b10e8071ab8011ab5010b10e8071aad011aaa010b10e8071aa2011a9f010b10e8071a97011a94010b10e8071a8c011a89010b10e8071a81011a7f0b10e8071a781a760b10e8071a6f1a6d0b10e8071a661a640b10e8071a5d1a5b0b10e8071a541a520b10e8071a4b1a490b10e8071a421a400b10e8071a391a370b10e8071a301a2e0b10e8071a271a250b10e8071a1e1a1c0b10e8071a151a130b10e8071a0c1a0a0b10e8071a030a01610c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c	refused	{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"inner":{"[oracle.sets.Item.item]":{"s":"a"}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}
+oracle.sets.Holder	json	{"set":{}}	0a00	0a00
+oracle.sets.Set	json	{"[oracle.sets.Item.item]":{"s":"a"}}	0b10e8071a030a01610c	0b10e8071a030a01610c
+oracle.sets.Set	json	{"[oracle.sets.Item.item]":{"s":"a"},"[oracle.sets.Strict.strict]":{"r":0},"[oracle.sets.last]":{"n":-1}}	0b10e8071a030a01610c0b10e9071a0208000c0b10ffffffff011a0b10ffffffffffffffffff010c	0b10e8071a030a01610c0b10e9071a0208000c0b10ffffffff011a0b10ffffffffffffffffff010c
+oracle.sets.Set	json	{"[oracle.sets.Item.item]":{}}	0b10e8071a000c	0b10e8071a000c
+oracle.sets.Set	json	{"[oracle.sets.Strict.strict]":{}}	refused	refused
+oracle.sets.Holder	json	{"set":{"[oracle.sets.Item.item]":{"s":"a"}},"sets":[{},{"[oracle.sets.Item.item]":{"n":7}}],"named":{"k":{"[oracle.sets.Item.item]":{"s":"b"}}},"after":"z"}	0a0a0b10e8071a030a01610c120012090b10e8071a0210070c1a0f0a016b120a0b10e8071a030a01620c22017a	0a0a0b10e8071a030a01610c120012090b10e8071a0210070c1a0f0a016b120a0b10e8071a030a01620c22017a
+oracle.sets.Set	json	{"[oracle.sets.Item.item]":{"s":"a","inner":{"[oracle.sets.Item.item]":{"s":"b","inner":{"[oracle.sets.Item.item]":{"n":7}}}}}}	0b10e8071a1a0a01611a150b10e8071a0e0a01621a090b10e8071a0210070c0c0c	0b10e8071a1a0a01611a150b10e8071a0e0a01621a090b10e8071a0210070c0c0c
+oracle.sets.Set	json	{"[oracle.sets.none]":{}}	refused	refused
+oracle.sets.Set	json	{"item":{}}	refused	refused

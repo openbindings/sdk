@@ -13,9 +13,10 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    editions::{Enum, ExtensionRange, Field, File, Message, SHARED_NUMBER},
+    editions::{Enum, ExtensionRange, Field, File, HIGH_NUMBER, Message, SHARED_NUMBER},
     error::ResolveError,
     undeclared::{mark, scope},
+    wire::ITEM_NUMBERS,
 };
 
 const TYPES: std::ops::RangeInclusive<i32> = 1..=18;
@@ -150,6 +151,23 @@ impl Set {
         if !(extensions.is_empty() && message.extension_range.is_empty()) {
             let mut fields: Vec<i32> = message.field.iter().map(Field::number).collect();
             fields.sort_unstable();
+            if message
+                .options
+                .is_some_and(|options| options.message_set_wire_format())
+            {
+                let before = taken.len();
+                taken.extend(
+                    (extensions.iter())
+                        .filter(|&&number| {
+                            let number = u32::try_from(number).unwrap_or(0);
+                            number > 0 && !ITEM_NUMBERS.contains(&number)
+                        })
+                        .map(|&number| (name.clone(), number)),
+                );
+                if taken.len() > before {
+                    mark(message, HIGH_NUMBER);
+                }
+            }
             let before = taken.len();
             taken.extend(
                 (extensions.iter())
@@ -269,7 +287,7 @@ fn holds_options(name: &str) -> bool {
         .is_some_and(|name| name == "FeatureSet" || name.ends_with("Options"))
 }
 
-/// Drops each extension whose number a field of its message has.
+/// Drops each extension in `taken`, by what it extends and its number.
 fn drop_taken(
     extensions: &mut Vec<Field>,
     messages: &mut [Message],
