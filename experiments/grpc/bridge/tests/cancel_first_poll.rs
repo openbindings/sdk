@@ -23,9 +23,9 @@ use std::{
     time::Duration,
 };
 
-use grpc_kind_trial::Grant;
-use grpc_sdk_bridge_trial::Bridge;
+use grpc_sdk_bridge_trial::{Bridge, Host, Reach};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
+use openbindings_context::Context;
 use openbindings_invocation::{
     BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, DefaultOperationInvoker,
     InvocationError, OperationRequest, OutputEvent, ProviderIo,
@@ -264,13 +264,9 @@ impl Peer {
         .expect("a conformant OBI")
     }
     fn invoker(&self, cancel: bool) -> (DefaultOperationInvoker<Preempted>, CancellationToken) {
-        let grant = Grant::new(self.addr, DEADLINE)
-            .expect("loopback grant")
-            .with_metadata(CREDENTIAL.0, CREDENTIAL.1)
-            .expect("credential metadata");
         let external = CancellationToken::new();
         let invoker = DefaultOperationInvoker::new(Preempted {
-            bridge: Bridge::new(grant),
+            bridge: Bridge::new(Host::new(Reach::Only(self.addr), DEADLINE)),
             external: external.clone(),
             cancel,
         });
@@ -280,6 +276,14 @@ impl Peer {
 
 fn json(text: &str) -> JsonValue {
     JsonValue::parse(text).expect("test JSON")
+}
+/// The synthetic credential, as this attempt's context.
+fn context() -> Context {
+    let text = format!(
+        r#"{{"metadata":{{"{}":"{}"}}}}"#,
+        CREDENTIAL.0, CREDENTIAL.1
+    );
+    Context::try_from(json(&text)).expect("context")
 }
 
 // ---------------------------------------------------------------------------
@@ -301,7 +305,7 @@ fn cancellation_during_the_first_poll_dispatches_nothing() {
         let (invoker, external) = peer.invoker(true);
         let call = invoker
             .invoke(
-                OperationRequest::operation(peer.document(), operation),
+                OperationRequest::operation(peer.document(), operation).with_context(context()),
                 external,
             )
             .expect("admitted");
@@ -338,7 +342,7 @@ fn the_same_harness_without_cancellation_dispatches_on_demand() {
     let (invoker, external) = peer.invoker(false);
     let (mut input, mut output) = invoker
         .invoke(
-            OperationRequest::operation(peer.document(), "exchange"),
+            OperationRequest::operation(peer.document(), "exchange").with_context(context()),
             external,
         )
         .expect("admitted")

@@ -244,6 +244,8 @@ fn ended(version: ReflectionVersion, end: End) -> Result<Answer, Stopped> {
 /// One reflection request, in the two forms sent.
 #[derive(Clone)]
 pub(crate) enum Ask {
+    /// The full names of the server's services.
+    Services,
     Symbol(String),
     File(String),
     /// The file that declares the extension of `message` with this number.
@@ -257,6 +259,8 @@ pub(crate) enum Ask {
 pub(crate) enum Answer {
     /// Encoded file descriptors.
     Files(Vec<Vec<u8>>),
+    /// The full names of the services listed.
+    Services(Vec<String>),
     /// The server has nothing under the name asked for, said in either way it can be.
     NotFound,
     /// An error response. [`Session::ask`] never returns it.
@@ -302,6 +306,7 @@ macro_rules! open_session {
             ServerReflectionRequest {
                 host: String::new(),
                 message_request: Some(match ask {
+                    Ask::Services => MessageRequest::ListServices(String::new()),
                     Ask::Symbol(symbol) => MessageRequest::FileContainingSymbol(symbol),
                     Ask::File(name) => MessageRequest::FileByFilename(name),
                     Ask::Extension { message, number } => {
@@ -346,6 +351,9 @@ macro_rules! open_session {
                     response.map(|response| match response.message_response {
                         Some(MessageResponse::FileDescriptorResponse(files)) => {
                             Answer::Files(files.file_descriptor_proto)
+                        }
+                        Some(MessageResponse::ListServicesResponse(list)) => {
+                            Answer::Services(list.service.into_iter().map(|s| s.name).collect())
                         }
                         Some(MessageResponse::ErrorResponse(error)) => {
                             Answer::Error(Code::from(error.error_code))
@@ -447,6 +455,56 @@ impl Work for Schema {
     }
 }
 
+/// Every service a server lists, with the files that declare them, for a tool that offers
+/// them to an author.
+pub(crate) struct Listing;
+
+/// What a server says it has.
+pub(crate) struct Listed {
+    pub(crate) closure: Closure,
+    /// Services it lists and describes, in order of name.
+    pub(crate) described: Vec<String>,
+    /// Services it lists and does not describe, in order of name.
+    pub(crate) undescribed: Vec<String>,
+}
+
+impl Work for Listing {
+    type Found = Listed;
+
+    async fn run(&self, session: &mut Session<'_>) -> Result<Listed, Stopped> {
+        let names = match session.ask(Ask::Services).await? {
+            Answer::Services(names) => names,
+            Answer::NotFound => Vec::new(),
+            _ => return Err(ReflectionFailure::Protocol("an answer of another kind").into()),
+        };
+        // Each name may cost a request, as each file may.
+        if names.len() > MAX_FILES {
+            return Err(ReflectionFailure::ClosureBound { limit: MAX_FILES }.into());
+        }
+        let mut closure = Closure::default();
+        let (mut described, mut undescribed) = (Vec::new(), Vec::new());
+        for name in names.into_iter().collect::<BTreeSet<_>>() {
+            // One file can declare several services.
+            if !closure.services.contains(&name) {
+                closure.fetch(session, Ask::Symbol(name.clone())).await?;
+            }
+            let known = closure.services.contains(&name);
+            let names = if known {
+                &mut described
+            } else {
+                &mut undescribed
+            };
+            names.push(name);
+        }
+        closure.complete(session).await?;
+        Ok(Listed {
+            closure,
+            described,
+            undescribed,
+        })
+    }
+}
+
 /// A file-import closure keyed by file name, within [`MAX_FILES`] and [`MAX_BYTES`]. A
 /// name seen again must carry an equal descriptor; a different one is a conflict, never
 /// a replacement.
@@ -457,6 +515,8 @@ pub(crate) struct Closure {
     bytes: usize,
     /// Imports that no held file supplies.
     missing: BTreeSet<String>,
+    /// The full names of the services the files declare.
+    services: BTreeSet<String>,
 }
 
 impl Closure {
@@ -516,6 +576,12 @@ impl Closure {
             if *import != name && !self.files.contains_key(import) {
                 self.missing.insert(import.clone());
             }
+        }
+        for service in &file.service {
+            self.services.insert(match file.package() {
+                "" => service.name().to_owned(),
+                package => format!("{package}.{}", service.name()),
+            });
         }
         self.files.insert(name, file);
         Ok(())

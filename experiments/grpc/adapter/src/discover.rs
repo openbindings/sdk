@@ -3,7 +3,7 @@
 //! byte-exact selection, [`descriptor::check_range`] for the accepted range and
 //! [`Shape::of`] for the declared interaction.
 //!
-//! Nothing here dials, edits a document or changes a resolved binding. A report is a
+//! Only [`Catalog::reflect`] dials. Nothing here edits a document or changes a resolved binding. A report is a
 //! diagnostic in the sense of the candidate's §6: the pin stays authoritative, and a
 //! comparison never changes the bound method or its shape. Which selector a binding
 //! names stays the author's choice; a report may list candidates and never picks one.
@@ -15,9 +15,14 @@ use prost_reflect::{
     FieldDescriptor, Kind, MessageDescriptor, MethodDescriptor,
 };
 
+use tokio::time::Instant;
+
 use crate::{
+    address::DialAddress,
     descriptor,
     error::ResolveError,
+    host::Grant,
+    reflect::{Access, Listing},
     resolve::{GrpcBinding, Shape},
 };
 
@@ -320,7 +325,42 @@ fn special_form(full_name: &str) -> bool {
     SPECIAL_FORMS.contains(&full_name)
 }
 
+/// What a server lists by Server Reflection.
+#[derive(Clone, Debug)]
+pub struct Reflected {
+    /// What it describes. The files can declare services that the server does not list.
+    pub catalog: Catalog,
+    /// The full names of the services it lists and describes, in order. Reflection's own
+    /// are among them where the server says so.
+    pub described: Vec<String>,
+    /// The full names of services it lists without describing them, in order.
+    pub undescribed: Vec<String>,
+}
+
 impl Catalog {
+    /// Ask the server at `location` for every service it lists. This is
+    /// [`GrpcBinding::resolve_reflecting`]'s reflection, with the same refusals before
+    /// anything is dialed, consent, metadata, versions and bounds, within one deadline of
+    /// `grant`. No method of the server is called.
+    pub async fn reflect(location: &DialAddress, grant: &Grant) -> Result<Reflected, ResolveError> {
+        let access = Access::authorize(location, grant)?;
+        let deadline = Instant::now() + grant.deadline();
+        let listed = access.run(&Listing, deadline).await?;
+        Ok(Reflected {
+            catalog: Self {
+                pool: listed.closure.pool()?,
+            },
+            described: listed.described,
+            undescribed: listed.undescribed,
+        })
+    }
+
+    /// The descriptor of the method `selector` names, matched as the resolver matches it,
+    /// for a tool that writes schemas from it.
+    pub fn descriptor(&self, selector: &str) -> Result<MethodDescriptor, ResolveError> {
+        descriptor::method(&self.pool, selector)
+    }
+
     /// Object `content` in the GRPC-D-01 carriage, such as a local descriptor set,
     /// parsed and built exactly as a source's embedded content is.
     pub fn from_content(content: JsonRef<'_>) -> Result<Self, ResolveError> {

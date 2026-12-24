@@ -34,8 +34,9 @@ use std::{
 };
 
 use grpc_kind_trial::{Code, Failure, Grant, GrpcBinding, Refusal};
-use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge};
+use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
+use openbindings_context::Context;
 use openbindings_invocation::{
     CancellationToken, DefaultOperationInvoker, InvocationControl, InvocationError,
     InvocationOutput, OperationRequest, OutputEvent, OutputFrame, WriteError,
@@ -68,7 +69,7 @@ const TEA: &str = r#"{"sku":"tea"}"#;
 /// Unmarshals as JSON, not as `local.b1.Note`: `text` is a string field.
 const MALFORMED: &str = r#"{"text":5}"#;
 const REFUSED: &str = r#"{"code":"ERR_REFUSED"}"#;
-const FAILED: &str = r#"{"code":"ERR_EXECUTION_FAILED"}"#;
+const FAILED: &str = r#"{"code":"openbindings.grpc.status"}"#;
 const CANCELLED: &str = r#"{"code":"ERR_CANCELLED"}"#;
 const DEADLINE: Duration = Duration::from_secs(10);
 const WAIT: Duration = Duration::from_secs(5);
@@ -284,8 +285,10 @@ fn grant(destination: SocketAddr) -> Grant {
         .with_metadata(CREDENTIAL.0, CREDENTIAL.1)
         .expect("credential metadata")
 }
-fn invoker(grant: Grant) -> DefaultOperationInvoker<Bridge> {
-    DefaultOperationInvoker::new(Bridge::new(grant))
+/// Calls through the SDK go to exactly `destination`.
+fn invoker(destination: SocketAddr) -> DefaultOperationInvoker<Bridge> {
+    let host = Host::new(Reach::Only(destination), DEADLINE);
+    DefaultOperationInvoker::new(Bridge::new(host))
 }
 fn json(text: &str) -> JsonValue {
     JsonValue::parse(text).expect("test JSON")
@@ -297,8 +300,15 @@ fn note_value(text: &str) -> JsonValue {
     json(&note_text(text))
 }
 fn by_name(document: &ConformantDocument, operation: &str) -> OperationRequest {
-    OperationRequest::operation(document.clone(), operation)
+    OperationRequest::operation(document.clone(), operation).with_context(context(""))
 }
+/// The synthetic credential as this attempt's context, with `more` members after it.
+fn context(more: &str) -> Context {
+    let (key, value) = CREDENTIAL;
+    let text = format!(r#"{{"metadata":{{"{key}":"{value}"}}{more}}}"#);
+    Context::try_from(json(&text)).expect("context")
+}
+const PLAINTEXT: &str = r#","transport":"plaintext""#;
 fn token() -> Vec<Option<String>> {
     vec![Some(CREDENTIAL.1.to_owned())]
 }
@@ -387,7 +397,7 @@ fn outcome(control: &InvocationControl) -> AdapterOutcome {
 async fn dispatch_waits_for_output_demand_then_greets_before_any_value() {
     let mut peer = Peer::start().await;
     let document = plaintext(peer.addr);
-    let invoker = invoker(grant(peer.addr));
+    let invoker = invoker(peer.addr);
 
     // Admitted, output never polled: the provider has not run, so nothing is dialed.
     let call = invoker
@@ -442,7 +452,7 @@ async fn dispatch_waits_for_output_demand_then_greets_before_any_value() {
 async fn greeting_then_interleaved_input_half_closes_once() {
     let mut peer = Peer::start().await;
     let document = plaintext(peer.addr);
-    let invoker = invoker(grant(peer.addr));
+    let invoker = invoker(peer.addr);
     let call = invoker
         .invoke(by_name(&document, "exchange"), CancellationToken::new())
         .expect("admitted");
@@ -478,7 +488,7 @@ async fn greeting_then_interleaved_input_half_closes_once() {
 async fn late_failure_after_greeting_keeps_earlier_output() {
     let mut peer = Peer::start().await;
     let document = plaintext(peer.addr);
-    let invoker = invoker(grant(peer.addr));
+    let invoker = invoker(peer.addr);
     let call = invoker
         .invoke(by_name(&document, "exchange"), CancellationToken::new())
         .expect("admitted");
@@ -526,7 +536,7 @@ async fn late_failure_after_greeting_keeps_earlier_output() {
 async fn cancellation_before_first_demand_dials_nothing_and_after_greeting_resets() {
     let mut peer = Peer::start().await;
     let document = plaintext(peer.addr);
-    let invoker = invoker(grant(peer.addr));
+    let invoker = invoker(peer.addr);
 
     // Guard: cancelled before output is first polled, with nothing queued.
     let call = invoker
@@ -593,7 +603,7 @@ async fn cancellation_before_first_demand_dials_nothing_and_after_greeting_reset
 async fn prequeued_malformed_first_value_never_dials_despite_demand() {
     let mut peer = Peer::start().await;
     let document = plaintext(peer.addr);
-    let invoker = invoker(grant(peer.addr));
+    let invoker = invoker(peer.addr);
 
     // Input still open, and then input closed behind the value: both before demand.
     for close in [false, true] {
@@ -644,6 +654,8 @@ async fn bad_grants_refuse_on_demand_without_dialing() {
             "grpcs:// under a plaintext election",
             document(&format!("grpcs://{}", named.addr)),
             grant(named.addr).elect_plaintext(),
+            named.addr,
+            PLAINTEXT,
         ),
         // Guard: the location names a live peer the grant does not authorize; the
         // granted address is another live peer.
@@ -651,10 +663,12 @@ async fn bad_grants_refuse_on_demand_without_dialing() {
             "authority mismatch",
             plaintext(named.addr),
             grant(elsewhere.addr),
+            elsewhere.addr,
+            "",
         ),
     ];
-    for (row, document, grant) in rows {
-        let invoker = invoker(grant.clone());
+    for (row, document, grant, destination, more) in rows {
+        let invoker = invoker(destination);
         // Bidirectional on demand, with nothing, a valid value or a malformed value
         // queued; then unary with a value and close.
         let cases: [(&str, &[&str], bool); 4] = [
@@ -668,7 +682,10 @@ async fn bad_grants_refuse_on_demand_without_dialing() {
             let what = format!("{row}: {operation} with {inputs:?}, close={close}");
             let direct = direct_refusal(&document, &key, &grant);
             let call = invoker
-                .invoke(by_name(&document, operation), CancellationToken::new())
+                .invoke(
+                    by_name(&document, operation).with_context(context(more)),
+                    CancellationToken::new(),
+                )
                 .expect("admitted");
             let control = call.control();
             let (mut input, mut output) = call.split();
@@ -694,10 +711,10 @@ async fn bad_grants_refuse_on_demand_without_dialing() {
 
     // Control: the same elected grant and credential over `grpc://` reaches the named
     // peer, once, on demand. This also guards against T refusing every election.
-    let invoker = invoker(grant(named.addr).elect_plaintext());
+    let invoker = invoker(named.addr);
     let call = invoker
         .invoke(
-            by_name(&plaintext(named.addr), "exchange"),
+            by_name(&plaintext(named.addr), "exchange").with_context(context(PLAINTEXT)),
             CancellationToken::new(),
         )
         .expect("admitted");
