@@ -1,5 +1,14 @@
 //! Takes the steps of one case, as a caller of the SDK, and hands what was seen to `judge`.
-use std::{collections::HashMap, future::Future, net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    future::Future,
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use grpc_kind_trial::{EvaluationError, Evaluator};
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach, Reflection};
@@ -73,8 +82,20 @@ impl<F: Future<Output = Ended>> Watch<F> {
     }
 }
 
-/// What was not as the case expects; nothing if it is met.
-pub async fn run(case: &Case, schema: Option<Vec<u8>>, as_written: bool) -> Vec<String> {
+/// What was not as the case expects, nothing if it is met, and whether the evaluator was
+/// called under another name.
+pub async fn run(case: &Case, schema: Option<Vec<u8>>, as_written: bool) -> (Vec<String>, bool) {
+    let evaluator = Arc::new(Jsonata::default());
+    let wrong = take_steps(case, schema, as_written, &evaluator).await;
+    (wrong, evaluator.renamed.load(Ordering::Relaxed))
+}
+
+async fn take_steps(
+    case: &Case,
+    schema: Option<Vec<u8>>,
+    as_written: bool,
+    evaluator: &Arc<Jsonata>,
+) -> Vec<String> {
     let (server, ready) = Server::start(case, schema.as_deref()).await;
     let descriptors = Some(&ready["descriptors"]).filter(|set| !as_written && !set.is_null());
     let document = match case.document(descriptors) {
@@ -86,7 +107,7 @@ pub async fn run(case: &Case, schema: Option<Vec<u8>>, as_written: bool) -> Vec<
         let context = JsonValue::parse(context.to_string()).expect("JSON");
         request = request.with_context(Context::try_from(context).expect("context is an object"));
     }
-    let invoker = DefaultOperationInvoker::new(Bridge::new(host(case, &ready)));
+    let invoker = DefaultOperationInvoker::new(Bridge::new(host(case, &ready, evaluator.clone())));
     let call = match invoker.invoke(request, CancellationToken::new()) {
         Ok(call) => call,
         Err(failure) => return vec![format!("the SDK does not take the request: {failure:?}")],
@@ -253,14 +274,14 @@ pub async fn run(case: &Case, schema: Option<Vec<u8>>, as_written: bool) -> Vec<
 /// The host the format's `use` and the case's `host` describe: it reaches every destination
 /// of the case, lets each be asked for its schema, trusts the server's authority and has an
 /// evaluator.
-fn host(case: &Case, ready: &serde_json::Value) -> Host {
+fn host(case: &Case, ready: &serde_json::Value, evaluator: Arc<Jsonata>) -> Host {
     let ports: HashMap<String, u16> =
         serde_json::from_value(ready["ports"].clone()).expect("ports by destination");
     let text = |member: &str| ready[member].as_str().expect("PEM").to_owned();
     let mut host = Host::new(Reach::AnyLoopback, DEADLINE)
         .with_reflection(Reflection::SameServer)
         .asking(|_| Box::pin(async { true }))
-        .with_evaluator(Arc::new(Jsonata))
+        .with_evaluator(evaluator)
         .with_trust(text("ca").as_bytes())
         .expect("the server's authority");
     if case.host.holds_client_certificate {
@@ -280,8 +301,12 @@ fn host(case: &Case, ready: &serde_json::Value) -> Host {
     })
 }
 
-/// The project's JSONata evaluator, as a host supplies it.
-struct Jsonata;
+/// The project's JSONata evaluator, as a host supplies it. It notes whether it had to be
+/// called with the metadata under another name.
+#[derive(Default)]
+pub struct Jsonata {
+    renamed: AtomicBool,
+}
 
 impl Evaluator for Jsonata {
     fn check(&self, expression: &str) -> Result<(), EvaluationError> {
@@ -299,6 +324,7 @@ impl Evaluator for Jsonata {
             // This evaluator binds no name but `status` and `headers`, so the metadata comes
             // under the second and is renamed before the expression sees anything.
             Some(metadata) => {
+                self.renamed.store(true, Ordering::Relaxed);
                 let renamed =
                     format!("($metadata := $headers; $headers := (); (\n{expression}\n))");
                 jsonata::evaluate(&renamed, value, &[("headers", metadata)])

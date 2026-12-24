@@ -17,7 +17,8 @@
 //!   `CASES_AS_WRITTEN=1` the adapter gets the text itself.
 //! - The name `$metadata` in an expression. The project's evaluator takes no such name yet, so
 //!   the host's side here (`Jsonata` in `run.rs`) hands it over under another and renames it.
-//!   The expression itself stays as it is.
+//!   The expression itself stays as it is. This concerns every `output` expression, whether or
+//!   not it uses the name; the cases met that way are listed below the counts.
 //!
 //! Every name in a case leads to the server on 127.0.0.1 through the host's own list of
 //! addresses. Nothing is looked up and nothing leaves this computer.
@@ -43,6 +44,7 @@ use serde_json::Value;
 enum Verdict {
     Met {
         compiled: bool,
+        renamed: bool,
     },
     NotMet(Vec<String>),
     /// Refused as GRPC-P-12 permits: not exercised, and not met.
@@ -124,6 +126,7 @@ fn main() -> ExitCode {
     peer::built();
     let next = AtomicUsize::new(0);
     let told = Mutex::new([0usize; 5]);
+    let under_another_name = Mutex::new(Vec::new());
     let workers = std::thread::available_parallelism().map_or(2, |many| many.get().min(8));
     std::thread::scope(|scope| {
         for _ in 0..workers {
@@ -133,7 +136,11 @@ fn main() -> ExitCode {
                     let mut told = told.lock().expect("counts");
                     let title = &case.title;
                     match verdict {
-                        Verdict::Met { compiled } => {
+                        Verdict::Met { compiled, renamed } => {
+                            if renamed {
+                                let mut cases = under_another_name.lock().expect("cases");
+                                cases.push(case.id.as_str());
+                            }
                             told[usize::from(compiled)] += 1;
                             println!("test {} ... ok", case.id);
                         }
@@ -166,6 +173,13 @@ fn main() -> ExitCode {
          {declined} declined, {not_met} not met, {not_run} not run",
         if not_met == 0 { "ok" } else { "FAILED" }
     );
+    let mut cases = under_another_name.into_inner().expect("cases");
+    cases.sort_unstable();
+    println!(
+        "of these, met, evaluator called under another name: {} ({})",
+        cases.len(),
+        cases.join(", ")
+    );
     if not_met == 0 {
         ExitCode::SUCCESS
     } else {
@@ -191,11 +205,14 @@ fn verdict(case: &Case, as_written: bool) -> Verdict {
             .block_on(run::run(case, compiled, as_written))
     }));
     match ran {
-        Ok(why) if why.is_empty() => match case.declined() {
+        Ok((why, renamed)) if why.is_empty() => match case.declined() {
             Some(why) => Verdict::Declined(why),
-            None => Verdict::Met { compiled: replaced },
+            None => Verdict::Met {
+                compiled: replaced,
+                renamed,
+            },
         },
-        Ok(why) => Verdict::NotMet(why),
+        Ok((why, _)) => Verdict::NotMet(why),
         Err(panic) => {
             let text = panic.downcast_ref::<String>().map(String::as_str);
             let text = text.or_else(|| panic.downcast_ref::<&str>().copied());
