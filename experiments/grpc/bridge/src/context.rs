@@ -12,7 +12,8 @@ use base64::{
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
 use grpc_kind_trial::{
-    Destination, DialAddress, Evaluator, Grant, GrantError, Host as Name, Refusal, Scheme,
+    Destination, DialAddress, Evaluator, Grant, GrantError, Host as Name, Interaction, Refusal,
+    Scheme, Sent,
 };
 use openbindings::{Binding, JsonRef, JsonValue};
 use openbindings_context::{Context, ContextChallenge};
@@ -47,6 +48,7 @@ pub enum Reflection {
 pub type Answer = Pin<Box<dyn Future<Output = bool> + Send>>;
 
 type Asked = dyn Fn(&str) -> Answer + Send + Sync;
+type Watched = dyn Fn(Sent) + Send + Sync;
 type Addresses = dyn Fn(&Destination) -> Option<SocketAddr> + Send + Sync;
 
 /// The host's limits and rules for every attempt. It holds no metadata: that belongs to
@@ -59,6 +61,7 @@ pub struct Host {
     max_message_bytes: Option<usize>,
     reflection: Reflection,
     ask: Option<Arc<Asked>>,
+    watch: Option<Arc<Watched>>,
     trust: Option<Arc<[u8]>>,
     identities: Vec<Identity>,
     evaluator: Option<Arc<dyn Evaluator>>,
@@ -93,6 +96,7 @@ impl Host {
             max_message_bytes: None,
             reflection: Reflection::default(),
             ask: None,
+            watch: None,
             trust: None,
             identities: Vec::new(),
             evaluator: None,
@@ -120,6 +124,15 @@ impl Host {
     #[must_use]
     pub fn asking(mut self, ask: impl Fn(&str) -> Answer + Send + Sync + 'static) -> Self {
         self.ask = Some(Arc::new(ask));
+        self
+    }
+    /// Tell the host of each attempt whose call may start, before it does. When a call was
+    /// given up, no outcome says whether the server may have got it, and [`Sent`] does:
+    /// drop the attempt, then ask. It is about the bound RPC. A schema may have been asked
+    /// for all the same.
+    #[must_use]
+    pub fn watching(mut self, watch: impl Fn(Sent) + Send + Sync + 'static) -> Self {
+        self.watch = Some(Arc::new(watch));
         self
     }
     /// What evaluates the expressions of bindings. Without it, a binding that has one is
@@ -160,6 +173,11 @@ impl Host {
         Ok(self)
     }
 
+    pub(crate) fn watches(&self, call: &Interaction) {
+        if let Some(watch) = &self.watch {
+            watch(call.sent());
+        }
+    }
     /// Whether `target` may be asked for its schema. Asks whoever answers for the host if
     /// its rule does not say.
     pub(crate) async fn lets_reflect(&self, target: &Target) -> bool {

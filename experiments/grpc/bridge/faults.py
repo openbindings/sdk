@@ -19,6 +19,15 @@ faults.ADAPTER = HERE
 faults.FAULTS = [
     faults.Fault(name, target, test, file, text, faulty)
     for name, target, test, file, text, faulty in [
+        # the host is never told of an attempt
+        (
+            "host-not-told",
+            ["--test", "single_input"],
+            "a_host_learns_whether_the_call_may_have_been_sent",
+            "src/lib.rs",
+            "self.host.watches(&interaction);",
+            "",
+        ),
         # a server is asked for its schema although the host said no
         (
             "without-consent",

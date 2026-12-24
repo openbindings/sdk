@@ -11,13 +11,13 @@ use std::{
     net::SocketAddr,
     pin::Pin,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
-use grpc_kind_trial::{Code, Event, Failure, Grant, GrpcBinding, Interaction};
+use grpc_kind_trial::{Code, Event, Failure, Grant, GrpcBinding, Interaction, Sent};
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use openbindings_context::Context;
@@ -523,5 +523,65 @@ async fn cancellation_after_an_accepted_value_dispatches_nothing() {
             (0, 0, 0, 0),
             "{operation}: peer reached after cancel"
         );
+    }
+}
+
+// What a host is told about each attempt
+
+/// How far a test takes a call before it drops it.
+#[derive(Clone, Copy, Debug)]
+enum Until {
+    ItsEnd,
+    AnOutput,
+    ItsInputIsAccepted,
+    ASecondValue,
+}
+
+#[tokio::test]
+async fn a_host_learns_whether_the_call_may_have_been_sent() {
+    for (until, sent) in [
+        (Until::ItsEnd, true),
+        (Until::AnOutput, true),
+        (Until::ItsInputIsAccepted, false),
+        (Until::ASecondValue, false),
+    ] {
+        let peer = Peer::start().await;
+        let told: Arc<Mutex<Vec<Sent>>> = Arc::default();
+        let tell = told.clone();
+        let host = Host::new(Reach::Only(peer.addr), DEADLINE)
+            .watching(move |sent| tell.lock().unwrap().push(sent));
+        let call = DefaultOperationInvoker::new(Bridge::new(host))
+            .with_limits(limits(2))
+            .expect("valid limits")
+            .invoke(request(&peer, "watch"), CancellationToken::new())
+            .expect("admitted");
+        let (mut input, mut output) = call.split();
+        bounded(input.send(json(TEA))).await.expect("accepted");
+        match until {
+            Until::ItsInputIsAccepted => {
+                assert!(hold_open(&mut output).await.is_empty(), "{until:?}");
+            }
+            Until::ASecondValue => {
+                bounded(input.send(json(COFFEE))).await.expect("accepted");
+                let refused = next_event(&mut output).await;
+                assert_eq!(encoded(refused), r#"{"code":"ERR_REFUSED"}"#, "{until:?}");
+            }
+            Until::AnOutput => {
+                input.close();
+                let first = next_event(&mut output).await;
+                assert!(matches!(first, Some(OutputEvent::Output(_))), "{until:?}");
+            }
+            Until::ItsEnd => {
+                input.close();
+                let (outputs, end) = drain(&mut output).await;
+                assert_eq!(outputs.len(), 2, "{until:?}");
+                assert!(matches!(end, Some(OutputEvent::Complete)), "{until:?}");
+            }
+        }
+        drop((input, output));
+        let told = told.lock().unwrap();
+        assert_eq!(told.len(), 1, "{until:?}: told once for each attempt");
+        assert_eq!(told[0].may_have_been_sent(), sent, "{until:?}");
+        assert_eq!(peer.seen().1 > 0, sent, "{until:?}: what the peer got");
     }
 }

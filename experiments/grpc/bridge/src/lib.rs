@@ -254,6 +254,7 @@ impl BindingInvoker for Bridge {
                     return Err(InvocationError::challenge(challenge));
                 }
             };
+            self.host.watches(&interaction);
             let started = match interaction {
                 Interaction::Unary(call) => {
                     let input = in_time(until, &sink, at_most_one(&mut source, &sink)).await?;
