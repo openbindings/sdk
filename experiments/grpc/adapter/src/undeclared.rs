@@ -634,16 +634,11 @@ mod finding {
 
     #[test]
     fn names_that_can_mean_too_much_are_not_covered() {
-        let package = "a.".repeat(50_000) + "a";
-        let mut files: Vec<File> = (0..20)
-            .map(|place| file(&format!("{place}.proto"), &package, &[], &[], "T"))
-            .collect();
-        for (place, file) in files.iter_mut().enumerate() {
-            file.message_type[0].name = Some(format!("Ask{place}"));
-        }
+        // About 600 MB of names, twice the bound, so that a run without it ends as well.
+        let package = "a.".repeat(25_000) + "a";
         assert!(matches!(
-            descriptor::build_files(files),
-            Err(ResolveError::NotCovered(_))
+            descriptor::build_files(vec![file("deep.proto", &package, &[], &[], "T")]),
+            Err(ResolveError::NotCovered(super::OVER_WALKED))
         ));
     }
 }
