@@ -6,8 +6,10 @@ mod peer;
 
 use std::{future::Future, time::Duration};
 
-use grpc_kind_trial::{Code, Failure, Grant, LocalFailure, NoStatus};
-use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge};
+use grpc_kind_trial::{Code, Failure, LocalFailure, NoStatus};
+use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
+use openbindings::JsonValue;
+use openbindings_context::Context;
 use openbindings_invocation::{
     CancellationToken, DefaultOperationInvoker, InvocationControl, InvocationError,
     InvocationInput, InvocationOutput, OperationRequest, OutputEvent,
@@ -74,20 +76,13 @@ async fn send(input: &mut InvocationInput, numbers: impl IntoIterator<Item = u32
 /// `$input`, `$output` and `$control` of one ordinary call by operation name.
 macro_rules! call {
     ($peer:expr, $method:expr, $script:expr, $input:ident, $output:ident, $control:ident) => {
-        call!(
-            $peer,
-            $method,
-            $peer.grant($script, DEADLINE),
-            grant,
-            $input,
-            $output,
-            $control
-        )
+        call!($peer, $method, $script, DEADLINE, $input, $output, $control)
     };
-    ($peer:expr, $method:expr, $grant:expr, grant, $input:ident, $output:ident, $control:ident) => {
-        let grant: Grant = $grant;
-        let invoker = DefaultOperationInvoker::new(Bridge::new(grant));
-        let request = OperationRequest::operation($peer.document(true), name($method));
+    ($peer:expr, $method:expr, $script:expr, $deadline:expr, $input:ident, $output:ident, $control:ident) => {
+        let host = Host::new(Reach::Only($peer.addr), $deadline);
+        let invoker = DefaultOperationInvoker::new(Bridge::new(host));
+        let request = OperationRequest::operation($peer.document(true), name($method))
+            .with_context(context($script));
         let call = invoker
             .invoke(request, CancellationToken::new())
             .expect("admitted");
@@ -96,6 +91,12 @@ macro_rules! call {
         #[allow(unused_mut)]
         let (mut $input, mut $output) = call.split();
     };
+}
+
+/// The script, as the metadata of this one call.
+fn context(script: &str) -> Context {
+    let text = format!(r#"{{"metadata":{{"x-script":{script:?}}}}}"#);
+    Context::try_from(JsonValue::parse(&text).expect("test JSON")).expect("context")
 }
 
 fn upto(last: u32) -> Vec<u32> {
@@ -371,8 +372,8 @@ async fn a_peer_that_does_not_read_holds_the_caller_back() {
 #[tokio::test]
 async fn a_deadline_ends_the_call_and_the_peer_knows() {
     let mut peer = Peer::start(&[]).await;
-    let grant = peer.grant("recv 1;send 1 0;hold", Duration::from_millis(700));
-    call!(peer, MANY, grant, grant, input, output, control);
+    let (script, limit) = ("recv 1;send 1 0;hold", Duration::from_millis(700));
+    call!(peer, MANY, script, limit, input, output, control);
     send(&mut input, [1], 0).await;
     input.close();
     assert_eq!(rest(&mut output).await, (vec![1], FAILED.into()));
