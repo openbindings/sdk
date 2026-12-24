@@ -27,6 +27,9 @@ serde_json = "1"
 tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
+# How a caller ended its input (`../adapter/tests/input_end`). Both are already in the graph.
+h2 = "0.4"
+http-body = "1"
 prost = "0.14.6"
 prost-types = "0.14.6"
 tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }

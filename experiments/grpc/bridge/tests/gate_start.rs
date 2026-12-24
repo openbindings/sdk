@@ -35,6 +35,7 @@ use std::{
 
 use grpc_kind_trial::{Code, Failure, Grant, GrpcBinding, Refusal};
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
+use h2::Reason;
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use openbindings_context::Context;
 use openbindings_invocation::{
@@ -47,6 +48,10 @@ use tokio_stream::{
     wrappers::{ReceiverStream, TcpListenerStream},
 };
 use tonic::{Request, Response, Status, Streaming, transport::Server};
+
+#[path = "../../adapter/tests/input_end/mod.rs"]
+mod input_end;
+use input_end::{Telling, reset};
 
 mod b1 {
     include!(concat!(env!("OUT_DIR"), "/local.b1.rs"));
@@ -79,13 +84,17 @@ const SETTLE: Duration = Duration::from_millis(200);
 // Synthetic peer. `exchange` greets before reading anything, then echoes; `fail`
 // ends it with a status after the earlier replies.
 
+/// Given up, and never a half-close.
+const GIVEN_UP: End = End::Reset(Some(Reason::CANCEL));
+
 /// How the peer's request stream ended, as the peer saw it.
 #[derive(Debug, PartialEq, Eq)]
 enum End {
     /// A half-close.
     Eof,
     /// A reset or other error: never a clean end of input.
-    Reset,
+    /// With the code of the reset.
+    Reset(Option<Reason>),
     /// The peer ended the call with `FAILED_PRECONDITION`.
     Failed,
 }
@@ -170,7 +179,7 @@ impl Stock for Service {
                         let _ = replies.send(Ok(received)).await;
                     }
                     Ok(None) => break End::Eof,
-                    Err(_) => break End::Reset,
+                    Err(status) => break End::Reset(reset(&status)),
                 }
             };
             let _ = ends.send(end);
@@ -208,7 +217,7 @@ impl Peer {
         });
         tokio::spawn(
             Server::builder()
-                .add_service(service)
+                .add_service(Telling(service))
                 .serve_with_incoming(incoming),
         );
         Self {
@@ -585,7 +594,7 @@ async fn cancellation_before_first_demand_dials_nothing_and_after_greeting_reset
     control.cancel();
     assert_eq!(encoded(&sdk_error(next(&mut output).await)), CANCELLED);
     input.close();
-    assert_eq!(peer.end().await, End::Reset);
+    assert_eq!(peer.end().await, GIVEN_UP);
     assert!(bounded(output.next()).await.is_none());
     assert_eq!(control.undelivered_inputs(), Some(0));
 
