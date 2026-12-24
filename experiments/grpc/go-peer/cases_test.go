@@ -137,6 +137,7 @@ func TestCaseSteps(t *testing.T) {
 		{"goaway for later streams", []string{
 			`{"goaway":{"lastStream":"this","code":"NO_ERROR"}}`, answer, `{"status":0}`,
 		}, []uint32{7}, codes.OK},
+		{"at once", []string{"together", answer, answer, `{"status":0}`, "received"}, []uint32{7, 7}, codes.OK},
 		// grpc-go opens such an RPC a second time by itself.
 		{"refused", []string{`{"reset":"REFUSED_STREAM"}`, "again", answer, `{"status":0}`}, []uint32{7}, codes.OK},
 		{"goaway for this stream", []string{
@@ -146,8 +147,8 @@ func TestCaseSteps(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			server := begin(t, "")
 			for _, step := range c.steps {
-				if step == "again" {
-					server.say(`{"again":true}`)
+				if !strings.HasPrefix(step, "{") {
+					server.say(`{"` + step + `":true}`)
 				} else {
 					server.say(`{"server":` + step + `}`)
 				}
@@ -191,6 +192,11 @@ func TestCaseSteps(t *testing.T) {
 				t.Errorf("message %v", message)
 			}
 			server.event("halfClose")
+			if c.name == "at once" {
+				if read := server.event("received"); read["received"] != true {
+					t.Errorf("read %v", read)
+				}
+			}
 		})
 	}
 }

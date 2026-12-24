@@ -47,6 +47,7 @@ import (
 // Stdin: the plan first (see plan), then
 //
 //	{"server": {...}}      a server step as it stands in the case
+//	{"together": true}     keep what follows, and write it at once with the next "received"
 //	{"received": true}     answer once the client has read everything sent so far
 //	{"again": true}        what follows is for the RPC opened next, or opened since
 //	{"same": {"path": P, "a": HEX, "b": HEX}}   two requests of the method with this path
@@ -88,6 +89,7 @@ type service struct {
 
 type command struct {
 	Server   json.RawMessage `json:"server"`
+	Together bool            `json:"together"`
 	Received bool            `json:"received"`
 	Again    bool            `json:"again"`
 	Same     *struct {
@@ -299,6 +301,8 @@ type caseConn struct {
 	secure      bool
 	destination string
 	mu          sync.Mutex // one writer at a time
+	out         *bufio.Writer
+	together    bool // nothing is written yet
 	framer      *http2.Framer
 	encoded     bytes.Buffer
 	encoder     *hpack.Encoder
@@ -319,7 +323,16 @@ type caseStream struct {
 func (c *caseConn) write(frame func() error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_ = frame() // fails only if the client is gone, which the reader reports
+	_ = frame()
+	if !c.together {
+		_ = c.out.Flush() // fails only if the client is gone, which the reader reports
+	}
+}
+
+func (c *caseConn) gather(together bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.together = together
 }
 
 func (c *caseConn) serve() {
@@ -333,7 +346,8 @@ func (c *caseConn) serve() {
 	if _, err := io.ReadFull(c.conn, preface); err != nil || string(preface) != http2.ClientPreface {
 		return
 	}
-	c.framer = http2.NewFramer(c.conn, c.conn)
+	c.out = bufio.NewWriterSize(c.conn, 1<<16)
+	c.framer = http2.NewFramer(c.out, c.conn)
 	c.framer.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
 	c.encoder = hpack.NewEncoder(&c.encoded)
 	c.write(func() error { return c.framer.WriteSettings() })
@@ -494,8 +508,13 @@ func (s *caseServer) play(steps <-chan command) {
 		if stream == nil {
 			stream = <-s.opened
 		}
+		if next.Together {
+			stream.conn.gather(true)
+			continue
+		}
 		if next.Received {
 			c := stream.conn
+			c.gather(false)
 			c.write(func() error { return c.framer.WritePing(false, asked) })
 			select {
 			case <-c.acked:

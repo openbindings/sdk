@@ -90,10 +90,12 @@ fn declined(seen: &Seen<'_>, server: &Server) -> Vec<String> {
     let refused = matches!(&seen.end, Some(Err(error)) if error.code() == "ERR_REFUSED");
     let unsupported = matches!(
         &seen.diagnostic,
-        Some(AdapterOutcome::Refused(Refusal::Expression {
-            why: EvaluationError::Unsupported,
-            ..
-        }))
+        Some(AdapterOutcome::Unresolved(ResolveError::Refused(
+            Refusal::Expression {
+                why: EvaluationError::Unsupported,
+                ..
+            }
+        )))
     );
     if !refused || !unsupported || !seen.values.is_empty() {
         wrong.push("the evaluator no longer declines it: take it from DECLINED".into());
@@ -474,11 +476,10 @@ fn connections(case: &Case, server: &Server, wrong: &mut Vec<String>) {
         // An address is never sent as a server name (RFC 6066 section 3).
         let address = name.starts_with('[') || name.parse::<std::net::Ipv4Addr>().is_ok();
         let wanted = named.unwrap_or(if address { "" } else { name });
-        if it["tls"] == true && it["serverName"] != wanted {
-            wrong.push(format!(
-                "TLS asks for {}, expected {wanted:?}",
-                it["serverName"]
-            ));
+        // Hosts compare ignoring ASCII case (GRPC-D-02).
+        let asked = it["serverName"].as_str().unwrap_or_default();
+        if it["tls"] == true && !asked.eq_ignore_ascii_case(wanted) {
+            wrong.push(format!("TLS asks for {asked:?}, expected {wanted:?}"));
         }
         let presented = it["clientCertificate"] == true;
         if host

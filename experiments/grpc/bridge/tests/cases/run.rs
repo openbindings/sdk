@@ -124,6 +124,7 @@ async fn take_steps(
     };
     let mut wrong = Vec::new();
     let (mut given, mut closed, mut early) = (0, false, None);
+    let mut together = false;
     for (at, step) in case.steps.iter().enumerate() {
         match step {
             Step::Input(text) => {
@@ -213,6 +214,11 @@ async fn take_steps(
                 watch
                     .until(BEFORE, |it| it.end.is_some() || it.arrived(given, closed))
                     .await;
+                if case.host.response_received && !together {
+                    // Whole, so that no part of it is acted on before the rest is there.
+                    watch.server.tell(&json!({"together": true}));
+                    together = true;
+                }
                 watch.server.tell(&json!({"server": does}));
                 if case.host.response_received && does.get("status").is_some() {
                     watch.server.tell(&json!({"received": true}));
