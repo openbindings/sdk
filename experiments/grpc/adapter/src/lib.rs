@@ -39,7 +39,9 @@ pub use address::{Destination, DialAddress, Host, Scheme};
 pub use call::{
     Bidirectional, ClientStreaming, Event, Inputs, Interaction, Outputs, ServerStreaming, Unary,
 };
-pub use discover::{Catalog, Change, Discovered, Drift, FieldChange, Names, Side, Verdict};
+pub use discover::{
+    Catalog, Change, Discovered, Drift, FieldChange, Names, Reflected, Side, Verdict,
+};
 pub use error::{
     ConnectFailure, Failure, GrantError, LocalFailure, MessageBound, NoStatus, ReflectionFailure,
     ReflectionVersion, Refusal, ResolveError, SendError, ServerText, ValueError,
