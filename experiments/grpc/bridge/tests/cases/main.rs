@@ -7,8 +7,8 @@
 //!     cargo test --test cases                    all of them
 //!     cargo test --test cases -- G-079 G-080     only these
 //!
-//! A case ends as met (`ok`), not met (`FAILED`) or not run (`ignored`), with the reason. Two
-//! things stand between a case and this code, and no others:
+//! A case ends as met (`ok`), not met (`FAILED`), declined or not run (both `ignored`), with
+//! the reason. Two things stand between a case and this code, and no others:
 //!
 //! - The kind's name. The adapter reads the cases' `openbindings.grpc@1` under the name of
 //!   its experiment.
@@ -38,8 +38,12 @@ use serde_json::Value;
 
 /// How a case ended.
 enum Verdict {
-    Met { compiled: bool },
+    Met {
+        compiled: bool,
+    },
     NotMet(Vec<String>),
+    /// Refused as GRPC-P-12 permits: not exercised, and not met.
+    Declined(&'static str),
     NotRun(String),
 }
 
@@ -116,7 +120,7 @@ fn main() -> ExitCode {
 
     peer::built();
     let next = AtomicUsize::new(0);
-    let told = Mutex::new([0usize; 4]);
+    let told = Mutex::new([0usize; 5]);
     let workers = std::thread::available_parallelism().map_or(2, |many| many.get().min(8));
     std::thread::scope(|scope| {
         for _ in 0..workers {
@@ -138,8 +142,12 @@ fn main() -> ExitCode {
                                 println!("  {}: {}", case.id, line.replace('\n', " "));
                             }
                         }
-                        Verdict::NotRun(why) => {
+                        Verdict::Declined(why) => {
                             told[3] += 1;
+                            println!("test {} ... ignored, DECLINED, {title}: {why}", case.id);
+                        }
+                        Verdict::NotRun(why) => {
+                            told[4] += 1;
                             println!("test {} ... ignored, {title}: {why}", case.id);
                         }
                     }
@@ -147,12 +155,12 @@ fn main() -> ExitCode {
             });
         }
     });
-    let [written, compiled, not_met, not_run] = told.into_inner().expect("counts");
-    let total = written + compiled + not_met + not_run;
+    let [written, compiled, not_met, declined, not_run] = told.into_inner().expect("counts");
+    let total = written + compiled + not_met + declined + not_run;
     assert_eq!(total, cases.len(), "a case without an end");
     println!(
         "test result: {}. {total} cases, {written} met as written, {compiled} met with a compiled schema, \
-         {not_met} not met, {not_run} not run",
+         {not_met} not met, {declined} declined, {not_run} not run",
         if not_met == 0 { "ok" } else { "FAILED" }
     );
     if not_met == 0 {
@@ -180,7 +188,10 @@ fn verdict(case: &Case, as_written: bool) -> Verdict {
             .block_on(run::run(case, compiled, as_written))
     }));
     match ran {
-        Ok(why) if why.is_empty() => Verdict::Met { compiled: replaced },
+        Ok(why) if why.is_empty() => match case.declined() {
+            Some(why) => Verdict::Declined(why),
+            None => Verdict::Met { compiled: replaced },
+        },
         Ok(why) => Verdict::NotMet(why),
         Err(panic) => {
             let text = panic.downcast_ref::<String>().map(String::as_str);

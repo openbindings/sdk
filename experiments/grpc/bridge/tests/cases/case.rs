@@ -147,7 +147,21 @@ pub struct Asked {
 /// What these cases ask of the text itself. Compiled first, it is no longer the question.
 const ON_TEXT: [&str; 4] = ["G-014", "G-050", "G-051", "G-440"];
 
+/// Cases that this host's evaluator declines, which GRPC-P-12 permits. Such a refusal is a path
+/// not exercised and never a pass. It has to be exactly that refusal: any other end fails, a
+/// success included, so that an entry goes when the evaluator learns the expression.
+const DECLINED: [(&str, &str); 1] = [(
+    "G-309",
+    "the evaluator does not take the regular expression of its input",
+)];
+
 impl Case {
+    /// Why the evaluator may decline this case.
+    pub fn declined(&self) -> Option<&'static str> {
+        let entry = DECLINED.iter().find(|(id, _)| *id == self.id);
+        entry.map(|(_, why)| *why)
+    }
+
     /// Why this adapter cannot be put in the position a case describes.
     pub fn not_expressible(&self, as_written: bool) -> Option<&'static str> {
         let host = &self.host;

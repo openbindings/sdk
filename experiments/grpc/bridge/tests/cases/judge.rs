@@ -29,6 +29,9 @@ const PROTOCOL: [&str; 5] = [
 ];
 
 pub async fn judge(case: &Case, seen: &Seen<'_>, server: &mut Server) -> Vec<String> {
+    if case.declined().is_some() {
+        return declined(seen, server);
+    }
     let expected = &case.expected;
     let mut wrong = Vec::new();
     outcome(case, seen, &mut wrong);
@@ -81,6 +84,26 @@ pub async fn judge(case: &Case, seen: &Seen<'_>, server: &mut Server) -> Vec<Str
     wrong
 }
 
+/// What was not a refusal for want of the evaluator, before any connection.
+fn declined(seen: &Seen<'_>, server: &Server) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let refused = matches!(&seen.end, Some(Err(error)) if error.code() == "ERR_REFUSED");
+    let unsupported = matches!(
+        &seen.diagnostic,
+        Some(AdapterOutcome::Refused(Refusal::Expression {
+            why: EvaluationError::Unsupported,
+            ..
+        }))
+    );
+    if !refused || !unsupported || !seen.values.is_empty() {
+        wrong.push("the evaluator no longer declines it: take it from DECLINED".into());
+    }
+    if server.events("conn").count() > 0 {
+        wrong.push("a connection was made".into());
+    }
+    wrong
+}
+
 fn outcome(case: &Case, seen: &Seen<'_>, wrong: &mut Vec<String>) {
     let expected = &case.expected;
     let (Some(wanted), Some(end)) = (&expected.outcome, &seen.end) else {
@@ -122,15 +145,21 @@ fn outcome(case: &Case, seen: &Seen<'_>, wrong: &mut Vec<String>) {
         {
             wrong.push("refused for a destination that this runner does not serve".into());
         }
-        let classes = seen.diagnostic.as_ref().map_or(&[][..], classes);
-        if let Some(wanted) = &expected.class
-            && !classes.is_empty()
-            && !classes.contains(&wanted.as_str())
-        {
-            wrong.push(format!(
-                "refusal class {}, expected {wanted}",
-                classes.join(" or ")
-            ));
+        match (&expected.class, &seen.diagnostic) {
+            (Some(wanted), Some(told)) if !classes(told).contains(&wanted.as_str()) => {
+                wrong.push(format!(
+                    "refusal class {:?}, expected {wanted}",
+                    classes(told)
+                ));
+            }
+            // Then there is nothing to compare, which the log has to show.
+            (Some(wanted), None) => {
+                println!(
+                    "  {}: no account of the refusal, expected {wanted}",
+                    case.id
+                );
+            }
+            _ => {}
         }
     }
     if let Some(Err(error)) = &seen.end
@@ -164,7 +193,7 @@ fn required(schema: &Value, under: &str, found: &mut Vec<String>) {
 }
 
 /// The refusal classes of the kind's section 12 that the adapter's own account can mean. The
-/// adapter reports no class, so this reading is the runner's. Empty where it says nothing.
+/// adapter reports no class, so this reading is the runner's. Empty where none fits.
 fn classes(told: &AdapterOutcome) -> &'static [&'static str] {
     match told {
         AdapterOutcome::Context(_) => &["cannotBeSent"],
