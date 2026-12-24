@@ -248,7 +248,7 @@ async fn dropping_open_input_resets_and_closing_it_does_not() {
             drop(input);
             let (_, ended) = rest(&mut output).await;
             assert_eq!(ended, CANCELLED, "{method}");
-            peer.event("done", |_| true).await;
+            peer.given_up().await;
             let log = peer.finish().await;
             log.assert_cancelled(method);
             assert_eq!(log.events("eof").count(), 0, "no half-close");
@@ -298,7 +298,7 @@ async fn cancellation_reaches_the_peer_in_every_phase() {
         }
         control.cancel();
         assert_eq!(rest(&mut output).await, (vec![], CANCELLED.into()));
-        peer.event("done", |_| true).await;
+        peer.given_up().await;
         let log = peer.finish().await;
         log.assert_cancelled(method);
         assert_eq!(
@@ -335,7 +335,7 @@ async fn a_still_reader_holds_the_peer_back() {
         }
         assert!(peer.standstill().await.sent > stood.sent);
         drop(output);
-        peer.event("done", |_| true).await;
+        peer.given_up().await;
         peer.finish().await.assert_cancelled(MANY);
     }
 }

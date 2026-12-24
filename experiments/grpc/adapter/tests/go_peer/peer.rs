@@ -31,6 +31,9 @@ const GRPC_GO: &str = "v1.82.1";
 pub const DEADLINE: Duration = Duration::from_secs(30);
 /// Bounds every wait here.
 const WAIT: Duration = Duration::from_secs(40);
+/// How soon the peer sees that a call was given up. Far below [`DEADLINE`], which would
+/// end the call anyway and so hide a cancellation that did nothing.
+const SOON: Duration = Duration::from_secs(10);
 /// How long a replayed or retried call gets to show up in the peer's record.
 const SETTLE: Duration = Duration::from_millis(300);
 
@@ -176,6 +179,15 @@ impl Peer {
                 return record;
             }
         }
+    }
+
+    /// The peer's handler ends soon, which only a cancellation can bring about here.
+    pub async fn given_up(&mut self) {
+        let ended = tokio::time::timeout(SOON, self.event("done", |_| true)).await;
+        assert!(
+            ended.is_ok(),
+            "the peer does not see that the call was given up"
+        );
     }
 
     /// Waits until the handler is at a step that waits, such as `hold`.

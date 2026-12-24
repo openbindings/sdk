@@ -24,7 +24,7 @@ async fn before_headers() {
         peer.at("hold").await;
         outputs.cancel();
         assert_caller_cancelled(&mut outputs).await;
-        peer.event("done", |_| true).await;
+        peer.given_up().await;
         peer.finish().await.assert_cancelled(method);
     }
     // Input open, one message read.
@@ -43,7 +43,7 @@ async fn before_headers() {
             bounded("a late send", inputs.send(&item(2, 0))).await,
             Err(SendError::Ended)
         );
-        peer.event("done", |_| true).await;
+        peer.given_up().await;
         let log = peer.finish().await;
         log.assert_cancelled(method);
         assert_eq!(log.events("eof").count(), 0);
@@ -60,7 +60,7 @@ async fn between_messages() {
     assert_eq!(output(&mut outputs).await, 2);
     outputs.cancel();
     assert_caller_cancelled(&mut outputs).await;
-    peer.event("done", |_| true).await;
+    peer.given_up().await;
     peer.finish().await.assert_cancelled(MANY);
 
     // The handler is reading when the caller goes away.
@@ -70,7 +70,7 @@ async fn between_messages() {
     assert_eq!(output(&mut outputs).await, 1);
     outputs.cancel();
     assert_caller_cancelled(&mut outputs).await;
-    peer.event("done", |_| true).await;
+    peer.given_up().await;
     let log = peer.finish().await;
     log.assert_cancelled(TALK);
     assert_eq!(log.events("eof").count(), 0);
@@ -91,7 +91,7 @@ async fn after_the_half_close() {
         peer.at("hold").await;
         outputs.cancel();
         assert_caller_cancelled(&mut outputs).await;
-        peer.event("done", |_| true).await;
+        peer.given_up().await;
         let log = peer.finish().await;
         log.assert_cancelled(method);
         assert_eq!(log.events("eof").count(), 1);
@@ -108,7 +108,7 @@ async fn while_the_peers_write_is_blocked() {
     assert!(stood.sent < 100_000);
     outputs.cancel();
     assert_caller_cancelled(&mut outputs).await;
-    peer.event("done", |_| true).await;
+    peer.given_up().await;
     let log = peer.finish().await;
     log.assert_cancelled(MANY);
     assert_eq!(log.done("step"), "send 100000 30000", "ended in the write");
@@ -147,7 +147,7 @@ async fn while_the_callers_write_is_blocked() {
         .await;
         assert_eq!(blocked, Err(SendError::Ended));
         assert_caller_cancelled(&mut outputs).await;
-        peer.event("done", |_| true).await;
+        peer.given_up().await;
         let log = peer.finish().await;
         log.assert_cancelled(method);
         assert_eq!(log.events("eof").count(), 0);
@@ -161,7 +161,7 @@ async fn by_dropping_a_handle() {
     let mut outputs = peer.single(MANY, "recv 1;send 1 0;hold");
     assert_eq!(output(&mut outputs).await, 1);
     drop(outputs);
-    peer.event("done", |_| true).await;
+    peer.given_up().await;
     peer.finish().await.assert_cancelled(MANY);
 
     let mut peer = Peer::start(&[]).await;
@@ -173,10 +173,32 @@ async fn by_dropping_a_handle() {
         rest(&mut outputs).await,
         (vec![], local(LocalFailure::InputAbandoned))
     );
-    peer.event("done", |_| true).await;
+    peer.given_up().await;
     let log = peer.finish().await;
     log.assert_cancelled(GATHER);
     assert_eq!(log.events("eof").count(), 0);
+}
+
+/// The peer reads until the input ends, and would say so. An input that was open when the
+/// caller gave up must not end there.
+#[tokio::test]
+async fn an_open_input_never_looks_closed() {
+    for method in [GATHER, TALK] {
+        let mut peer = Peer::start(&[]).await;
+        let (mut inputs, mut outputs) = if method == GATHER {
+            peer.gather(GATHER, "recv all")
+        } else {
+            peer.talk("recv all")
+        };
+        inputs.send(&item(1, 0)).await.expect("accepted");
+        peer.event("in", |_| true).await;
+        outputs.cancel();
+        assert_caller_cancelled(&mut outputs).await;
+        peer.given_up().await;
+        let log = peer.finish().await;
+        assert_eq!(log.events("eof").count(), 0, "{method}: a half-close");
+        log.assert_cancelled(method);
+    }
 }
 
 /// Cancelling before anything is dispatched opens nothing at all.

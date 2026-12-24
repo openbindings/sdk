@@ -126,7 +126,7 @@ FAULTS = [
     ),
     Fault(
         "deaf-cancel",
-        ["cancel::before_headers"],
+        ["cancel::before_headers", "cancel::by_dropping_a_handle"],
         [
             (ABORT, "            drop(driver);"),
             (STOP, STOP.replace("let _ = stop.send(())", "std::mem::forget(stop)")),
@@ -135,7 +135,7 @@ FAULTS = [
     # a cancelled input side looks like one that was closed
     Fault(
         "half-close",
-        ["cancel::by_dropping_a_handle"],
+        ["cancel::an_open_input_never_looks_closed"],
         [
             (ABORT, "            drop(driver);"),
             (
