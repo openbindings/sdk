@@ -22,11 +22,8 @@ use tonic_reflection::server::Builder;
 mod input_end;
 use input_end::{Telling, reset};
 
-mod b1 {
-    include!(concat!(env!("OUT_DIR"), "/local.b1.rs"));
-}
-use b1::{
-    Item, Note, StockLevel,
+use grpc_stock_server_trial::{
+    DESCRIPTORS, Item, Note, StockLevel,
     stock_server::{Stock, StockServer},
 };
 
@@ -188,5 +185,3 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     Ok(())
 }
-
-const DESCRIPTORS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/stock.binpb"));

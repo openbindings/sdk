@@ -41,10 +41,7 @@ use tokio_stream::{
 };
 use tonic::{Request, Response, Status, Streaming, transport::Server};
 
-mod b1 {
-    include!(concat!(env!("OUT_DIR"), "/local.b1.rs"));
-}
-use b1::{
+use grpc_stock_server_trial::{
     Item, Note, StockLevel,
     stock_server::{Stock, StockServer},
 };

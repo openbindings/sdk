@@ -70,9 +70,14 @@ impl fmt::Debug for Lookup {
 }
 
 impl Lookup {
-    pub(crate) fn new(access: Access, closure: Closure) -> Result<Self, ResolveError> {
+    pub(crate) async fn new(
+        access: Access,
+        closure: Closure,
+        deadline: Instant,
+    ) -> Result<Self, ResolveError> {
+        let (closure, pool) = closure.built(deadline).await?;
         let held = Held {
-            pool: closure.pool()?,
+            pool,
             closure,
             asked: BTreeSet::new(),
         };
@@ -136,10 +141,11 @@ impl Lookup {
                 needs: &missing,
             };
             let closure = self.0.access.run(&more, deadline).await?;
+            let (closure, pool) = closure.built(deadline).await?;
             let mut asked = held.asked.clone();
             asked.extend(missing);
             let held = Held {
-                pool: closure.pool()?,
+                pool,
                 closure,
                 asked,
             };

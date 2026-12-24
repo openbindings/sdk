@@ -10,7 +10,9 @@ use prost_reflect::{DescriptorPool, Kind, MessageDescriptor, MethodDescriptor};
 use crate::{
     editions::{self, File},
     error::{Class, ResolveError},
-    finished, imports, proto_text, protojson, undeclared,
+    finished, imports,
+    limits::{self, Within},
+    proto_text, protojson, undeclared,
 };
 
 /// The files under `google/protobuf/` that protobuf v35.0 distributes with its compiler
@@ -63,7 +65,9 @@ fn pool_of_set(content: JsonRef<'_>) -> Result<DescriptorPool, ResolveError> {
             "not a FileDescriptorSet in canonical JSON: {error}"
         ))
     })?;
-    let set = editions::Set::decode(set.encode_to_vec().as_slice())
+    let set = set.encode_to_vec();
+    limits::entries(&set, Within::Set)?;
+    let set = editions::Set::decode(set.as_slice())
         .map_err(|error| ResolveError::Descriptor(error.to_string()))?;
     // The library takes a repeated file for the same one if both are equal.
     let mut names = HashSet::new();
@@ -91,6 +95,7 @@ pub(crate) fn encoded_files(content: JsonRef<'_>) -> Result<Vec<Vec<u8>>, crate:
 /// The pool builder, for embedded and reflected sets alike.
 pub(crate) fn build_files(mut file: Vec<File>) -> Result<DescriptorPool, ResolveError> {
     check_syntax(&mut file)?;
+    limits::check_names(&file)?;
     add_bundled(&mut file);
     let found = undeclared::set_aside(&mut file)?;
     let not_from_zero = finished::settle(&mut file)?;

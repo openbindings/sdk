@@ -182,7 +182,7 @@ fn broken(error: &(dyn Error + 'static)) -> NoStatus {
                 Some(reason) if error.is_reset() && error.is_remote() => NoStatus::Reset {
                     code: reason.into(),
                 },
-                Some(Reason::ENHANCE_YOUR_CALM) if error.is_library() => NoStatus::SmallFrames,
+                Some(Reason::ENHANCE_YOUR_CALM) if error.is_library() => NoStatus::OwnLimit,
                 _ if error.is_library() => NoStatus::Protocol,
                 // A failed read or write, or the server closing the whole connection.
                 _ => NoStatus::ConnectionLost,
@@ -252,18 +252,25 @@ where
             };
             let status = response.status();
             let last = response.body().is_end_stream();
+            let grpc = is_grpc(response.headers());
+            let other = (status != StatusCode::OK || !grpc).then_some(NoStatus::NotGrpc {
+                http_status: status.as_u16(),
+            });
             if !observed.read(response.headers_mut(), last)
-                && !(status == StatusCode::OK && is_grpc(response.headers()))
+                && last
+                && let Some(why) = other
             {
-                let why = NoStatus::NotGrpc {
-                    http_status: status.as_u16(),
-                };
                 observed.missing(why);
                 return Err(why.into());
             }
+            let mut prefixes = Prefixes::new(limit, single, observed);
+            if !grpc {
+                prefixes.no_messages();
+            }
             Ok(response.map(|body| WatchedBody {
                 body: Box::pin(body),
-                prefixes: Prefixes::new(limit, single, observed),
+                prefixes,
+                other,
             }))
         })
     }
@@ -273,6 +280,16 @@ where
 pub(crate) struct WatchedBody<B> {
     body: Pin<Box<B>>,
     prefixes: Prefixes,
+    /// Why there is no status if none follows, for an answer whose HTTP status or content
+    /// type is not gRPC's. The status in its trailers counts all the same (GRPC-P-52).
+    other: Option<NoStatus>,
+}
+
+impl<B> WatchedBody<B> {
+    /// The response ended without a status, for `why` if nothing before told.
+    fn missing(&self, why: NoStatus) {
+        self.prefixes.observed.missing(self.other.unwrap_or(why));
+    }
 }
 
 impl<B> Body for WatchedBody<B>
@@ -300,7 +317,7 @@ where
                     }
                 } else if let Some(trailers) = frame.trailers_mut() {
                     if !this.prefixes.observed.read(trailers, true) {
-                        this.prefixes.observed.missing(NoStatus::Missing);
+                        this.missing(NoStatus::Missing);
                     }
                     this.prefixes.ended();
                 }
@@ -308,11 +325,11 @@ where
             }
             Some(Err(error)) => {
                 let error = error.into();
-                this.prefixes.observed.missing(broken(&*error));
+                this.missing(broken(&*error));
                 Some(Err(error))
             }
             None => {
-                this.prefixes.observed.missing(NoStatus::Missing);
+                this.missing(NoStatus::Missing);
                 this.prefixes.ended();
                 None
             }
@@ -338,7 +355,8 @@ struct Prefixes {
     /// where tonic stops too. Also once `accepted` cannot count another message: nothing
     /// is recorded from then on, so no position is ever wrong.
     done: bool,
-    /// What still arrives is kept from tonic: a single response cannot be read.
+    /// What still arrives is kept from tonic: a single response, or an answer that is not
+    /// gRPC, cannot be read.
     withheld: bool,
 }
 
@@ -357,9 +375,18 @@ impl Prefixes {
         }
     }
 
+    /// The body holds no messages, whatever it is. It is read on for the status behind it.
+    fn no_messages(&mut self) {
+        self.done = true;
+        self.withheld = true;
+    }
+
     /// Follows `data` and returns how many of its bytes tonic may read.
     fn read(&mut self, data: &[u8]) -> usize {
         let whole = data.len();
+        if self.withheld && whole > 0 {
+            self.observed.lock().broken = true;
+        }
         let mut data = data;
         // Where the message being read begins.
         let mut start = 0;
@@ -677,6 +704,7 @@ mod tests {
         let body = WatchedBody {
             body: Box::pin(Frames(VecDeque::from([one_frame()]))),
             prefixes: Prefixes::new(LIMIT, false, observed.clone()),
+            other: None,
         };
         let streaming =
             Streaming::new_response(decoder, body, http::StatusCode::OK, None, Some(LIMIT));

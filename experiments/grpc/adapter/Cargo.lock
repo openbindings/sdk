@@ -435,6 +435,7 @@ name = "grpc-kind-trial"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "grpc-stock-server-trial",
  "h2",
  "http-body",
  "hyper",
@@ -453,8 +454,17 @@ dependencies = [
  "tokio-stream",
  "tonic",
  "tonic-prost",
- "tonic-prost-build",
  "tonic-reflection",
+]
+
+[[package]]
+name = "grpc-stock-server-trial"
+version = "0.0.0"
+dependencies = [
+ "prost",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
 ]
 
 [[package]]

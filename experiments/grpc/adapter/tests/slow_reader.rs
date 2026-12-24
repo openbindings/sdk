@@ -124,7 +124,7 @@ async fn a_still_reader_loses_a_peer_with_tiny_messages_and_learns_why() {
         values.len(),
         held / KIB
     );
-    assert_eq!(ended, peer::no_status(NoStatus::SmallFrames));
+    assert_eq!(ended, peer::no_status(NoStatus::OwnLimit));
     let count = u32::try_from(values.len()).expect("few");
     assert!(count > 1000, "{count}");
     assert_eq!(values, (2..2 + count).collect::<Vec<_>>());

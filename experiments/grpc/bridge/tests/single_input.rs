@@ -29,10 +29,7 @@ use tokio::net::TcpListener;
 use tokio_stream::{Stream, StreamExt, wrappers::TcpListenerStream};
 use tonic::{Request, Response, Status, Streaming, metadata::MetadataMap, transport::Server};
 
-mod b1 {
-    include!(concat!(env!("OUT_DIR"), "/local.b1.rs"));
-}
-use b1::{
+use grpc_stock_server_trial::{
     Item, Note, StockLevel,
     stock_server::{Stock, StockServer},
 };

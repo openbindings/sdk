@@ -352,6 +352,188 @@ FAULTS = [
         '    let left = room.checked_sub(bytes);',
         '    let left = Some(room.saturating_sub(bytes));',
     ),
+    # a server's long package is repeated for every service before anybody counts
+    Fault(
+        'names-made-before-they-are-counted',
+        ['--test', 'schema_limits'],
+        'names_that_repeat_a_long_package_are_refused_before_they_are_made',
+        'src/reflect.rs',
+        '        self.spent.add(entries, &file)?;\n',
+        '',
+    ),
+    # a few megabytes of empty messages become a gigabyte here
+    Fault(
+        'declarations-without-end',
+        ['--test', 'schema_limits'],
+        'more_declarations_than_a_schema_has_are_refused_before_they_are_read',
+        'src/reflect.rs',
+        'let entries = limits::entries(&encoded, Within::File)?;',
+        'let entries = limits::entries(&encoded, Within::File).unwrap_or(0);',
+    ),
+    Fault(
+        'content-without-end',
+        ['--lib'],
+        'content_has_the_same_bound',
+        'src/descriptor.rs',
+        '    limits::entries(&set, Within::Set)?;\n',
+        '    let _ = limits::entries(&set, Within::Set);\n',
+    ),
+    # each file is small enough, and nobody adds them up
+    Fault(
+        'every-file-has-its-own-budget',
+        ['--lib'],
+        'the_bound_holds_for_one_file_and_for_all_of_them',
+        'src/limits.rs',
+        'self.entries += entries;',
+        'self.entries = entries;',
+    ),
+    Fault(
+        'a-list-is-not-counted',
+        ['--lib'],
+        'every_list_in_a_schema_is_counted',
+        'src/limits.rs',
+        '            (Self::Options, 999) => (true, Some(Self::Uninterpreted)),\n',
+        '',
+    ),
+    # the deadline waits for a schema to be built
+    Fault(
+        'building-has-no-deadline',
+        ['--test', 'schema_limits'],
+        'a_schema_that_takes_too_long_to_build_ends_at_the_deadline',
+        'src/reflect.rs',
+        'match timeout_at(deadline, work).await {',
+        'match Ok::<_, tokio::time::error::Elapsed>(work.await) {',
+    ),
+    # and so does everything else on the caller's thread
+    Fault(
+        'building-holds-the-thread',
+        ['--test', 'schema_limits'],
+        'a_schema_that_takes_too_long_to_build_ends_at_the_deadline',
+        'src/reflect.rs',
+        'let work = spawn_blocking(move || self.pool().map(|pool| (self, pool)));',
+        'let work = async { Ok::<_, tokio::task::JoinError>(self.pool().map(|pool| (self, pool))) };',
+    ),
+    # comments nobody reads use up a server's 16 MiB
+    Fault(
+        'comments-count-for-a-call',
+        ['--lib'],
+        'comments_count_only_where_they_are_read',
+        'src/reflect.rs',
+        'limits::without_places(encoded, self.comments)',
+        'limits::without_places(encoded, true)',
+    ),
+    # a source pull has nothing to describe operations with
+    Fault(
+        'comments-are-lost',
+        ['--test', 'listing'],
+        'the_comments_of_a_listed_service_are_kept',
+        'src/reflect.rs',
+        '            comments: true,\n            ..Closure::default()\n        };\n        let (mut described',
+        '            comments: false,\n            ..Closure::default()\n        };\n        let (mut described',
+    ),
+    # what waits at the deadline is adapted at once, and the caller sees nothing meanwhile
+    Fault(
+        'late-values-all-at-once',
+        ['--test', 'adaptation'],
+        'what_arrived_before_the_deadline_is_adapted_when_it_is_taken',
+        'src/call.rs',
+        """        if let Some(value) = value.take()
+            && events.send(Event::Output(value)).await.is_err()
+        {
+            return;
+        }
+""",
+        '        early.extend(value.take());\n',
+        (
+            (
+                '    let mut value = undelivered.value;\n',
+                '    let mut value = undelivered.value;\n    let mut early = Vec::new();\n',
+            ),
+            (
+                '    if let Some(value) = value {\n        let _ = events',
+                '    for value in early.into_iter().chain(value) {\n        let _ = events',
+            ),
+        ),
+    ),
+    # a name in a server's file acts on the terminal that shows the error
+    Fault(
+        'schema-text-as-it-is',
+        ['--test', 'schema_limits'],
+        'a_name_from_a_server_is_escaped_and_cut_in_an_error',
+        'src/error.rs',
+        """Self::Descriptor(why) => write!(f, "the server's schema: {}", Shown(why)),""",
+        """Self::Descriptor(why) => write!(f, "the server's schema: {why}"),""",
+    ),
+    Fault(
+        'value-text-as-it-is',
+        ['--lib'],
+        'a_name_in_an_error_is_shown_like_a_servers_text',
+        'src/error.rs',
+        '        Shown(&self.message).fmt(f)\n',
+        '        f.write_str(&self.message)\n',
+    ),
+    # a name server says where this computer is
+    Fault(
+        'localhost-is-looked-up',
+        ['--lib'],
+        'localhost_is_this_computer_and_is_not_looked_up',
+        'src/connect.rs',
+        'if name.eq_ignore_ascii_case("localhost") =>',
+        'if false && name.eq_ignore_ascii_case("localhost") =>',
+    ),
+    # the server is blamed for this side's limit on metadata
+    Fault(
+        'own-limit-blames-the-server',
+        ['--test', 'outcomes'],
+        'too_much_metadata_is_told_as_this_sides_limit',
+        'src/bound.rs',
+        'Some(Reason::ENHANCE_YOUR_CALM) if error.is_library() => NoStatus::OwnLimit,',
+        'Some(Reason::ENHANCE_YOUR_CALM) if error.is_library() => NoStatus::ConnectionLost,',
+    ),
+    Fault(
+        'metadata-without-end',
+        ['--test', 'outcomes'],
+        'too_much_metadata_is_told_as_this_sides_limit',
+        'src/connect.rs',
+        'const MAX_METADATA: u32 = 16 * 1024;',
+        'const MAX_METADATA: u32 = 16 * 1024 * 1024;',
+    ),
+    # an HTTP error ends the call before the status behind it
+    Fault(
+        'http-status-decides',
+        ['--test', 'outcomes'],
+        'a_servers_status_keeps_its_code_and_message_and_withholds_the_response',
+        'src/bound.rs',
+        '                && last\n                && let Some(why) = other\n',
+        '                && let Some(why) = other\n',
+    ),
+    # a page before an OK is taken for messages
+    Fault(
+        'a-page-is-a-message',
+        ['--test', 'outcomes'],
+        'a_page_before_an_ok_is_no_response',
+        'src/bound.rs',
+        '            if !grpc {\n',
+        '            if !grpc && false {\n',
+    ),
+    Fault(
+        'a-page-is-nothing',
+        ['--test', 'outcomes'],
+        'a_page_before_an_ok_is_no_response',
+        'src/bound.rs',
+        '        if self.withheld && whole > 0 {\n',
+        '        if false && self.withheld && whole > 0 {\n',
+    ),
+    # what is not gRPC is reported by how it ended, so HTTP 404 selects no version
+    Fault(
+        'http-status-is-lost',
+        ['--test', 'outcomes'],
+        'an_end_the_server_gave_no_status_for_is_never_shown_as_one '
+        'v1alpha_is_asked_when_the_server_says_it_does_not_implement_v1',
+        'src/bound.rs',
+        'self.prefixes.observed.missing(self.other.unwrap_or(why));',
+        'self.prefixes.observed.missing(why);',
+    ),
     # a selector written as descriptors write names is only not found
     Fault(
         'dotted-selector-is-unknown',
@@ -1089,9 +1271,9 @@ FAULTS = [
         'names-too-long',
         ['--lib'],
         'names_that_are_too_long_together_are_not_covered',
-        'src/undeclared.rs',
-        'const MAX_DECLARED: usize = 64 * 1024 * 1024;',
-        'const MAX_DECLARED: usize = usize::MAX;',
+        'src/limits.rs',
+        'const MAX_NAMES: usize = 64 * 1024 * 1024;',
+        'const MAX_NAMES: usize = usize::MAX;',
     ),
     # a text the parser has no numbers for reads like a fault of the text
     Fault(

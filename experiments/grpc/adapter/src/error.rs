@@ -66,14 +66,14 @@ impl fmt::Display for ResolveError {
             Self::SourceData(why) => write!(f, "source data: {why}"),
             Self::Location(why) => write!(f, "location: {why}"),
             Self::NotCovered(form) => write!(f, "not covered by this prototype: {form}"),
-            Self::Descriptor(why) => write!(f, "content: {why}"),
+            Self::Descriptor(why) => write!(f, "content: {}", Shown(why)),
             Self::BindingData(why) => write!(f, "binding data: {why}"),
             Self::Selector(why) => write!(f, "selector: {why}"),
             Self::UnknownSelector(selector) => {
                 write!(f, "selector {selector:?} matches no method in the schema")
             }
-            Self::Slot(why) => write!(f, "member map: {why}"),
-            Self::SchemaRange(_, why) => write!(f, "schema range: {why}"),
+            Self::Slot(why) => write!(f, "member map: {}", Shown(why)),
+            Self::SchemaRange(_, why) => write!(f, "schema range: {}", Shown(why)),
             Self::ReflectionNotAuthorized(why) => write!(f, "reflection not authorized: {why}"),
             Self::Refused(refusal) => write!(f, "refused before reflection: {refusal}"),
             Self::Reflection(failure) => write!(f, "reflection: {failure}"),
@@ -141,8 +141,8 @@ pub enum ReflectionFailure {
     Unavailable,
     /// No connection was made, so no info stream was opened. Local, never a version signal.
     NotConnected(ConnectFailure),
-    /// An info stream ended without a status from the server. Never a version signal,
-    /// also where gRPC's client rules would map it to `UNIMPLEMENTED`, as for HTTP 404.
+    /// An info stream ended without a status from the server. HTTP 404, which gRPC maps to
+    /// `UNIMPLEMENTED`, selects the next version instead (GRPC-P-01). Nothing else here does.
     NoStatus {
         /// The stream's protocol version.
         version: ReflectionVersion,
@@ -188,9 +188,11 @@ impl fmt::Display for ReflectionFailure {
             Self::Protocol(why) => write!(f, "protocol: {why}"),
             Self::DeadlineElapsed => f.write_str("the grant's deadline elapsed"),
             Self::MessageBound(bound) => write!(f, "local bound: {bound}"),
-            Self::Descriptor(why) => write!(f, "the server's schema: {why}"),
-            Self::ConflictingFile(name) => write!(f, "two different descriptors for {name:?}"),
-            Self::ImportCycle(name) => write!(f, "import cycle through {name:?}"),
+            Self::Descriptor(why) => write!(f, "the server's schema: {}", Shown(why)),
+            Self::ConflictingFile(name) => {
+                write!(f, "two different descriptors for \"{}\"", Shown(name))
+            }
+            Self::ImportCycle(name) => write!(f, "import cycle through \"{}\"", Shown(name)),
             Self::ClosureBound { limit } => write!(f, "the closure exceeds {limit} files"),
             Self::ClosureBytes { limit } => write!(f, "the closure exceeds {limit} bytes"),
         }
@@ -288,11 +290,13 @@ pub enum NoStatus {
         /// The error code (RFC 9113 §7).
         code: u32,
     },
-    /// The server broke HTTP/2, or does not speak it.
+    /// The server broke HTTP/2, does not speak it, or sent something else this side does not
+    /// accept. Its HTTP/2 library says the same of metadata a little over 16 KiB.
     Protocol,
-    /// This side closed the connection: its HTTP/2 library lets only so many small frames
-    /// wait, such as those of small messages the caller has not taken yet.
-    SmallFrames,
+    /// This side closed the connection at a limit of its own. Its HTTP/2 library takes only so
+    /// much metadata, and lets only so many small frames wait, such as those of small messages
+    /// the caller has not taken yet. It does not say which it was.
+    OwnLimit,
     /// The server gave an HTTP answer that is not gRPC.
     NotGrpc {
         /// The HTTP status.
@@ -310,10 +314,13 @@ impl fmt::Display for NoStatus {
                 "the connection was lost after the RPC was sent; its outcome is unknown",
             ),
             Self::Reset { code } => write!(f, "the server reset the stream, code {code}"),
-            Self::Protocol => f.write_str("the server broke HTTP/2"),
-            Self::SmallFrames => f.write_str(
-                "too many small messages waited to be taken, so this side closed the connection; \
-                 the RPC's outcome is unknown",
+            Self::Protocol => f.write_str(
+                "the server sent something this side does not accept, such as more than 16 KiB of \
+                 metadata; the RPC's outcome is unknown",
+            ),
+            Self::OwnLimit => f.write_str(
+                "this side stopped at a limit of its own: the server sent more metadata, or more \
+                 small frames, than it takes; the RPC's outcome is unknown",
             ),
             Self::NotGrpc { http_status } => {
                 write!(f, "the answer, HTTP status {http_status}, is not gRPC")
@@ -326,7 +333,7 @@ impl fmt::Display for NoStatus {
 }
 impl std::error::Error for NoStatus {}
 
-/// How much of a [`ServerText`] is shown, in characters.
+/// How much of a server's text is shown, in characters.
 const SHOWN: usize = 1024;
 
 /// Text the server wrote: a local diagnostic, never part of an output value. It can
@@ -381,6 +388,16 @@ fn acts(c: char) -> bool {
 /// The first 1024 characters, on one line, with control and direction characters
 /// escaped.
 impl fmt::Display for ServerText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Shown(&self.0).fmt(f)
+    }
+}
+
+/// Text that can hold what a server wrote, such as the names in its schema, as a
+/// [`ServerText`] is shown.
+struct Shown<'a>(&'a str);
+
+impl fmt::Display for Shown<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for c in self.0.chars().take(SHOWN) {
             if acts(c) {
@@ -602,7 +619,7 @@ impl ValueError {
 }
 impl fmt::Display for ValueError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
+        Shown(&self.message).fmt(f)
     }
 }
 impl std::error::Error for ValueError {}

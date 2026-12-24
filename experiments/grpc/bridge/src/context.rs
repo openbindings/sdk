@@ -315,8 +315,8 @@ fn place(address: &DialAddress) -> Place {
     }
 }
 
-/// The place on this computer that an address names. `localhost` is never looked up
-/// anywhere else (RFC 6761 section 6.3).
+/// The place on this computer that an address names. The adapter looks `localhost` up nowhere
+/// (RFC 6761 section 6.3).
 fn loopback(address: &DialAddress) -> Option<Place> {
     let local = match address.host() {
         Name::Ip(ip) => ip.is_loopback(),

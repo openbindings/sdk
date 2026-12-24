@@ -9,6 +9,7 @@ test kind `local.grpc.ac13` and refuses the unpublished `openbindings.grpc@1`.
 | --- | --- | --- |
 | [`adapter/`](adapter/README.md) | `grpc-kind-trial` | Resolves one binding from its descriptors and runs its RPC over loopback, with opt-in Server Reflection and offline drift reports. |
 | [`bridge/`](bridge/README.md) | `grpc-sdk-bridge-trial` | Puts the sibling adapter behind the SDK's `BindingInvoker`. |
+| [`stock-server/`](stock-server/src/lib.rs) | `grpc-stock-server-trial` | The generated server that the tests of both call. |
 | [`protobuf-shared/`](protobuf-shared/README.md) | `protobuf-shared-trial` | Exploratory: one protobuf mapping under simulated gRPC, gRPC-Web and Connect framing. |
 
 ## Provenance
@@ -21,8 +22,9 @@ test kind `local.grpc.ac13` and refuses the unpublished `openbindings.grpc@1`.
 ## Replay
 
 Requirements: Rust 1.88 or later, `protoc` on `PATH`, and network access or a populated
-Cargo cache for the locked crates and the pinned SDK revision. Each crate is its own
-workspace with its own `Cargo.lock`, so run each one separately. From `experiments/grpc/`:
+Cargo cache for the locked crates and the pinned SDK revision. Only the tests need `protoc`:
+the libraries `adapter/` and `bridge/` build without it. Each crate is its own workspace, and
+all but `stock-server/` have their own `Cargo.lock`, so run each one separately. From `experiments/grpc/`:
 
 ```sh
 (cd adapter && cargo test --locked)
@@ -30,8 +32,8 @@ workspace with its own `Cargo.lock`, so run each one separately. From `experimen
 (cd protobuf-shared && cargo test --locked && cargo run --locked --example three_envelopes)
 ```
 
-`bridge/` builds against `../adapter` and reads its proto and fixture in place, so keep the
-directories side by side. The adapter and bridge tests use this computer's addresses only. The
+`bridge/` builds against `../adapter` and reads its fixture in place, and the tests of both
+build `../stock-server`, so keep the directories side by side. The adapter and bridge tests use this computer's addresses only. The
 `protobuf-shared` tests open no sockets.
 
 ## Limitations

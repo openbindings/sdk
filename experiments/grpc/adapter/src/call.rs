@@ -688,7 +688,7 @@ struct Shared {
     /// The one instant that bounds the invocation, fixed by whatever first needs it.
     /// `None` if it had passed by then.
     deadline: OnceLock<Option<Instant>>,
-    /// Whether a terminal is recorded.
+    /// Whether the RPC is over: a terminal is recorded, or waits for what had arrived.
     over: watch::Sender<bool>,
     /// Why the input ends the call, for the driver.
     given_up: watch::Sender<Option<LocalFailure>>,
@@ -721,7 +721,7 @@ impl Shared {
             .get_or_init(|| budget.at(now).map(|(deadline, _)| deadline))
             .filter(|deadline| *deadline > now)
     }
-    /// Once a terminal is recorded.
+    /// Once the RPC is over.
     async fn over(&self) {
         // The sender is `self`, so waiting ends only with the value.
         let _ = self.over.subscribe().wait_for(|over| *over).await;
@@ -794,11 +794,15 @@ impl Shared {
         }
         goes_on
     }
+    /// The RPC is over, and takes no more input. Its terminal waits for what had arrived.
+    fn close(&self) {
+        self.over.send_replace(true);
+        self.stop_request();
+    }
     /// Record the driver's terminal unless a cancellation came first.
     fn finish(&self, terminal: Event) {
         self.lock().terminal.get_or_insert(terminal);
-        self.over.send_replace(true);
-        self.stop_request();
+        self.close();
     }
     /// Once a terminal is recorded the RPC is over: a late cancellation neither
     /// replaces it nor aborts a driver still delivering outputs received before it.
@@ -891,11 +895,18 @@ where
         &mut undelivered,
     )
     .await;
-    shared.stop_request();
-    let mut values = Vec::from_iter(undelivered.value);
+    shared.close();
+    let mut value = undelivered.value;
+    // Each is read when the caller has room for the value before it. All of them at once could
+    // take minutes, in which the caller sees nothing and the deadline has long passed.
     for wire in undelivered.messages {
+        if let Some(value) = value.take()
+            && events.send(Event::Output(value)).await.is_err()
+        {
+            return;
+        }
         match read(&target, wire, deadline).await {
-            Ok(value) => values.extend(value),
+            Ok(read) => value = read,
             Err(failure) => {
                 // No time to ask the server what this message needs. A reason of this
                 // side's that ended the call before stays the reason.
@@ -910,10 +921,8 @@ where
     // Recorded before the last delivery, so a handle dropped from here on cannot
     // replace it. The caller reads it once this sender drops.
     shared.finish(terminal);
-    for value in values {
-        if events.send(Event::Output(value)).await.is_err() {
-            return;
-        }
+    if let Some(value) = value {
+        let _ = events.send(Event::Output(value)).await;
     }
 }
 

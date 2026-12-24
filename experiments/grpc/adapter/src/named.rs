@@ -14,15 +14,9 @@ use prost_types::MethodDescriptorProto;
 use crate::{
     editions::{Field, File, Message},
     error::ResolveError,
+    limits::{MAX_NAMES, OVER_NAMES},
     undeclared::meanings,
 };
-
-/// Implementation bound on the bytes of all full names formed here. A server's files may be
-/// small and still ask for far more, since each name repeats the whole package, and a name
-/// without a leading dot can mean one in each part of it. Files a compiler wrote stay below
-/// this at the bound on their own size.
-const MAX_FULL_NAMES: usize = 64 * 1024 * 1024;
-const OVER_FULL_NAMES: &str = "a schema from a server whose names are too long together";
 
 /// A type name as written, and the full name of what it is written in. Full names begin with
 /// a dot here, as descriptors write them.
@@ -53,7 +47,8 @@ pub(crate) struct Names {
     pending: Vec<Reference>,
     /// Followed already, by full name.
     followed: HashSet<String>,
-    /// What is left of [`MAX_FULL_NAMES`].
+    /// What is left of [`MAX_NAMES`] for the full names formed here. A name without a leading
+    /// dot can mean one in each part of its package.
     room: usize,
 }
 
@@ -66,7 +61,7 @@ impl Default for Names {
             numbered: HashMap::new(),
             pending: Vec::new(),
             followed: HashSet::new(),
-            room: MAX_FULL_NAMES,
+            room: MAX_NAMES,
         }
     }
 }
@@ -222,7 +217,7 @@ fn meant(room: &mut usize, (name, scope): &Reference) -> Result<Vec<String>, Res
 
 fn spend(room: &mut usize, bytes: usize) -> Result<(), ResolveError> {
     let left = room.checked_sub(bytes);
-    *room = left.ok_or(ResolveError::NotCovered(OVER_FULL_NAMES))?;
+    *room = left.ok_or(ResolveError::NotCovered(OVER_NAMES))?;
     Ok(())
 }
 

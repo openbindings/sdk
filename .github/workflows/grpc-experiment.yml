@@ -82,8 +82,17 @@ jobs:
       - name: Format
         run: |
           status=0
-          for crate in adapter bridge protobuf-shared; do
+          for crate in adapter bridge stock-server protobuf-shared; do
             (cd "$crate" && cargo fmt --check) || status=1
+          done
+          exit "$status"
+      # Only the tests may need it. Whoever builds a tool on the libraries should not.
+      - name: The libraries build without protoc
+        if: ${{ !cancelled() && steps.protoc.outcome == 'success' }}
+        run: |
+          status=0
+          for crate in adapter bridge; do
+            (cd "$crate" && PROTOC=/nonexistent cargo check --lib --locked) || status=1
           done
           exit "$status"
       - name: Clippy

@@ -8,7 +8,7 @@ use std::{
     fmt,
     future::Future,
     io,
-    net::SocketAddr,
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
     sync::Arc,
     task::{Context, Poll, ready},
@@ -54,6 +54,11 @@ const NEXT_ADDRESS: Duration = Duration::from_millis(250);
 /// How long the tasks of an ended RPC may still take to hand the peer its reset and
 /// close. A peer that stops reading cannot hold the socket beyond this.
 const LINGER: Duration = Duration::from_secs(1);
+
+/// The most metadata taken in one block of headers or trailers, as HTTP/2 counts it: each
+/// name and value, and 32 bytes for each pair. The server is told. It is hyper's own default,
+/// and this side's limit, not gRPC's.
+const MAX_METADATA: u32 = 16 * 1024;
 
 /// What the transport decision fixed: one recipient, and TLS or plaintext. Nothing after
 /// it chooses again, so a TLS failure can never become a plaintext attempt.
@@ -110,6 +115,15 @@ impl Dial {
         }
         match self.to.host() {
             Host::Ip(ip) => Ok(vec![SocketAddr::new(*ip, self.to.port())]),
+            // This computer, by definition (RFC 6761, 6.3). Nobody is asked: a hosts file or a
+            // name server could say otherwise, and a host that allows only this computer
+            // allows the name. A certificate is still verified for the name.
+            Host::Dns(name) if name.eq_ignore_ascii_case("localhost") => {
+                let addresses = [Ipv6Addr::LOCALHOST.into(), Ipv4Addr::LOCALHOST.into()];
+                Ok(addresses
+                    .map(|ip| SocketAddr::new(ip, self.to.port()))
+                    .into())
+            }
             Host::Dns(name) => lookup_host((name.as_str(), self.to.port()))
                 .await
                 .map(Iterator::collect)
@@ -163,6 +177,7 @@ where
     let (open, released) = watch::channel(());
     let tasks = Tasks(released);
     let (requests, connection) = http2::Builder::new(tasks.clone())
+        .max_header_list_size(MAX_METADATA)
         .handshake(TokioIo::new(stream))
         .await
         .map_err(|_| ConnectFailure::Closed)?;

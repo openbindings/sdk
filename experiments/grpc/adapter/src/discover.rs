@@ -346,10 +346,9 @@ impl Catalog {
         let access = Access::authorize(location, grant)?;
         let deadline = Instant::now() + grant.deadline();
         let listed = access.run(&Listing, deadline).await?;
+        let (_, pool) = listed.closure.built(deadline).await?;
         Ok(Reflected {
-            catalog: Self {
-                pool: listed.closure.pool()?,
-            },
+            catalog: Self { pool },
             described: listed.described,
             undescribed: listed.undescribed,
         })

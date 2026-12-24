@@ -27,6 +27,8 @@ serde_json = "1"
 tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
+# The generated test server, which alone needs `protoc`.
+grpc-stock-server-trial = { path = "../stock-server" }
 # How a caller ended its input (`../adapter/tests/input_end`). Both are already in the graph.
 h2 = "0.4"
 http-body = "1"
@@ -47,6 +49,3 @@ tonic-reflection = "0.14.9"
 [[test]]
 name = "cases"
 harness = false
-
-[build-dependencies]
-tonic-prost-build = "0.14.9"

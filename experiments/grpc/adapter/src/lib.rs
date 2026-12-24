@@ -34,6 +34,7 @@ mod error;
 mod finished;
 mod host;
 mod imports;
+mod limits;
 mod lookup;
 mod named;
 mod proto_text;

@@ -12,6 +12,7 @@ use grpc_kind_trial::{Catalog, Code, DialAddress, Grant, Reflected, ResolveError
 use prost::Message as _;
 use prost_types::{
     DescriptorProto, FileDescriptorProto, MethodDescriptorProto, ServiceDescriptorProto,
+    SourceCodeInfo, source_code_info::Location,
 };
 use tokio::net::TcpListener;
 use tokio_stream::{Stream, StreamExt as _, wrappers::TcpListenerStream};
@@ -122,11 +123,22 @@ fn file(name: &str, imports: &[&str], message: &str, services: &[&str]) -> FileD
 
 /// The server's address and what it is asked.
 async fn serve(listed: &[&'static str]) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
-    let files = [
+    let mut files = [
         file("shared.proto", &[], "Shared", &[]),
         file("one.proto", &["shared.proto"], "One", &["First", "Second"]),
         file("two.proto", &["shared.proto"], "Two", &["Third"]),
     ];
+    // The service's place, and one place without a comment.
+    files[1].source_code_info = Some(SourceCodeInfo {
+        location: [Some("What it does.\n".to_owned()), None]
+            .map(|leading_comments| Location {
+                path: vec![6, 0],
+                span: vec![3, 0, 5, 1],
+                leading_comments,
+                ..Location::default()
+            })
+            .into(),
+    });
     let asked = Arc::new(Mutex::new(Vec::new()));
     let scripted = Arc::new(Scripted {
         listed: listed.to_vec(),
@@ -167,6 +179,19 @@ async fn every_listed_service_is_loaded_and_each_file_is_asked_for_once() {
         *asked.lock().unwrap(),
         ["list", "t.First", "t.Third", "shared.proto"]
     );
+}
+
+/// A source pull describes operations with them, so they are kept here and only here.
+#[tokio::test]
+async fn the_comments_of_a_listed_service_are_kept() {
+    let (address, _) = serve(&["t.First"]).await;
+    let listed = reflect(address, true).await.expect("a catalog");
+    let method = listed.catalog.descriptor("t.First/Do").expect("a method");
+    let file = method.parent_service().parent_file();
+    let places = file.file_descriptor_proto().source_code_info.as_ref();
+    let places = &places.expect("the places").location;
+    assert_eq!(places.len(), 1, "{places:?}");
+    assert_eq!(places[0].leading_comments(), "What it does.\n");
 }
 
 #[tokio::test]

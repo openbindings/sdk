@@ -21,9 +21,9 @@ const MAX_DEPTH: usize = 100;
 
 const VARINT: u64 = 0;
 const FIXED64: u64 = 1;
-const LENGTH: u64 = 2;
-const GROUP: u64 = 3;
-const GROUP_END: u64 = 4;
+pub(crate) const LENGTH: u64 = 2;
+pub(crate) const GROUP: u64 = 3;
+pub(crate) const GROUP_END: u64 = 4;
 const FIXED32: u64 = 5;
 
 /// The fields of a message set's item, and of the set the item itself.
@@ -362,7 +362,7 @@ impl Field {
     }
 }
 
-fn varint(wire: &[u8], at: &mut usize) -> Option<u64> {
+pub(crate) fn varint(wire: &[u8], at: &mut usize) -> Option<u64> {
     let mut value = 0;
     for shift in (0..70).step_by(7) {
         let byte = *wire.get(*at)?;
@@ -375,7 +375,7 @@ fn varint(wire: &[u8], at: &mut usize) -> Option<u64> {
     None
 }
 
-fn put_varint(mut value: u64, wire: &mut Vec<u8>) {
+pub(crate) fn put_varint(mut value: u64, wire: &mut Vec<u8>) {
     while value >= 0x80 {
         wire.push(value as u8 | 0x80);
         value >>= 7;
@@ -384,7 +384,7 @@ fn put_varint(mut value: u64, wire: &mut Vec<u8>) {
 }
 
 /// The value of a field that is no group and has no length.
-fn scalar(wire: &[u8], at: &mut usize, wire_type: u64) -> Option<u64> {
+pub(crate) fn scalar(wire: &[u8], at: &mut usize, wire_type: u64) -> Option<u64> {
     match wire_type {
         VARINT => varint(wire, at),
         FIXED64 => skip(wire, at, 8),
@@ -393,7 +393,7 @@ fn scalar(wire: &[u8], at: &mut usize, wire_type: u64) -> Option<u64> {
     }
 }
 
-fn bytes<'a>(wire: &'a [u8], at: &mut usize) -> Option<&'a [u8]> {
+pub(crate) fn bytes<'a>(wire: &'a [u8], at: &mut usize) -> Option<&'a [u8]> {
     let length = usize::try_from(varint(wire, at)?).ok()?;
     let bytes = wire.get(*at..at.checked_add(length)?)?;
     *at += length;

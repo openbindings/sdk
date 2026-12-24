@@ -17,6 +17,7 @@ identifier included.
 | --- | --- |
 | `src/resolve.rs` | Binding interpretation: `GrpcBinding::resolve(&openbindings::Binding)`, with no host, runtime or network. Also the opt-in `resolve_reflecting`, `attempt`, and `authorize`. |
 | `src/reflect.rs` | Server Reflection for location-only sources. |
+| `src/limits.rs` | What a schema may cost, whoever wrote it, counted before it is built. |
 | `src/imports.rs` | Makes every file a type can see a direct import, before the pool is built (see [enum values](#enum-values-behind-public-imports)). |
 | `src/editions.rs` | Descriptors with their editions and features, and each Editions file rewritten as proto2 with every setting explicit, because prost-reflect builds no other. |
 | `src/finished.rs` | What a finished schema may have although the library refuses it, and the reverse (GRPC-D-09). |
@@ -58,7 +59,8 @@ identifier included.
 | `tests/enum_values.rs` | The same for enum fields, offline. |
 | `tests/enum_compiled.rs` | The same enum fields in a set that `protoc` wrote, offline (see [the compiled set](#the-compiled-set)). |
 | `tests/fixtures/`, `tests/cross/` | Conformant OBIs (`stock.obi.json`: `sources.rpc` plus four bindings; `stock.reflect.obi.json`: location only), drift data, the compiled enum set (`public_enum/`) and cross-corpus inputs. |
-| `proto/stock.proto`, `build.rs` | Generates the **test server only**. The adapter has no generated client. |
+| `tests/schema_limits.rs` | What a server's schema may cost, in memory and time, and how its names are shown. |
+| `../stock-server/` | The generated **test server**, a crate of its own because it needs `protoc`. The adapter has no generated client. |
 
 The crate implements neither the SDK's binding-invoker nor its operation-invoker. It
 uses only the `openbindings` document crate: `validate_document`, `ConformantDocument`,
@@ -217,15 +219,29 @@ These are the prototype's choices, open to change.
     covers the metadata added so far; metadata added later refuses reflection before
     dialing. `v1` is tried first, and `v1alpha` only when the server says it does not
     implement `v1`, by its own status `UNIMPLEMENTED` or by HTTP 404 without one, decided in one place (`Access::run`). The closure is limited to 4,096
-    files and 16 MiB encoded, against a hostile server and far above any honest service we
-    know of. A reflected binding can be authorized only under the same grant or a clone of
+    files and 16 MiB encoded, without comments, against a hostile server and far above any honest
+    service we know of. A source pull reads the comments, so they count there. One answer is
+    limited like any message (decision 10), and a server that sends every file at once can reach
+    that first. Building the schema has a thread of its own and ends the wait at the deadline. A reflected binding can be authorized only under the same grant or a clone of
     it.
     A type that an `Any` names, or an extension that an input names or a response numbers,
     is asked for when a message needs it, under the same grant and within the call's
     deadline. An input that needs one is refused before the bound RPC opens. A unary or
     server-streaming call then reports the refusal through its outputs.
+    A schema from a server and one in `content` have the same two further bounds: 350,000
+    declarations, counted before they are decoded, and 64 MiB of full names, counted before
+    they are made (`src/limits.rs`). Beyond them the adapter does not support the schema.
 12. **One connection per RPC.** It is made at dispatch and closed when the RPC ends, at the
     latest one second later if the server no longer reads. Nothing is dialed or sent twice.
+    `localhost` is `::1`, then `127.0.0.1`, and is not looked up (RFC 6761, 6.3). A certificate
+    is still verified for the name.
+13. **Metadata from a server** is limited to 16 KiB for each block of headers or trailers, as
+    HTTP/2 counts it, and the server is told. Beyond it the call ends without a status, also
+    where trailers over the limit held one, and `NoStatus::Protocol` or `NoStatus::OwnLimit`
+    says that this side stopped.
+14. **The status in the trailers counts whatever the HTTP status and content type are**
+    (GRPC-P-52). A page from a proxy is read to its end for that, and none of it is kept. It ends
+    the call at the deadline if it does not end before.
 
 ## Unsupported forms and limitations
 
@@ -256,7 +272,7 @@ All of these are refused before dispatch unless noted:
   connection then, to guard against a server that floods it with tiny frames: each unread DATA frame
   below 256 bytes costs what it lacks to 256, and all of them together may cost 2.5 MiB. The caller
   still gets every value that arrived, 10,573 messages of 9 bytes in the measured case, and then
-  `NoStatus::SmallFrames`, never an end that looks complete. h2 has a setting that would lift the
+  `NoStatus::OwnLimit`, never an end that looks complete. h2 has a setting that would lift the
   limit, `data_frame_budget`, but hyper does not offer it.
 - **A server built with tonic sees a cancelled input as ended.** The adapter resets a call that is given
   up with CANCEL, gRPC's code for it, and tonic's server gives its handler that as the ordinary end of
@@ -315,8 +331,8 @@ away, and `demo.Shade` (`BLUE = 2`) is also visible:
 #### The compiled set
 
 `tests/fixtures/public_enum/compiled.hex` is a hex dump of the 523 bytes that libprotoc 33.4 wrote
-for the five `.proto` files beside it. The tests never run `protoc`; only this crate's build script
-needs it, for the test server. To regenerate the set and compare it with the fixture, run this from
+for the five `.proto` files beside it. The tests never run `protoc`; only the build script
+of the test server needs it. To regenerate the set and compare it with the fixture, run this from
 this directory with libprotoc 33.4. It changes nothing in the repository:
 
 ```sh

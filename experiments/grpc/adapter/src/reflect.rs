@@ -14,6 +14,7 @@
 //! symbol first, then each import the answers leave missing, by name.
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    panic::resume_unwind,
     pin::Pin,
     time::Duration,
 };
@@ -22,6 +23,7 @@ use prost::Message as _;
 use prost_reflect::DescriptorPool;
 use tokio::{
     sync::mpsc,
+    task::spawn_blocking,
     time::{Instant, timeout_at},
 };
 use tokio_stream::{Stream, StreamExt as _, wrappers::ReceiverStream};
@@ -35,18 +37,20 @@ use crate::{
     editions::File,
     error::{NoStatus, ReflectionFailure, ReflectionVersion, ResolveError},
     host::{self, Grant, Metadata},
+    limits::{self, Spent, Within},
     lookup::Lookup,
     named::{Names, Root},
 };
 
-/// The implementation's two bounds on everything held from one server, so a hostile one
-/// cannot make this side hold or parse without end. They are meant to stop nothing
-/// honest: the largest public service we know of, Google Ads, needs some hundreds of
-/// files and a few megabytes, because it has a file for every resource and enum. Files
-/// are bounded apart from bytes because each may cost a request: every request after the
-/// first must add a file, so there are at most `MAX_FILES + 1` per stream.
+/// Two bounds on everything held from one server, beside those on any schema
+/// ([`crate::limits`]), so a hostile one cannot make this side ask or hold without end. They
+/// are meant to stop nothing honest: the largest public service we know of, Google Ads, needs
+/// some hundreds of files and a few megabytes, because it has a file for every resource and
+/// enum. Files are bounded apart from bytes because each may cost a request: every request
+/// after the first must add a file, so there are at most `MAX_FILES + 1` per stream.
 pub(crate) const MAX_FILES: usize = 4096;
-/// The files' encoded size. Four answers of the default message bound.
+/// The files' encoded size, without the comments nobody reads. Four answers of the default
+/// message bound.
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// Reflection at one location, authorized and not yet dialed. It holds a copy of the
@@ -401,7 +405,7 @@ impl Reflection {
     /// versions, and what the caller still does before it.
     pub(crate) async fn fetch_until(self, deadline: Instant) -> Result<Lookup, ResolveError> {
         let closure = self.access.run(&self.schema, deadline).await?;
-        Lookup::new(self.access, closure)
+        Lookup::new(self.access, closure, deadline).await
     }
 }
 
@@ -449,7 +453,11 @@ impl Work for Listing {
         if names.len() > MAX_FILES {
             return Err(ReflectionFailure::ClosureBound { limit: MAX_FILES }.into());
         }
-        let mut closure = Closure::default();
+        // A source pull describes operations with the comments.
+        let mut closure = Closure {
+            comments: true,
+            ..Closure::default()
+        };
         let (mut described, mut undescribed) = (Vec::new(), Vec::new());
         for name in names.into_iter().collect::<BTreeSet<_>>() {
             // One file can declare several services.
@@ -492,8 +500,11 @@ pub(crate) struct Closure {
     files: BTreeMap<String, File>,
     /// Their names, in the order they came.
     order: Vec<String>,
-    /// The files' encoded size.
+    /// The encoded size of what is kept of the files.
     bytes: usize,
+    spent: Spent,
+    /// Whether comments are kept.
+    comments: bool,
     /// Imports that no held file supplies, still to be asked for.
     missing: BTreeSet<String>,
     /// Imports the server did not give when asked by name. They are no fault by themselves
@@ -603,7 +614,9 @@ impl Closure {
     }
 
     fn add(&mut self, encoded: &[u8]) -> Result<(), ResolveError> {
-        let file = File::decode(encoded).map_err(|error| {
+        let encoded = limits::without_places(encoded, self.comments);
+        let entries = limits::entries(&encoded, Within::File)?;
+        let file = File::decode(encoded.as_slice()).map_err(|error| {
             ReflectionFailure::Descriptor(format!("a file does not decode: {error}"))
         })?;
         let name = file.name().to_owned();
@@ -622,6 +635,7 @@ impl Closure {
         if self.bytes > MAX_BYTES {
             return Err(ReflectionFailure::ClosureBytes { limit: MAX_BYTES }.into());
         }
+        self.spent.add(entries, &file)?;
         self.missing.remove(&name);
         self.absent.remove(&name);
         for import in &file.dependency {
@@ -641,10 +655,26 @@ impl Closure {
         Ok(())
     }
 
+    /// [`Self::pool`], with the closure itself. It is one long piece of work, so it has a thread
+    /// of its own, and nobody waits for it past `deadline`. What it goes on to cost then is
+    /// bounded by [`crate::limits`].
+    pub(crate) async fn built(
+        self,
+        deadline: Instant,
+    ) -> Result<(Self, DescriptorPool), ResolveError> {
+        let work = spawn_blocking(move || self.pool().map(|pool| (self, pool)));
+        match timeout_at(deadline, work).await {
+            Ok(Ok(built)) => built,
+            Ok(Err(error)) if error.is_panic() => resume_unwind(error.into_panic()),
+            // Too late, or the runtime is shutting down.
+            _ => Err(ReflectionFailure::DeadlineElapsed.into()),
+        }
+    }
+
     /// Every file after its imports, then the embedded path's pool builder. Import cycles
     /// are refused here. The builder sets absent imports aside, and refuses symbols declared
     /// twice across files.
-    pub(crate) fn pool(&self) -> Result<DescriptorPool, ResolveError> {
+    fn pool(&self) -> Result<DescriptorPool, ResolveError> {
         let file = ordered(&self.files)?.into_iter().cloned().collect();
         descriptor::build_files(file).map_err(|error| match error {
             // Of a server's files, not of the source's data.
@@ -757,6 +787,29 @@ mod tests {
         closure.add(&half("b.proto")).expect("the other half");
         assert_eq!(
             closure.add(&file("c.proto", &[], 256)),
+            Err(ReflectionFailure::ClosureBytes { limit: MAX_BYTES }.into())
+        );
+    }
+
+    /// A server may send the comments of its files, often the larger part of them. A call reads
+    /// none, so they count for a source pull only.
+    #[test]
+    fn comments_count_only_where_they_are_read() {
+        let mut commented = File::decode(file("a.proto", &[], 1).as_slice()).expect("a file");
+        commented.source_code_info = Some(prost_types::SourceCodeInfo {
+            location: vec![prost_types::source_code_info::Location {
+                leading_comments: Some("c".repeat(MAX_BYTES)),
+                ..Default::default()
+            }],
+        });
+        let commented = commented.encode_to_vec();
+        assert_eq!(Closure::default().add(&commented), Ok(()));
+        let mut pulled = Closure {
+            comments: true,
+            ..Closure::default()
+        };
+        assert_eq!(
+            pulled.add(&commented),
             Err(ReflectionFailure::ClosureBytes { limit: MAX_BYTES }.into())
         );
     }

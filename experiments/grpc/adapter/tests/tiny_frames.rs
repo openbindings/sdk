@@ -22,10 +22,7 @@ use tonic::{
 };
 use tonic_prost::ProstCodec;
 
-mod pb {
-    tonic::include_proto!("local.b1");
-}
-use pb::{
+use grpc_stock_server_trial::{
     Item, Note, StockLevel,
     stock_server::{Stock, StockServer},
 };
@@ -177,7 +174,7 @@ async fn the_adapter_says_why_such_a_call_is_lost() {
     };
     println!("the adapter, still: {taken} values, {end:?}");
     assert!(
-        matches!(end, Event::Failed(Failure::NoStatus(NoStatus::SmallFrames))),
+        matches!(end, Event::Failed(Failure::NoStatus(NoStatus::OwnLimit))),
         "{end:?}"
     );
     assert!((1..MANY).contains(&taken));

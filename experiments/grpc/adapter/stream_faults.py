@@ -21,7 +21,7 @@ CALL_RS = ADAPTER / "src/call.rs"
 LIMIT = 300  # seconds for building and running one test
 
 CALL = "    let mut terminal = exchange(\n"
-CALLED = "    .await;\n    shared.stop_request();\n"
+CALLED = "    .await;\n    shared.close();\n"
 RECEIVED = "        received += 1;\n        if single {\n"
 END = "    if !single || end != End::Completed {\n"
 ABORT = "            driver.abort();"

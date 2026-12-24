@@ -215,7 +215,7 @@ async fn too_many_tiny_messages_end_the_call_of_a_slow_caller_and_say_why() {
         "caller: {} more values, {ended:?}; its GOAWAY: {goaway:?}",
         values.len()
     );
-    assert_eq!(ended, no_status(NoStatus::SmallFrames));
+    assert_eq!(ended, no_status(NoStatus::OwnLimit));
     assert_eq!(goaway, ["ENHANCE_YOUR_CALM"]);
     let last = u32::try_from(values.len()).expect("few") + 1;
     assert!((10_000..12_000).contains(&last), "{last}");
