@@ -1,6 +1,6 @@
 //! Isolated experiment: the sibling gRPC adapter (`grpc-kind-trial`)
-//! behind the SDK's [`BindingInvoker`]. See `README.md` for coverage, the
-//! counterexample and limits.
+//! behind the SDK's [`BindingInvoker`]. See `README.md` for coverage and
+//! limits.
 //!
 //! The bridge only translates. The adapter interprets the binding, applies the
 //! host's [`LoopbackGrant`] and owns the RPC. The SDK owns admission, selection,

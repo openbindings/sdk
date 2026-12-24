@@ -659,16 +659,15 @@ async fn sdk_half_close_cancel_and_drops_after_demand() {
     assert_eq!(peer.end().await, End::Reset);
     drop(input);
 
-    // Dropping the SDK input after the greeting is the SDK's graceful end of input
-    // (README counterexample): EOF, success.
+    // Dropping the open SDK input after the greeting is no end of input: a reset.
     let (input, mut output) = invoker
         .invoke(by_name(&document, "exchange"), CancellationToken::new())
         .expect("admitted")
         .split();
     expect_greeting(Some(first(&mut output).await));
     drop(input);
-    complete(next(&mut output).await);
-    assert_eq!(peer.end().await, End::Eof);
+    assert_eq!(sdk_error(next(&mut output).await), CANCELLED);
+    assert_eq!(peer.end().await, End::Reset);
 
     settle().await;
     assert!(peer.take_received().is_empty());

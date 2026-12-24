@@ -15,9 +15,8 @@ test kind `local.grpc.ac13` and refuses the unpublished `openbindings.grpc@1`.
 
 - **Spec:** the companion branch is `codex/grpc-development` in `openbindings/spec`, based
   on `21c16bc`. The candidate text the adapter reads lives there.
-- **SDK:** this directory is based on `openbindings/sdk` at `46f53365`. The crates
-  deliberately pin their SDK git dependencies to `66da8938`, in the manifests and the
-  locks. They therefore test that revision, not the surrounding checkout.
+- **SDK:** the crates pin their SDK git dependencies to `aa7bffa2`, in the manifests and
+  the locks. They test that revision, not the surrounding checkout.
 
 ## Replay
 
@@ -43,8 +42,7 @@ directories side by side. The adapter and bridge tests bind 127.0.0.1 only. The
   destinations are refused.
 - **Schema coverage.** String `.proto` content is refused, and so is any descriptor set that
   carries an Editions file.
-- **Bridge.** It does not reflect, so location-only sources are refused. Dropping unclosed
-  SDK input reaches the adapter as a normal end of input, not as abandonment.
+- **Bridge.** It does not reflect, so location-only sources are refused.
 - **`protobuf-shared` is simulated framing only.** Its envelopes are bytes built in memory.
   It is no evidence about a real gRPC-Web or Connect peer.
 - **Scope of this checkpoint.** Later independent experiments are not part of it.

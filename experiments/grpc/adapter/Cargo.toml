@@ -16,7 +16,7 @@ path = "src/lib.rs"
 # The `Body` trait and `Frame` type tonic 0.14 already depends on, named directly by
 # the response-bound watch (`src/bound.rs`). No new crate enters the graph.
 http-body = "1"
-openbindings = { git = "https://github.com/openbindings/sdk", rev = "66da8938172255bffb37c5f169bd85c0f2575b9c" }
+openbindings = { git = "https://github.com/openbindings/sdk", rev = "aa7bffa25ac9e4bf04134110f615536666403b97" }
 prost = "0.14.6"
 prost-types = "0.14.6"
 prost-reflect = { version = "0.16.5", features = ["serde"] }
