@@ -19,7 +19,7 @@
 use std::{borrow::Cow, collections::HashSet, fmt, ops::RangeInclusive};
 
 use openbindings::{JsonKind, JsonLimits, JsonMember, JsonRef, JsonValue};
-use prost::bytes::Bytes;
+use prost::{Message as _, bytes::Bytes};
 use prost_reflect::{
     Cardinality, DeserializeOptions, DynamicMessage, EnumDescriptor, FieldDescriptor, Kind, MapKey,
     MessageDescriptor, ReflectMessage as _, SerializeOptions, Syntax, Value,
@@ -103,10 +103,16 @@ pub(crate) fn json_from_message(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Settle {
     Sent,
+    /// The payload of an `Any` to send. Required fields are not checked in one.
+    Packed,
     Received,
-    /// The payload of a received `Any`, whose required fields no parser checks.
-    Payload,
+    /// The payload of a received `Any`.
+    Unpacked,
 }
+
+/// What an `Any` with nothing in it is read as, because the library reads none without
+/// `@type`. The type is one every pool has.
+const NOTHING: &str = "\0/google.protobuf.SourceContext";
 
 /// Refuses a message that misses a required field, as protobuf's parsers and serializers
 /// do. Clears an Editions field without presence that holds its default, which would
@@ -115,6 +121,12 @@ enum Settle {
 /// bounded by the depth a message is read at.
 fn settle(message: &mut DynamicMessage, side: Settle) -> Result<(), String> {
     let descriptor = message.descriptor();
+    if matches!(side, Settle::Packed | Settle::Unpacked) {
+        covered(descriptor.full_name(), editions::uncovered(&descriptor))?;
+    }
+    if descriptor.full_name() == ANY && matches!(side, Settle::Sent | Settle::Packed) {
+        return settle_payload(message);
+    }
     let mut unset: Vec<FieldDescriptor> = Vec::new();
     for (field, value) in message.fields_mut() {
         if !settle_value(&field.kind(), value, side)?
@@ -136,7 +148,9 @@ fn settle(message: &mut DynamicMessage, side: Settle) -> Result<(), String> {
         message.clear_extension(&extension);
     }
     // No proto3 field is required, and most messages are proto3.
-    if side != Settle::Payload && descriptor.parent_file().syntax() != Syntax::Proto3 {
+    if matches!(side, Settle::Sent | Settle::Received)
+        && descriptor.parent_file().syntax() != Syntax::Proto3
+    {
         let missing = (descriptor.fields()).find(|field| {
             field.cardinality() == Cardinality::Required && !message.has_field(field)
         });
@@ -147,8 +161,50 @@ fn settle(message: &mut DynamicMessage, side: Settle) -> Result<(), String> {
     Ok(())
 }
 
+/// The payload was encoded before anything here saw it.
+fn settle_payload(any: &mut DynamicMessage) -> Result<(), String> {
+    let raw: prost_types::Any = any.transcode_to().map_err(|error| error.to_string())?;
+    if raw.type_url.is_empty() && raw.value.is_empty() {
+        return Ok(());
+    }
+    if raw.type_url == NOTHING {
+        any.clear_field_by_number(1);
+        any.clear_field_by_number(2);
+        return Ok(());
+    }
+    let mut payload = payload(any, &raw)?;
+    settle(&mut payload, Settle::Packed)?;
+    any.set_field_by_number(2, Value::Bytes(payload.encode_to_vec().into()));
+    Ok(())
+}
+
+/// What an `Any` holds, read in the pool the `Any` belongs to.
+fn payload(any: &DynamicMessage, raw: &prost_types::Any) -> Result<DynamicMessage, String> {
+    let descriptor = (raw.type_url.rsplit_once('/'))
+        .and_then(|(_, name)| any.descriptor().parent_pool().get_message_by_name(name))
+        .ok_or_else(|| {
+            format!(
+                "an Any names {:?}, which the schema does not have",
+                raw.type_url
+            )
+        })?;
+    DynamicMessage::decode(descriptor, raw.value.as_slice()).map_err(|error| error.to_string())
+}
+
+fn covered(name: &str, why_not: Option<&str>) -> Result<(), String> {
+    why_not.map_or(Ok(()), |why| Err(format!("{name} {why}")))
+}
+
 /// Whether anything of the value remains.
 fn settle_value(kind: &Kind, value: &mut Value, side: Settle) -> Result<bool, String> {
+    if let Kind::Enum(declaring) = kind
+        && matches!(side, Settle::Packed | Settle::Unpacked)
+    {
+        covered(
+            declaring.full_name(),
+            editions::withheld(&declaring.parent_file()),
+        )?;
+    }
     match (value, kind) {
         (Value::Message(message), _) => settle(message, side).map(|()| true),
         (Value::List(list), Kind::Message(_)) => {
@@ -187,7 +243,8 @@ fn declared(kind: &Kind, side: Settle) -> Option<impl Fn(&Value) -> bool> {
     let declares = |value: &Value| {
         (value.as_enum_number()).is_some_and(|number| declaring.get_value(number).is_some())
     };
-    (side != Settle::Sent && editions::closed(declaring)).then_some(declares)
+    (matches!(side, Settle::Received | Settle::Unpacked) && editions::closed(declaring))
+        .then_some(declares)
 }
 
 /// The default an absent field without presence reads as.
@@ -198,8 +255,8 @@ fn is_zero(value: &Value) -> bool {
         Value::I64(value) => *value == 0,
         Value::U32(value) => *value == 0,
         Value::U64(value) => *value == 0,
-        Value::F32(value) => *value == 0.0,
-        Value::F64(value) => *value == 0.0,
+        Value::F32(value) => value.to_bits() == 0,
+        Value::F64(value) => value.to_bits() == 0,
         Value::String(value) => value.is_empty(),
         Value::Bytes(value) => value.is_empty(),
         Value::Message(_) | Value::List(_) | Value::Map(_) => false,
@@ -211,6 +268,7 @@ fn is_zero(value: &Value) -> bool {
 
 const ANY: &str = "google.protobuf.Any";
 const VALUE: &str = "google.protobuf.Value";
+const NULL_VALUE: &str = "google.protobuf.NullValue";
 
 /// A settled message in its JSON form. The library's own printer is used for the types it
 /// has a text form for. It is not used for the rest because it hands the SDK a wrapper's NaN
@@ -221,9 +279,31 @@ impl Serialize for Printed<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let message = self.0;
         match message.descriptor().full_name() {
-            "google.protobuf.Timestamp"
-            | "google.protobuf.Duration"
-            | "google.protobuf.FieldMask" => {
+            name @ ("google.protobuf.Timestamp" | "google.protobuf.Duration") => {
+                // The library checks the seconds, and prints other nanoseconds as another time.
+                let raw: prost_types::Duration =
+                    message.transcode_to().map_err(S::Error::custom)?;
+                let fits = match (name, raw.seconds.signum()) {
+                    ("google.protobuf.Duration", 0) => -999_999_999..=999_999_999,
+                    ("google.protobuf.Duration", -1) => -999_999_999..=0,
+                    _ => 0..=999_999_999,
+                };
+                if !fits.contains(&raw.nanos) {
+                    return Err(S::Error::custom(format_args!(
+                        "a {name} has {} seconds and {} nanoseconds",
+                        raw.seconds, raw.nanos
+                    )));
+                }
+                message.serialize_with_options(serializer, &SerializeOptions::new())
+            }
+            "google.protobuf.FieldMask" => {
+                let mask: prost_types::FieldMask =
+                    message.transcode_to().map_err(S::Error::custom)?;
+                if let Some(path) = mask.paths.iter().find(|path| !comes_back(path)) {
+                    return Err(S::Error::custom(format_args!(
+                        "the FieldMask path {path:?} has no JSON form"
+                    )));
+                }
                 message.serialize_with_options(serializer, &SerializeOptions::new())
             }
             ANY => print_any(message, serializer),
@@ -250,6 +330,13 @@ impl Serialize for Printed<'_> {
             }
         }
     }
+}
+
+/// GRPC-P-64: whether a `snake_case` path is itself again after `lowerCamelCase`.
+fn comes_back(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains(|c: char| c.is_ascii_uppercase() || c == ',')
+        && (path.split('_').skip(1)).all(|part| part.starts_with(|c: char| c.is_ascii_lowercase()))
 }
 
 /// The types with a JSON form of their own, which an `Any` carries in a `value` member.
@@ -301,6 +388,20 @@ fn print_fields<M: serde::ser::SerializeMap>(
         }
         members.serialize_entry(name, &PrintedValue(value, &field.kind()))?;
     }
+    // The library takes negative zero for the default. On the wire it is not (GRPC-P-45).
+    for field in message.descriptor().fields() {
+        let negative_zero = || match *message.get_field(&field) {
+            Value::F32(value) => value.to_bits() == (-0f32).to_bits(),
+            Value::F64(value) => value.to_bits() == (-0f64).to_bits(),
+            _ => false,
+        };
+        if matches!(field.kind(), Kind::Float | Kind::Double)
+            && !field.supports_presence()
+            && negative_zero()
+        {
+            members.serialize_entry(editions::json_name(&field).0, &0)?;
+        }
+    }
     for (extension, value) in message.extensions() {
         members.serialize_entry(
             extension.json_name(),
@@ -310,24 +411,14 @@ fn print_fields<M: serde::ser::SerializeMap>(
     Ok(())
 }
 
-/// The payload is read in the pool the `Any` belongs to. The SDK's own limit on nested
-/// values bounds an `Any` within an `Any`.
+/// The SDK's own limit on nested values bounds an `Any` within an `Any`.
 fn print_any<S: Serializer>(any: &DynamicMessage, serializer: S) -> Result<S::Ok, S::Error> {
     let raw: prost_types::Any = any.transcode_to().map_err(S::Error::custom)?;
     if raw.type_url.is_empty() && raw.value.is_empty() {
         return serializer.serialize_map(Some(0))?.end();
     }
-    let descriptor = (raw.type_url.rsplit_once('/'))
-        .and_then(|(_, name)| any.descriptor().parent_pool().get_message_by_name(name))
-        .ok_or_else(|| {
-            S::Error::custom(format_args!(
-                "an Any names {:?}, which the schema does not have",
-                raw.type_url
-            ))
-        })?;
-    let mut payload =
-        DynamicMessage::decode(descriptor, raw.value.as_slice()).map_err(S::Error::custom)?;
-    settle(&mut payload, Settle::Payload).map_err(S::Error::custom)?;
+    let mut payload = payload(any, &raw).map_err(S::Error::custom)?;
+    settle(&mut payload, Settle::Unpacked).map_err(S::Error::custom)?;
     let mut members = serializer.serialize_map(None)?;
     members.serialize_entry("@type", &raw.type_url)?;
     let descriptor = payload.descriptor();
@@ -360,7 +451,7 @@ impl Serialize for PrintedValue<'_> {
             Value::Bytes(value) => (value.transcode_to_dynamic())
                 .serialize_with_options(serializer, &SerializeOptions::new()),
             Value::EnumNumber(number) => match kind {
-                Kind::Enum(declaring) if declaring.full_name() == "google.protobuf.NullValue" => {
+                Kind::Enum(declaring) if declaring.full_name() == NULL_VALUE => {
                     serializer.serialize_none()
                 }
                 Kind::Enum(declaring) => match declaring.get_value(*number) {
@@ -621,11 +712,12 @@ fn declared_field(message: &MessageDescriptor, name: &str) -> Option<FieldDescri
     (message.get_field_by_json_name(name)).or_else(|| message.get_field_by_name(name))
 }
 
-/// Whether null is a value of such a field rather than its absence.
-fn takes_null(kind: &Kind) -> bool {
-    match kind {
+/// Whether null is a value of the field rather than its absence (GRPC-P-34).
+fn takes_null(field: &FieldDescriptor) -> bool {
+    match field.kind() {
+        _ if field.is_list() => false,
         Kind::Message(message) => message.full_name() == VALUE,
-        Kind::Enum(declaring) => declaring.full_name() == "google.protobuf.NullValue",
+        Kind::Enum(declaring) => declaring.full_name() == NULL_VALUE,
         _ => false,
     }
 }
@@ -668,6 +760,15 @@ fn exact_value(value: JsonRef<'_>) -> Option<Result<i128, Inexact>> {
         JsonKind::String => value.as_str().map(|text| exact_numeral(&text)),
         _ => None,
     }
+}
+
+/// GRPC-P-35: the integer a map key spells, decimal digits with an optional sign.
+fn map_key_number(text: &str) -> Result<i128, Inexact> {
+    let digits = text.strip_prefix(['-', '+']).unwrap_or(text);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(Inexact::Malformed);
+    }
+    text.parse().map_err(|_| Inexact::Range)
 }
 
 fn exact_in(integral: Integral, value: JsonRef<'_>) -> Option<Result<i128, Inexact>> {
@@ -787,7 +888,7 @@ fn check_members(root: Slot, value: JsonRef<'_>) -> Result<(), String> {
                 for JsonMember { name, value } in value.members().expect("object members") {
                     let Some(name) = name.as_str() else { continue };
                     if let Some(integral) = object.key() {
-                        let key = exact_numeral(&name)
+                        let key = map_key_number(&name)
                             .and_then(|n| integral.admits(n))
                             .map_err(|why| {
                                 refusal(format_args!("{} map key", integral.name()), why)
@@ -797,8 +898,16 @@ fn check_members(root: Slot, value: JsonRef<'_>) -> Result<(), String> {
                         }
                     }
                     if let Slot::Message(message) = &object
+                        && editions::ambiguous(message, &name)
+                    {
+                        return Err(format!(
+                            "{name:?} names no one field of {}",
+                            message.full_name()
+                        ));
+                    }
+                    if let Slot::Message(message) = &object
                         && let Some(field) = declared_field(message, &name)
-                        && (value.kind() != JsonKind::Null || takes_null(&field.kind()))
+                        && (value.kind() != JsonKind::Null || takes_null(&field))
                         && !fields.insert(field.number())
                     {
                         return Err(format!("{} is given twice", field.full_name()));
@@ -809,12 +918,40 @@ fn check_members(root: Slot, value: JsonRef<'_>) -> Result<(), String> {
                     }
                 }
             }
+            (Slot::Message(message), JsonKind::String) => {
+                if let Some(text) = value.as_str() {
+                    check_text(message.full_name(), &text)?;
+                }
+            }
             (Slot::List(element), JsonKind::Array) if !matches!(**element, Slot::Opaque) => {
                 let elements = value.elements().expect("array elements");
                 pending.extend(elements.map(|value| ((**element).clone(), value)));
             }
             _ => {}
         }
+    }
+    Ok(())
+}
+
+/// What the library changes on the way instead of refusing it: digits below a nanosecond, and
+/// `FieldMask` paths that are empty or in the wrong case (GRPC-P-64).
+fn check_text(name: &str, text: &str) -> Result<(), String> {
+    match name {
+        "google.protobuf.Timestamp" | "google.protobuf.Duration" => {
+            let fraction = text.split_once('.').map_or("", |(_, fraction)| fraction);
+            if fraction.bytes().take_while(u8::is_ascii_digit).count() > 9 {
+                return Err(format!("{text:?} is finer than a nanosecond"));
+            }
+        }
+        "google.protobuf.FieldMask" => {
+            if text.contains('_') {
+                return Err("a FieldMask path is written in lowerCamelCase".to_owned());
+            }
+            if !text.is_empty() && text.split(',').any(str::is_empty) {
+                return Err(format!("{text:?} has an empty FieldMask path"));
+            }
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -850,6 +987,12 @@ struct ValueDe<'a> {
 }
 
 impl ValueDe<'_> {
+    /// GRPC-P-39: an object without members is an `Any` with nothing in it.
+    fn is_empty_any(&self) -> bool {
+        matches!(&self.slot, Slot::Message(message) if message.full_name() == ANY)
+            && (self.value.members()).is_some_and(|mut members| members.next().is_none())
+    }
+
     fn nested(&self) -> Result<usize, DeError> {
         let depth = self.depth + 1;
         if depth > MAX_NESTING {
@@ -875,6 +1018,11 @@ impl<'de> de::Deserializer<'de> for ValueDe<'_> {
         };
         if let Some(integral) = integral {
             match exact_in(integral, value) {
+                // The library reads the one name of `NullValue` and null, and no number.
+                Some(Ok(0)) if matches!(&self.slot, Slot::Enum(of) if of.full_name() == NULL_VALUE) =>
+                {
+                    return visitor.visit_unit();
+                }
                 Some(Ok(n)) => return visit_exact(n, visitor),
                 Some(Err(why)) => {
                     return Err(DeError(refusal(
@@ -889,16 +1037,21 @@ impl<'de> de::Deserializer<'de> for ValueDe<'_> {
         // width. A string is otherwise one of the three names JSON has no number for.
         if let Some(width) = self.slot.width() {
             if let Some(token) = value.number_text() {
-                return visit_width(width, token, visitor);
+                // Negative zero is zero (GRPC-P-31).
+                let zero = value.as_number().and_then(|number| number.to_i64()) == Some(0);
+                return visit_width(width, if zero { "0" } else { token }, visitor);
             }
             if value.kind() == JsonKind::String {
                 let text = value.as_str().ok_or_else(DeError::unpaired)?;
                 return match &*text {
                     "NaN" | "Infinity" | "-Infinity" => visitor.visit_str(&text),
-                    _ if exact_numeral(&text) == Err(Inexact::Malformed) => Err(DeError(format!(
-                        "{text:?} is no JSON number, nor NaN, Infinity or -Infinity"
-                    ))),
-                    _ => visit_width(width, &text, visitor),
+                    _ => match exact_numeral(&text) {
+                        Err(Inexact::Malformed) => Err(DeError(format!(
+                            "{text:?} is no JSON number, nor NaN, Infinity or -Infinity"
+                        ))),
+                        Ok(0) => visit_width(width, "0", visitor),
+                        _ => visit_width(width, &text, visitor),
+                    },
                 };
             }
         }
@@ -915,6 +1068,9 @@ impl<'de> de::Deserializer<'de> for ValueDe<'_> {
                 depth: self.nested()?,
                 slot: self.slot.element(),
             }),
+            JsonKind::Object if self.is_empty_any() => visitor.visit_map(
+                de::value::MapDeserializer::new(std::iter::once(("@type", NOTHING))),
+            ),
             JsonKind::Object => visitor.visit_map(Members {
                 members: value.members().expect("object members"),
                 value: None,
@@ -982,14 +1138,13 @@ fn visit_width<'de, V: Visitor<'de>>(
 
 /// Outside integral, enum, float and double positions (free-form `Struct` numbers, or
 /// a field the parser refuses a number for): integers within u64/i64 cross exactly
-/// through the SDK's decimal accessors, however spelled (`7`, `7.0`, `7e0`). Anything
-/// else, and `-0`, is the token read as binary64, which is how the mapping reads a
-/// free-form JSON number; a token beyond binary64 is refused.
+/// through the SDK's decimal accessors, however spelled (`7`, `7.0`, `7e0`, and `-0` as 0).
+/// Anything else is the token read as binary64, which is how the mapping reads a free-form
+/// JSON number; a token beyond binary64 is refused.
 fn visit_number<'de, V: Visitor<'de>>(value: JsonRef<'_>, visitor: V) -> Result<V::Value, DeError> {
     let number = value.as_number().expect("number token");
     let token = value.number_text().expect("number token");
-    let negative_zero = token.starts_with('-') && number.to_i64() == Some(0);
-    if number.is_integer() && !negative_zero {
+    if number.is_integer() {
         if let Some(n) = number.to_u64() {
             return visitor.visit_u64(n);
         }
@@ -1062,13 +1217,17 @@ impl<'de, 'a, I: Iterator<Item = JsonMember<'a>>> MapAccess<'de> for Members<'a,
             {
                 continue;
             }
+            // The library would set a repeated `Value` to its one null.
+            if value.kind() == JsonKind::Null && matches!(self.slot.member(&name), Slot::List(_)) {
+                continue;
+            }
             break (name, value);
         };
         self.value = Some((value, self.slot.member(&name)));
-        // An integral map key crosses as its plain numeral (`1e2` as `100`).
+        // An integral map key crosses as its plain numeral (`01` as `1`).
         let name = match self.slot.key() {
             Some(integral) => Cow::Owned(
-                exact_numeral(&name)
+                map_key_number(&name)
                     .and_then(|n| integral.admits(n))
                     .map_err(|why| {
                         DeError(refusal(format_args!("{} map key", integral.name()), why))
@@ -1238,7 +1397,9 @@ mod tests {
             r#"{"table": {"1": 4294967296}}"#,
             r#"{"table": {"1.5": 1}}"#,
             r#"{"table": {"9223372036854775808": 1}}"#,
+            r#"{"table": {"1": 1, "01": 2}}"#,
             r#"{"table": {"1": 1, "1.0": 2}}"#,
+            r#"{"table": {"1e2": 1}}"#,
             r#"{"table": {"0": 1, "-0": 2}}"#,
             r#"{"named": {"a": {"small": 1e-400}}}"#,
             r#"{"boxed": 9223372036854775807.5}"#,
@@ -1266,10 +1427,12 @@ mod tests {
                 decode(&input).is_err(),
                 "{input}: was read into the message"
             );
+            // A map key may have a sign and leading zeros (GRPC-P-35).
             let input = format!(r#"{{"table": {{"{text}": 1}}}}"#);
-            assert!(
-                decode(&input).is_err(),
-                "{input}: was read into the message"
+            assert_eq!(
+                decode(&input).is_ok(),
+                ["+1", "01", "-01"].contains(&text),
+                "{input}"
             );
         }
     }
@@ -1391,7 +1554,7 @@ mod tests {
         let message = decode(
             r#"{"child": {"big": "9007199254740993e0", "children": [{"wide": 1.8446744073709551615e19}]},
                 "list": [1, "2", 3e0, "-4.0"],
-                "table": {"1": 2, "-3": "4e0", "1e2": 4294967295, "9223372036854775807": 0},
+                "table": {"1": 2, "-3": "4e0", "0100": 4294967295, "9223372036854775807": 0},
                 "named": {"a": {"small": 70e-1}},
                 "boxed": "9007199254740993.0",
                 "counts": [1, "2e0"]}"#,
@@ -1445,8 +1608,8 @@ mod tests {
         let exact = Value::I64(9_007_199_254_740_993);
         for input in [
             r#"{"any": {"@type": "type.googleapis.com/local.numbers.Numbers",
-                "big": "9007199254740993e0", "table": {"1e2": 1}, "color": -0}}"#,
-            r#"{"any": {"big": "9007199254740993e0", "table": {"1e2": 1}, "color": -0,
+                "big": "9007199254740993e0", "table": {"0100": 1}, "color": -0}}"#,
+            r#"{"any": {"big": "9007199254740993e0", "table": {"0100": 1}, "color": -0,
                 "@type": "type.googleapis.com/local.numbers.Numbers"}}"#,
         ] {
             let message = decode(input).unwrap_or_else(|error| panic!("{input}: refused: {error}"));
@@ -1626,9 +1789,9 @@ mod more {
                 "value",
                 exact.clone(),
             ),
-            // The integral-key rewrite (`1e2` as `100`) applies inside Any as well.
+            // The integral-key rewrite (`0100` as `100`) applies inside Any as well.
             (
-                r#"{"any": {"@type": "type.googleapis.com/local.probe.Probe", "table": {"1e2": 1}}}"#,
+                r#"{"any": {"@type": "type.googleapis.com/local.probe.Probe", "table": {"0100": 1}}}"#,
                 Some(PROBE),
                 "table",
                 Value::Map(HashMap::from([(MapKey::I64(100), Value::U32(1))])),
@@ -1722,7 +1885,6 @@ mod more {
 mod width {
     use std::collections::BTreeMap;
 
-    use prost::Message as _;
     use prost_reflect::{MapKey, Value};
 
     use super::*;
@@ -1889,14 +2051,6 @@ mod width {
                 }
             };
             if finite { Bits(bits) } else { Refused }
-        }
-        fn infinity(self, negative: bool) -> Seen {
-            Bits(match (self, negative) {
-                (Float, false) => u64::from(f32::INFINITY.to_bits()),
-                (Float, true) => u64::from(f32::NEG_INFINITY.to_bits()),
-                (Double, false) => f64::INFINITY.to_bits(),
-                (Double, true) => f64::NEG_INFINITY.to_bits(),
-            })
         }
     }
 
@@ -2109,7 +2263,7 @@ mod width {
             field: Float,
             tokens: &["-0", "-0.0", "-0e5"],
             old: Bits(0x8000_0000),
-            width: Bits(0x8000_0000),
+            width: Bits(0x0),
         },
         // Double: one binary64 reading either way, so `old` is `width` throughout.
         Case {
@@ -2227,7 +2381,7 @@ mod width {
             field: Double,
             tokens: &["-0", "-0.0", "-0e5"],
             old: Bits(0x8000_0000_0000_0000),
-            width: Bits(0x8000_0000_0000_0000),
+            width: Bits(0x0),
         },
     ];
 
@@ -2242,6 +2396,8 @@ mod width {
         "f32 2^100+2^76+1",
         "f32 above midpoint 1+2^-24",
         "f32 below midpoint 1+3*2^-24",
+        "f32 negative zero",
+        "f64 negative zero",
     ];
 
     /// The hand decimals and bits, checked by integer and power-of-two arithmetic
@@ -2305,6 +2461,11 @@ mod width {
     fn expected_bits_match_direct_parsing() {
         for case in CASES {
             for token in case.tokens {
+                // Negative zero is zero (GRPC-P-31), which no conversion knows.
+                let token = &token.strip_prefix("-0").map_or(*token, |rest| match rest {
+                    "" | ".0" | "e5" => "0",
+                    _ => token,
+                });
                 assert_eq!(
                     case.field.parsed(token),
                     case.width,
@@ -2315,10 +2476,8 @@ mod width {
         }
     }
 
-    /// Every number-token spelling stores the field-width value. The quoted spelling,
-    /// which only ever reached the parser's own field-width reading, agrees wherever
-    /// that value is finite. Past the range it is stored as an infinity of the
-    /// token's sign: a known gap, pinned so that a change shows.
+    /// Every number-token spelling stores the field-width value, and the quoted spelling
+    /// the same, refusals included.
     #[test]
     fn number_tokens_read_once_at_field_width() {
         let mut wrong = Vec::new();
@@ -2332,10 +2491,7 @@ mod width {
                     ));
                 }
                 let quoted = observe(case.field, &format!("\"{token}\""));
-                let expected = match case.width {
-                    Refused => case.field.infinity(token.starts_with('-')),
-                    finite => finite,
-                };
+                let expected = case.width;
                 if quoted != expected {
                     wrong.push(format!(
                         "{}: \"{token}\" -> {quoted:?}, expected {expected:?}",
@@ -2348,7 +2504,8 @@ mod width {
     }
 
     /// Where field width parts from the old reading, by the table alone: three rows
-    /// newly accepted, three rounded differently, none newly refused.
+    /// newly accepted, three rounded differently, negative zero without its sign, none newly
+    /// refused.
     #[test]
     fn where_field_width_parts_from_the_old_reading() {
         let (mut accepted, mut rounded, mut refused) = (Vec::new(), Vec::new(), Vec::new());
@@ -2386,7 +2543,6 @@ mod width {
             16_777_216.0,
             f32::MIN_POSITIVE,
             f32::from_bits(1),
-            -0.0,
             f32::MAX,
             f32::MIN,
         ];
@@ -2400,7 +2556,6 @@ mod width {
             9_007_199_254_740_992.0,
             f64::MIN_POSITIVE,
             f64::from_bits(1),
-            -0.0,
             f64::MAX,
             f64::MIN,
         ];
@@ -2455,9 +2610,8 @@ mod width {
 
     /// Every `float` position (singular under both names, repeated, map value,
     /// `FloatValue`, nested, and `Any` payloads with `@type` first or last, a wrapper
-    /// payload, and an `Any` in an `Any`) reads a number token at binary32. Quoted
-    /// forms are the parser's in each: the special values and, a known gap, an
-    /// overflowing numeral as infinity.
+    /// payload, and an `Any` in an `Any`) reads a number token at binary32, quoted or not,
+    /// and the special values.
     #[test]
     fn every_float_position_reads_at_binary32() {
         let positions: &[(&str, Read)] = &[
@@ -2505,7 +2659,7 @@ mod width {
             (r#""Infinity""#, Bits(0x7F80_0000)),
             (r#""-Infinity""#, Bits(0xFF80_0000)),
             (r#""NaN""#, Nan),
-            (r#""1e39""#, Bits(0x7F80_0000)),
+            (r#""1e39""#, Refused),
         ];
         let wrong = across(positions, &values);
         assert!(wrong.is_empty(), "{wrong:#?}");
@@ -2542,7 +2696,7 @@ mod width {
             ),
             (r#""-Infinity""#, Bits(0xFFF0_0000_0000_0000)),
             (r#""NaN""#, Nan),
-            (r#""1e309""#, Bits(0x7FF0_0000_0000_0000)),
+            (r#""1e309""#, Refused),
         ];
         let wrong = across(positions, &values);
         assert!(wrong.is_empty(), "{wrong:#?}");
@@ -2599,7 +2753,6 @@ mod width {
 mod map_choice {
     use std::collections::BTreeMap;
 
-    use prost::Message as _;
     use prost_reflect::{MapKey, Value};
 
     use super::*;
@@ -3032,8 +3185,6 @@ mod map_choice {
 mod enum_imports {
     use std::collections::BTreeMap;
 
-    use prost::Message as _;
-
     use super::*;
 
     /// `case.proto` with its imports left open. Here `Shade` means `demo.cart.Shade`.
@@ -3179,7 +3330,6 @@ mod enum_imports {
 /// prost-reflect 0.16.5 alone refuses the set; `src/imports.rs` makes it buildable.
 #[cfg(test)]
 mod enum_compiled_json {
-    use prost::Message as _;
     use prost_types::FileDescriptorSet;
 
     use super::*;
@@ -3283,7 +3433,6 @@ mod enum_compiled_json {
 /// `oneof` or `Any`. No OBI, `resolve` or RPC is involved.
 #[cfg(test)]
 mod value_gaps {
-    use prost::Message as _;
 
     use super::*;
 
@@ -3511,7 +3660,6 @@ mod value_gaps {
 mod value_presence {
     use std::collections::BTreeMap;
 
-    use prost::Message as _;
     use prost_types::value::Kind as Held;
 
     use super::*;

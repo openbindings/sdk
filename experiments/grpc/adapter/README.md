@@ -23,7 +23,7 @@ identifier included.
 | `src/google_protobuf.binpb` | The files under `google/protobuf/` that protobuf distributes, for reading `content` and for imports a set leaves out. |
 | `src/discover.rs` | Offline catalog and drift reports. Never dials and never edits a document. |
 | `src/protojson.rs` | ProtoJSON between SDK `JsonValue`s and `DynamicMessage`s, with no JSON text. Its test module `map_choice` covers a map and a real `oneof`, in memory; `enum_imports` covers [enum values behind public imports](#enum-values-behind-public-imports), `enum_compiled_json` covers [JSON for the compiled set](#json-for-the-compiled-set), `value_gaps` covers [map keys, field masks and other value forms](#map-keys-field-masks-and-other-value-forms), and `value_presence` covers [JSON null and presence](#json-null-and-presence). |
-| `src/protojson_oracle.rs`, `tests/oracle/` | Test only: what protobuf's own C++ and Go libraries answer to the same values, and the kind's own rows. |
+| `src/protojson_oracle.rs`, `tests/oracle/` | Test only: what protobuf's own C++ library answers to the same values, where this crate departs from it and why, and the kind's own rows. |
 | `tests/editions.rs`, `tests/editions/` | Sets protoc wrote in every syntax and mixed, and sets no compiler writes. |
 | `src/protojson_examples.rs` | Test only: ordinary values through that conversion, both ways, in memory. |
 | `src/address.rs` | GRPC-D-02 dial-address grammar. |
@@ -220,7 +220,14 @@ All of these are refused before dispatch unless noted:
 - Proxies; connection reuse between calls.
 - Any descriptor set carrying a file with an explicitly empty `syntax`. The whole set is
   withheld, because prost-reflect 0.16.5 cannot build it.
-- A method that reaches a message set or a message of an edition after 2024.
+- A method that reaches a message set, a message of an edition after 2024, or a file whose import
+  the set does not have. A type that only such a file's `import public` would make visible still
+  refuses the whole set.
+- A response whose field arrives with another wire type than the schema gives it. Protobuf takes that
+  for an unknown field; prost-reflect refuses the message.
+- A number other than 0 for a `google.protobuf.NullValue`.
+- **Answered otherwise:** when a response sets one field or `oneof` twice and the last value is one its
+  closed enum does not declare, the earlier value is lost too.
 - Custom options are dropped from a set, whatever their value.
 - **Wider than its cause:** a carried set that prost-reflect's pool builder rejects,
   such as one with a dangling type reference, refuses every binding of that source.
