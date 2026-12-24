@@ -24,7 +24,10 @@ pub(super) fn inclusion(
     // Prepare root membership once, retaining n log n work for finite sets.
     let checker = Literal::new(receiver, source.len(), depth, attempt)?;
     for value in source {
-        if !attempt.scratch(|attempt| checker.accepts(value, depth, attempt))? {
+        let accepted = attempt.scratch(|attempt| checker.accepts(value, depth, attempt));
+        // The addresses it was kept by hold for this value alone.
+        attempt.forget_literals();
+        if !accepted? {
             return Ok(false);
         }
     }
@@ -32,6 +35,8 @@ pub(super) fn inclusion(
 }
 
 struct Literal<'a> {
+    // The address of a shared receiver.
+    shared: Option<usize>,
     map: Option<&'a Object>,
     membership: Option<Membership<'a>>,
     only_finite: bool,
@@ -67,7 +72,12 @@ impl<'a> Literal<'a> {
         let only_finite = map.is_some_and(|map| {
             constraints(map).all(|(key, _)| is(key, "const") || is(key, "enum"))
         });
+        let shared = match schema {
+            Value::Shared(target) => Some(Arc::as_ptr(target).addr()),
+            _ => None,
+        };
         Ok(Self {
+            shared,
             map,
             membership,
             only_finite,
@@ -75,6 +85,25 @@ impl<'a> Literal<'a> {
     }
 
     fn accepts(
+        &self,
+        value: &Value,
+        depth: usize,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<bool, Failure> {
+        let Some(shared) = self.shared else {
+            return self.decide(value, depth, attempt);
+        };
+        let key = (std::ptr::from_ref(value).addr(), shared);
+        if let Some(accepted) = attempt.known_literal(key, depth)? {
+            return Ok(accepted);
+        }
+        let (height, accepted) =
+            attempt.within(depth, |attempt| self.decide(value, depth, attempt))?;
+        attempt.keep_literal(key, height, accepted);
+        Ok(accepted)
+    }
+
+    fn decide(
         &self,
         value: &Value,
         depth: usize,
@@ -116,7 +145,7 @@ impl<'a> Literal<'a> {
                 if !length(map, "minItems", "maxItems", values.len(), attempt)? {
                     return Ok(false);
                 }
-                if let Some(items) = get(map, "items") {
+                if let Some(items) = shared_value(map, "items") {
                     let checker = Self::new(items, values.len(), depth + 1, attempt)?;
                     for value in values {
                         if !checker.accepts(value, depth + 1, attempt)? {
@@ -214,7 +243,7 @@ fn object_members(
             return Ok(false);
         }
     }
-    let additional = get(map, "additionalProperties")
+    let additional = shared_value(map, "additionalProperties")
         .map(|schema| Literal::new(schema, values.len(), depth + 1, attempt))
         .transpose()?;
     for (name, value) in values {

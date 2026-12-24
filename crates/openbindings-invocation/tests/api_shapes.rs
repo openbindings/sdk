@@ -214,7 +214,8 @@ async fn third_party_invocation_preserves_operation_codes_and_local_admission() 
         let call = EmptyInvoker
             .invoke(OperationRequest::operation(empty.clone(), name), cancel())
             .unwrap();
-        let (_, mut output) = call.split();
+        let (mut input, mut output) = call.split();
+        input.close();
         let Some(OutputEvent::Error(error)) = output.next().await else {
             panic!("terminal")
         };
@@ -233,7 +234,8 @@ async fn public_constructor_is_lazy_cancellable_and_keeps_limits_optional() {
     .unwrap();
     assert_eq!(starts.get(), 0);
     control.cancel();
-    let (_, mut output) = call.split();
+    let (mut input, mut output) = call.split();
+    input.close();
     assert!(matches!(output.next().await,Some(OutputEvent::Error(e)) if e.code()=="ERR_CANCELLED"));
     assert_eq!(starts.get(), 0);
     let mut invalid = InvocationLimits::default();
@@ -284,7 +286,8 @@ async fn public_constructor_cancels_before_dropping_started_work() {
         },
     )
     .unwrap();
-    let (_, mut output) = call.split();
+    let (mut input, mut output) = call.split();
+    input.close();
     {
         let mut next = Box::pin(output.next());
         assert!(

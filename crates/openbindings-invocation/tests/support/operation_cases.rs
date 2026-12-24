@@ -181,10 +181,11 @@ async fn missing_binding_is_terminal_but_empty_key_is_local() {
             .kind(),
         BoundaryFailureKind::Carrier(error) if error.kind() == CarrierErrorKind::EmptyString("binding")
     ));
-    let (_, mut output) = client
+    let (mut input, mut output) = client
         .invoke(BindingRequest::new(document("{}"), "missing"), control())
         .unwrap()
         .split();
+    input.close();
     assert_eq!(code(output.next().await), "ERR_BINDING_NOT_FOUND");
     assert_eq!(provider.calls.load(Ordering::Relaxed), 0);
 }
@@ -195,7 +196,8 @@ async fn explicit_operation_binding_bypasses_selection_support() {
     let client = DefaultOperationInvoker::new(&provider);
     let request = OperationRequest::binding(document("{}"), "a");
     let selected = client.select(&request.interface, &request.address).unwrap();
-    let (_, mut output) = client.invoke(request, control()).unwrap().split();
+    let (mut input, mut output) = client.invoke(request, control()).unwrap().split();
+    input.close();
     assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
     assert_eq!(
         provider.seen.lock().unwrap().as_ref().unwrap().binding,
@@ -217,7 +219,8 @@ async fn all_selection_keys_are_checked_before_any_support_query() {
                 .code(),
             "ERR_BINDING_NOT_FOUND"
         );
-        let (_, mut output) = client.invoke(request, control()).unwrap().split();
+        let (mut input, mut output) = client.invoke(request, control()).unwrap().split();
+        input.close();
         assert_eq!(code(output.next().await), "ERR_BINDING_NOT_FOUND");
     }
     assert_eq!(provider.queries.load(Ordering::Relaxed), 0);
@@ -236,12 +239,14 @@ async fn aliases_ordered_selection_and_ambiguity_follow_caller_policy() {
             .code(),
         "ERR_BINDING_SELECTION_REQUIRED"
     );
-    let (_, mut output) = client.invoke(request, control()).unwrap().split();
+    let (mut input, mut output) = client.invoke(request, control()).unwrap().split();
+    input.close();
     assert_eq!(code(output.next().await), "ERR_BINDING_SELECTION_REQUIRED");
     let request = OperationRequest::selection(doc, "alias", vec!["b".into(), "a".into()]);
     let selected = client.select(&request.interface, &request.address).unwrap();
     assert_eq!(selected.operation().key(), "echo");
-    let (_, mut output) = client.invoke(request, control()).unwrap().split();
+    let (mut input, mut output) = client.invoke(request, control()).unwrap().split();
+    input.close();
     assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
     assert_eq!(provider.seen.lock().unwrap().as_ref().unwrap().binding, "b");
     assert_eq!(selected.key(), "b");
@@ -255,17 +260,19 @@ async fn aliases_ordered_selection_and_ambiguity_follow_caller_policy() {
             .code(),
         "ERR_OPERATION_NOT_FOUND"
     );
-    let (_, mut missing) = client.invoke(request, control()).unwrap().split();
+    let (mut input, mut missing) = client.invoke(request, control()).unwrap().split();
+    input.close();
     assert_eq!(code(missing.next().await), "ERR_OPERATION_NOT_FOUND");
     assert_eq!(provider.calls.load(Ordering::Relaxed), before_calls);
     assert_eq!(provider.queries.load(Ordering::Relaxed), before_queries);
-    let (_, mut duplicate) = client
+    let (mut input, mut duplicate) = client
         .invoke(
             OperationRequest::selection(document("{}"), "echo", vec!["a".into(), "a".into()]),
             control(),
         )
         .unwrap()
         .split();
+    input.close();
     assert!(matches!(
         duplicate.next().await,
         Some(OutputEvent::Complete)
@@ -296,13 +303,14 @@ async fn input_mismatch_is_delivered_unchanged() {
 async fn an_output_that_fails_its_schema_is_delivered_unchanged_and_the_call_completes() {
     let provider = Provider::new(Mode::Outputs);
     let client = DefaultOperationInvoker::new(&provider);
-    let (_, mut output) = client
+    let (mut input, mut output) = client
         .invoke(
             OperationRequest::binding(document(r#"{"output":{"type":"integer"}}"#), "a"),
             control(),
         )
         .unwrap()
         .split();
+    input.close();
     assert!(matches!(output.next().await, Some(OutputEvent::Output(value)) if value.text() == "1"));
     assert!(matches!(output.next().await,Some(OutputEvent::Output(x)) if x.text()==r#""bad""#));
     assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
@@ -479,10 +487,11 @@ async fn cancelled_before_first_poll_never_constructs_provider_work() {
     let provider = Provider::new(Mode::Park);
     let client = &provider;
     let cancel = control();
-    let (_, mut output) = client
+    let (mut input, mut output) = client
         .invoke(BindingRequest::new(document("{}"), "a"), cancel.clone())
         .unwrap()
         .split();
+    input.close();
     cancel.cancel();
     assert_eq!(code(output.next().await), "ERR_CANCELLED");
     assert_eq!(provider.calls.load(Ordering::Relaxed), 0);
@@ -554,7 +563,7 @@ fn current_wire_addressing_is_closed_and_preserves_exact_values() {
 async fn declared_schemas_allow_empty_exchanges_even_when_unresolvable() {
     let provider = Provider::new(Mode::Empty);
     let client = DefaultOperationInvoker::new(&provider);
-    let (_, mut output) = client
+    let (mut input, mut output) = client
         .invoke(
             OperationRequest::binding(
                 document(r#"{"input":false,"output":{"$ref":"https://absent.test/schema"}}"#),
@@ -564,6 +573,7 @@ async fn declared_schemas_allow_empty_exchanges_even_when_unresolvable() {
         )
         .unwrap()
         .split();
+    input.close();
     assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
 }
 
@@ -699,7 +709,8 @@ async fn empty_operation_addresses_resolve_as_absent_names() {
                 .as_deref(),
             Some("")
         );
-        let (_, mut output) = client.invoke(request.clone(), control()).unwrap().split();
+        let (mut input, mut output) = client.invoke(request.clone(), control()).unwrap().split();
+        input.close();
         let Some(OutputEvent::Error(error)) = output.next().await else {
             panic!("terminal")
         };

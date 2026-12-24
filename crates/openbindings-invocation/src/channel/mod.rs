@@ -254,10 +254,27 @@ impl Shared {
             }
             Self::finish_locked(&mut state, outcome, finding)
         };
+        self.announce_terminal(released);
+        true
+    }
+    fn announce_terminal(&self, released: VecDeque<JsonValue>) {
         drop(released);
         self.local.cancel();
         self.notify();
-        true
+    }
+    /// The caller's handle is gone. Input that is still open broke off, which is
+    /// never the end of input, so the attempt is cancelled. One lock covers the
+    /// check and the terminal: a provider sees open input or a cancelled call.
+    fn abandon_input(&self) {
+        let released = {
+            let mut state = self.state.lock().unwrap();
+            // Every terminal also closes provider input.
+            if state.caller_closed || state.provider_closed {
+                return;
+            }
+            Self::finish_locked(&mut state, Err(InvocationError::cancelled()), None)
+        };
+        self.announce_terminal(released);
     }
     fn close_input(&self, provider: bool) {
         let released = {
@@ -329,7 +346,7 @@ impl Shared {
 /// ```
 ///
 /// Explicitly dropping an invocation is allowed, for example when abandoning an
-/// attempt before it starts. Dropping its input half closes input normally.
+/// attempt before it starts.
 ///
 /// ```
 /// #![deny(unused_must_use)]
@@ -397,7 +414,9 @@ impl<F: Future<Output = Outcome>> Invocation<F> {
         self
     }
     /// Split the bounded input owner from the provider-driving output owner.
-    /// Poll both halves concurrently in the caller's chosen runtime.
+    /// Poll both halves concurrently in the caller's chosen runtime. To send no
+    /// value, still bind the input half and [close](InvocationInput::close) it:
+    /// `let (_, output)` drops it at once, which cancels the call.
     pub fn split(self) -> (InvocationInput, InvocationOutput<F>) {
         (self.input, self.output)
     }
@@ -449,6 +468,32 @@ impl InvocationControl {
 }
 
 /// Sole caller input owner. This type carries no provider future.
+///
+/// Only [`close`](Self::close) finishes input. Dropping this handle before that
+/// says that the input broke off, and cancels the call: output ends with
+/// `ERR_CANCELLED`, and accepted values that the provider has not received are
+/// released. A sending task that owns the handle therefore needs no cleanup when
+/// it returns early:
+///
+/// ```
+/// use openbindings::JsonValue;
+/// use openbindings_invocation::InvocationInput;
+///
+/// async fn send_lines(
+///     mut input: InvocationInput,
+///     lines: impl Iterator<Item = std::io::Result<String>>,
+/// ) -> Result<(), Box<dyn std::error::Error>> {
+///     for line in lines {
+///         // Each `?` that returns here drops `input`, which cancels the call.
+///         input.send(JsonValue::parse(line?)?).await?;
+///     }
+///     input.close(); // Every value was sent, so the input is finished.
+///     Ok(())
+/// }
+/// ```
+///
+/// Dropping the handle changes nothing after `close`, after the provider stopped
+/// taking input, or after the call ended.
 pub struct InvocationInput {
     shared: Arc<Shared>,
 }
@@ -466,7 +511,7 @@ impl InvocationInput {
     /// # Errors
     /// Returns Closed after either input half closes, or ValueTooLarge for an
     /// oversized submission that was not accepted. A size rejection does not
-    /// close input. If you stop sending, close or drop the sender so a
+    /// close input. After the last value, call [`close`](Self::close) so a
     /// provider waiting for end of input can finish.
     pub async fn send(&mut self, value: JsonValue) -> Result<(), WriteError> {
         if self
@@ -503,7 +548,8 @@ impl InvocationInput {
         })
         .await
     }
-    /// Idempotently stop new submissions; already accepted input still drains.
+    /// Finish input. Idempotently stops new submissions; already accepted input
+    /// still drains.
     pub fn close(&mut self) {
         self.shared.close_input(false);
     }
@@ -528,7 +574,7 @@ impl InvocationInput {
 }
 impl Drop for InvocationInput {
     fn drop(&mut self) {
-        self.shared.close_input(false);
+        self.shared.abandon_input();
     }
 }
 

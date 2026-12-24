@@ -274,7 +274,7 @@ impl Plan {
         self.evaluate_within(value, detail, control, attempt, self.allowance())
     }
     /// Evaluate after the compiled lane charged `used` evaluation work units
-    /// to this invocation's allowance.
+    /// to this evaluation's allowance.
     pub(super) fn evaluate_after(
         &self,
         value: &JsonValue,

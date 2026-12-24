@@ -218,7 +218,8 @@ async fn challenge_never_replays_the_other_binding() {
         .unwrap();
     assert_eq!(provider.preflights.load(Ordering::Relaxed), 1);
     assert_eq!(provider.calls.load(Ordering::Relaxed), 0);
-    let (_, mut output) = client.invoke(request, control()).unwrap().split();
+    let (mut input, mut output) = client.invoke(request, control()).unwrap().split();
+    input.close();
     assert!(
         matches!(output.next().await, Some(OutputEvent::Error(error)) if error.context_required().is_some())
     );

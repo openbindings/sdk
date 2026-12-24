@@ -245,7 +245,8 @@ async fn malformed_kind_data_missing_binding_cancellation_and_limits() {
                 CancellationToken::new(),
             )
             .unwrap();
-        let (_, mut output) = call.split();
+        let (mut input, mut output) = call.split();
+        input.close();
         assert!(
             matches!(output.next().await, Some(OutputEvent::Error(error)) if error.code() == code)
         );
@@ -264,7 +265,8 @@ async fn malformed_kind_data_missing_binding_cancellation_and_limits() {
     let call = Memory
         .invoke(BindingRequest::new(interface.clone(), "b"), cancelled)
         .unwrap();
-    let (_, mut output) = call.split();
+    let (mut input, mut output) = call.split();
+    input.close();
     assert!(
         matches!(output.next().await, Some(OutputEvent::Error(error)) if error.code() == "ERR_CANCELLED")
     );
@@ -413,7 +415,8 @@ fn local_future_is_dropped_without_async_cleanup_and_send_composition_remains_av
             external.clone(),
         )
         .unwrap();
-    let (_, mut output) = call.split();
+    let (mut input, mut output) = call.split();
+    input.close();
     let mut cx = Context::from_waker(Waker::noop());
     let mut next = Box::pin(output.next());
     assert!(next.as_mut().poll(&mut cx).is_pending());

@@ -99,6 +99,34 @@ fn directional_required_subset_work_grows_no_faster_than_n_log_n() {
 }
 
 #[test]
+fn a_schema_named_twice_at_each_level_costs_no_more_than_its_pairs() {
+    let graph = |levels: usize, leaf: &str| {
+        let mut definitions = format!(r#""S0":{leaf}"#);
+        for n in 1..=levels {
+            let below = format!(r##"{{"$ref":"#/$defs/S{}"}}"##, n - 1);
+            definitions.push_str(&format!(r#","S{n}":{{"anyOf":[{below},{below}]}}"#));
+        }
+        schema(format!(
+            r##"{{"$ref":"#/$defs/S{levels}","$defs":{{{definitions}}}}}"##
+        ))
+    };
+    let mut previous = None;
+    for levels in [10, 20, 40] {
+        let work = minimum_work(
+            &graph(levels, r#"{"type":"string"}"#),
+            &graph(levels, r#"{"type":["string","null"]}"#),
+        );
+        println!("twice named: levels={levels}, minimum max_work={work}");
+        if let Some(before) = previous {
+            // Each pair, at each depth it is met: quadratic. One path at a
+            // time would grow about 1,000 times from 10 levels to 20.
+            assert!(work <= 5 * before, "{work} > 5 * {before}");
+        }
+        previous = Some(work);
+    }
+}
+
+#[test]
 fn large_directional_comparison_returns_cancelled_with_bounded_extra_polls() {
     struct CancelOnPoll {
         polls: AtomicUsize,

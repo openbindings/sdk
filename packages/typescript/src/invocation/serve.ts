@@ -133,8 +133,9 @@ function admitted(invoke: () => unknown): Invocation | "refused" | undefined {
  * ERR_EXECUTION_FAILED, never the peer's: unusable host configuration or
  * limits, an `admit` callback or invoker that throws, an invoker that refuses
  * the request, or one that returns no lifecycle Invocation. A rejected carrier
- * read is ERR_TRANSPORT_CLOSED; aborting `end.signal` is cancellation and ends
- * the exchange without another frame. Resolves once the exchange is over: a terminal frame is written,
+ * read, or undefined while input is still open, is ERR_TRANSPORT_CLOSED; aborting
+ * `end.signal` says that the exchange is gone, cancels the attempt and writes no
+ * further frame. Resolves once the exchange is over: a terminal frame is written,
  * the carrier closes or fails, or `end.signal` aborts. Nothing ends it on garbage
  * collection, so a host must abort `end.signal` when its connection goes away:
  * an attempt waiting on a carrier that neither answers nor aborts stays pending
@@ -247,9 +248,11 @@ async function relay(
       // After settlement no further frame is acted on, and reading stops.
       if (call.control.outcome() !== undefined) return;
       if (text === undefined) {
-        // An aborted exchange is cancellation (FrameServerEnd.signal); a clean end of input is half-close.
+        // An aborted exchange is cancellation (FrameServerEnd.signal).
         if (lost.aborted) call.control.cancel();
-        else call.input.close();
+        // Undefined is no evidence that the caller finished: a dead peer's connection can end like a finished
+        // one, and a carrier that saw the caller finish returned a close frame. After either closure it says nothing.
+        else if (!call.input.isClosed) fail(InvocationError.transportClosed());
         return;
       }
       if (
@@ -262,6 +265,9 @@ async function relay(
         return fail(InvocationError.executionFailed());
       }
       const next = decodeInputFrame(text);
+      // After either closure, a text the frame scanner refuses as a whole is dropped, as a late value is.
+      if (isBoundaryFailure(next) && next.pointer === "" && call.input.isClosed)
+        continue;
       if (isBoundaryFailure(next) || next.kind === "open")
         return fail(InvocationError.frameProtocol());
       if (next.kind === "close") {

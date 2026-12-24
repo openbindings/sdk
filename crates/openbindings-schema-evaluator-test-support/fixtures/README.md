@@ -1,7 +1,7 @@
 # Evaluator qualification inputs
 
 The suite carries forward the adjudication made against spec `c1419c9` and
-interfaces `5006884`. Its current pins are spec `7f9d9b69` and interfaces
+interfaces `5006884`. Its current pins are spec `fb14d9f6` and interfaces
 `c86799a3` (see `alignment.json`). All 1,566 historical case identities remain accounted for: 1,546 value
 cases in 486 groups, and 20 exact original negative document-admission witnesses.
 The four retained supplied-resource reexpressions keep their original documents

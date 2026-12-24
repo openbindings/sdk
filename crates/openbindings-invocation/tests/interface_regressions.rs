@@ -123,7 +123,8 @@ async fn borrowed_generic_provider_futures_are_send_without_static_configuration
         send_preflight(&client, request()).await.unwrap_err().code(),
         configured_code
     );
-    let (_, mut output) = send_invocation(&client, request()).split();
+    let (mut input, mut output) = send_invocation(&client, request()).split();
+    input.close();
     assert_eq!(terminal(output.next().await).code(), configured_code);
 }
 async fn check_forwarding<P: BindingInvoker + CanActOnKind>(
@@ -141,7 +142,8 @@ async fn check_forwarding<P: BindingInvoker + CanActOnKind>(
         panic!("prediction")
     };
     assert_eq!(challenge.value().value().text(), expected);
-    let (_, mut output) = binding.invoke(request(), cancel()).unwrap().split();
+    let (mut input, mut output) = binding.invoke(request(), cancel()).unwrap().split();
+    input.close();
     assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
     drop(output);
     let operation = DefaultOperationInvoker::new(provider);
@@ -155,10 +157,11 @@ async fn check_forwarding<P: BindingInvoker + CanActOnKind>(
         prediction.challenge.unwrap().value().value().text(),
         expected
     );
-    let (_, mut output) = operation
+    let (mut input, mut output) = operation
         .invoke(OperationRequest::binding(doc("{}"), "b"), cancel())
         .unwrap()
         .split();
+    input.close();
     let frame = output.next_frame().await.unwrap();
     assert_eq!(frame.binding.as_deref(), Some("b"));
     assert!(matches!(frame.event, OutputEvent::Complete));
@@ -183,28 +186,31 @@ async fn pointer_forwarding_preserves_separate_preflight_hooks() {
 async fn unsupported_ordered_selection_is_not_found_but_explicit_binding_is_attempted() {
     let provider = Provider::new(None);
     let client = DefaultOperationInvoker::new(&provider);
-    let (_, mut output) = client
+    let (mut input, mut output) = client
         .invoke(
             OperationRequest::selection(doc("{}"), "o", vec!["b".into()]),
             cancel(),
         )
         .unwrap()
         .split();
+    input.close();
     assert_eq!(
         terminal(output.next().await).code(),
         "ERR_BINDING_NOT_FOUND"
     );
-    let (_, mut output) = client
+    let (mut input, mut output) = client
         .invoke(OperationRequest::binding(doc("{}"), "b"), cancel())
         .unwrap()
         .split();
+    input.close();
     assert!(matches!(output.next().await, Some(OutputEvent::Complete)));
 }
 #[tokio::test]
 async fn independent_provider_output_after_settlement_reports_the_terminal() {
     let provider = Provider::new(Some("ERR_REFUSED"));
     let client = &provider;
-    let (_, mut output) = client.invoke(request(), cancel()).unwrap().split();
+    let (mut input, mut output) = client.invoke(request(), cancel()).unwrap().split();
+    input.close();
     assert_eq!(terminal(output.next().await).code(), "ERR_REFUSED");
     let mut sender = provider.output.lock().unwrap().take().unwrap();
     assert_eq!(
@@ -236,7 +242,8 @@ async fn refusal_diagnostic_is_local_to_the_binding_or_operation_attempt() {
         reported: bool,
     ) {
         let control = call.control();
-        let (_, mut output) = call.split();
+        let (mut input, mut output) = call.split();
+        input.close();
         let OutputFrame { binding, event } = output.next_frame().await.unwrap();
         assert_eq!(binding.as_deref(), selected);
         let OutputEvent::Error(error) = event else {
@@ -301,7 +308,8 @@ fn split_provider_handles_replace_the_diagnostic_until_cancellation() {
         pending()
     })
     .unwrap();
-    let (_, mut output) = call.split();
+    let (mut input, mut output) = call.split();
+    input.close();
     let control = output.control();
     assert!(
         pin!(output.next())
@@ -325,7 +333,8 @@ async fn an_operation_invoker_relays_an_output_it_did_not_validate() {
         io.send(json("3")).await
     })
     .unwrap();
-    let (_, mut output) = call.split();
+    let (mut input, mut output) = call.split();
+    input.close();
     let mut seen = Vec::new();
     while let Some(event) = output.next().await {
         seen.push(match event {
@@ -348,11 +357,14 @@ async fn refused_reason_data_is_preserved_through_checked_invoke_and_preflight()
         let mut provider = Provider::new(Some("ERR_REFUSED"));
         provider.data = data.clone();
         let operation = DefaultOperationInvoker::new(&provider);
-        let (_, mut binding_output) = provider.invoke(request(), cancel()).unwrap().split();
-        let (_, mut operation_output) = operation
+        let (mut binding_input, mut binding_output) =
+            provider.invoke(request(), cancel()).unwrap().split();
+        binding_input.close();
+        let (mut operation_input, mut operation_output) = operation
             .invoke(OperationRequest::binding(doc("{}"), "b"), cancel())
             .unwrap()
             .split();
+        operation_input.close();
         for error in [
             terminal(binding_output.next().await),
             provider
@@ -394,16 +406,18 @@ async fn only_current_operation_owned_codes_are_reserved_at_provider_boundary() 
         let operation = DefaultOperationInvoker::new(&provider);
         let call = binding.invoke(request(), cancel()).unwrap();
         let evidence = call.control();
-        let (_, mut output) = call.split();
+        let (mut input, mut output) = call.split();
+        input.close();
         assert_eq!(terminal(output.next().await).code(), "ERR_EXECUTION_FAILED");
         assert_eq!(
             evidence.boundary_failure().unwrap().kind(),
             openbindings_invocation::BoundaryFailureKind::ReservedProviderCode
         );
-        let (_, mut output) = operation
+        let (mut input, mut output) = operation
             .invoke(OperationRequest::binding(doc("{}"), "b"), cancel())
             .unwrap()
             .split();
+        input.close();
         assert_eq!(terminal(output.next().await).code(), "ERR_EXECUTION_FAILED");
         assert_eq!(
             binding
@@ -432,7 +446,8 @@ async fn only_current_operation_owned_codes_are_reserved_at_provider_boundary() 
         "example.application",
     ] {
         let client = Provider::new(Some(code));
-        let (_, mut output) = client.invoke(request(), cancel()).unwrap().split();
+        let (mut input, mut output) = client.invoke(request(), cancel()).unwrap().split();
+        input.close();
         assert_eq!(terminal(output.next().await).code(), code);
         assert_eq!(
             client
@@ -544,7 +559,8 @@ fn post_terminal_precedence<F: Future<Output = Result<(), InvocationError>>>(
     };
     let mut cx = Context::from_waker(Waker::noop());
     let control = call.control();
-    let (_, mut output) = call.split();
+    let (mut input, mut output) = call.split();
+    input.close();
     assert!(pin!(output.next()).as_mut().poll(&mut cx).is_pending());
     let mut sender = published.lock().unwrap().take().unwrap();
     {

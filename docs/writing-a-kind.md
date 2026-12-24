@@ -11,7 +11,7 @@ A Rust kind implementation supplies the protocol behavior through the SDK's
 optional interface traits. The project calls packaged kind implementations kind
 adapters, such as the OpenAPI kind adapter. The application
 constructs it with host configuration, chooses which binding to invoke or source
-to pull, supplies runtime context, and decides which document edits to adopt.
+to pull, supplies context, and decides which document edits to adopt.
 The SDK supplies checked calls and exact JSON. Applications supply kind-specific
 transports, credential storage and routing, and decide retries.
 
@@ -383,7 +383,7 @@ implements it for two local kinds. Its hook accepts a
 `CheckSourceRequest` containing `{kind, data?, context?}` and returns a
 `CheckResult` or `CheckFailure`. A `CheckResult::Checked` carries the source
 entry the kind stands behind, possibly completed or normalized as its rules
-allow. It excludes runtime context. It changes no document and performs none
+allow. It excludes the request's context. It changes no document and performs none
 of the source's operations. Disclose any execution needed to check it before
 the application calls `check_source`. The SDK checks carrier size and matching
 request/response kinds; availability, trust and kind-specific validity remain
@@ -663,7 +663,7 @@ See also the [API reference](api-reference.md).
 An OpenAPI, AsyncAPI or MCP artifact is not itself a JSON Schema resource.
 A reference such as `https://example.test/openapi.json#/components/schemas/Node`
 has undefined results under
-[specification section 7.5](https://github.com/openbindings/spec/blob/7f9d9b6980325d4ad90e7696ff857af7a2d15cf2/openbindings.md#75-notes-and-examples-informative).
+[specification section 7.5](https://github.com/openbindings/spec/blob/fb14d9f6d3464ad6b910a1fa493f456f8f3298ad/openbindings.md#75-notes-and-examples-informative).
 Extract and translate the schema before the SDK evaluates or references it.
 Two routes are shown in the compiled
 [schema placement example](../examples/kind-adapter/tests/exact_data.rs):
@@ -697,7 +697,7 @@ kind and exact data, with absent data distinct from JSON null. Changing any of
 these starts with no kept context; acquire what the producer asks for again.
 
 Secrets never go in documents or diagnostics. Keep credentials and approvals
-in separately supplied runtime `Context`, or host configuration with a clear
+in separately supplied `Context`, or host configuration with a clear
 lifetime. Do not copy context into source data, binding data, reports,
 descriptions, messages, error codes or error data. Redacted SDK `Debug` output
 does not sanitize your own logs or serialization.
@@ -728,7 +728,7 @@ The SDK cannot prove a no-effects claim. It also does not reject a kind implemen
 unsupported claim of cancellation, so test that your mapping is truthful.
 
 Use `ContextChallenge::try_from` on an exact `{message, schema}` object and
-`InvocationError::challenge` for missing runtime context. The schema is an
+`InvocationError::challenge` for missing binding context. The schema is an
 object-form schema for the next attempt's context; mark secret properties
 `writeOnly`. The challenge is a request, not permission to release credentials.
 Use titled `oneOf` branches for alternatives and the optional `oauth2` annotation
@@ -806,7 +806,9 @@ the terminal `Complete` establishes success; `Error` establishes failure.
 
 On the application side, only the output handle drives the kind implementation. Poll input submission and output consumption concurrently. Awaiting a send
 while leaving output unpolled can stall the call. Closing input drains accepted
-values; dropping output cancels the attempt. A successful input send means queue
+values; dropping output, or input that is still open, cancels the attempt. A kind
+implementation therefore never reads broken-off input as finished input.
+A successful input send means queue
 acceptance, not processing. `InvocationControl::undelivered_inputs()` reports
 accepted inputs never received by the kind implementation after settlement.
 

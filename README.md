@@ -103,7 +103,7 @@ resource leaves a lookup unresolved. Register confirmed absence explicitly.
 Keep native resources separate from JSON Schema resources. Neither registration
 performs network access.
 
-Applied specification revision: `7f9d9b6980325d4ad90e7696ff857af7a2d15cf2`.
+Applied specification revision: `fb14d9f6d3464ad6b910a1fa493f456f8f3298ad`.
 Package and specification versions are independent.
 
 Repository build and verification instructions are in

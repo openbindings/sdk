@@ -20,11 +20,21 @@ Rules inferred from the existing DEPENDENCIES.json / THIRD-PARTY-NOTICES.txt:
   declared_license, repository, notices. Notice keys are path, sha256, retrieved_from. License and
   repository come verbatim from Cargo metadata. JSON uses two-space indentation,
   ASCII escaping, a final LF, and lexicographic (name, version) package ordering.
-* Recursively select files whose case-insensitive basename starts with LICENSE,
-  COPYING, COPYRIGHT, or NOTICE, sorted by relative POSIX path. Include every
-  match (including embedded licenses and micromap's copyrights.yml). SHA-256
-  covers original source bytes. Source notices have retrieved_from null.
-* Only when a package has no matching source files, use its exact name/version
+* Recursively select, in any case, files in a directory named for licenses, such
+  as .licenses or LICENSES, and files whose basename starts with LICENSE,
+  UNLICENSE, COPYING, COPYRIGHT, NOTICE or THIRD-PARTY, has NOTICE or NOTICES as
+  a word, or is AUTHORS, sorted by relative POSIX path. Include every match
+  (including embedded licenses and micromap's copyrights.yml). SHA-256 covers
+  original source bytes. Source notices have retrieved_from null. Notices found
+  only in source comments are not collected.
+* A package has its own terms when a license file at its root holds the wording of
+  a license. Its name may add only words of the package's declared license, as in
+  LICENSE-MIT, and .txt or .md. Another license file, such as LICENSE-vendored or
+  one in LICENSES, counts only if a root license file so named points to it. An
+  AUTHORS or NOTICE file, a third-party notice, a vendored directory's license and
+  a file that only names a license do not count. A package without its own terms is
+  an error.
+* Only when a package's sources lack its own terms, add its exact name/version
   entries in attribution/retrieved/index.json. These texts were extracted from
   the original checked-in notices, stored once by SHA-256, and retain the
   recorded immutable upstream URL. Verify the digest and pinned URL; never fetch.
@@ -90,6 +100,17 @@ INVENTORIES = (
         "root": "openbindings-wasm",
     },
 )
+
+
+LICENSE = r'(?:un)?licen[cs]e|copying|copyright'
+LICENSE_DIRECTORY = re.compile(r'\.?licen[cs]es?', re.I)
+NOTICE = re.compile(rf'{LICENSE}|third[-_]?party|(.*[-_. ])?notices?([-_. ]|$)|authors(\.(txt|md))?$', re.I)
+POINTED = re.compile(rf'(?:{LICENSE})[^/]*|{LICENSE_DIRECTORY.pattern}/[^/]+', re.I)
+# Wording from the operative text of a license, which a pointer to one lacks.
+TERMS = re.compile(
+    r'permission is hereby granted|permission to use, copy, modify|redistribution and use in source and binary'
+    r'|terms and conditions for use, reproduction|free and unencumbered software|provided .as.is., without any express'
+    r'|mozilla public license version 2\.0 =|overtly, fully, permanently, irrevocably and unconditionally waives', re.I)
 
 
 def digest(data):
@@ -185,6 +206,25 @@ def dependency_closure(inventory):
     return sorted(closure.values(), key=lambda p: (p["name"], p["version"]))
 
 
+def is_notice(path):
+    *directories, name = path.split('/')
+    return bool(NOTICE.match(name) or any(LICENSE_DIRECTORY.fullmatch(d) for d in directories))
+
+
+def names_own_license(path, declared):
+    named = re.fullmatch(rf'(?:{LICENSE})([^/]*)', path, re.I)
+    words = re.compile(r'[a-z]+|[0-9]+')
+    return bool(named) and set(words.findall(named[1].lower())) <= {*words.findall((declared or '').lower()), 'txt', 'md'}
+
+
+def has_own_terms(notices, declared):
+    """Whether a stored text, or a license file that is the package's own, holds license wording."""
+    texts = {path: ' '.join(data.decode('utf-8', 'replace').split()) for path, data, _ in notices}
+    own = {path for path in texts if names_own_license(path, declared)}
+    pointed = {path for path in texts if POINTED.fullmatch(path) and any(path in texts[file] for file in own)}
+    return any(TERMS.search(texts[path]) for path in own | pointed | {path for path, _, url in notices if url})
+
+
 def package_record(package, retrieved, texts):
     source = Path(package["manifest_path"]).resolve().parent
     if package["source"] is None:
@@ -193,23 +233,26 @@ def package_record(package, retrieved, texts):
         raise ValueError(f"unsupported offline package source: {package['id']}")
     paths = sorted(
         (p for p in source.rglob("*")
-         if p.is_file() and re.match(r"^(license|copying|copyright|notice)", p.name, re.I)),
+         if p.is_file() and is_notice(p.relative_to(source).as_posix())),
         key=lambda p: p.relative_to(source).as_posix(),
     )
     notices = []
     bodies = {}
+    originals = []
     for path in paths:
         relative = path.relative_to(source).as_posix()
         data = path.read_bytes()
         notices.append({"path": relative, "sha256": digest(data), "retrieved_from": None})
         bodies[relative] = normalized_text(data)
-    if not notices:
-        notices = retrieved.get((package["name"], package["version"]), [])
-        for notice in notices:
+        originals.append((relative, data, None))
+    if not has_own_terms(originals, package["license"]):
+        for notice in retrieved.get((package["name"], package["version"]), []):
+            notices.append(notice)
             bodies[notice["path"]] = normalized_text(texts[notice["sha256"]])
-    if not notices:
+            originals.append((notice["path"], texts[notice["sha256"]], notice["retrieved_from"]))
+    if not has_own_terms(originals, package["license"]):
         raise ValueError(
-            f"no notice texts for {package['name']} {package['version']}; "
+            f"no license terms for {package['name']} {package['version']}; "
             "provide a hash-verified, pinned offline supplement"
         )
     record = {

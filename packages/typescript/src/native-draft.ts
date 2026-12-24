@@ -17,7 +17,7 @@ import type {
 } from "./document.js";
 
 /** Exact specification revision applied by assessNativeDraft. */
-export const NATIVE_DRAFT_REVISION = "7f9d9b6980325d4ad90e7696ff857af7a2d15cf2";
+export const NATIVE_DRAFT_REVISION = "fb14d9f6d3464ad6b910a1fa493f456f8f3298ad";
 
 /** A fixed native registration. Omit unavailable URIs. These are separate from ExternalSchemas. */
 export type NativeDraftResource = {

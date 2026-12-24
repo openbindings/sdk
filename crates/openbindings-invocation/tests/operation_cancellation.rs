@@ -85,7 +85,8 @@ fn cancellation_overrides_success(synchronous: bool, preflight: bool) {
         let call = client
             .invoke(OperationRequest::binding(doc(), "b"), external.clone())
             .unwrap();
-        let (_, mut output) = call.split();
+        let (mut input, mut output) = call.split();
+        input.close();
         assert_eq!(terminal(poll(pin!(output.next()))).code(), "ERR_CANCELLED");
     }
     assert!(external.is_cancelled());

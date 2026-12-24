@@ -755,7 +755,7 @@ Public diagnostic formatting omits reasons and document values.
 `DefaultOperationInvoker::new(provider)` constructs the operation invoker.
 Its `select(&interface, &address)` returns an `openbindings::Binding` using only
 the document, address and `CanActOnKind::can_act_on`. Read its
-source, load that source's context, then invoke or preflight the selected binding
+source, load the context you keep for it, then invoke or preflight the selected binding
 explicitly with that context.
 Selection does not admit the address: an empty ordered list or an empty key in
 that list returns `ERR_BINDING_NOT_FOUND`; invocation and preflight return a
@@ -785,7 +785,7 @@ TypeScript facade carries no context, so it has no context admission path.
 Context admission is SDK policy: every object in context, including objects
 inside arrays, must have unique decoded member names. The pinned context
 document is silent on duplicates. This follows the parser-differential reason
-in [OBI-01](https://github.com/openbindings/spec/blob/7f9d9b6980325d4ad90e7696ff857af7a2d15cf2/openbindings.md#10-conformance):
+in [OBI-01](https://github.com/openbindings/spec/blob/fb14d9f6d3464ad6b910a1fa493f456f8f3298ad/openbindings.md#10-conformance):
 the same bytes can yield different values across parsers. The SDK refuses
 ambiguity without interpreting members, using the exact JSON's existing index.
 

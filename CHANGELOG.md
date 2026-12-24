@@ -2,15 +2,30 @@
 
 ## Working draft
 
+- Schema comparison compares two referenced schemas once, however many paths
+  bring them together. The work used to double with each level that named the
+  one below it twice, so a legal document of 40 small schemas never finished
+  comparing. Answers are unchanged, and some comparisons that a limit refused
+  now have one. A lone reference inside `allOf` also stays shared, where each
+  use used to hold its own copy.
+
 - Separate operation-value assessment from invocation. Construct
   `DefaultOperationInvoker::new(provider)`, select via `OperationRequest` and
   evaluate schemas separately as needed. Inputs can now reach a provider
   despite a schema mismatch. Outputs arrive without a validation marker.
   See [migration](docs/migration.md) before updating callers.
 
+- `serveOperationInvoker` no longer takes the end of the inbound stream for the
+  end of a peer's input. When `FrameServerEnd.read` gives undefined while input
+  is still open, the attempt now settles `ERR_TRANSPORT_CLOSED`. Before, the
+  ended connection of a dead or cancelling peer could complete its input, and a
+  provider could act on input that had broken off. When the end itself shows
+  that the peer finished, as the end of a complete HTTP request does, the host
+  returns a `close` frame from `read` there.
+
 - Use the same 16 rules for ordinary validation and explicit native reference
   assessment in Rust and TypeScript at
-  `7f9d9b6980325d4ad90e7696ff857af7a2d15cf2`. Names may contain any nonempty
+  `fb14d9f6d3464ad6b910a1fa493f456f8f3298ad`. Names may contain any nonempty
   text and aliases may repeat within one operation. Validate local references
   by default and preserve explicit transport refusals for proofs using them.
   Discovery adds `unsupported-native-references`.
@@ -19,6 +34,18 @@
   cases and preserve the 513 historical inputs with 20 revised expectations.
 - Align source pull locations and interface declarations with
   `13168988d9f8289c8ce4af4d0856b0beefd705c5`.
+
+### Changed
+
+- Breaking: in Rust, only `InvocationInput::close` finishes a caller's input.
+  Dropping the handle while input is still open now cancels the call: output
+  ends with `ERR_CANCELLED`, the provider's cancellation token fires, and
+  accepted values that the provider has not received are released. Before, the
+  drop finished the input, so a sending task that returned early at a `?` let
+  the provider act on part of it. A caller that sends no value closes the handle
+  instead of dropping it: `let (_, output) = call.split()` now cancels. A drop
+  after `close`, after the provider stopped taking input or after the call ended
+  still changes nothing.
 
 ## 2026-12-05 specification alignment (unreleased)
 

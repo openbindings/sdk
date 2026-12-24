@@ -55,7 +55,7 @@ impl<P: BindingInvoker> DefaultOperationInvoker<P> {
 impl<P: CanActOnKind> DefaultOperationInvoker<P> {
     /// Resolve an address and select its binding without context, schema work or
     /// provider work other than [`CanActOnKind::can_act_on`] queries.
-    /// Read the binding's source, load that source's context, then invoke or
+    /// Read the binding's source, load the context you keep for it, then invoke or
     /// preflight an explicit [`OperationAddress::Binding`] with the selected key
     /// and that context. Selection alone does not pin a later operation address.
     /// # Errors

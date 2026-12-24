@@ -1173,6 +1173,95 @@ test("serve keeps a winning terminal when a violation arrives after it", async (
   assert(stub.state.ended, "output ended");
 });
 
+test("serve completes input on a close frame: a read that ends first is transport loss", async () => {
+  const served = async (operation: string, ...frames: string[]) => {
+    const { invoker, kind } = local();
+    const stub = stubEnd((i) =>
+      Promise.resolve([openFrame(operation), ...frames][i]),
+    );
+    await serveOperationInvoker(invoker, stub.end, HOST);
+    await ticks(3);
+    equal(kind.live, 0, "provider released");
+    return stub.written;
+  };
+  const value = '{"kind":"input","value":1}';
+  equal(
+    await served("count", value, '{"kind":"close"}'),
+    ['{"kind":"output","binding":"count.b","value":1}', '{"kind":"complete"}'],
+    "completed input: the stream's end changes nothing",
+  );
+  const lost = [
+    '{"kind":"error","binding":"count.b","error":{"code":"ERR_TRANSPORT_CLOSED"}}',
+  ];
+  equal(await served("count", value), lost, "broken off after a value");
+  equal(await served("count"), lost, "broken off before any value");
+
+  // Once the provider has closed input there is none left to break off.
+  const stub = stubEnd(async (i) => {
+    if (i === 0) return openFrame("early-close");
+    while (stub.written.length === 0) await tick();
+    return undefined;
+  });
+  await serveOperationInvoker(local().invoker, stub.end, HOST);
+  equal(
+    stub.written,
+    [
+      '{"kind":"input_closed","binding":"early-close.b"}',
+      '{"kind":"output","value":7}',
+      '{"kind":"complete"}',
+    ],
+    "an end after input_closed changes nothing",
+  );
+});
+
+test("serve drops a late value and a late text that is no frame at all, and still refuses other late frames", async () => {
+  const dropped = [
+    '{"kind":"input","value":1}',
+    '{"kind":"input","value":',
+    "[]",
+    '{"kind":"close"}',
+  ];
+  const refused = [openFrame("server"), '{"kind":"rewind"}'];
+  for (const late of [...dropped, ...refused]) {
+    let read = false;
+    const stub = stubEnd(
+      async (i) => {
+        if (i === 0) return openFrame("server");
+        if (i > 1) return pending();
+        while (stub.written.length === 0) await tick();
+        read = true;
+        return late;
+      },
+      async (_frame, i) => {
+        // The unread outputs hold the provider, so the attempt is still running when the message is read.
+        if (i === 0) await ticks(20);
+        return "accepted";
+      },
+    );
+    await serveOperationInvoker(local().invoker, stub.end, HOST);
+    assert(read, `${late}: read`);
+    equal(
+      stub.written[0],
+      '{"kind":"input_closed","binding":"server.b"}',
+      late,
+    );
+    const terminal = JSON.parse(stub.written.at(-1)!) as {
+      kind: string;
+      error?: { code: string };
+    };
+    if (refused.includes(late)) {
+      equal(terminal.error?.code, "ERR_FRAME_PROTOCOL", late);
+    } else {
+      equal(terminal.kind, "complete", late);
+      equal(
+        stub.written.length,
+        25,
+        `${late}: input_closed, 23 outputs, complete`,
+      );
+    }
+  }
+});
+
 test("serve releases its attempt when the carrier rejects, including while reads are pending", async () => {
   const cause = new Error("synthetic server carrier failure");
   const flood = local();
