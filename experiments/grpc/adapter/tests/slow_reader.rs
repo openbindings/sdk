@@ -208,7 +208,17 @@ async fn a_deadline_ends_a_still_reader_and_frees_its_memory() {
     let log = peer.finish().await;
     assert_eq!(log.calls(), [MANY]);
     drop(log);
-    let left = LIVE.load(Ordering::Relaxed).saturating_sub(base);
-    println!("MEASURED {} KiB of heap left after the end", left / KIB);
+    // The connection is given up on its own, a little after the call.
+    let ended = std::time::Instant::now();
+    let mut left = usize::MAX;
+    while left > MIB && ended.elapsed().as_secs() < 5 {
+        left = LIVE.load(Ordering::Relaxed).saturating_sub(base);
+        println!(
+            "MEASURED {} KiB of heap left {} ms after the end",
+            left / KIB,
+            ended.elapsed().as_millis()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     assert!(left <= MIB, "{left} bytes stay");
 }
