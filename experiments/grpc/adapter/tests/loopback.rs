@@ -666,8 +666,10 @@ fn locations_outside_the_three_dial_forms_are_refused() {
         "grpc://user@127.0.0.1:50051",
         "grpc://127.0.0.1:50051?x=1",
         "http://127.0.0.1:50051",
-        "GRPC://127.0.0.1:50051",
+        "dns:///127.0.0.1:50051",
         "grpc://::1:50051",
+        "grpc://127.0.0.1:0",
+        "grpc://127.0.0.1:000080",
         "grpc://127.0.0.1:port",
     ] {
         let document = single(

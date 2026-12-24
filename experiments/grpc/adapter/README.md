@@ -146,19 +146,21 @@ These are the prototype's choices, open to change.
 4. **Dropping unclosed `Inputs` cancels the RPC.** It never half-closes, so a partial
    input sequence is never presented as complete. Implementation: the request stream
    yields an item that makes the encoder fail, which resets the HTTP/2 stream.
-5. **Target override not implemented.** The location's host and port must equal the one
-   destination the grant authorizes, an address or a DNS name, or the call is refused as
-   `DestinationMismatch`. A name never stands for the address it resolves to, nor the
+5. **Target point.** The location's host and port must equal the one destination the
+   grant authorizes, an address or a DNS name, or the call is refused as
+   `DestinationMismatch`. `Grant::replacing(target, ..)` sends to its own target instead of
+   the location, for the call and for reflection. The kind text leaves open what a
+   `grpcs://` location then requires. Here it still requires TLS: a bare target gets it and
+   a `grpc://` target is refused (`effective_scheme` in `src/host.rs`, and nowhere else). A name never stands for the address it resolves to, nor the
    reverse. A granted name is looked up at dispatch, within the deadline, and its addresses
    are tried in order, the next after 250 ms or a failure.
-6. **Transport point.** `grpcs://` is always TLS. A CA, a client identity or `elect_tls()`
-   makes `grpc://` and a bare address TLS too. An election of plaintext beside any of these
-   is refused as `TransportConflict`, and so is a server name to verify on a connection that
-   is not TLS. Without them a bare address needs the election; `grpc://` does not.
+6. **Transport point.** `grpcs://` is always TLS. A CA, a client identity, a server name or
+   `elect_tls()` makes `grpc://` and a bare address TLS too. An election of plaintext beside any of these
+   is refused as `TransportConflict`. Without them a bare address needs the election; `grpc://` does not.
    Transport is decided before the destination, in one synchronous step before anything is
    dialed, shared by the call and reflection. A TLS failure ends the call; nothing is sent
    in plaintext after it. Without a CA the operating system's trust decides, as in `ob`.
-   The authority sent is the location's host and port, whatever name is verified.
+   The authority sent is the target's host and port, whatever name is verified.
 7. **Single-response kinds.** The value is held and delivered only on final status `OK`.
    Zero or more than one response message is a local `ResponseCardinality` failure.
 8. **Deadline is required.** It runs from dispatch, rides as `grpc-timeout` and is also
@@ -167,8 +169,8 @@ These are the prototype's choices, open to change.
    passed, the call is not dispatched and ends as a local `DeadlineElapsed`.
 9. **Metadata.** Only explicitly granted entries are sent: key grammar enforced,
    `grpc-` refused, binary only under `-bin`. Transport-owned keys (such as `te`,
-   `content-type`, `connection` and `host`) and empty or non-printable ASCII values are
-   refused at the grant. `Debug` shows keys, never values. tonic still adds its own
+   `content-type`, `connection` and `host`) and values that are empty, not printable ASCII or
+   have a space at either end are refused at the grant. `Debug` shows keys, never values. tonic still adds its own
    protocol headers (`te`, `content-type`, `grpc-timeout`), and this crate its `user-agent`.
 10. **Bounds.** Input nesting is limited to 100 levels (protobuf's default recursion
     limit). Messages are limited to 4 MiB unless the grant says otherwise, and exceeding
@@ -177,8 +179,8 @@ These are the prototype's choices, open to change.
     caps nesting at 128.
 11. **Reflection is separately authorized.** `Grant::authorize_reflection()`
     covers the metadata added so far; metadata added later refuses reflection before
-    dialing. `v1` is tried first, and `v1alpha` only after a status `UNIMPLEMENTED` that the
-    server itself sent, decided in one place (`Access::run`). The closure is limited to 4,096
+    dialing. `v1` is tried first, and `v1alpha` only when the server says it does not
+    implement `v1`, by its own status `UNIMPLEMENTED` or by HTTP 404 without one, decided in one place (`Access::run`). The closure is limited to 4,096
     files and 16 MiB encoded, against a hostile server and far above any honest service we
     know of. A reflected binding can be authorized only under the same grant or a clone of
     it.
@@ -194,7 +196,7 @@ All of these are refused before dispatch unless noted:
 - Location-only sources through `resolve`. Reflection needs `resolve_reflecting` or
   `attempt` (decision 11).
 - String `content` (single-file `.proto` text).
-- Target override; proxies; connection reuse between calls.
+- Proxies; connection reuse between calls.
 - Any descriptor set carrying an Editions file, or a file with an explicitly empty
   `syntax`. The whole set is withheld, because prost-reflect 0.16.5 cannot build it.
   Groups and required presence are checked and refused per the candidate.

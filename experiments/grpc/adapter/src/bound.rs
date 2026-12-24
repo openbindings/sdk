@@ -33,7 +33,7 @@ use tonic::{
     Code,
     codegen::{
         Service, StdError,
-        http::{self, HeaderMap, StatusCode, header::CONTENT_TYPE},
+        http::{self, HeaderMap, HeaderValue, StatusCode, header::CONTENT_TYPE},
     },
 };
 
@@ -134,20 +134,31 @@ impl Observed {
     }
 
     /// Keep the server's status, and take out what tonic must not parse. Whether there
-    /// was a status.
+    /// was a status. One that is no number is none (GRPC-P-52), and tonic then sees none.
     fn read(&self, headers: &mut HeaderMap) -> bool {
-        let code = (headers.get(STATUS)).map(|value| Code::from_bytes(value.as_bytes()));
+        let code = (headers.remove(STATUS)).and_then(|value| numbered(value.as_bytes()));
         if let Some(code) = code {
             let message = headers
                 .get(MESSAGE)
                 .and_then(|value| ServerText::from_wire(value.as_bytes()));
             self.lock().status.get_or_insert((code, message));
+            headers.insert(STATUS, HeaderValue::from(code as i32));
         }
         for name in UNREAD {
             headers.remove(name);
         }
         code.is_some()
     }
+}
+
+/// The status a `grpc-status` value names: digits, read as a number (GRPC-P-06). One gRPC
+/// does not define is `UNKNOWN`.
+fn numbered(value: &[u8]) -> Option<Code> {
+    if value.is_empty() || !value.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let number = std::str::from_utf8(value).ok()?.parse();
+    Some(number.map_or(Code::Unknown, Code::from_i32))
 }
 
 /// What a transport error says about the server. Decided by type: tonic's and hyper's

@@ -1,8 +1,9 @@
 //! Where the end of an RPC came from (GRPC-P-06, §9.4): the server's own `grpc-status`,
 //! or this side's reading of something else. Each row scripts one HTTP/2 answer, given
 //! to the bound call and to Server Reflection alike. Only what the server sent is a
-//! status, only `UNIMPLEMENTED` that it sent selects `v1alpha`, and a single response is
-//! delivered only with the server's `OK`. Loopback 127.0.0.1 only.
+//! status, only `UNIMPLEMENTED` or HTTP 404 from it selects `v1alpha`, and a single
+//! response is delivered only with the server's `OK`. `G-` numbers are the kind's
+//! conformance cases. Loopback 127.0.0.1 only.
 use std::{
     net::SocketAddr,
     sync::{Arc, Mutex},
@@ -43,6 +44,8 @@ enum Then {
     Close(&'static [u8]),
     /// Close the connection once the request is here, without an answer.
     Vanish,
+    /// Close the connection as `Vanish` does, but announce it with GOAWAY.
+    GoAway(Reason),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -93,6 +96,11 @@ async fn serve(socket: tokio::net::TcpStream, answer: Answer, log: Arc<Mutex<Vec
         if matches!(answer.then, Then::Vanish) {
             return;
         }
+        if let Then::GoAway(reason) = answer.then {
+            connection.abrupt_shutdown(reason);
+            let _ = timeout(Duration::from_millis(50), connection.accept()).await;
+            return;
+        }
         let mut head = Response::new(());
         *head.status_mut() = answer.status.try_into().expect("HTTP status");
         *head.headers_mut() = fields(answer.headers);
@@ -122,7 +130,7 @@ async fn serve(socket: tokio::net::TcpStream, answer: Answer, log: Arc<Mutex<Vec
                 let _ = timeout(Duration::from_millis(50), connection.accept()).await;
                 return;
             }
-            Then::Vanish => unreachable!("the connection is gone"),
+            Then::Vanish | Then::GoAway(_) => unreachable!("the connection is gone"),
         }
         drop(body);
     }
@@ -195,6 +203,16 @@ fn without_a_status() -> Vec<(&'static str, Answer, NoStatus)> {
             NoStatus::Missing,
         ),
         (
+            "a status that is no number (G-243)",
+            grpc(Then::Trailers(b"", &[("grpc-status", b"ok")])),
+            NoStatus::Missing,
+        ),
+        (
+            "an empty status",
+            grpc(Then::Trailers(b"", &[("grpc-status", b"")])),
+            NoStatus::Missing,
+        ),
+        (
             "trailers without a status",
             grpc(Then::Trailers(SEVEN, &[("x-other", b"1")])),
             NoStatus::Missing,
@@ -212,6 +230,11 @@ fn without_a_status() -> Vec<(&'static str, Answer, NoStatus)> {
         (
             "connection closed without an answer",
             grpc(Then::Vanish),
+            NoStatus::ConnectionLost,
+        ),
+        (
+            "GOAWAY without an answer",
+            grpc(Then::GoAway(Reason::ENHANCE_YOUR_CALM)),
             NoStatus::ConnectionLost,
         ),
         (
@@ -262,8 +285,11 @@ async fn an_end_without_a_status_is_never_a_version_signal() {
     let rows = without_a_status().into_iter().filter(|(_, answer, _)| {
         !matches!(
             answer.then,
-            Then::End(SEVEN) | Then::Trailers(..) | Then::Reset(SEVEN, _) | Then::Close(SEVEN)
-        )
+            Then::End(SEVEN)
+                | Then::Trailers(SEVEN, _)
+                | Then::Reset(SEVEN, _)
+                | Then::Close(SEVEN)
+        ) && answer.status != 404
     });
     let mut count = 0;
     for (case, answer, why) in rows {
@@ -281,11 +307,11 @@ async fn an_end_without_a_status_is_never_a_version_signal() {
         );
         count += 1;
     }
-    assert_eq!(count, 7);
+    assert_eq!(count, 9);
 }
 
 #[tokio::test]
-async fn v1alpha_is_asked_for_the_servers_own_unimplemented_wherever_it_stands() {
+async fn v1alpha_is_asked_when_the_server_says_it_does_not_implement_v1() {
     let own: Fields = &[("grpc-status", b"12")];
     let answers = [
         (
@@ -307,8 +333,31 @@ async fn v1alpha_is_asked_for_the_servers_own_unimplemented_wherever_it_stands()
             ReflectionFailure::Unavailable,
             vec![V1, V1ALPHA],
         ),
-        // The controls: this side's refusals, which tonic also words as UNIMPLEMENTED
-        // or as another code.
+        (
+            "HTTP 404 without a status (G-072)",
+            Answer {
+                status: 404,
+                headers: &[("content-type", b"text/html")],
+                then: Then::End(b"not gRPC"),
+            },
+            ReflectionFailure::Unavailable,
+            vec![V1, V1ALPHA],
+        ),
+        // The controls. A status counts whatever the HTTP status is. The rest is this
+        // side's refusals, which tonic also words as UNIMPLEMENTED or as another code.
+        (
+            "HTTP 404 with another status",
+            Answer {
+                status: 404,
+                headers: &[("grpc-status", b"16")],
+                then: Then::End(b""),
+            },
+            ReflectionFailure::Status {
+                version: ReflectionVersion::V1,
+                code: Code::Unauthenticated,
+            },
+            vec![V1],
+        ),
         (
             "an unoffered encoding",
             Answer {
@@ -443,7 +492,8 @@ async fn a_response_is_delivered_with_the_servers_ok() {
         let answer = Answer {
             status: 200,
             headers,
-            then: Then::Trailers(SEVEN, &[("grpc-status", b"0")]),
+            // A status is a number, so this is 0 (GRPC-P-06).
+            then: Then::Trailers(SEVEN, &[("grpc-status", b"00")]),
         };
         let (addr, _) = peer(answer).await;
         let events = call(addr).await;

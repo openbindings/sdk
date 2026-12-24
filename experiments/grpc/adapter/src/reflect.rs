@@ -8,8 +8,9 @@
 //! transport, destination and metadata handling are the adapter's own. [`Access::run`]
 //! is the one place where a protocol version is chosen, for any [`Work`] on a server's
 //! reflection: `grpc.reflection.v1` is asked, and `v1alpha` if and only if the server
-//! itself ends the `v1` info stream with status `UNIMPLEMENTED`. Each version gets one
-//! stream with one request at a time. [`Schema`] is the work of one binding: the service
+//! says that it does not implement `v1`: by status `UNIMPLEMENTED`, or by HTTP 404 with no
+//! gRPC status, which gRPC maps to it. Each version gets one stream with one request at a
+//! time. [`Schema`] is the work of one binding: the service
 //! symbol first, then each import the answers leave missing, by name.
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -32,7 +33,7 @@ use crate::{
     bound::{self, End, Observed},
     connect::{Connection, Dial},
     descriptor,
-    error::{ReflectionFailure, ReflectionVersion, ResolveError},
+    error::{NoStatus, ReflectionFailure, ReflectionVersion, ResolveError},
     host::{self, Grant, Metadata},
 };
 
@@ -67,8 +68,7 @@ pub(crate) trait Work: Sync {
 
 /// Why a [`Work`] stopped on one version.
 pub(crate) enum Stopped {
-    /// The server itself ended the stream with `UNIMPLEMENTED`. Only [`Access::run`]
-    /// reads this.
+    /// The server does not implement this version. Only [`Access::run`] reads this.
     Unimplemented,
     Failed(ResolveError),
 }
@@ -219,11 +219,16 @@ impl Session<'_> {
     }
 }
 
-/// What the end of an info stream means to the one waiting for an answer. Only a status
-/// the server sent can be `NOT_FOUND` or select the other version.
+/// What the end of an info stream means to the one waiting for an answer. Only what the
+/// server said can be `NOT_FOUND` or select the other version, never what a client library
+/// makes of a failure. HTTP 404 is the server's own, and the only HTTP status that gRPC
+/// maps to `UNIMPLEMENTED` (GRPC-P-01).
 fn ended(version: ReflectionVersion, end: End) -> Result<Answer, Stopped> {
     Err(match end {
-        End::Status(Code::Unimplemented, _) => return Err(Stopped::Unimplemented),
+        End::Status(Code::Unimplemented, _)
+        | End::NoStatus(NoStatus::NotGrpc { http_status: 404 }) => {
+            return Err(Stopped::Unimplemented);
+        }
         End::Status(Code::NotFound, _) => return Ok(Answer::NotFound),
         End::Status(code, _) => ReflectionFailure::Status { version, code },
         End::NoStatus(why) => ReflectionFailure::NoStatus { version, why },

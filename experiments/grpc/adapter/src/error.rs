@@ -340,12 +340,12 @@ pub enum Refusal {
     /// A bare `host:port` makes no security claim and the host elected none.
     TransportElectionRequired,
     /// The grant contradicts the location or itself about TLS: it elects plaintext for a
-    /// `grpcs://` location or beside its own TLS material, or it names a server to verify
-    /// on a connection that is not TLS.
+    /// `grpcs://` location or beside its own TLS material, or replaces a `grpcs://`
+    /// location with a `grpc://` target.
     TransportConflict,
     /// The host's default trust, needed for TLS without a CA in the grant, cannot be used.
     TrustUnavailable(String),
-    /// The location's host is not a name a certificate can be verified against.
+    /// The target's host is not a name a certificate can be verified against.
     DestinationNotAuthorized(String),
     /// The location's dial address differs from the host's authorized destination.
     DestinationMismatch {
