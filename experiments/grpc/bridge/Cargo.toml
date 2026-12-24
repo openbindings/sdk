@@ -13,17 +13,24 @@ description = "Isolated experiment: the sibling gRPC adapter behind the SDK Bind
 path = "src/lib.rs"
 
 [dependencies]
+# Binary metadata values in JSON, in the base64 that gRPC itself uses. Already in the
+# graph through the SDK.
+base64 = "0.23.1"
 grpc-kind-trial = { path = "../adapter" }
-openbindings = { git = "https://github.com/openbindings/sdk", rev = "66da8938172255bffb37c5f169bd85c0f2575b9c" }
-openbindings-invocation = { git = "https://github.com/openbindings/sdk", rev = "66da8938172255bffb37c5f169bd85c0f2575b9c" }
+openbindings = { git = "https://github.com/openbindings/sdk", rev = "aa7bffa25ac9e4bf04134110f615536666403b97" }
+openbindings-context = { git = "https://github.com/openbindings/sdk", rev = "aa7bffa25ac9e4bf04134110f615536666403b97" }
+openbindings-invocation = { git = "https://github.com/openbindings/sdk", rev = "aa7bffa25ac9e4bf04134110f615536666403b97" }
 tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
 prost = "0.14.6"
+prost-types = "0.14.6"
 tokio = { version = "1.54.1", features = ["macros", "net", "rt", "sync", "time"] }
 tokio-stream = { version = "0.1.19", features = ["net"] }
 tonic = "0.14.9"
 tonic-prost = "0.14.9"
+# The synthetic reflection servers only.
+tonic-reflection = "0.14.9"
 
 [build-dependencies]
 tonic-prost-build = "0.14.9"

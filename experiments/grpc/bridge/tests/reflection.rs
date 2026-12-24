@@ -1,0 +1,633 @@
+//! A source without a schema, through the SDK's ordinary invocation. The bridge asks
+//! its caller for consent, reflects under the attempt's own context and calls. One
+//! synthetic peer on 127.0.0.1 serves the stock methods and reflection, and logs the
+//! credential of every connection, reflection stream and call it sees.
+use std::{
+    future::Future,
+    net::SocketAddr,
+    pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use grpc_kind_trial::{
+    Code, GrpcBinding, ReflectionFailure, ReflectionVersion, Refusal, ResolveError,
+};
+use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
+use openbindings::{ConformantDocument, JsonValue, validate_document};
+use openbindings_context::Context;
+use openbindings_invocation::{
+    BindingInvokerExt, BindingRequest, CancellationToken, DefaultOperationInvoker,
+    OperationRequest, OutputEvent,
+};
+use prost_types::FileDescriptorSet;
+use tokio::{net::TcpListener, sync::Notify};
+use tokio_stream::{Stream, StreamExt as _, wrappers::TcpListenerStream};
+use tonic::{
+    Request, Response, Status, Streaming, codegen::InterceptedService, metadata::MetadataMap,
+    transport::Server,
+};
+use tonic_reflection::server::Builder;
+
+mod b1 {
+    include!(concat!(env!("OUT_DIR"), "/local.b1.rs"));
+}
+use b1::{
+    Item, Note, StockLevel,
+    stock_server::{Stock, StockServer},
+};
+
+const EMBEDDED: &str = include_str!("../../adapter/tests/fixtures/stock.obi.json");
+const LOCATION_ONLY: &str = include_str!("../../adapter/tests/fixtures/stock.reflect.obi.json");
+const DEADLINE: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(5);
+const TEA: &[&str] = &[r#"{"sku":"tea"}"#];
+const NOTES: &[&str] = &[r#"{"text":"a"}"#, r#"{"text":"b"}"#];
+
+// ---------------------------------------------------------------------------
+// The peer
+
+type Replies<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<String>>>);
+impl Log {
+    fn record(&self, metadata: &MetadataMap) {
+        let of = |key| {
+            let values = metadata.get_all(key).iter();
+            let values: Vec<_> = values.map(|v| v.to_str().unwrap()).collect();
+            values.join(",")
+        };
+        let mut entry = of("authorization");
+        for value in metadata.get_all_bin("trace-bin") {
+            entry += &format!(" {:?}", value.to_bytes().unwrap());
+        }
+        self.0.lock().unwrap().push(entry);
+    }
+    fn entries(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+    fn count(&self) -> usize {
+        self.entries().len()
+    }
+}
+
+#[derive(Clone, Default)]
+struct Seen {
+    connections: Arc<AtomicUsize>,
+    v1: Log,
+    v1alpha: Log,
+    calls: Log,
+}
+impl Seen {
+    /// Connections, `v1` streams, `v1alpha` streams, calls.
+    fn counts(&self) -> (usize, usize, usize, usize) {
+        let connections = self.connections.load(Ordering::SeqCst);
+        (
+            connections,
+            self.v1.count(),
+            self.v1alpha.count(),
+            self.calls.count(),
+        )
+    }
+}
+
+struct StockService(Log);
+
+#[tonic::async_trait]
+impl Stock for StockService {
+    async fn lookup(&self, request: Request<Item>) -> Result<Response<StockLevel>, Status> {
+        self.0.record(request.metadata());
+        match request.into_inner().sku.as_str() {
+            "tea" => Ok(Response::new(StockLevel { count: 7 })),
+            _ => Err(Status::not_found("unknown sku")),
+        }
+    }
+    type WatchStream = Replies<StockLevel>;
+    async fn watch(&self, request: Request<Item>) -> Result<Response<Self::WatchStream>, Status> {
+        self.0.record(request.metadata());
+        let levels = [7, 8].map(|count| Ok(StockLevel { count }));
+        Ok(Response::new(Box::pin(tokio_stream::iter(levels))))
+    }
+    async fn collect(
+        &self,
+        request: Request<Streaming<Note>>,
+    ) -> Result<Response<StockLevel>, Status> {
+        self.0.record(request.metadata());
+        let mut notes = request.into_inner();
+        let mut count = 0;
+        while notes.message().await?.is_some() {
+            count += 1;
+        }
+        Ok(Response::new(StockLevel { count }))
+    }
+    type ExchangeStream = Replies<Note>;
+    async fn exchange(
+        &self,
+        request: Request<Streaming<Note>>,
+    ) -> Result<Response<Self::ExchangeStream>, Status> {
+        self.0.record(request.metadata());
+        Ok(Response::new(Box::pin(request.into_inner())))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Serve {
+    /// The router itself answers `UNIMPLEMENTED`.
+    Absent,
+    Reject(Code),
+    Reflect,
+}
+
+fn gate(
+    log: Log,
+    serve: Serve,
+) -> impl FnMut(Request<()>) -> Result<Request<()>, Status> + Clone + Send + Sync + 'static {
+    move |request: Request<()>| {
+        log.record(request.metadata());
+        match serve {
+            Serve::Reject(code) => Err(Status::new(code, "synthetic refusal")),
+            _ => Ok(request),
+        }
+    }
+}
+
+struct Peer {
+    address: SocketAddr,
+    seen: Seen,
+}
+impl Peer {
+    async fn start(v1: Serve, v1alpha: Serve) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+        let address = listener.local_addr().expect("address");
+        let seen = Seen::default();
+        let connections = seen.connections.clone();
+        let incoming = TcpListenerStream::new(listener).inspect(move |_| {
+            connections.fetch_add(1, Ordering::SeqCst);
+        });
+        let builder = || {
+            Builder::configure()
+                .include_reflection_service(false)
+                .register_file_descriptor_set(schema())
+        };
+        let first = (v1 != Serve::Absent).then(|| {
+            InterceptedService::new(builder().build_v1().expect("v1"), gate(seen.v1.clone(), v1))
+        });
+        let second = (v1alpha != Serve::Absent).then(|| {
+            let service = builder().build_v1alpha().expect("v1alpha");
+            InterceptedService::new(service, gate(seen.v1alpha.clone(), v1alpha))
+        });
+        tokio::spawn(
+            Server::builder()
+                .add_service(StockServer::new(StockService(seen.calls.clone())))
+                .add_optional_service(first)
+                .add_optional_service(second)
+                .serve_with_incoming(incoming),
+        );
+        Self { address, seen }
+    }
+    async fn reflecting() -> Self {
+        Self::start(Serve::Reflect, Serve::Absent).await
+    }
+    fn invoker(&self) -> DefaultOperationInvoker<Bridge> {
+        invoker(DEADLINE)
+    }
+}
+
+/// The schema the embedded fixture carries.
+fn schema() -> FileDescriptorSet {
+    let document = document(EMBEDDED, "grpc://127.0.0.1:1");
+    let binding = document.binding("lookup.rpc").expect("binding");
+    let resolved = GrpcBinding::resolve(&binding).expect("resolves");
+    let files = resolved.method().input().parent_pool().files();
+    let file = files.map(|f| f.file_descriptor_proto().clone()).collect();
+    FileDescriptorSet { file }
+}
+
+// ---------------------------------------------------------------------------
+// Calls
+
+fn invoker(deadline: Duration) -> DefaultOperationInvoker<Bridge> {
+    DefaultOperationInvoker::new(Bridge::new(Host::new(Reach::AnyLoopback, deadline)))
+}
+
+async fn bounded<F: Future>(future: F) -> F::Output {
+    tokio::time::timeout(WAIT, future)
+        .await
+        .expect("bounded wait elapsed")
+}
+
+fn document(fixture: &str, location: &str) -> ConformantDocument {
+    let written = "\"grpc://127.0.0.1:PORT\"";
+    assert!(fixture.contains(written), "fixture location is missing");
+    let text = fixture.replace(written, &format!("\"{location}\""));
+    validate_document(text.as_bytes())
+        .expect("supported version")
+        .conformant()
+        .expect("a conformant OBI")
+}
+fn plaintext(fixture: &str, peer: &Peer) -> ConformantDocument {
+    document(fixture, &format!("grpc://{}", peer.address))
+}
+fn json(text: &str) -> JsonValue {
+    JsonValue::parse(text).expect("test JSON")
+}
+fn request(
+    document: &ConformantDocument,
+    operation: &str,
+    context: Option<&str>,
+) -> OperationRequest {
+    let request = OperationRequest::operation(document.clone(), operation);
+    match context {
+        Some(text) => request.with_context(Context::try_from(json(text)).expect("context")),
+        None => request,
+    }
+}
+
+/// What a caller got: its values, its error and the adapter's own account.
+#[derive(Debug, PartialEq)]
+struct Got {
+    values: Vec<String>,
+    error: Option<(String, Option<String>)>,
+    account: Option<AdapterOutcome>,
+}
+impl Got {
+    fn values(values: &[&str]) -> Self {
+        Self {
+            values: values.iter().map(|v| (*v).to_owned()).collect(),
+            error: None,
+            account: None,
+        }
+    }
+    fn code(&self) -> &str {
+        self.error.as_ref().map_or("", |(code, _)| code)
+    }
+    /// The challenge of a call that asked for context and did nothing else.
+    fn challenge(&self) -> JsonValue {
+        assert_eq!((self.code(), self.values.len()), ("CONTEXT_REQUIRED", 0));
+        let (_, data) = self.error.as_ref().unwrap();
+        json(data.as_ref().expect("a challenge"))
+    }
+}
+
+async fn call(
+    invoker: &DefaultOperationInvoker<Bridge>,
+    request: OperationRequest,
+    inputs: &[&str],
+) -> Got {
+    let call = invoker
+        .invoke(request, CancellationToken::new())
+        .expect("admitted");
+    let control = call.control();
+    let (mut input, mut output) = call.split();
+    let send = async {
+        for text in inputs {
+            if input.send(json(text)).await.is_err() {
+                return;
+            }
+        }
+        input.close();
+    };
+    let read = async {
+        let mut values = Vec::new();
+        loop {
+            match output.next().await.expect("one terminal") {
+                OutputEvent::Output(value) => values.push(value.text().into_owned()),
+                OutputEvent::Complete => return (values, None),
+                OutputEvent::Error(error) => {
+                    let data = error.data().map(|data| data.text().into_owned());
+                    return (values, Some((error.code().to_owned(), data)));
+                }
+                _ => {}
+            }
+        }
+    };
+    let ((), (values, error)) = bounded(async { tokio::join!(send, read) }).await;
+    let account = control
+        .diagnostic()
+        .and_then(|d| d.downcast_ref::<AdapterOutcome>().cloned());
+    Got {
+        values,
+        error,
+        account,
+    }
+}
+
+fn at<'a>(value: &'a JsonValue, pointer: &str) -> String {
+    let found = value.at(pointer);
+    found
+        .unwrap_or_else(|| panic!("nothing at {pointer}"))
+        .text()
+        .into_owned()
+}
+
+// ---------------------------------------------------------------------------
+// Consent
+
+#[tokio::test]
+async fn a_missing_schema_is_a_need_the_call_reports_before_it_dials() {
+    let peer = Peer::reflecting().await;
+    let document = plaintext(LOCATION_ONLY, &peer);
+    let got = call(&peer.invoker(), request(&document, "lookup", None), TEA).await;
+    let challenge = got.challenge();
+    assert_eq!(at(&challenge, "/schema/required"), r#"["reflection"]"#);
+    assert_eq!(
+        at(&challenge, "/schema/properties/reflection/type"),
+        r#""boolean""#
+    );
+    assert!(at(&challenge, "/message").contains("Server Reflection"));
+    assert_eq!(got.account, None);
+
+    // The advisory question gets the same answer, and costs nothing either.
+    let bridge = Bridge::new(Host::new(Reach::AnyLoopback, DEADLINE));
+    let ask = BindingRequest::new(document.clone(), "lookup.rpc");
+    let preflight = bridge
+        .preflight(ask, CancellationToken::new())
+        .expect("admitted");
+    let predicted = bounded(preflight).await.expect("answers").expect("a need");
+    assert_eq!(predicted.value().value().text(), challenge.text());
+
+    // "No" is an answer. It is a refusal, not another question.
+    let declined = request(&document, "lookup", Some(r#"{"reflection":false}"#));
+    let got = call(&peer.invoker(), declined, TEA).await;
+    assert_eq!(got.code(), "ERR_REFUSED");
+    assert!(matches!(
+        got.account,
+        Some(AdapterOutcome::Unresolved(
+            ResolveError::ReflectionNotAuthorized(_)
+        ))
+    ));
+    assert_eq!(peer.seen.counts(), (0, 0, 0, 0));
+}
+
+#[tokio::test]
+async fn consent_reaches_the_same_results_as_an_embedded_schema_in_all_four_shapes() {
+    let peer = Peer::reflecting().await;
+    let (reflected, embedded) = (plaintext(LOCATION_ONLY, &peer), plaintext(EMBEDDED, &peer));
+    let rows: [(&str, &[&str], &[&str]); 4] = [
+        ("lookup", TEA, &[r#"{"count":7}"#]),
+        ("watch", TEA, &[r#"{"count":7}"#, r#"{"count":8}"#]),
+        ("collect", NOTES, &[r#"{"count":2}"#]),
+        ("exchange", NOTES, NOTES),
+    ];
+    for (at, (operation, inputs, expected)) in rows.into_iter().enumerate() {
+        let consent = Some(r#"{"reflection":true}"#);
+        let got = call(
+            &peer.invoker(),
+            request(&reflected, operation, consent),
+            inputs,
+        )
+        .await;
+        assert_eq!(got, Got::values(expected), "{operation}");
+        let got = call(&peer.invoker(), request(&embedded, operation, None), inputs).await;
+        assert_eq!(got, Got::values(expected), "{operation}, embedded");
+        // One stream for the reflected call, none for the embedded one.
+        let (_, v1, v1alpha, calls) = peer.seen.counts();
+        assert_eq!((v1, v1alpha, calls), (at + 1, 0, 2 * at + 2), "{operation}");
+    }
+}
+
+#[tokio::test]
+async fn a_bare_address_and_a_missing_schema_are_one_question() {
+    let peer = Peer::reflecting().await;
+    let document = document(LOCATION_ONLY, &peer.address.to_string());
+    let got = call(&peer.invoker(), request(&document, "lookup", None), TEA).await;
+    let challenge = got.challenge();
+    assert_eq!(
+        at(&challenge, "/schema/required"),
+        r#"["transport","reflection"]"#
+    );
+    // Each part is asked for alone when only it is missing.
+    let half = request(&document, "lookup", Some(r#"{"reflection":true}"#));
+    let challenge = call(&peer.invoker(), half, TEA).await.challenge();
+    assert_eq!(at(&challenge, "/schema/required"), r#"["transport"]"#);
+    // TLS is an election this adapter cannot honour. It never becomes plaintext.
+    let tls = request(
+        &document,
+        "lookup",
+        Some(r#"{"transport":"tls","reflection":true}"#),
+    );
+    let got = call(&peer.invoker(), tls, TEA).await;
+    assert_eq!(
+        got.account,
+        Some(AdapterOutcome::Refused(Refusal::TransportNotCovered))
+    );
+    assert_eq!(peer.seen.counts(), (0, 0, 0, 0));
+
+    let both = request(
+        &document,
+        "lookup",
+        Some(r#"{"transport":"plaintext","reflection":true}"#),
+    );
+    let got = call(&peer.invoker(), both, TEA).await;
+    assert_eq!(got, Got::values(&[r#"{"count":7}"#]));
+}
+
+// ---------------------------------------------------------------------------
+// Fallback
+
+#[tokio::test]
+async fn v1alpha_is_asked_only_after_unimplemented() {
+    let consent = Some(r#"{"reflection":true,"metadata":{"authorization":"alice"}}"#);
+    for v1 in [Serve::Absent, Serve::Reject(Code::Unimplemented)] {
+        let peer = Peer::start(v1, Serve::Reflect).await;
+        let document = plaintext(LOCATION_ONLY, &peer);
+        let got = call(&peer.invoker(), request(&document, "watch", consent), TEA).await;
+        assert_eq!(got, Got::values(&[r#"{"count":7}"#, r#"{"count":8}"#]));
+        assert_eq!(peer.seen.v1alpha.entries(), ["alice"]);
+        assert_eq!(peer.seen.calls.entries(), ["alice"]);
+    }
+    // Any other end of `v1` is the server's answer. The call is not made.
+    let peer = Peer::start(Serve::Reject(Code::PermissionDenied), Serve::Reflect).await;
+    let document = plaintext(LOCATION_ONLY, &peer);
+    let got = call(&peer.invoker(), request(&document, "watch", consent), TEA).await;
+    assert_eq!((got.code(), got.values.len()), ("ERR_REFUSED", 0));
+    let status = ReflectionFailure::Status {
+        version: ReflectionVersion::V1,
+        code: Code::PermissionDenied,
+    };
+    let expected = AdapterOutcome::Unresolved(ResolveError::Reflection(status));
+    assert_eq!(got.account, Some(expected));
+    let (_, v1, v1alpha, calls) = peer.seen.counts();
+    assert_eq!((v1, v1alpha, calls), (1, 0, 0));
+
+    let peer = Peer::start(Serve::Absent, Serve::Absent).await;
+    let document = plaintext(LOCATION_ONLY, &peer);
+    let got = call(&peer.invoker(), request(&document, "watch", consent), TEA).await;
+    let none = AdapterOutcome::Unresolved(ResolveError::Reflection(ReflectionFailure::Unavailable));
+    assert_eq!(got.account, Some(none));
+}
+
+// ---------------------------------------------------------------------------
+// Isolation
+
+/// Two registrations name the same server and share one bridge. Alice consented and
+/// Bob did not; later both do. No credential, consent or schema crosses over.
+#[tokio::test]
+async fn the_context_of_one_registration_never_reaches_another() {
+    let peer = Peer::reflecting().await;
+    let invoker = peer.invoker();
+    let document = plaintext(LOCATION_ONLY, &peer);
+    let alice = r#"{"reflection":true,"metadata":{"authorization":"alice"}}"#;
+    let bob = r#"{"metadata":{"authorization":"bob"}}"#;
+    let (first, second) = tokio::join!(
+        call(&invoker, request(&document, "lookup", Some(alice)), TEA),
+        call(&invoker, request(&document, "lookup", Some(bob)), TEA),
+    );
+    assert_eq!(first, Got::values(&[r#"{"count":7}"#]));
+    let question = second.challenge();
+    assert!(!question.text().contains("alice") && !question.text().contains("bob"));
+    assert_eq!(peer.seen.v1.entries(), ["alice"]);
+    assert_eq!(peer.seen.calls.entries(), ["alice"]);
+    // Alice's own next attempt starts from nothing as well.
+    call(&invoker, request(&document, "lookup", None), TEA)
+        .await
+        .challenge();
+
+    let bob = r#"{"reflection":true,"metadata":{"authorization":"bob"}}"#;
+    let anybody = r#"{"reflection":true}"#;
+    let calls = (0..24).map(|n| {
+        let context = [alice, bob, anybody][n % 3];
+        call(&invoker, request(&document, "watch", Some(context)), TEA)
+    });
+    let mut pending: Vec<_> = calls.map(Box::pin).collect();
+    std::future::poll_fn(|cx| {
+        pending.retain_mut(|call| call.as_mut().poll(cx).is_pending());
+        match pending.is_empty() {
+            true => std::task::Poll::Ready(()),
+            false => std::task::Poll::Pending,
+        }
+    })
+    .await;
+    for log in [&peer.seen.v1, &peer.seen.calls] {
+        let mut names = log.entries().split_off(1);
+        names.sort();
+        let expected = [[""; 8], ["alice"; 8], ["bob"; 8]].concat();
+        assert_eq!(names, expected);
+    }
+}
+
+#[tokio::test]
+async fn metadata_goes_out_as_supplied_or_not_at_all() {
+    let peer = Peer::reflecting().await;
+    let document = plaintext(LOCATION_ONLY, &peer);
+    let context =
+        r#"{"reflection":true,"metadata":{"authorization":["one","two"],"trace-bin":"AAH/"}}"#;
+    call(
+        &peer.invoker(),
+        request(&document, "lookup", Some(context)),
+        TEA,
+    )
+    .await;
+    let sent = "one,two b\"\\0\\x01\\xff\"";
+    assert_eq!(peer.seen.v1.entries(), [sent]);
+    assert_eq!(peer.seen.calls.entries(), [sent]);
+
+    let before = peer.seen.counts();
+    for (context, word) in [
+        (
+            r#"{"metadata":{"Authorization":"x"},"reflection":true}"#,
+            "grammar",
+        ),
+        (
+            r#"{"metadata":{"grpc-timeout":"1S"},"reflection":true}"#,
+            "grpc-",
+        ),
+        (
+            r#"{"metadata":{"trace-bin":"not base64"},"reflection":true}"#,
+            "base64",
+        ),
+        (r#"{"metadata":{"n":1},"reflection":true}"#, "strings"),
+        (r#"{"timeoutMillis":0,"reflection":true}"#, "above 0"),
+        (
+            r#"{"transport":"PLAINTEXT","reflection":true}"#,
+            "plaintext",
+        ),
+        (r#"{"apiKey":"x","reflection":true}"#, "apiKey"),
+    ] {
+        let got = call(
+            &peer.invoker(),
+            request(&document, "lookup", Some(context)),
+            TEA,
+        )
+        .await;
+        assert_eq!(got.code(), "ERR_REFUSED", "{context}");
+        let Some(AdapterOutcome::Context(why)) = got.account else {
+            panic!("{context}: {:?}", got.account);
+        };
+        assert!(why.contains(word), "{context}: {why}");
+    }
+    assert_eq!(peer.seen.counts(), before);
+}
+
+// ---------------------------------------------------------------------------
+// Time and cancellation
+
+/// The caller's input may come late, from a person or an earlier step. Reflection and
+/// the call each have the host's deadline, so the wait is charged to neither.
+#[tokio::test]
+async fn waiting_for_input_does_not_spend_the_calls_deadline() {
+    let peer = Peer::reflecting().await;
+    let deadline = Duration::from_millis(600);
+    for fixture in [EMBEDDED, LOCATION_ONLY] {
+        let document = plaintext(fixture, &peer);
+        let consent = request(&document, "lookup", Some(r#"{"reflection":true}"#));
+        let (mut input, mut output) = invoker(deadline)
+            .invoke(consent, CancellationToken::new())
+            .expect("admitted")
+            .split();
+        let send = async {
+            tokio::time::sleep(deadline + deadline / 2).await;
+            input.send(json(TEA[0])).await.expect("accepted");
+            input.close();
+        };
+        let ((), event) = bounded(async { tokio::join!(send, output.next()) }).await;
+        assert!(matches!(event, Some(OutputEvent::Output(_))), "{event:?}");
+    }
+}
+
+/// Cancelling while the server still owes its schema ends the question and makes no call.
+#[tokio::test]
+async fn cancelling_during_reflection_makes_no_call() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+    let address = listener.local_addr().expect("address");
+    let (accepted, closed) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let (said, ended) = (accepted.clone(), closed.clone());
+    // A server that accepts and then says nothing.
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("a connection");
+        said.notify_one();
+        let mut buffer = [0; 1024];
+        loop {
+            stream.readable().await.expect("readable");
+            match stream.try_read(&mut buffer) {
+                Ok(0) => break,
+                Err(error) if error.kind() != std::io::ErrorKind::WouldBlock => break,
+                _ => {}
+            }
+        }
+        ended.notify_one();
+    });
+    let document = document(LOCATION_ONLY, &format!("grpc://{address}"));
+    let call = invoker(DEADLINE)
+        .invoke(
+            request(&document, "lookup", Some(r#"{"reflection":true}"#)),
+            CancellationToken::new(),
+        )
+        .expect("admitted");
+    let control = call.control();
+    let (_input, mut output) = call.split();
+    let cancel = async {
+        accepted.notified().await;
+        control.cancel();
+    };
+    let ((), event) = bounded(async { tokio::join!(cancel, output.next()) }).await;
+    let Some(OutputEvent::Error(error)) = event else {
+        panic!("{event:?}");
+    };
+    assert_eq!(error.code(), "ERR_CANCELLED");
+    bounded(closed.notified()).await;
+}

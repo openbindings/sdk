@@ -22,8 +22,9 @@ use grpc_kind_trial::{
     Code, Event, Failure, GrpcBinding, Inputs, Interaction, LocalFailure, LoopbackGrant, Outputs,
     Refusal,
 };
-use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge};
+use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
+use openbindings_context::Context;
 use openbindings_invocation::{
     CancellationToken, DefaultOperationInvoker, InvocationControl, InvocationError,
     InvocationOutput, OperationRequest, OutputEvent, OutputFrame, WriteError,
@@ -247,8 +248,12 @@ impl Peer {
             .with_metadata("authorization", TOKEN)
             .expect("metadata")
     }
+    /// The same limits for the bridge. The credential is each attempt's context.
+    fn host(&self) -> Host {
+        Host::new(Reach::Only(self.addr), DEADLINE)
+    }
     fn invoker(&self) -> DefaultOperationInvoker<Bridge> {
-        DefaultOperationInvoker::new(Bridge::new(self.grant()))
+        DefaultOperationInvoker::new(Bridge::new(self.host()))
     }
 }
 
@@ -285,7 +290,12 @@ fn is_note(value: &JsonValue, text: &str) -> bool {
     value.semantic_eq(&note_value(text)) == Some(true)
 }
 fn by_name(document: &ConformantDocument, operation: &str) -> OperationRequest {
-    OperationRequest::operation(document.clone(), operation)
+    OperationRequest::operation(document.clone(), operation).with_context(context())
+}
+/// The synthetic credential, as this attempt's context.
+fn context() -> Context {
+    let text = format!(r#"{{"metadata":{{"authorization":"{}"}}}}"#, TOKEN);
+    Context::try_from(json(&text)).expect("context")
 }
 
 // Direct adapter side.
@@ -450,10 +460,7 @@ async fn sdk_attempt_stays_lazy_and_authorizes_before_reading_input() {
     // A grant for another port: refused when output is polled, before the held
     // value is read and before anything is dialed.
     let other = SocketAddr::from(([127, 0, 0, 1], peer.addr.port().wrapping_add(1)));
-    let elsewhere = LoopbackGrant::new(other, DEADLINE)
-        .expect("grant")
-        .with_metadata("authorization", TOKEN)
-        .expect("metadata");
+    let elsewhere = Host::new(Reach::Only(other), DEADLINE);
     let invoker = DefaultOperationInvoker::new(Bridge::new(elsewhere));
     let call = invoker
         .invoke(by_name(&document, "exchange"), CancellationToken::new())
@@ -524,7 +531,7 @@ async fn sdk_held_first_value_is_decided_before_dispatch() {
 
     // Over the grant's message bound.
     let bounded_invoker =
-        DefaultOperationInvoker::new(Bridge::new(peer.grant().with_max_message_bytes(BOUND)));
+        DefaultOperationInvoker::new(Bridge::new(peer.host().with_max_message_bytes(BOUND)));
     let call = bounded_invoker
         .invoke(by_name(&document, "exchange"), CancellationToken::new())
         .expect("admitted");

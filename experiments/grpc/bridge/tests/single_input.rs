@@ -18,8 +18,9 @@ use std::{
 };
 
 use grpc_kind_trial::{Code, Event, Failure, GrpcBinding, Interaction, LoopbackGrant};
-use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge};
+use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
+use openbindings_context::Context;
 use openbindings_invocation::{
     CancellationToken, DefaultOperationInvoker, InvocationError, InvocationLimits,
     InvocationOutput, OperationRequest, OutputEvent,
@@ -147,7 +148,7 @@ impl Peer {
             .expect("credential metadata")
     }
     fn invoker(&self, limits: InvocationLimits) -> DefaultOperationInvoker<Bridge> {
-        DefaultOperationInvoker::new(Bridge::new(self.grant()))
+        DefaultOperationInvoker::new(Bridge::new(Host::new(Reach::Only(self.addr), DEADLINE)))
             .with_limits(limits)
             .expect("valid limits")
     }
@@ -188,7 +189,15 @@ fn json(text: &str) -> JsonValue {
 }
 
 fn request(peer: &Peer, operation: &str) -> OperationRequest {
-    OperationRequest::operation(document(peer.addr.port()), operation)
+    OperationRequest::operation(document(peer.addr.port()), operation).with_context(context())
+}
+/// The synthetic credential, as this attempt's context.
+fn context() -> Context {
+    let text = format!(
+        r#"{{"metadata":{{"{}":"{}"}}}}"#,
+        CREDENTIAL.0, CREDENTIAL.1
+    );
+    Context::try_from(json(&text)).expect("context")
 }
 
 /// The direct adapter's values and terminal for `input`, on a peer of its own.
