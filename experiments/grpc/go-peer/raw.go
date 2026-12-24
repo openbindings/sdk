@@ -27,6 +27,7 @@ import (
 //
 //	request             wait for the client's END_STREAM
 //	recv N              wait for N further messages
+//	ping                send a PING and wait for the answer: the client has read what came before
 //	gone                wait until the client resets the stream or its connection ends
 //	headers K=V ...     response headers; :status and content-type unless given
 //	message SEQ         one ordinary Item    zipped SEQ: the same, flagged compressed
@@ -45,7 +46,7 @@ func serveRaw(listener net.Listener) {
 		if err != nil {
 			return
 		}
-		go (&rawConn{conn: conn, streams: map[uint32]*rawStream{}}).serve()
+		go (&rawConn{conn: conn, pong: make(chan struct{}, 16), streams: map[uint32]*rawStream{}}).serve()
 	}
 }
 
@@ -91,12 +92,16 @@ func (s *rawStream) take(data []byte) {
 	}
 }
 
+// asked marks the peer's own PINGs.
+var asked = [8]byte{'t', 'r', 'a', 'f', 'f', 'i', 'c', '?'}
+
 type rawConn struct {
 	conn    net.Conn
 	mu      sync.Mutex // one writer at a time
 	framer  *http2.Framer
 	encoded bytes.Buffer
 	encoder *hpack.Encoder
+	pong    chan struct{}
 	streams map[uint32]*rawStream // used by the reading goroutine only
 }
 
@@ -130,6 +135,8 @@ func (c *rawConn) serve() {
 		case *http2.PingFrame:
 			if !frame.IsAck() {
 				c.write(func() error { return c.framer.WritePing(true, frame.Data) })
+			} else if frame.Data == asked {
+				c.pong <- struct{}{}
 			}
 		case *http2.MetaHeadersFrame:
 			id, script, path := frame.StreamID, "", ""
@@ -232,6 +239,10 @@ func (c *rawConn) play(id uint32, script string, stream *rawStream) {
 			for range number(1) {
 				<-stream.arrived
 			}
+		case "ping":
+			c.write(func() error { return c.framer.WritePing(false, asked) })
+			<-c.pong
+			line("event=at", kv("id", stream.call), kv("step", step))
 		case "gone":
 			<-stream.gone
 		case "headers":
