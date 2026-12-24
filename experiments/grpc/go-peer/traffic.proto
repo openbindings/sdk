@@ -1,0 +1,27 @@
+// The four gRPC call shapes over one message, for an independent grpc-go server.
+// What a call does is named by its x-script metadata; see main.go.
+syntax = "proto3";
+
+package local.traffic.v1;
+
+option go_package = "local.test/trafficpeer/trafficpb";
+
+service Traffic {
+  rpc One(Item) returns (Item);
+  rpc Many(Item) returns (stream Item);
+  rpc Gather(stream Item) returns (Item);
+  rpc Talk(stream Item) returns (stream Item);
+}
+
+// Declared with one response, served by handlers that may send none or two, or one
+// and then a failure. grpc-go writes the frames.
+service Odd {
+  rpc One(Item) returns (Item);
+  rpc Gather(stream Item) returns (Item);
+}
+
+message Item {
+  uint32 seq = 1;
+  string text = 2;
+  bytes pad = 3;
+}
