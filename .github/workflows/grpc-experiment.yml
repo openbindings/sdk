@@ -156,7 +156,7 @@ jobs:
       - name: Look for lists of faults
         id: lists
         run: |
-          if ls */*faults.py; then
+          if ls */faults.py; then
             echo "found=yes" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::no faults.py on this branch: this job shows nothing"
@@ -166,7 +166,7 @@ jobs:
         if: steps.lists.outputs.found == 'yes'
         run: |
           status=0
-          for faults in */*faults.py; do
+          for faults in */faults.py; do
             (cd "$(dirname "$faults")" && cargo test --locked --no-fail-fast) || status=1
           done
           exit "$status"
@@ -174,7 +174,7 @@ jobs:
         if: steps.lists.outputs.found == 'yes'
         run: |
           status=0
-          for faults in */*faults.py; do
-            (cd "$(dirname "$faults")" && python3 "$(basename "$faults")") || status=1
+          for faults in */faults.py; do
+            (cd "$(dirname "$faults")" && python3 faults.py) || status=1
           done
           exit "$status"
