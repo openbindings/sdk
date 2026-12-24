@@ -332,7 +332,7 @@ macro_rules! open_session {
                 .map($request);
             // tonic still enforces the bound; the watch records what the server sent.
             let (transport, observed) =
-                bound::watch(connection.requests(), access.max_message_bytes);
+                bound::watch(connection.requests(), access.max_message_bytes, false);
             let mut client = ServerReflectionClient::with_origin(transport, access.dial.origin())
                 .max_decoding_message_size(access.max_message_bytes)
                 .max_encoding_message_size(access.max_message_bytes);

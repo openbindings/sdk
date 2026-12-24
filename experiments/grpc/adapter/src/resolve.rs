@@ -104,6 +104,25 @@ impl GrpcBinding {
         binding: &Binding,
         grant: &Grant,
     ) -> impl Future<Output = Result<Self, ResolveError>> + Send + use<> {
+        Self::reflecting(binding, grant, None)
+    }
+
+    /// [`Self::resolve_reflecting`], within `deadline` instead of the grant's. With
+    /// [`Self::authorize_until`], one instant bounds an invocation whose host does the two
+    /// separately (GRPC-P-58).
+    pub fn resolve_reflecting_until(
+        binding: &Binding,
+        grant: &Grant,
+        deadline: Instant,
+    ) -> impl Future<Output = Result<Self, ResolveError>> + Send + use<> {
+        Self::reflecting(binding, grant, Some(deadline))
+    }
+
+    fn reflecting(
+        binding: &Binding,
+        grant: &Grant,
+        deadline: Option<Instant>,
+    ) -> impl Future<Output = Result<Self, ResolveError>> + Send + use<> {
         let prepared = prepare(binding, grant);
         async move {
             match prepared? {
@@ -115,7 +134,10 @@ impl GrpcBinding {
                     context,
                     reflection,
                 } => {
-                    let lookup = reflection.fetch().await?;
+                    let lookup = match deadline {
+                        Some(deadline) => reflection.fetch_until(deadline).await?,
+                        None => reflection.fetch().await?,
+                    };
                     Self::reflected(key, location, &selector, lookup, context)
                 }
             }
@@ -131,7 +153,7 @@ impl GrpcBinding {
     /// future's first poll. That instant bounds reflection on both versions and then
     /// the bound call. The call sends the time left as `grpc-timeout`. If the instant
     /// has passed when the call would dispatch, the call is not dispatched: its
-    /// outputs end `Failed(Local(DeadlineElapsed))` and nothing is sent.
+    /// outputs end `Failed(Refused(DeadlineElapsed))` and nothing is sent.
     ///
     /// Refusals are those of `resolve_reflecting`, and also the call's transport or
     /// destination refusal as [`ResolveError::Refused`]. Dropping the future cancels
@@ -178,6 +200,16 @@ impl GrpcBinding {
     /// Nothing is dialed before the call is dispatched.
     pub fn authorize(&self, grant: &Grant) -> Result<Interaction, Refusal> {
         self.authorize_within(grant, Budget::FromDispatch(grant.deadline))
+    }
+
+    /// [`Self::authorize`], with `deadline` bounding the call instead of the grant's
+    /// deadline from dispatch. Once it has passed, a call is refused unsent.
+    pub fn authorize_until(
+        &self,
+        grant: &Grant,
+        deadline: Instant,
+    ) -> Result<Interaction, Refusal> {
+        self.authorize_within(grant, Budget::Until(deadline))
     }
 
     /// [`Self::authorize`], with the bound call's deadline falling as `budget` says.

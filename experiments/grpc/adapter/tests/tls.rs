@@ -20,8 +20,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    ConnectFailure, Event, Failure, Grant, GrantError, GrpcBinding, Interaction, LocalFailure,
-    ReflectionFailure, Refusal, ResolveError,
+    ConnectFailure, Event, Failure, Grant, GrantError, GrpcBinding, Interaction, ReflectionFailure,
+    Refusal, ResolveError,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost_types::FileDescriptorSet;
@@ -439,9 +439,9 @@ fn json(text: &str) -> JsonValue {
 enum Outcome {
     /// The transport or destination decision refused; nothing was dialed.
     Refused(Refusal),
-    /// Dialed, and no connection was made: a local failure, not a status.
+    /// Dialed, and no connection was made.
     Unconnected(ConnectFailure),
-    /// The grant's deadline ended it locally.
+    /// The grant's deadline passed before the call was opened.
     DeadlineElapsed,
     /// Dispatched: `{"count":7}`, then `Completed`.
     Completed,
@@ -503,10 +503,8 @@ async fn lookup(interaction: Interaction) -> Outcome {
         {
             Outcome::Completed
         }
-        [Event::Failed(Failure::Local(LocalFailure::NotConnected(why)))] => {
-            Outcome::Unconnected(*why)
-        }
-        [Event::Failed(Failure::Local(LocalFailure::DeadlineElapsed))] => Outcome::DeadlineElapsed,
+        [Event::Failed(Failure::Refused(Refusal::NotConnected(why)))] => Outcome::Unconnected(*why),
+        [Event::Failed(Failure::Refused(Refusal::DeadlineElapsed))] => Outcome::DeadlineElapsed,
         _ => Outcome::Other(seen.iter().map(|event| format!("{event:?}")).collect()),
     }
 }
@@ -820,12 +818,12 @@ async fn a_stalled_handshake_ends_at_the_local_deadline() {
 // ---------------------------------------------------------------------------
 // Refused before any dial
 
-/// TLS material and an election of plaintext contradict each other wherever they meet.
+/// Elections of TLS and of plaintext contradict each other wherever they meet.
 #[tokio::test]
 async fn a_plaintext_election_beside_tls_is_refused_before_any_dial() {
     let server = Listener::start(Peer::Grpc).await;
     let addr = server.addr;
-    let elected = trusting(addr, CA).elect_plaintext();
+    let elected = trusting(addr, CA).elect_tls().elect_plaintext();
     let cases = [
         (server.grpcs(), grant(addr, DEADLINE).elect_plaintext()),
         (server.grpcs(), elected.clone()),
@@ -843,30 +841,25 @@ async fn a_plaintext_election_beside_tls_is_refused_before_any_dial() {
 }
 
 /// The grant's target replaces the source's location for the call and for reflection, and
-/// the source's `grpcs://` still requires TLS of it (G-080, G-102).
+/// the source's `grpcs://` still requires TLS of it (G-102, G-333, G-334).
 #[tokio::test]
 async fn a_replaced_target_is_reached_over_the_tls_its_source_requires() {
     for route in Route::ALL {
         let source = Listener::start(Peer::Grpc).await;
         // Its own case is kept in the authority, and the scheme's does not matter (G-029).
-        for scheme in ["", "GRPCS://"] {
+        for scheme in ["grpcs://", "GRPCS://", "grpc://"] {
             let server = Listener::start(Peer::Grpc).await;
             let authority = format!("LocalHost:{}", server.addr.port());
             let target = format!("{scheme}{authority}");
-            let grant = Grant::replacing(&target, DEADLINE).expect("a target");
+            let mut grant = Grant::replacing(&target, DEADLINE).expect("a target");
+            if scheme == "grpc://" {
+                grant = grant.elect_tls();
+            }
             let got = run(route, &source.grpcs(), &trust(marked(grant), CA)).await;
             let wire = server.settled().await;
             assert_eq!(got, Outcome::Completed, "{target} {route:?}: {wire:?}");
             assert_eq!(wire, completed(route, &authority), "{target} {route:?}");
         }
-        // No TLS material: a bare target is still TLS, here refused by the system's trust.
-        let server = Listener::start(Peer::Grpc).await;
-        let bare = Grant::replacing(&server.addr.to_string(), DEADLINE).expect("a target");
-        assert_eq!(
-            run(route, &source.grpcs(), &marked(bare)).await,
-            Outcome::Unconnected(ConnectFailure::Certificate),
-            "{route:?}"
-        );
         // One that says plaintext reaches nobody.
         let server = Listener::start(Peer::Grpc).await;
         let plaintext = format!("grpc://{}", server.addr);
@@ -881,10 +874,10 @@ async fn a_replaced_target_is_reached_over_the_tls_its_source_requires() {
     }
 }
 
-/// TLS material makes `grpc://` and a bare address TLS, on every route. Nothing is sent
-/// in the clear first.
+/// An election of TLS makes `grpc://` and a bare address TLS, on every route. Nothing is
+/// sent in the clear first.
 #[tokio::test]
-async fn tls_material_replaces_plaintext() {
+async fn an_election_of_tls_replaces_plaintext() {
     for route in Route::ALL {
         for bare in [false, true] {
             let server = Listener::start(Peer::Grpc).await;
@@ -894,7 +887,8 @@ async fn tls_material_replaces_plaintext() {
             } else {
                 format!("grpc://{authority}")
             };
-            let got = run(route, &location, &trusting(server.addr, CA)).await;
+            let grant = trusting(server.addr, CA).elect_tls();
+            let got = run(route, &location, &grant).await;
             let wire = server.settled().await;
             assert_eq!(got, Outcome::Completed, "{location} {route:?}: {wire:?}");
             assert_eq!(wire, completed(route, &authority), "{location} {route:?}");

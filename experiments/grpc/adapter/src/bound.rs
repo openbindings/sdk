@@ -16,6 +16,11 @@
 //! it, and tonic decodes those first. So a record explains tonic's error only once every
 //! earlier message has been yielded, which is why [`Observed::end`] takes their number.
 //!
+//! The status decides over a single response that cannot be read (GRPC-P-46), and tonic
+//! gives up at such a message. So for a single response the watch takes out what tonic
+//! could not read and lets it read on to the status. A message over the bound still stops
+//! the RPC.
+//!
 //! Outgoing messages are measured with [`check`] before they are queued, by the same
 //! comparison tonic's encoder applies afterwards, so a request over the bound is never
 //! handed to the transport.
@@ -27,7 +32,7 @@ use std::{
     task::{Context, Poll, ready},
 };
 
-use http_body::{Body, Frame, SizeHint};
+use http_body::{Body, Frame};
 use prost::bytes::Bytes;
 use tonic::{
     Code,
@@ -40,7 +45,7 @@ use tonic::{
 use crate::error::{MessageBound, NoStatus, ServerText};
 
 /// gRPC's message prefix: a compressed flag, then a big-endian `u32` length.
-const PREFIX: usize = 5;
+pub(crate) const PREFIX: usize = 5;
 
 const STATUS: &str = "grpc-status";
 const MESSAGE: &str = "grpc-message";
@@ -88,8 +93,8 @@ struct Seen {
     status: Option<(Code, Option<ServerText>)>,
     /// Why there is none.
     missing: Option<NoStatus>,
-    /// The body ended inside a message.
-    partial: bool,
+    /// The body does not follow gRPC's framing, or ended inside a message.
+    broken: bool,
 }
 
 /// The first message this side does not read.
@@ -109,15 +114,15 @@ impl Observed {
     /// How the response ended, once tonic yields no further message after `yielded`.
     pub(crate) fn end(&self, yielded: usize) -> End {
         let seen = self.lock();
-        if let Some(unread) = seen.unread.filter(|unread| unread.index == yielded) {
-            return unread.bound.map_or(End::Compressed, End::Bound);
-        }
-        match (&seen.status, seen.missing) {
-            (Some((Code::Ok, _)), _) if !seen.partial => End::Completed,
-            (Some((Code::Ok, _)), _) => End::Malformed,
-            (Some((code, message)), _) => End::Status(*code, message.clone()),
-            (None, Some(missing)) => End::NoStatus(missing),
-            (None, None) => End::Malformed,
+        let unread = seen.unread.filter(|unread| unread.index == yielded);
+        match (&seen.status, seen.missing, unread) {
+            (Some((code, message)), _, _) if *code != Code::Ok => {
+                End::Status(*code, message.clone())
+            }
+            (None, Some(missing), _) => End::NoStatus(missing),
+            (_, _, Some(unread)) => unread.bound.map_or(End::Compressed, End::Bound),
+            (Some(_), _, None) if !seen.broken => End::Completed,
+            _ => End::Malformed,
         }
     }
 
@@ -190,12 +195,13 @@ fn is_grpc(headers: &HeaderMap) -> bool {
 }
 
 /// `inner` with its responses watched. Used for one RPC (or one reflection stream), so
-/// the record belongs to that RPC.
-pub(crate) fn watch<S>(inner: S, limit: usize) -> (Watched<S>, Observed) {
+/// the record belongs to that RPC. `single` if its method has a single response.
+pub(crate) fn watch<S>(inner: S, limit: usize, single: bool) -> (Watched<S>, Observed) {
     let observed = Observed::default();
     let watched = Watched {
         inner,
         limit,
+        single,
         observed: observed.clone(),
     };
     (watched, observed)
@@ -206,6 +212,7 @@ pub(crate) fn watch<S>(inner: S, limit: usize) -> (Watched<S>, Observed) {
 pub(crate) struct Watched<S> {
     inner: S,
     limit: usize,
+    single: bool,
     observed: Observed,
 }
 
@@ -226,7 +233,7 @@ where
 
     fn call(&mut self, request: http::Request<Req>) -> Self::Future {
         let response = self.inner.call(request);
-        let (limit, observed) = (self.limit, self.observed.clone());
+        let (limit, single, observed) = (self.limit, self.single, self.observed.clone());
         Box::pin(async move {
             let mut response = match response.await {
                 Ok(response) => response,
@@ -248,7 +255,7 @@ where
             }
             Ok(response.map(|body| WatchedBody {
                 body: Box::pin(body),
-                prefixes: Prefixes::new(limit, observed),
+                prefixes: Prefixes::new(limit, single, observed),
             }))
         })
     }
@@ -275,8 +282,14 @@ where
         let this = self.get_mut();
         Poll::Ready(match ready!(this.body.as_mut().poll_frame(cx)) {
             Some(Ok(mut frame)) => {
-                if let Some(data) = frame.data_ref() {
-                    this.prefixes.read(data);
+                if let Some(data) = frame.data_mut() {
+                    let passes = this.prefixes.read(data);
+                    data.truncate(passes);
+                    if this.prefixes.withheld && data.is_empty() {
+                        // Between frames that nobody reads, the RPC's deadline is seen.
+                        cx.waker().wake_by_ref();
+                        return Poll::Pending;
+                    }
                 } else if let Some(trailers) = frame.trailers_mut() {
                     if !this.prefixes.observed.read(trailers) {
                         this.prefixes.observed.missing(NoStatus::Missing);
@@ -298,18 +311,14 @@ where
         })
     }
 
-    fn is_end_stream(&self) -> bool {
-        self.body.is_end_stream()
-    }
-
-    fn size_hint(&self) -> SizeHint {
-        self.body.size_hint()
-    }
+    // `is_end_stream` is not passed on: tonic never polls a body that is over from the
+    // start, and that it ended without a status would go unrecorded.
 }
 
 /// Follows the message framing of the passing bytes, holding at most one prefix.
 struct Prefixes {
     limit: usize,
+    single: bool,
     observed: Observed,
     header: [u8; PREFIX],
     filled: usize,
@@ -321,22 +330,31 @@ struct Prefixes {
     /// where tonic stops too. Also once `accepted` cannot count another message: nothing
     /// is recorded from then on, so no position is ever wrong.
     done: bool,
+    /// What still arrives is kept from tonic: a single response cannot be read.
+    withheld: bool,
 }
 
 impl Prefixes {
-    fn new(limit: usize, observed: Observed) -> Self {
+    fn new(limit: usize, single: bool, observed: Observed) -> Self {
         Self {
             limit,
+            single,
             observed,
             header: [0; PREFIX],
             filled: 0,
             remaining: 0,
             accepted: 0,
             done: false,
+            withheld: false,
         }
     }
 
-    fn read(&mut self, mut data: &[u8]) {
+    /// Follows `data` and returns how many of its bytes tonic may read.
+    fn read(&mut self, data: &[u8]) -> usize {
+        let whole = data.len();
+        let mut data = data;
+        // Where the message being read begins.
+        let mut start = 0;
         while !self.done && !data.is_empty() {
             if self.remaining > 0 {
                 let passed = self.remaining.min(data.len());
@@ -344,12 +362,15 @@ impl Prefixes {
                 data = &data[passed..];
                 continue;
             }
+            if self.filled == 0 {
+                start = whole - data.len();
+            }
             let taken = (PREFIX - self.filled).min(data.len());
             self.header[self.filled..self.filled + taken].copy_from_slice(&data[..taken]);
             self.filled += taken;
             data = &data[taken..];
             if self.filled < PREFIX {
-                return;
+                return whole;
             }
             self.filled = 0;
             let [flag, length @ ..] = self.header;
@@ -363,10 +384,18 @@ impl Prefixes {
                     None => self.done = true,
                 },
                 (0, Err(bound)) => self.unread(Some(bound)),
-                (1, _) => self.unread(None),
-                _ => self.done = true,
+                (1, _) => {
+                    self.unread(None);
+                    self.withheld = self.single;
+                }
+                _ => {
+                    self.observed.lock().broken = true;
+                    self.done = true;
+                    self.withheld = self.single;
+                }
             }
         }
+        if self.withheld { start } else { whole }
     }
 
     fn unread(&mut self, bound: Option<MessageBound>) {
@@ -380,7 +409,7 @@ impl Prefixes {
     /// The body is over. Bytes of an unfinished message make it a broken one.
     fn ended(&self) {
         if self.filled > 0 || self.remaining > 0 {
-            self.observed.lock().partial = true;
+            self.observed.lock().broken = true;
         }
     }
 }
@@ -411,7 +440,7 @@ mod tests {
     /// As [`watched`], keeping the record's position.
     fn recorded(limit: usize, bytes: &[u8], chunk: usize) -> Observed {
         let observed = Observed::default();
-        let mut prefixes = Prefixes::new(limit, observed.clone());
+        let mut prefixes = Prefixes::new(limit, false, observed.clone());
         for piece in bytes.chunks(chunk) {
             prefixes.read(piece);
         }
@@ -493,12 +522,12 @@ mod tests {
 
     #[test]
     fn a_status_counts_only_when_the_server_sent_it_after_whole_messages() {
-        let seen = |status: Option<Code>, missing, partial| {
+        let seen = |status: Option<Code>, missing, broken| {
             let seen = Seen {
                 unread: None,
                 status: status.map(|code| (code, None)),
                 missing,
-                partial,
+                broken,
             };
             Observed(Arc::new(Mutex::new(seen)))
         };
@@ -569,7 +598,7 @@ mod tests {
         let over = MessageBound { size: 9, limit: 4 };
         // Control: the last position the counter holds is still recorded exactly.
         let observed = Observed::default();
-        let mut prefixes = Prefixes::new(4, observed.clone());
+        let mut prefixes = Prefixes::new(4, false, observed.clone());
         prefixes.accepted = usize::MAX;
         prefixes.read(&message(0, &[0; 9]));
         assert_eq!(observed.cause(usize::MAX), Some(over));
@@ -577,7 +606,7 @@ mod tests {
         // One more in-bound message cannot be counted: the watch stops, so a later
         // prefix over the bound is not recorded at a wrapped or saturated position.
         let observed = Observed::default();
-        let mut prefixes = Prefixes::new(4, observed.clone());
+        let mut prefixes = Prefixes::new(4, false, observed.clone());
         prefixes.accepted = usize::MAX;
         prefixes.read(&[message(0, &[1; 4]), message(0, &[0; 9])].concat());
         assert_eq!(observed.unread(), None);
@@ -639,7 +668,7 @@ mod tests {
         let observed = Observed::default();
         let body = WatchedBody {
             body: Box::pin(Frames(VecDeque::from([one_frame()]))),
-            prefixes: Prefixes::new(LIMIT, observed.clone()),
+            prefixes: Prefixes::new(LIMIT, false, observed.clone()),
         };
         let streaming =
             Streaming::new_response(decoder, body, http::StatusCode::OK, None, Some(LIMIT));

@@ -23,7 +23,7 @@ identifier included.
 | `src/google_protobuf.binpb` | The files under `google/protobuf/` that protobuf distributes, for reading `content` and for imports a set leaves out. |
 | `src/discover.rs` | Offline catalog and drift reports. Never dials and never edits a document. |
 | `src/protojson.rs` | ProtoJSON between SDK `JsonValue`s and `DynamicMessage`s, with no JSON text. Its test module `map_choice` covers a map and a real `oneof`, in memory; `enum_imports` covers [enum values behind public imports](#enum-values-behind-public-imports), `enum_compiled_json` covers [JSON for the compiled set](#json-for-the-compiled-set), `value_gaps` covers [map keys, field masks and other value forms](#map-keys-field-masks-and-other-value-forms), and `value_presence` covers [JSON null and presence](#json-null-and-presence). |
-| `src/protojson_oracle.rs`, `tests/oracle/` | Test only: what protobuf's own C++ and Go libraries answer to the same values, and the kind's own rows. |
+| `src/protojson_oracle.rs`, `tests/oracle/` | Test only: what protobuf's own C++ library answers to the same values, where this crate departs from it and why, and the kind's own rows. |
 | `tests/editions.rs`, `tests/editions/` | Sets protoc wrote in every syntax and mixed, and sets no compiler writes. |
 | `src/protojson_examples.rs` | Test only: ordinary values through that conversion, both ways, in memory. |
 | `src/address.rs` | GRPC-D-02 dial-address grammar. |
@@ -156,24 +156,31 @@ These are the prototype's choices, open to change.
 5. **Target point.** The location's host and port must equal the one destination the
    grant authorizes, an address or a DNS name, or the call is refused as
    `DestinationMismatch`. `Grant::replacing(target, ..)` sends to its own target instead of
-   the location, for the call and for reflection. The kind text leaves open what a
-   `grpcs://` location then requires. Here it still requires TLS: a bare target gets it and
-   a `grpc://` target is refused (`effective_scheme` in `src/host.rs`, and nowhere else). A name never stands for the address it resolves to, nor the
+   the location, for the call and for reflection. The target needs a scheme. The kind text
+   leaves open what a `grpcs://` location then requires. Here it still requires TLS: a
+   `grpc://` target is refused, unless the grant elects TLS (`effective_scheme` in
+   `src/host.rs`, and nowhere else). A name never stands for the address it resolves to, nor the
    reverse. A granted name is looked up at dispatch, within the deadline, and its addresses
    are tried in order, the next after 250 ms or a failure.
-6. **Transport point.** `grpcs://` is always TLS. A CA, a client identity, a server name or
-   `elect_tls()` makes `grpc://` and a bare address TLS too. An election of plaintext beside any of these
-   is refused as `TransportConflict`. Without them a bare address needs the election; `grpc://` does not.
+6. **Transport point.** `grpcs://` is always TLS. A client identity, a server name or
+   `elect_tls()` makes `grpc://` and a bare address TLS too. A CA does not: whom to trust is
+   the host's own setting. An election of plaintext beside any election of TLS is refused as
+   `TransportConflict`. Without either, a bare address is refused and `grpc://` is plaintext.
    Transport is decided before the destination, in one synchronous step before anything is
    dialed, shared by the call and reflection. A TLS failure ends the call; nothing is sent
    in plaintext after it. Without a CA the operating system's trust decides, as in `ob`.
    The authority sent is the target's host and port, whatever name is verified.
-7. **Single-response kinds.** The value is held and delivered only on final status `OK`.
-   Zero or more than one response message is a local `ResponseCardinality` failure.
+7. **Single-response kinds.** The message is held until the final status and is read only on
+   `OK`. Any other status decides, also over a message that cannot be read, and zero or more
+   than one message is then a local `ResponseCardinality` failure.
 8. **Deadline is required.** It runs from dispatch, rides as `grpc-timeout` and is also
-   enforced locally. Expiry cancels the RPC. Under `attempt` with a location-only source,
-   one instant fixed at the first poll covers both reflection and the call. If it has
-   passed, the call is not dispatched and ends as a local `DeadlineElapsed`.
+   enforced locally. Expiry cancels the RPC, unless its whole answer had arrived: that answer
+   stands, however late the caller reads it. Under `attempt` with a location-only source,
+   one instant fixed at the first poll covers both reflection and the call. A host that does
+   the two separately gives both the same instant with `resolve_reflecting_until` and
+   `authorize_until`. If it passes before the RPC is opened, the call is refused
+   (`Refusal::DeadlineElapsed`), as it is when no connection is made. After that it is a
+   local failure, and what the server did is unknown.
 9. **Metadata.** Only explicitly granted entries are sent: key grammar enforced,
    `grpc-` refused, binary only under `-bin`. Transport-owned keys (such as `te`,
    `content-type`, `connection` and `host`) and values that are empty, not printable ASCII or
@@ -212,7 +219,14 @@ All of these are refused before dispatch unless noted:
 - Proxies; connection reuse between calls.
 - Any descriptor set carrying a file with an explicitly empty `syntax`. The whole set is
   withheld, because prost-reflect 0.16.5 cannot build it.
-- A method that reaches a message set or a message of an edition after 2024.
+- A method that reaches a message set, a message of an edition after 2024, or a file whose import
+  the set does not have. A type that only such a file's `import public` would make visible still
+  refuses the whole set.
+- A response whose field arrives with another wire type than the schema gives it. Protobuf takes that
+  for an unknown field; prost-reflect refuses the message.
+- A number other than 0 for a `google.protobuf.NullValue`.
+- **Answered otherwise:** when a response sets one field or `oneof` twice and the last value is one its
+  closed enum does not declare, the earlier value is lost too.
 - Custom options are dropped from a set, whatever their value.
 - **Wider than its cause:** a carried set that prost-reflect's pool builder rejects,
   such as one with a dangling type reference, refuses every binding of that source.
@@ -237,6 +251,10 @@ cargo test --locked
 
 The first build fetches the locked crates and the pinned SDK revision. Once they are fetched,
 add `--offline`. The tests bind 127.0.0.1 only.
+
+`python3 faults.py` puts each of a list of deliberate faults into the code, one at a time, and
+passes only if the test that guards against it then fails. The workflow `grpc-experiment.yml`
+runs the tests on Linux and Windows and the faults on Linux.
 
 ### Enum values behind public imports
 
