@@ -1,8 +1,8 @@
 //! The kind's own rows, made by `rows.py` from `adaptation.json` at commit 836f6eb of the
 //! draft of the kind's specification.
 use grpc_kind_trial::{
-    Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, Outputs, Refusal,
-    ResolveError,
+    EvaluationError, Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure,
+    Outputs, Refusal, ResolveError,
 };
 use openbindings::{JsonKind, JsonRef, JsonValue};
 use tokio::{sync::watch, task::JoinHandle, time::timeout};
@@ -15,6 +15,10 @@ use crate::{
 };
 
 const ROWS: &str = include_str!("rows.json");
+/// The rows whose expression openbindings-jsonata declines, as its own tests say it does. The
+/// kind lets an evaluator fail what it cannot give (GRPC-P-72), so the call has to be refused
+/// unsent. What these rows ask for is not shown here.
+const DECLINED: [&str; 1] = ["G-309"];
 
 fn text(value: JsonRef<'_>) -> String {
     value.as_str().expect("a text").into_owned()
@@ -86,7 +90,8 @@ fn octets(messages: &[JsonRef<'_>]) -> Vec<Vec<u8>> {
 /// How the invocation ended, in the corpus's words, with the refusal's class or the code.
 fn outcome(end: &Result<Event, ResolveError>) -> (&'static str, &'static str) {
     let refusal = |refusal: &Refusal| match refusal {
-        Refusal::Expression { .. } => "notValid",
+        Refusal::Expression { why, .. } if *why == EvaluationError::Syntax => "notValid",
+        Refusal::Expression { why, .. } if *why == EvaluationError::Unsupported => "declined",
         Refusal::Input(_) => "cannotBeSent",
         _ => "another",
     };
@@ -233,6 +238,15 @@ async fn run(row: JsonRef<'_>, set: &JsonValue) {
         }
         (None, None) => panic!("{id}: never started"),
     };
+    if DECLINED.contains(&id.as_str()) {
+        assert_eq!(outcome(&end), ("refused", "declined"), "{id}: {end:?}");
+        assert_eq!(
+            peer.now().connections,
+            0,
+            "{id}: refused, and nothing was sent"
+        );
+        return;
+    }
     let detail = (expected.get("class").or(expected.get("code"))).map_or(String::new(), text);
     let want = text(expected.get("outcome").expect("an outcome"));
     let got = outcome(&end);
