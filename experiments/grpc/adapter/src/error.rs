@@ -2,7 +2,7 @@
 //! a failure ends an invocation that may already have emitted output.
 use std::fmt;
 
-use crate::address::Destination;
+use crate::{adapt::EvaluationError, address::Destination};
 
 /// Why a binding cannot be interpreted. Resolution sends nothing of the bound method;
 /// only the opt-in reflecting path may have opened reflection streams.
@@ -26,6 +26,9 @@ pub enum ResolveError {
     Selector(String),
     /// `selector` matches no method in the schema, compared byte-exactly.
     UnknownSelector(String),
+    /// A slot of the binding's member map names no field of the request type, fits two, or
+    /// names one that another slot names (GRPC-P-69).
+    Slot(String),
     /// The bound method's message closure leaves the accepted schema range.
     SchemaRange(String),
     /// Reflecting path: the grant does not separately authorize reflection, or that
@@ -51,6 +54,7 @@ impl fmt::Display for ResolveError {
             Self::UnknownSelector(selector) => {
                 write!(f, "selector {selector:?} matches no method in the schema")
             }
+            Self::Slot(why) => write!(f, "member map: {why}"),
             Self::SchemaRange(why) => write!(f, "schema range: {why}"),
             Self::ReflectionNotAuthorized(why) => write!(f, "reflection not authorized: {why}"),
             Self::Refused(refusal) => write!(f, "refused before reflection: {refusal}"),
@@ -354,7 +358,8 @@ pub enum Refusal {
         /// The destination the host authorized.
         authorized: Destination,
     },
-    /// The first input value does not unmarshal against the request message (GRPC-P-03).
+    /// An input value does not unmarshal against the request message (GRPC-P-03), or the
+    /// binding's `input` cannot be applied to it (GRPC-P-41). The RPC was not open.
     Input(ValueError),
     /// The first input value unmarshals, but its encoding exceeds the grant's message bound.
     InputBound(MessageBound),
@@ -368,6 +373,16 @@ pub enum Refusal {
     NotConnected(ConnectFailure),
     /// The deadline passed before the bound RPC was opened (GRPC-P-58).
     DeadlineElapsed,
+    /// The binding has an expression, and the grant no evaluator.
+    NoEvaluator,
+    /// The evaluator does not take an expression of the binding.
+    Expression {
+        /// `input` or `output`.
+        member: &'static str,
+        /// [`EvaluationError::Syntax`] if the binding data is not valid. Otherwise what the
+        /// evaluator does not do.
+        why: EvaluationError,
+    },
 }
 
 impl fmt::Display for Refusal {
@@ -396,6 +411,10 @@ impl fmt::Display for Refusal {
             }
             Self::NotConnected(why) => write!(f, "not connected: {why}"),
             Self::DeadlineElapsed => f.write_str("the deadline elapsed before the RPC was opened"),
+            Self::NoEvaluator => {
+                f.write_str("the binding has an expression, and this host evaluates none")
+            }
+            Self::Expression { member, why } => write!(f, "the binding's {member} {why}"),
         }
     }
 }
@@ -429,7 +448,8 @@ pub enum LocalFailure {
     Cancelled,
     /// The input handle was dropped without being closed; the RPC was cancelled, not half-closed.
     InputAbandoned,
-    /// A later input value did not unmarshal; the RPC was cancelled (GRPC-P-03).
+    /// A later input value did not unmarshal, or the binding's `input` could not be applied
+    /// to it; the RPC was cancelled (GRPC-P-41).
     InputRejected(ValueError),
     /// A later input value exceeds the grant's message bound; it was not sent, and the
     /// RPC was cancelled.
@@ -440,7 +460,8 @@ pub enum LocalFailure {
     /// The host's deadline elapsed once the RPC was open; it was cancelled, and what the
     /// server did is unknown.
     DeadlineElapsed,
-    /// A response message did not unmarshal against its descriptor (GRPC-P-05).
+    /// A response message did not unmarshal against its descriptor (GRPC-P-05), or the
+    /// binding's `output` failed on it (GRPC-P-70).
     ResponseDecode(ValueError),
     /// A response message names a type or an extension that the reflected schema lacks, and
     /// asking the server for it failed, so the message cannot be read (GRPC-P-17).

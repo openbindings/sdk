@@ -5,7 +5,10 @@
 use std::{
     fmt,
     net::SocketAddr,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -14,6 +17,7 @@ use tonic::metadata::{
 };
 
 use crate::{
+    adapt::Evaluator,
     address::{Destination, DialAddress, Scheme},
     connect::Dial,
     error::{GrantError, Refusal},
@@ -60,6 +64,8 @@ pub struct Grant {
     pub(crate) max_message_bytes: usize,
     /// Consent to Server Reflection, covering this many leading metadata entries.
     pub(crate) reflection: Option<usize>,
+    /// What evaluates the expressions of bindings. Nothing of it is sent anywhere.
+    pub(crate) evaluator: Option<Arc<dyn Evaluator>>,
     /// This grant value's identity.
     pub(crate) context: u64,
 }
@@ -107,6 +113,7 @@ impl Grant {
             metadata: Vec::new(),
             max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
             reflection: None,
+            evaluator: None,
             context: fresh_context(),
         })
     }
@@ -240,6 +247,7 @@ impl fmt::Debug for Grant {
             )
             .field("max_message_bytes", &self.max_message_bytes)
             .field("reflection_covers", &self.reflection)
+            .field("evaluates", &self.evaluator.is_some())
             .finish()
     }
 }
@@ -272,7 +280,7 @@ impl Metadata {
 /// gRPC's custom-metadata key grammar: nonempty `[0-9a-z_.-]`, never `grpc-`, never a
 /// protocol-owned key, and binary values only through `-bin` keys. Refused, never
 /// normalized into place.
-fn check_key(key: &str, binary: bool) -> Result<(), GrantError> {
+pub(crate) fn check_key(key: &str, binary: bool) -> Result<(), GrantError> {
     if key.is_empty() {
         return Err(GrantError::Metadata("a key must not be empty".into()));
     }

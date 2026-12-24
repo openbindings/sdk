@@ -53,7 +53,6 @@ const MAX_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) struct Access {
     dial: Dial,
     metadata: Vec<Metadata>,
-    deadline: Duration,
     max_message_bytes: usize,
 }
 
@@ -100,7 +99,6 @@ impl Access {
         Ok(Self {
             dial,
             metadata: grant.metadata.clone(),
-            deadline: grant.deadline,
             max_message_bytes: grant.max_message_bytes,
         })
     }
@@ -403,15 +401,8 @@ impl Reflection {
         })
     }
 
-    /// The closure, and the way to more of the server's schema. One budget, the grant's
-    /// deadline from the first poll, covers both versions.
-    pub(crate) async fn fetch(self) -> Result<Lookup, ResolveError> {
-        let deadline = Instant::now() + self.access.deadline;
-        self.fetch_until(deadline).await
-    }
-
-    /// As [`Self::fetch`], within an instant the caller fixed: an attempt's, which its
-    /// bound call then draws on as well.
+    /// The closure, and the way to more of the server's schema. The one instant covers both
+    /// versions, and what the caller still does before it.
     pub(crate) async fn fetch_until(self, deadline: Instant) -> Result<Lookup, ResolveError> {
         let closure = self.access.run(&self.schema, deadline).await?;
         Lookup::new(self.access, closure)

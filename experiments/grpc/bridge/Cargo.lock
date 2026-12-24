@@ -434,6 +434,7 @@ dependencies = [
 name = "grpc-kind-trial"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "h2",
  "http-body",
  "hyper",

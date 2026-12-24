@@ -13,6 +13,8 @@ description = "Isolated prototype of a descriptor-driven gRPC binding resolver a
 path = "src/lib.rs"
 
 [dependencies]
+# `-bin` values in `$metadata` (`src/adapt.rs`). The version tonic already depends on.
+base64 = "0.22.1"
 # The `Body` trait and `Frame` type tonic 0.14 already depends on, named directly by
 # the response-bound watch (`src/bound.rs`). No new crate enters the graph.
 http-body = "1"
@@ -37,6 +39,8 @@ tonic = { version = "0.14.9", default-features = false, features = ["codegen"] }
 tonic-reflection = { version = "0.14.9", default-features = false }
 
 [dev-dependencies]
+# The project's own contained JSONata evaluator, unmodified, as a host would supply it.
+openbindings-jsonata = { git = "https://github.com/openbindings/openapi", rev = "c51ecf8f5ea3184ef18955ea4afc3412327869ae" }
 tokio = { version = "1.54.1", features = ["macros", "net", "rt"] }
 tokio-stream = { version = "0.1.19", features = ["net"] }
 # Its default server and channel: the synthetic peers, and tonic's own client as reference.
@@ -47,6 +51,13 @@ tonic-reflection = "0.14.9"
 
 [build-dependencies]
 tonic-prost-build = "0.14.9"
+
+# It interprets WebAssembly. Unoptimized, reaching one of its limits takes minutes.
+[profile.dev.package]
+wasmi = { opt-level = 3 }
+wasmi_collections = { opt-level = 3 }
+wasmi_core = { opt-level = 3 }
+wasmi_ir = { opt-level = 3 }
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }

@@ -49,6 +49,7 @@ use tonic::{
 };
 
 use crate::{
+    adapt::Adapter,
     bound::{self, End, Observed, PREFIX},
     budget::Budget,
     connect::Dial,
@@ -112,11 +113,11 @@ pub struct ClientStreaming(Target);
 pub struct Bidirectional(Target);
 
 impl Unary {
-    /// Unmarshal `input` (absence is the empty request message) and dispatch. An
-    /// input that does not unmarshal, or whose encoding exceeds the grant's message
-    /// bound, is refused before dispatch. If the server first has to be asked for a type or
-    /// an extension the input names, that follows this return, and a refusal then comes
-    /// from the outputs as [`Failure::Refused`].
+    /// Apply the binding's `input`, unmarshal the result (absence is the empty request
+    /// message) and dispatch. An input for which that fails, or whose encoding exceeds the
+    /// grant's message bound, is refused before dispatch. If the server first has to be
+    /// asked for a type or an extension the input names, that follows this return, and a
+    /// refusal then comes from the outputs as [`Failure::Refused`].
     pub fn start(self, input: Option<&JsonValue>) -> Result<Outputs, Refusal> {
         start_single(self.0, input)
     }
@@ -156,6 +157,7 @@ struct Target {
     request_lookup: Option<Lookup>,
     response_lookup: Option<Lookup>,
     shape: Shape,
+    adapter: Adapter,
     budget: Budget,
     metadata: Vec<Metadata>,
     max_message_bytes: usize,
@@ -163,6 +165,7 @@ struct Target {
 
 pub(crate) fn interaction(
     binding: &GrpcBinding,
+    adapter: Adapter,
     dial: Dial,
     grant: &Grant,
     budget: Budget,
@@ -176,6 +179,7 @@ pub(crate) fn interaction(
         request: binding.method.input(),
         response: binding.method.output(),
         shape: binding.shape,
+        adapter,
         budget,
         metadata: grant.metadata.clone(),
         max_message_bytes: grant.max_message_bytes,
@@ -189,25 +193,23 @@ pub(crate) fn interaction(
 }
 
 fn start_single(target: Target, input: Option<&JsonValue>) -> Result<Outputs, Refusal> {
+    let input = (target.adapter.input(input)).map_err(Refusal::Input)?;
     let shared = Shared::new(None);
     let (events_tx, events) = mpsc::channel(OUTPUT_BUFFER);
     // `None` if the server has to be asked first.
-    let request = match (&target.request_lookup, input) {
+    let request = match (&target.request_lookup, input.as_deref()) {
         (Some(lookup), Some(value)) => lookup.ready(&target.request, needed_by(value)),
         _ => Some(target.request.clone()),
     };
     match (request, input) {
         (None, Some(value)) => {
-            let value = value.clone();
+            let value = value.into_owned();
             shared.launch(look_up_and_drive(target, value, events_tx, shared.clone()));
         }
         (request, input) => {
             let request = request.unwrap_or_else(|| target.request.clone());
-            let message = match input {
-                None => protojson::no_input(&request).map_err(Refusal::Input)?,
-                Some(value) => message(&request, value, target.max_message_bytes)
-                    .map_err(|unsent| unsent.refusal())?,
-            };
+            let message = message(&request, input.as_deref(), target.max_message_bytes)
+                .map_err(|unsent| unsent.refusal())?;
             let messages = tokio_stream::once(Outgoing::Message(message));
             shared.launch(drive(target, messages, events_tx, shared.clone()));
         }
@@ -220,13 +222,17 @@ fn start_single(target: Target, input: Option<&JsonValue>) -> Result<Outputs, Re
     })
 }
 
-/// `value` as a message that can be sent.
+/// `value` as a message that can be sent. Without one no field is set (GRPC-P-33).
 fn message(
     request: &MessageDescriptor,
-    value: &JsonValue,
+    value: Option<&JsonValue>,
     limit: usize,
 ) -> Result<DynamicMessage, Unsent> {
-    let message = protojson::input_message(request, value).map_err(Unsent::Value)?;
+    let message = match value {
+        Some(value) => protojson::input_message(request, value),
+        None => protojson::no_input(request),
+    }
+    .map_err(Unsent::Value)?;
     bound::check(message.encoded_len(), limit).map_err(Unsent::Bound)?;
     Ok(message)
 }
@@ -262,9 +268,9 @@ async fn look_up_and_drive(
             let deadline = shared.deadline(target.budget);
             looked_up(lookup, &target.request, &value, deadline)
                 .await
-                .and_then(|request| message(&request, &value, target.max_message_bytes))
+                .and_then(|request| message(&request, Some(&value), target.max_message_bytes))
         }
-        None => message(&target.request, &value, target.max_message_bytes),
+        None => message(&target.request, Some(&value), target.max_message_bytes),
     };
     match message {
         Ok(message) => {
@@ -282,6 +288,7 @@ fn start_streaming(target: Target, on_demand: bool) -> (Inputs, Outputs) {
     let (events_tx, events) = mpsc::channel(OUTPUT_BUFFER);
     let request = target.request.clone();
     let lookup = target.request_lookup.clone();
+    let adapter = target.adapter.clone();
     let budget = target.budget;
     let max_message_bytes = target.max_message_bytes;
     let gate = Gate::new(Launch {
@@ -298,6 +305,7 @@ fn start_streaming(target: Target, on_demand: bool) -> (Inputs, Outputs) {
     let inputs = Inputs {
         request,
         lookup,
+        adapter,
         budget,
         max_message_bytes,
         state: InputState::Pending(gate),
@@ -362,6 +370,7 @@ impl Drop for Outputs {
 pub struct Inputs {
     request: MessageDescriptor,
     lookup: Option<Lookup>,
+    adapter: Adapter,
     budget: Budget,
     max_message_bytes: usize,
     state: InputState,
@@ -505,27 +514,36 @@ impl Unsent {
 }
 
 impl Inputs {
-    /// Unmarshal and send one input value. Returns once the value is queued, which
-    /// does not establish that the server consumed it. If the value names a type or an
-    /// extension the reflected schema lacks, the server is asked for it first, within the
-    /// call's deadline, which then runs from here if nothing was dispatched before.
+    /// Apply the binding's `input` to one value, unmarshal and send it. Returns once the
+    /// value is queued, which does not establish that the server consumed it. If the value
+    /// names a type or an extension the reflected schema lacks, the server is asked for it
+    /// first, within the call's deadline, which then runs from here if nothing was
+    /// dispatched before.
     pub async fn send(&mut self, value: &JsonValue) -> Result<(), SendError> {
-        let request = match &self.lookup {
-            None => Ok(self.request.clone()),
-            Some(lookup) => match lookup.ready(&self.request, needed_by(value)) {
-                Some(request) => Ok(request),
-                None if matches!(self.state, InputState::Done) => return Err(SendError::Closed),
-                None => {
-                    let deadline = self.shared.deadline(self.budget);
-                    tokio::select! {
-                        request = looked_up(lookup, &self.request, value, deadline) => request,
-                        // Nobody waits for the answer any more.
-                        () = self.shared.over() => return Err(SendError::Ended),
+        if matches!(self.state, InputState::Done) {
+            return Err(SendError::Closed);
+        }
+        let value = self.adapter.input(Some(value)).map_err(Unsent::Value);
+        let request = match (&self.lookup, &value) {
+            (Some(lookup), Ok(Some(value))) => {
+                match lookup.ready(&self.request, needed_by(value)) {
+                    Some(request) => Ok(request),
+                    None => {
+                        let deadline = self.shared.deadline(self.budget);
+                        tokio::select! {
+                            request = looked_up(lookup, &self.request, value, deadline) => request,
+                            // Nobody waits for the answer any more.
+                            () = self.shared.over() => return Err(SendError::Ended),
+                        }
                     }
                 }
-            },
+            }
+            _ => Ok(self.request.clone()),
         };
-        let message = request.and_then(|request| message(&request, value, self.max_message_bytes));
+        let message = value.and_then(|value| {
+            let value = value.as_deref();
+            request.and_then(|request| message(&request, value, self.max_message_bytes))
+        });
         let opening = match &self.state {
             InputState::Pending(gate) => Some(gate.take()),
             _ => None,
@@ -785,7 +803,7 @@ impl Stream for RequestStream {
     }
 }
 
-async fn drive<S>(target: Target, messages: S, events: mpsc::Sender<Event>, shared: Arc<Shared>)
+async fn drive<S>(mut target: Target, messages: S, events: mpsc::Sender<Event>, shared: Arc<Shared>)
 where
     S: Stream<Item = Outgoing> + Send + 'static,
 {
@@ -797,7 +815,7 @@ where
     };
     let mut undelivered = Undelivered::default();
     let mut terminal = exchange(
-        &target,
+        &mut target,
         messages,
         deadline,
         &events,
@@ -809,7 +827,7 @@ where
     let mut values = Vec::from_iter(undelivered.value);
     for wire in undelivered.messages {
         match read(&target, wire, deadline).await {
-            Ok(value) => values.push(value),
+            Ok(value) => values.extend(value),
             Err(failure) => {
                 // No time to ask the server what this message needs. A reason of this
                 // side's that ended the call before stays the reason.
@@ -843,7 +861,7 @@ where
 /// status and is read only on `OK` (GRPC-P-46, GRPC-P-47), so no failure ever follows its
 /// value, and any other status decides whatever the message was.
 async fn exchange<S>(
-    target: &Target,
+    target: &mut Target,
     messages: S,
     deadline: Instant,
     events: &mpsc::Sender<Event>,
@@ -886,7 +904,10 @@ where
     }
     let call = grpc.streaming(request, target.path.clone(), WireCodec);
     let mut responses = match shared.within(deadline, call).await {
-        Ok(Ok(response)) => response.into_inner(),
+        Ok(Ok(response)) => {
+            target.adapter.headers(response.metadata().as_ref());
+            response.into_inner()
+        }
         Ok(Err(_)) => return ended(observed.failure(0)),
         Err(reason) => return local(reason),
     };
@@ -913,7 +934,9 @@ where
             .within(deadline, read(target, wire.clone(), deadline))
             .await
         {
-            Ok(Ok(value)) => value,
+            Ok(Ok(Some(value))) => value,
+            // The binding's `output` gives none for this message (GRPC-P-70).
+            Ok(Ok(None)) => continue,
             Ok(Err(failure)) => return local(failure),
             Err(reason) => {
                 undelivered.messages.push(wire);
@@ -955,8 +978,13 @@ where
     Event::Completed
 }
 
-/// A response message as its value. The server is asked first for what the schema lacks.
-async fn read(target: &Target, wire: Bytes, deadline: Instant) -> Result<JsonValue, LocalFailure> {
+/// The output value of a response message, if the binding gives one for it. The server is
+/// asked first for what the schema lacks.
+async fn read(
+    target: &Target,
+    wire: Bytes,
+    deadline: Instant,
+) -> Result<Option<JsonValue>, LocalFailure> {
     let response = match &target.response_lookup {
         None => target.response.clone(),
         Some(lookup) => {
@@ -970,7 +998,14 @@ async fn read(target: &Target, wire: Bytes, deadline: Instant) -> Result<JsonVal
             }
         }
     };
-    protojson::json_from_message(&response, wire).map_err(LocalFailure::ResponseDecode)
+    let value = protojson::json_from_message(&response, wire)
+        .and_then(|value| target.adapter.output(value))
+        .map_err(LocalFailure::ResponseDecode)?;
+    if target.adapter.has_output() {
+        // An evaluation holds the thread. A cancellation gets its turn between two.
+        tokio::task::yield_now().await;
+    }
+    Ok(value)
 }
 
 /// What can be read of the answer without waiting: its whole messages, and how it ended,
