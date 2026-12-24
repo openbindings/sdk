@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod adapt;
 mod address;
 mod bound;
 mod budget;
@@ -37,6 +38,7 @@ mod reflect;
 mod resolve;
 mod tls;
 
+pub use adapt::{EvaluationError, Evaluator};
 pub use address::{Destination, DialAddress, Host, Scheme};
 pub use call::{
     Bidirectional, ClientStreaming, Event, Inputs, Interaction, Outputs, ServerStreaming, Unary,

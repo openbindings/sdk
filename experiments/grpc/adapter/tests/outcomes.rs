@@ -217,6 +217,10 @@ async fn reflect(addr: SocketAddr) -> ReflectionFailure {
 
 const NOT_FOUND: Fields = &[("grpc-status", b"5"), ("grpc-message", b"no%20tea")];
 
+/// Headers with a status that do not end the stream. The status is in the wrong place, and
+/// gRPC knows none there.
+const STATUS_FIRST: Fields = &[("content-type", b"application/grpc"), ("grpc-status", b"0")];
+
 /// (case, answer, how the call and reflection report it)
 fn without_a_status() -> Vec<(&'static str, Answer, NoStatus)> {
     let html: Fields = &[("content-type", b"text/html")];
@@ -279,6 +283,33 @@ fn without_a_status() -> Vec<(&'static str, Answer, NoStatus)> {
         (
             "connection closed after a message",
             grpc(Then::Close(SEVEN)),
+            NoStatus::ConnectionLost,
+        ),
+        (
+            "OK before a message, then the end",
+            Answer {
+                status: 200,
+                headers: STATUS_FIRST,
+                then: Then::End(SEVEN),
+            },
+            NoStatus::Missing,
+        ),
+        (
+            "OK before a message, then a reset",
+            Answer {
+                status: 200,
+                headers: STATUS_FIRST,
+                then: Then::Reset(SEVEN, Reason::INTERNAL_ERROR),
+            },
+            NoStatus::Reset { code: 2 },
+        ),
+        (
+            "OK before a message, then a lost connection",
+            Answer {
+                status: 200,
+                headers: STATUS_FIRST,
+                then: Then::Close(SEVEN),
+            },
             NoStatus::ConnectionLost,
         ),
         // gRPC's client rules read 404 as UNIMPLEMENTED and 503 as UNAVAILABLE.
@@ -393,6 +424,22 @@ async fn v1alpha_is_asked_when_the_server_says_it_does_not_implement_v1() {
             vec![V1],
         ),
         (
+            "another status after headers with this one",
+            Answer {
+                status: 200,
+                headers: &[
+                    ("content-type", b"application/grpc"),
+                    ("grpc-status", b"12"),
+                ],
+                then: Then::Trailers(b"", &[("grpc-status", b"16")]),
+            },
+            ReflectionFailure::Status {
+                version: ReflectionVersion::V1,
+                code: Code::Unauthenticated,
+            },
+            vec![V1],
+        ),
+        (
             "an unoffered encoding",
             Answer {
                 status: 200,
@@ -421,7 +468,17 @@ async fn v1alpha_is_asked_when_the_server_says_it_does_not_implement_v1() {
 
 #[tokio::test]
 async fn a_servers_status_keeps_its_code_and_message_and_withholds_the_response() {
-    let cases: [(&str, Answer, Code, Option<&str>); 6] = [
+    let cases: [(&str, Answer, Code, Option<&str>); 7] = [
+        (
+            "after OK in headers that end nothing",
+            Answer {
+                status: 200,
+                headers: STATUS_FIRST,
+                then: Then::Trailers(SEVEN, NOT_FOUND),
+            },
+            Code::NotFound,
+            Some("no tea"),
+        ),
         (
             "after a response",
             grpc(Then::Trailers(SEVEN, NOT_FOUND)),

@@ -323,10 +323,15 @@ fn hex(bytes: &[u8]) -> String {
 // The caller
 
 fn document(addr: SocketAddr, method: &str) -> ConformantDocument {
+    with_data(addr, &format!(r#"{{"selector":"t.v1.S/{method}"}}"#))
+}
+
+/// The document whose binding has this `data`.
+fn with_data(addr: SocketAddr, data: &str) -> ConformantDocument {
     let text = format!(
         r#"{{"openbindings":"0.2.0","operations":{{"op":{{}}}},
         "sources":{{"rpc":{{"kind":"local.grpc.ac13","data":{{"location":"grpc://{addr}"}}}}}},
-        "bindings":{{"b":{{"operation":"op","source":"rpc","data":{{"selector":"t.v1.S/{method}"}}}}}}}}"#
+        "bindings":{{"b":{{"operation":"op","source":"rpc","data":{data}}}}}}}"#
     );
     validate_document(text.as_bytes())
         .expect("supported version")
@@ -453,6 +458,38 @@ async fn what_an_answer_needs_is_asked_for_in_turn() {
         ["p.v1.P", "q.proto", "d.v1.D", "call"],
         "{seen:?}"
     );
+}
+
+/// GRPC-P-69 with a schema that came by reflection: an extension the member map names is
+/// asked for before the map is judged, and one the server does not have fits no field.
+#[tokio::test]
+async fn an_extension_a_member_map_names_is_asked_for_before_the_map_is_judged() {
+    let mapped = |addr, input: &str| {
+        with_data(
+            addr,
+            &format!(r#"{{"selector":"t.v1.S/U","input":{input}}}"#),
+        )
+    };
+    let peer = Peer::start(table(), Some(NOTE)).await;
+    let grant = grant(peer.addr, DEADLINE);
+    let document = mapped(peer.addr, r#"{"s":"a","[x.v1.note]":"b"}"#);
+    let binding = document.binding("b").expect("binding");
+    let resolved = GrpcBinding::resolve_reflecting(&binding, &grant).await;
+    let asked = ["t.v1.S", "google/protobuf/any.proto", "x.v1.note"];
+    assert_eq!(peer.seen(), asked);
+    let binding = resolved.expect("resolves");
+    let events = call(&binding, &grant, r#"{"a":"s","b":"n"}"#).await;
+    assert_completed(&events, r#"{"[x.v1.note]":"a"}"#);
+    assert_eq!(peer.seen()[..2], ["call", "0a0173a206016e"]);
+
+    let document = mapped(peer.addr, r#"{"[x.v1.none]":"b"}"#);
+    let binding = document.binding("b").expect("binding");
+    let error = GrpcBinding::resolve_reflecting(&binding, &grant)
+        .await
+        .err();
+    assert!(matches!(error, Some(ResolveError::Slot(_))), "{error:?}");
+    let asked = ["t.v1.S", "google/protobuf/any.proto", "x.v1.none"];
+    assert_eq!(peer.seen(), asked);
 }
 
 /// G-084. That the server has none settles it, so it is not asked again.

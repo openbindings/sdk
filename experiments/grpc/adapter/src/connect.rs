@@ -9,12 +9,15 @@ use std::{
     io,
     net::SocketAddr,
     pin::Pin,
-    task::{Context, Poll},
+    sync::Arc,
+    task::{Context, Poll, ready},
     time::Duration,
 };
 
+use http_body::Frame;
 use hyper::client::conn::http2;
 use hyper_util::rt::TokioIo;
+use prost::bytes::Bytes;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::{TcpStream, lookup_host},
@@ -26,6 +29,7 @@ use tokio_rustls::{
     rustls::{self, CertificateError},
 };
 use tonic::{
+    Status,
     body::Body,
     codegen::{
         Service,
@@ -202,7 +206,7 @@ where
 
 /// The connection as the service tonic's gRPC client sends its requests to.
 #[derive(Clone)]
-pub(crate) struct Requests(http2::SendRequest<Body>);
+pub(crate) struct Requests(http2::SendRequest<Sent>);
 
 impl Service<Request<Body>> for Requests {
     type Response = Response<hyper::body::Incoming>;
@@ -216,6 +220,33 @@ impl Service<Request<Body>> for Requests {
     fn call(&mut self, mut request: Request<Body>) -> Self::Future {
         let headers = request.headers_mut();
         headers.insert(USER_AGENT, HeaderValue::from_static(AGENT));
-        Box::pin(self.0.send_request(request))
+        Box::pin(self.0.send_request(request.map(Sent)))
+    }
+}
+
+/// A request body. It fails only when this side gives the call up. hyper then resets the
+/// stream with the HTTP/2 code it finds among the error's causes, or else INTERNAL_ERROR.
+/// gRPC's code for it is CANCEL, and tonic drops the cause an encoder gives.
+struct Sent(Body);
+
+impl http_body::Body for Sent {
+    type Data = Bytes;
+    type Error = Status;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Status>>> {
+        let frame = ready!(Pin::new(&mut self.0).poll_frame(cx));
+        Poll::Ready(frame.map(|frame| {
+            frame.map_err(|mut status| {
+                status.set_source(Arc::new(h2::Error::from(h2::Reason::CANCEL)));
+                status
+            })
+        }))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.0.is_end_stream()
     }
 }

@@ -11,6 +11,7 @@ use tonic::codegen::http::uri::PathAndQuery;
 
 use crate::{
     PROTOTYPE_KIND,
+    adapt::{self, Adaptation},
     address::DialAddress,
     budget::Budget,
     call::{self, Interaction},
@@ -57,6 +58,7 @@ pub struct GrpcBinding {
     pub(crate) method: MethodDescriptor,
     pub(crate) shape: Shape,
     pub(crate) path: PathAndQuery,
+    adaptation: Adaptation,
     /// For a schema that came by Server Reflection.
     pub(crate) reflected: Option<Reflected>,
 }
@@ -84,9 +86,10 @@ impl GrpcBinding {
 
     /// Opt-in resolution that may use Server Reflection (GRPC-P-01).
     ///
-    /// With `content` present this is [`Self::resolve`]: reflection is never consulted
-    /// and `grant` is not read. With `content` absent, this call decides everything
-    /// before any stream is opened, and refuses without dialing: the selector grammar,
+    /// With `content` present this is [`Self::resolve`]: reflection is never consulted, and
+    /// of `grant` only the evaluator is read, for the binding's expressions. With `content`
+    /// absent, this call decides everything before any stream is opened, and refuses without
+    /// dialing: the selector grammar, the expressions,
     /// the grant's separate reflection consent ([`Grant::authorize_reflection`])
     /// and its coverage of the grant's metadata, never plaintext over `grpcs://`, and the
     /// transport and destination decision [`Self::authorize`] makes for the call. The
@@ -124,6 +127,7 @@ impl GrpcBinding {
         deadline: Option<Instant>,
     ) -> impl Future<Output = Result<Self, ResolveError>> + Send + use<> {
         let prepared = prepare(binding, grant);
+        let allowed = grant.deadline;
         async move {
             match prepared? {
                 Prepared::Resolved(resolved) => Ok(resolved),
@@ -131,14 +135,14 @@ impl GrpcBinding {
                     key,
                     location,
                     selector,
+                    adaptation,
                     context,
                     reflection,
                 } => {
-                    let lookup = match deadline {
-                        Some(deadline) => reflection.fetch_until(deadline).await?,
-                        None => reflection.fetch().await?,
-                    };
-                    Self::reflected(key, location, &selector, lookup, context)
+                    let deadline = deadline.unwrap_or_else(|| Instant::now() + allowed);
+                    let lookup = reflection.fetch_until(deadline).await?;
+                    let data = (selector, adaptation);
+                    Self::reflected(key, location, data, lookup, context, deadline).await
                 }
             }
         }
@@ -179,12 +183,15 @@ impl GrpcBinding {
                     key,
                     location,
                     selector,
+                    adaptation,
                     context,
                     reflection,
                 } => {
                     let deadline = Instant::now() + grant.deadline;
                     let lookup = reflection.fetch_until(deadline).await?;
-                    let resolved = Self::reflected(key, location, &selector, lookup, context)?;
+                    let data = (selector, adaptation);
+                    let resolved =
+                        Self::reflected(key, location, data, lookup, context, deadline).await?;
                     let interaction = resolved
                         .authorize_within(&grant, Budget::Until(deadline))
                         .map_err(ResolveError::Refused)?;
@@ -217,8 +224,10 @@ impl GrpcBinding {
         if (self.reflected.as_ref()).is_some_and(|reflected| reflected.context != grant.context) {
             return Err(Refusal::ReflectedUnderAnotherGrant);
         }
+        // What is wrong with the binding comes before what the grant lacks (GRPC-P-53).
+        let adapter = self.adaptation.ready(grant)?;
         let dial = host::authorize(&self.location, grant)?;
-        Ok(call::interaction(self, dial, grant, budget))
+        Ok(call::interaction(self, adapter, dial, grant, budget))
     }
 
     /// The binding's key in the document.
@@ -242,14 +251,18 @@ impl GrpcBinding {
         &self.method
     }
 
-    fn reflected(
+    async fn reflected(
         key: String,
         location: DialAddress,
-        selector: &str,
+        (selector, adaptation): (String, Adaptation),
         lookup: Lookup,
         context: u64,
+        deadline: Instant,
     ) -> Result<Self, ResolveError> {
-        let mut binding = Self::bind(key, location, &lookup.pool(), selector)?;
+        let request = descriptor::method(&lookup.pool(), &selector)?.input();
+        let needs = |request: &_| adaptation.needs(request);
+        lookup.complete(&request, deadline, needs).await?;
+        let mut binding = Self::bind(key, location, &lookup.pool(), &selector, adaptation)?;
         let for_message = |message| lookup::possible(&message).then(|| lookup.clone());
         binding.reflected = Some(Reflected {
             context,
@@ -260,15 +273,18 @@ impl GrpcBinding {
     }
 
     /// The tail both paths share: the selector's method in `pool`, the range check,
-    /// the route from the resolved descriptor and the shape from the method alone.
+    /// the member map against the request type, the route from the resolved descriptor and
+    /// the shape from the method alone.
     fn bind(
         key: String,
         location: DialAddress,
         pool: &DescriptorPool,
         selector: &str,
+        adaptation: Adaptation,
     ) -> Result<Self, ResolveError> {
         let method = descriptor::method(pool, selector)?;
         descriptor::check_range(&method)?;
+        adaptation.fits(&method.input())?;
         // The gRPC route, from the resolved descriptor rather than the selector text.
         let route = format!("/{}/{}", method.parent_service().full_name(), method.name());
         let path = PathAndQuery::try_from(route.as_str())
@@ -279,6 +295,7 @@ impl GrpcBinding {
             shape: Shape::of(&method),
             method,
             path,
+            adaptation,
             reflected: None,
         })
     }
@@ -290,9 +307,10 @@ fn embedded(
     location: DialAddress,
     content: JsonRef<'_>,
 ) -> Result<GrpcBinding, ResolveError> {
-    let selector = selector(binding.data())?;
+    let (selector, adaptation) = adapt::read(binding.data())?;
     let pool = descriptor::pool(content)?;
-    GrpcBinding::bind(binding.key().to_owned(), location, &pool, &selector)
+    let key = binding.key().to_owned();
+    GrpcBinding::bind(key, location, &pool, &selector, adaptation)
 }
 
 /// What the reflecting path decided before dialing.
@@ -304,6 +322,7 @@ enum Prepared {
         key: String,
         location: DialAddress,
         selector: String,
+        adaptation: Adaptation,
         context: u64,
         reflection: Reflection,
     },
@@ -314,14 +333,19 @@ fn prepare(binding: &Binding, grant: &Grant) -> Result<Prepared, ResolveError> {
     let (location, content) = source_parts(&data)?;
     if let Some(content) = content {
         // Supplied content displaces reflection entirely (§6).
-        return embedded(binding, location, content).map(Prepared::Resolved);
+        let resolved = embedded(binding, location, content)?;
+        (resolved.adaptation.ready(grant)).map_err(ResolveError::Refused)?;
+        return Ok(Prepared::Resolved(resolved));
     }
-    let selector = selector(binding.data())?;
+    let (selector, adaptation) = adapt::read(binding.data())?;
+    descriptor::split(&selector)?;
+    adaptation.ready(grant).map_err(ResolveError::Refused)?;
     let reflection = Reflection::authorize(&location, &selector, grant)?;
     Ok(Prepared::Reflect {
         key: binding.key().to_owned(),
         location,
         selector,
+        adaptation,
         context: grant.context,
         reflection,
     })
@@ -377,32 +401,4 @@ fn source_parts(data: &JsonValue) -> Result<(DialAddress, Option<JsonRef<'_>>), 
             "content must be a string or an object".into(),
         )),
     }
-}
-
-fn selector(data: Option<JsonValue>) -> Result<String, ResolveError> {
-    let data = data.ok_or_else(|| {
-        ResolveError::BindingData("data is required; it carries the selector".into())
-    })?;
-    let members = data
-        .view()
-        .members()
-        .ok_or_else(|| ResolveError::BindingData("data must be an object".into()))?;
-    let mut selector = None;
-    for JsonMember { name, value } in members {
-        // GRPC-D-05: such a member carries no meaning.
-        if name.as_str().is_some_and(|name| name.starts_with("x-")) {
-            continue;
-        }
-        if name.as_str().as_deref() != Some("selector") {
-            return Err(ResolveError::BindingData(format!(
-                "member {} is not defined by this reading",
-                name.text()
-            )));
-        }
-        let text = value
-            .as_str()
-            .ok_or_else(|| ResolveError::BindingData("selector must be a string".into()))?;
-        selector = Some(text.into_owned());
-    }
-    selector.ok_or_else(|| ResolveError::BindingData("selector is required".into()))
 }

@@ -4,8 +4,8 @@
 //! one it was, so it is not consulted. [`watch`] wraps the transport and records in
 //! [`Observed`]:
 //!
-//! - the `grpc-status` the server sent, in its headers or its trailers, with its
-//!   message. Only this is ever reported as a status (GRPC-P-06, §9.4);
+//! - the `grpc-status` the server sent, in its trailers or in headers that end the
+//!   stream, with its message. Only this is ever reported as a status (GRPC-P-06, §9.4);
 //! - how a response without one ended: a lost connection, a reset, an answer that is not
 //!   gRPC, or a missing status;
 //! - the first message this side does not read, because its prefix announces more than
@@ -140,8 +140,13 @@ impl Observed {
 
     /// Keep the server's status, and take out what tonic must not parse. Whether there
     /// was a status. One that is no number is none (GRPC-P-52), and tonic then sees none.
-    fn read(&self, headers: &mut HeaderMap) -> bool {
-        let code = (headers.remove(STATUS)).and_then(|value| numbered(value.as_bytes()));
+    ///
+    /// Neither is one in headers that are not the `last` of the stream: gRPC has the status
+    /// in the trailers, or in headers that are the whole answer (Trailers-Only).
+    fn read(&self, headers: &mut HeaderMap, last: bool) -> bool {
+        let code = (headers.remove(STATUS))
+            .filter(|_| last)
+            .and_then(|value| numbered(value.as_bytes()));
         if let Some(code) = code {
             let message = headers
                 .get(MESSAGE)
@@ -221,7 +226,7 @@ where
     S: Service<http::Request<Req>, Response = http::Response<Res>>,
     S::Future: Send + 'static,
     S::Error: Into<StdError>,
-    Res: Send + 'static,
+    Res: Body + Send + 'static,
 {
     type Response = http::Response<WatchedBody<Res>>;
     type Error = StdError;
@@ -244,7 +249,8 @@ where
                 }
             };
             let status = response.status();
-            if !observed.read(response.headers_mut())
+            let last = response.body().is_end_stream();
+            if !observed.read(response.headers_mut(), last)
                 && !(status == StatusCode::OK && is_grpc(response.headers()))
             {
                 let why = NoStatus::NotGrpc {
@@ -291,7 +297,7 @@ where
                         return Poll::Pending;
                     }
                 } else if let Some(trailers) = frame.trailers_mut() {
-                    if !this.prefixes.observed.read(trailers) {
+                    if !this.prefixes.observed.read(trailers, true) {
                         this.prefixes.observed.missing(NoStatus::Missing);
                     }
                     this.prefixes.ended();
