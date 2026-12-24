@@ -120,6 +120,17 @@ impl Stock for Service {
                     let _ = send.send(Err(Status::aborted("asked to fail"))).await;
                     return;
                 }
+                // 32 MB, more than any window holds, in messages too large to count as tiny.
+                if note.text == "flood" {
+                    let text = "x".repeat(16 * 1024);
+                    for made in 1..=2_000 {
+                        if send.send(Ok(Note { text: text.clone() })).await.is_err() {
+                            return say(&format!("Exchange stopped by the caller at note={made}"));
+                        }
+                    }
+                    say("Exchange sent everything");
+                    continue;
+                }
                 if send.send(Ok(note)).await.is_err() {
                     return say("Exchange stopped by the caller");
                 }
