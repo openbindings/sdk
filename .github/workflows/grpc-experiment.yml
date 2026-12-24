@@ -162,15 +162,8 @@ jobs:
           else
             echo "::warning::no faults.py on this branch: this job shows nothing"
           fi
-      # A test that fails anyway would seem to catch its fault.
-      - name: The tests pass without a fault
-        if: steps.lists.outputs.found == 'yes'
-        run: |
-          status=0
-          for crate in $(dirname */*faults.py | sort -u); do
-            (cd "$crate" && cargo test --locked --no-fail-fast) || status=1
-          done
-          exit "$status"
+      # Each list first runs its tests without a fault. A red one would seem to catch its
+      # fault, so that fault counts as not proven, and the job fails.
       - name: Each deliberate fault fails its test
         if: steps.lists.outputs.found == 'yes'
         run: |
