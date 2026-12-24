@@ -322,8 +322,8 @@ FAULTS = [
         ['--test', 'reflection'],
         'a_type_is_found_by_name_and_asked_for_where_no_import_leads_to_it',
         'src/reflect.rs',
-        '        while let Some(undeclared) = names.undeclared() {',
-        '        while let Some(undeclared) = names.undeclared().filter(|_| false) {',
+        '        while let Some(undeclared) = names.undeclared()? {',
+        '        while let Some(undeclared) = names.undeclared()?.filter(|_| false) {',
     ),
     # what an answer needs in turn is not followed
     Fault(
@@ -332,7 +332,7 @@ FAULTS = [
         'a_type_is_found_by_name_and_asked_for_where_no_import_leads_to_it',
         'src/named.rs',
         '                self.pending.extend(types.iter().cloned());\n                self.followed',
-        '                self.followed',
+        '                let _ = types;\n                self.followed',
     ),
     # only the outermost full name is asked for, or only the innermost
     Fault(
