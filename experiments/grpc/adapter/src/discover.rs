@@ -1015,6 +1015,22 @@ mod controls {
         )
     }
 
+    /// A file moved from proto3 to an edition that keeps its presence says the same.
+    #[test]
+    fn implicit_presence_is_one_form_in_proto3_and_an_edition() {
+        let pinned = req(&[int32("x", 1, "")], "");
+        let edition = |presence: &str| {
+            pinned.replace(
+                r#""syntax":"proto3""#,
+                &format!(
+                    r#""syntax":"editions","edition":"EDITION_2023","options":{{"features":{{"fieldPresence":"{presence}"}}}}"#
+                ),
+            )
+        };
+        unchanged(&report(&pinned, &edition("IMPLICIT")));
+        assert!(!report(&pinned, &edition("EXPLICIT")).is_empty());
+    }
+
     /// Well-known type control: an unused local copy of a wrapper beside the real one changes
     /// nothing. And a well-known rename is no counterpart, while a plain one is.
     #[test]
@@ -1205,6 +1221,9 @@ mod controls {
         );
         let pinned = file("proto3", &[a, b, c].join(","));
         unchanged(&report(&pinned, &file("proto3", &[a, c, b].join(","))));
+        // An edition's enum is open unless it says otherwise.
+        let edition = r#"editions","edition":"EDITION_2023"#;
+        unchanged(&report(&pinned, &file(edition, &[a, b, c].join(","))));
 
         let row = |side| Change::Field {
             side,
