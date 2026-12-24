@@ -384,8 +384,8 @@ FAULTS = [
         ['--test', 'loopback'],
         'a_type_nothing_declares_refuses_only_the_binding_that_needs_it',
         'src/editions.rs',
-        'Some((Class::Unusable, why))',
-        'Some((Class::Excluded, why))',
+        'source\'s schema declares";\n        return Some((Class::Unusable, why))',
+        'source\'s schema declares";\n        return Some((Class::Excluded, why))',
     ),
     # the connection outlives its call
     Fault(
@@ -778,8 +778,221 @@ FAULTS = [
         ['--lib'],
         'an_undeclared_type_refuses_the_methods_that_need_it_and_no_other',
         'src/undeclared.rs',
-        '            references.used\n',
-        '            BTreeSet::new()\n',
+        '        used.push(references.used);\n',
+        '        used.push(BTreeSet::new());\n',
+    ),
+    # .proto text goes unread by what checks it as protoc does
+    Fault(
+        'text-unchecked',
+        ['--lib'],
+        'a_text_is_read_as_protoc_reads_it',
+        'src/proto_text.rs',
+        '    text_check::check(&file, &pool).map_err(|fault| places.refusal(fault))?;\n',
+        '    let _ = text_check::check(&file, &pool);\n',
+    ),
+    # the same for what is checked before the names are looked up
+    Fault(
+        'text-unchecked-first',
+        ['--lib'],
+        'a_text_is_read_as_protoc_reads_it',
+        'src/proto_text.rs',
+        '    text_check::check_parsed(&parsed).map_err(|fault| places.refusal(fault))?;\n',
+        '    let _ = text_check::check_parsed(&parsed);\n',
+    ),
+    # a file read as proto2 on the way stays proto2
+    Fault(
+        'text-edition-lost',
+        ['--lib'],
+        'a_text_is_read_as_protoc_reads_it',
+        'src/proto_text.rs',
+        '        set(&mut file, &[], "edition", Value::EnumNumber(edition));\n',
+        '',
+    ),
+    # `export` and `local` are dropped
+    Fault(
+        'text-visibility-lost',
+        ['--lib'],
+        'a_text_is_read_as_protoc_reads_it',
+        'src/proto_text.rs',
+        '        set(&mut file, path, "visibility", Value::EnumNumber(visibility));\n',
+        '        let _ = (path, visibility);\n',
+    ),
+    # `import option` becomes an import
+    Fault(
+        'text-option-import-lost',
+        ['--lib'],
+        'a_text_is_read_as_protoc_reads_it',
+        'src/proto_text.rs',
+        '    if !options_only.is_empty() {',
+        '    if false && !options_only.is_empty() {',
+    ),
+    # the stand-in for a reserved name stays
+    Fault(
+        'text-reserved-name-lost',
+        ['--lib'],
+        'a_text_is_read_as_protoc_reads_it',
+        'src/proto_text.rs',
+        '                names[index] = Value::String(name.to_owned());\n',
+        '                let _ = (names, index, name);\n',
+    ),
+    # a later edition reads like a fault of the text
+    Fault(
+        'text-later-edition',
+        ['--lib'],
+        'a_text_of_a_later_edition_is_excluded',
+        'src/editions_text.rs',
+        '        _ if is_later(&named) => refuse_as(\n            Class::Excluded,',
+        '        _ if is_later(&named) => refuse_as(\n            Class::NotValid,',
+    ),
+    # an error names the place in the rewritten text
+    Fault(
+        'text-place-rewritten',
+        ['--lib'],
+        'an_error_names_the_authors_line_and_column',
+        'src/proto_text.rs',
+        '        at: rewritten.source(at),',
+        '        at,',
+    ),
+    # a text may be of any size
+    Fault(
+        'text-size',
+        ['--lib'],
+        'a_text_beyond_the_bound_is_not_read',
+        'src/proto_text.rs',
+        '    if text.len() > MAX_BYTES {',
+        '    if false && text.len() > MAX_BYTES {',
+    ),
+    # a short name in a set means the innermost type, in sight or not
+    Fault(
+        'name-out-of-sight',
+        ['--lib'],
+        'a_name_means_the_innermost_type_in_sight_and_then_in_the_set',
+        'src/undeclared.rs',
+        'in_sight.unwrap_or(0)',
+        'in_sight.map_or(0, |_| 0)',
+    ),
+    # nothing out of sight is found by a short name
+    Fault(
+        'name-only-in-sight',
+        ['--lib'],
+        'a_name_means_the_innermost_type_in_sight_and_then_in_the_set',
+        'src/undeclared.rs',
+        'if found.len() < 2 {',
+        'if found.is_empty() {',
+        (
+            (
+                '        let Some((full, place)) = found.into_iter().nth(in_sight.unwrap_or(0)) else {',
+                '        let Some((full, place)) = in_sight.and_then(|at| found.into_iter().nth(at)) else {',
+            ),
+        ),
+    ),
+    # a set may ask for any amount of work for short names
+    Fault(
+        'name-work',
+        ['--lib'],
+        'names_that_can_mean_too_much_are_not_covered',
+        'src/undeclared.rs',
+        'const MAX_WALKED: usize = 20_000_000;',
+        'const MAX_WALKED: usize = usize::MAX;',
+    ),
+    # a bundled file the set imports stays out if the set declares one of its names
+    Fault(
+        'bundled-twice',
+        ['--lib'],
+        'a_bundled_file_a_set_imports_may_not_declare_a_name_of_the_set_again',
+        'src/descriptor.rs',
+        '            && (imported.contains(file.name())\n',
+        '            && (false && imported.contains(file.name())\n',
+    ),
+    # a reserved number refuses a set
+    Fault(
+        'set-reserved',
+        ['--lib'],
+        'what_only_a_compiler_checks_does_not_refuse_a_set',
+        'src/finished.rs',
+        '        message.reserved_range.clear();\n',
+        '',
+    ),
+    # a default that does not fit refuses a set
+    Fault(
+        'set-default',
+        ['--lib'],
+        'what_only_a_compiler_checks_does_not_refuse_a_set',
+        'src/finished.rs',
+        '            field.default_value = None;\n',
+        '',
+    ),
+    # two enum values with one number refuse a set
+    Fault(
+        'set-alias',
+        ['--lib'],
+        'what_only_a_compiler_checks_does_not_refuse_a_set',
+        'src/finished.rs',
+        '.allow_alias = Some(true);',
+        '.allow_alias = None;',
+    ),
+    # an extension outside the stated ranges refuses a set
+    Fault(
+        'set-range',
+        ['--lib'],
+        'what_only_a_compiler_checks_does_not_refuse_a_set',
+        'src/finished.rs',
+        'message.extension_range = fit(&message.extension_range, &fields, extensions);',
+        'let _ = fit(&message.extension_range, &fields, extensions);',
+    ),
+    # a field without a type is a double
+    Fault(
+        'set-no-type',
+        ['--lib'],
+        'a_declaration_that_says_too_little_or_does_not_fit_refuses_the_set',
+        'src/finished.rs',
+        '(None, "") => return wrong("has no type"),',
+        '(None, "") => None,',
+    ),
+    # a map entry may hold anything
+    Fault(
+        'set-map-entry',
+        ['--lib'],
+        'a_declaration_that_says_too_little_or_does_not_fit_refuses_the_set',
+        'src/finished.rs',
+        'options.map_entry()) && !is_entry(message) {',
+        'options.map_entry()) && false && !is_entry(message) {',
+    ),
+    # two extensions with one number: the first is used
+    Fault(
+        'set-number-twice',
+        ['--lib'],
+        'a_number_extended_twice_refuses_the_methods_that_need_the_message',
+        'src/finished.rs',
+        'if (twice || taken.len() > before)',
+        'if (false && twice || taken.len() > before)',
+    ),
+    # custom options with one number refuse who needs options
+    Fault(
+        'set-options-twice',
+        ['--lib'],
+        'a_number_extended_twice_refuses_the_methods_that_need_the_message',
+        'src/finished.rs',
+        'name == "FeatureSet" || name.ends_with("Options")',
+        'false && name.ends_with("Options")',
+    ),
+    # an enum starts from its first value
+    Fault(
+        'enum-first-value',
+        ['--lib'],
+        'a_proto3_file_reads_an_enum_from_zero_wherever_zero_stands',
+        'src/finished.rs',
+        '            not_from_zero.insert(place);\n',
+        '            let _ = place;\n',
+    ),
+    # many numbers against many ranges
+    Fault(
+        'set-compared',
+        ['--lib'],
+        'numbers_and_ranges_that_would_take_too_long_are_not_covered',
+        'src/finished.rs',
+        'usize = 20_000_000',
+        'usize = usize::MAX',
     ),
     # a field with another wire type refuses the message
     Fault(
@@ -805,8 +1018,8 @@ FAULTS = [
         ['--lib'],
         'the_kinds_own_value_rows_pass',
         'src/editions.rs',
-        '        while may_share &&',
-        '        while false && may_share &&',
+        '            earlier => apart(earlier, &name),\n',
+        '            _ => name,\n',
     ),
     # an Editions field without presence sends and shows its default
     Fault(

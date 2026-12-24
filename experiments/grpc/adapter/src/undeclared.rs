@@ -6,12 +6,16 @@
 //! that names such a type is marked, which [`crate::editions::uncovered`] reads.
 //!
 //! The name decides, not the import: a type any file of the set declares is found there, as
-//! when a server registers a file under another path than its importers use. For a full name,
-//! as compilers write it, [`crate::imports`] adds the file. What a relative one means rests on
-//! the imports.
-use std::collections::{BTreeSet, HashMap};
+//! when a server registers a file under another path than its importers use, or a tool lists no
+//! imports. [`crate::imports`] adds the file. A name without a leading dot is looked for first
+//! in what the file declares and imports, then in the whole set, and written out in full, so
+//! that the pool builder finds the same type (GRPC-D-09).
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::editions::{Features, Field, File, INCOMPLETE, Message, MessageOptions};
+use crate::{
+    editions::{Features, Field, File, INCOMPLETE, Message, MessageOptions},
+    error::ResolveError,
+};
 
 const TYPE_BYTES: i32 = 12;
 /// The type a method takes in place of an undeclared one.
@@ -21,8 +25,26 @@ const STAND_IN: &str = "Undeclared_";
 /// the file that declares it.
 type Declared = HashMap<String, usize>;
 
-/// Returns, for each file, the places of the files that declare what its full names name.
-pub(crate) fn set_aside(files: &mut [File]) -> Vec<BTreeSet<usize>> {
+/// Implementation bound on the steps taken for names without a leading dot: each import
+/// followed to learn what a file sees, and each 16 bytes of a full name such a name can mean.
+/// A long chain of public imports or a package of many parts asks for quadratic work.
+const MAX_WALKED: usize = 20_000_000;
+const OVER_WALKED: &str =
+    "a descriptor set whose type names without a leading dot can mean too much";
+
+/// The full names, each with a leading dot, that `name` can mean where it is written in
+/// `scope`, the innermost first. A scope is a full name too, or empty.
+pub(crate) fn meanings<'a>(name: &'a str, scope: &'a str) -> impl Iterator<Item = String> + 'a {
+    let full = name.starts_with('.');
+    let outward = move |within: &&str| within.rfind('.').map(|dot| &scope[..dot]);
+    let scopes = std::iter::successors((!full).then_some(scope), outward);
+    (full.then(|| name.to_owned()).into_iter())
+        .chain(scopes.map(move |within| format!("{within}.{name}")))
+}
+
+/// Writes every type name of the set out in full. Returns, for each file, the places of the
+/// files that declare what it names.
+pub(crate) fn set_aside(files: &mut [File]) -> Result<Vec<BTreeSet<usize>>, ResolveError> {
     let mut declared = Declared::new();
     for (place, file) in files.iter().enumerate() {
         let scope = scope(file);
@@ -34,21 +56,76 @@ pub(crate) fn set_aside(files: &mut [File]) -> Vec<BTreeSet<usize>> {
         }
     }
     let names: Vec<String> = files.iter().map(|file| file.name().to_owned()).collect();
-    let places: BTreeSet<&str> = names.iter().map(String::as_str).collect();
-    (files.iter_mut())
-        .map(|file| {
-            drop_imports(file, &places);
-            let mut references = References {
-                declared: &declared,
-                used: BTreeSet::new(),
-            };
-            references.check_file(file);
-            references.used
-        })
-        .collect()
+    let places: HashMap<&str, usize> = (names.iter().enumerate())
+        .map(|(place, name)| (name.as_str(), place))
+        .collect();
+    for file in files.iter_mut() {
+        drop_imports(file, &places);
+    }
+    let sight = Sight::new(files, &places);
+    let mut walked = 0;
+    let mut used = Vec::with_capacity(files.len());
+    for (place, file) in files.iter_mut().enumerate() {
+        let mut references = References {
+            declared: &declared,
+            sight: &sight,
+            place,
+            seen: None,
+            walked,
+            used: BTreeSet::new(),
+        };
+        references.check_file(file);
+        walked = references.walked;
+        if walked > MAX_WALKED {
+            return Err(ResolveError::NotCovered(OVER_WALKED));
+        }
+        used.push(references.used);
+    }
+    Ok(used)
 }
 
-fn scope(file: &File) -> String {
+/// What each file imports, and which of that it passes on.
+struct Sight {
+    imports: Vec<Vec<usize>>,
+    public: Vec<Vec<usize>>,
+}
+
+impl Sight {
+    fn new(files: &[File], places: &HashMap<&str, usize>) -> Self {
+        let imports: Vec<Vec<usize>> = (files.iter())
+            .map(|file| (file.dependency.iter().map(|name| places[name.as_str()])).collect())
+            .collect();
+        let public = (files.iter().zip(&imports))
+            .map(|(file, imports)| {
+                (file.public_dependency.iter())
+                    .filter_map(|&mark| imports.get(usize::try_from(mark).ok()?).copied())
+                    .collect()
+            })
+            .collect();
+        Self { imports, public }
+    }
+
+    /// The file itself, its imports, and what those pass on. Adds the steps to `walked`, and
+    /// ends early over the bound.
+    fn of(&self, place: usize, walked: &mut usize) -> HashSet<usize> {
+        let mut seen = HashSet::from([place]);
+        let mut open = vec![&self.imports[place]];
+        while let Some(files) = open.pop() {
+            *walked += files.len() + 1;
+            if *walked > MAX_WALKED {
+                break;
+            }
+            for &file in files {
+                if seen.insert(file) {
+                    open.push(&self.public[file]);
+                }
+            }
+        }
+        seen
+    }
+}
+
+pub(crate) fn scope(file: &File) -> String {
     match file.package() {
         "" => String::new(),
         package => format!(".{package}"),
@@ -69,11 +146,11 @@ fn declare(message: &Message, scope: &str, place: usize, declared: &mut Declared
 
 /// Drops each import that names no file. The marks on the imports after it move up. A mark on
 /// no import stays one, to be refused as such.
-fn drop_imports(file: &mut File, names: &BTreeSet<&str>) {
+fn drop_imports(file: &mut File, names: &HashMap<&str, usize>) {
     let mut place = 0;
     let places: Vec<Option<i32>> = (file.dependency.iter())
         .map(|import| {
-            let kept = names.contains(import.as_str()).then_some(place);
+            let kept = names.contains_key(import.as_str()).then_some(place);
             place += i32::from(kept.is_some());
             kept
         })
@@ -91,12 +168,19 @@ fn drop_imports(file: &mut File, names: &BTreeSet<&str>) {
     };
     moved(&mut file.public_dependency);
     moved(&mut file.weak_dependency);
-    file.dependency.retain(|name| names.contains(name.as_str()));
+    file.dependency
+        .retain(|name| names.contains_key(name.as_str()));
 }
 
 struct References<'a> {
     declared: &'a Declared,
-    /// The places of the files that declare what a full name found.
+    sight: &'a Sight,
+    /// The file whose names are read.
+    place: usize,
+    /// What that file sees, once a name without a leading dot asks for it.
+    seen: Option<HashSet<usize>>,
+    walked: usize,
+    /// The places of the files that declare what a name found.
     used: BTreeSet<usize>,
 }
 
@@ -110,7 +194,7 @@ impl References<'_> {
         let mut stand_in = false;
         for method in (file.service.iter_mut()).flat_map(|service| &mut service.method) {
             for name in [&mut method.input_type, &mut method.output_type] {
-                if !self.finds(name.as_deref(), &scope) {
+                if !self.finds(name, &scope) {
                     *name = Some(format!("{scope}.{STAND_IN}"));
                     stand_in = true;
                 }
@@ -121,7 +205,7 @@ impl References<'_> {
                 name: Some(STAND_IN.into()),
                 ..Message::default()
             };
-            mark(&mut message);
+            mark(&mut message, INCOMPLETE);
             file.message_type.push(message);
         }
     }
@@ -131,7 +215,7 @@ impl References<'_> {
         let scope = format!("{outer}.{}", message.name());
         let mut marked = false;
         for field in &mut message.field {
-            if !self.finds(field.type_name.as_deref(), &scope) {
+            if !self.finds(&mut field.type_name, &scope) {
                 // A type that is always there. Nothing reads or writes the field.
                 *field = Field {
                     name: field.name.take(),
@@ -153,39 +237,54 @@ impl References<'_> {
             marked |= self.check_message(nested, &scope) && entry;
         }
         if marked {
-            mark(message);
+            mark(message, INCOMPLETE);
         }
         marked
     }
 
     /// No method needs an extension until a value names it, and then the schema lacks it.
     fn check_extensions(&mut self, extensions: &mut Vec<Field>, scope: &str) {
-        extensions.retain(|extension| {
-            self.finds(extension.type_name.as_deref(), scope)
-                && self.finds(extension.extendee.as_deref(), scope)
+        extensions.retain_mut(|extension| {
+            self.finds(&mut extension.type_name, scope)
+                && self.finds(&mut extension.extendee, scope)
         });
     }
 
-    /// Whether `name`, written in `scope`, is declared. No name at all is no such defect.
-    fn finds(&mut self, name: Option<&str>, scope: &str) -> bool {
-        let Some(name) = name.filter(|name| !name.is_empty()) else {
+    /// Whether `name`, written in `scope`, is declared, and then writes it out in full. No name
+    /// at all is no such defect.
+    fn finds(&mut self, name: &mut Option<String>, scope: &str) -> bool {
+        let Some(written) = name.as_deref().filter(|name| !name.is_empty()) else {
             return true;
         };
-        if name.starts_with('.') {
-            let found = self.declared.get(name);
-            self.used.extend(found);
-            return found.is_some();
-        }
-        let outward = |within: &&str| within.rfind('.').map(|dot| &scope[..dot]);
-        std::iter::successors(Some(scope), outward)
-            .any(|within| self.declared.contains_key(&format!("{within}.{name}")))
+        let walked = &mut self.walked;
+        let found: Vec<(String, usize)> = meanings(written, scope)
+            .take_while(|full| {
+                *walked += full.len() / 16 + 1;
+                *walked <= MAX_WALKED
+            })
+            .filter_map(|full| self.declared.get(&full).map(|&place| (full, place)))
+            .collect();
+        let in_sight = if found.len() < 2 {
+            None
+        } else {
+            let seen =
+                (self.seen).get_or_insert_with(|| self.sight.of(self.place, &mut self.walked));
+            found.iter().position(|(_, place)| seen.contains(place))
+        };
+        let Some((full, place)) = found.into_iter().nth(in_sight.unwrap_or(0)) else {
+            return false;
+        };
+        self.used.insert(place);
+        *name = Some(full);
+        true
     }
 }
 
-fn mark(message: &mut Message) {
+/// Marks `message` for [`crate::editions::uncovered`].
+pub(crate) fn mark(message: &mut Message, why: i32) {
     message.options = Some(MessageOptions {
         features: Some(Features {
-            json_format: Some(INCOMPLETE),
+            json_format: Some(why),
             ..Features::default()
         }),
         ..message.options.unwrap_or_default()
@@ -296,5 +395,182 @@ mod tests {
             let error = send(payload).expect_err(payload);
             assert!(error.to_string().contains("declares"), "{error}");
         }
+    }
+}
+
+/// Which declaration a name finds, through the pool the adapter calls with.
+#[cfg(test)]
+mod finding {
+    use prost::Message as _;
+    use prost_reflect::DescriptorPool;
+
+    use crate::{
+        ResolveError, descriptor,
+        editions::{Field, File, Message, Set},
+    };
+
+    /// A file of package `package` whose message `Ask` has the field `it` of type `name`, and
+    /// which declares the other `messages`, each with the one field `mark`.
+    fn file(path: &str, package: &str, imports: &[&str], messages: &[&str], name: &str) -> File {
+        let field = |called: &str, of: Option<&str>| Field {
+            name: Some(called.into()),
+            number: Some(1),
+            label: Some(1),
+            r#type: Some(if of.is_some() { 11 } else { 9 }),
+            type_name: of.map(str::to_owned),
+            ..Field::default()
+        };
+        let message = |called: &str, field: Field| Message {
+            name: Some(called.into()),
+            field: vec![field],
+            ..Message::default()
+        };
+        let mut message_type: Vec<Message> = (messages.iter())
+            .map(|called| message(called, field("mark", None)))
+            .collect();
+        if !name.is_empty() {
+            message_type.push(message("Ask", field("it", Some(name))));
+        }
+        File {
+            name: Some(path.into()),
+            package: Some(package.into()),
+            syntax: Some("proto3".into()),
+            dependency: imports.iter().map(|&import| import.to_owned()).collect(),
+            message_type,
+            ..File::default()
+        }
+    }
+
+    fn kind(pool: &DescriptorPool, message: &str, field: &str) -> String {
+        let message = pool.get_message_by_name(message).expect(message);
+        let field = message.get_field_by_name(field).expect(field);
+        (field.kind().as_message().expect("a message").full_name()).to_owned()
+    }
+
+    /// What `it` of `a.b.Ask` is.
+    fn found(files: Vec<File>) -> Result<String, ResolveError> {
+        descriptor::build_files(files).map(|pool| kind(&pool, "a.b.Ask", "it"))
+    }
+
+    /// protobufjs lists no imports, renames files, and leaves the dot out.
+    #[test]
+    fn a_set_of_protobufjs_finds_its_types() {
+        // Made by @grpc/proto-loader 0.8.1 with protobufjs 7.6.5: the `fileDescriptorProtos`
+        // of `b.Q`, for a `b.proto` that imports `x/a.proto` and `timestamp.proto`.
+        let set = include_bytes!("../tests/editions/protobufjs.binpb");
+        let files = Set::decode(set.as_slice()).expect("a set").file;
+        let pool = descriptor::build_files(files).expect("the set builds");
+        assert_eq!(kind(&pool, "b.Q", "a"), "a.A");
+        assert_eq!(kind(&pool, "b.Q", "t"), "google.protobuf.Timestamp");
+    }
+
+    #[test]
+    fn a_name_means_the_innermost_type_in_sight_and_then_in_the_set() {
+        let set = |imports: &[&str], own: &[&str], name: &str| {
+            found(vec![
+                file("inner.proto", "a.b", &[], &["T"], ""),
+                file("outer.proto", "a", &[], &["T", "Only"], ""),
+                file("root.proto", "", &[], &["T"], ""),
+                file("ask.proto", "a.b", imports, own, name),
+            ])
+        };
+        for (imports, name, expected) in [
+            (&["inner.proto", "outer.proto"][..], "T", "a.b.T"),
+            // In sight comes before further in.
+            (&["outer.proto"], "T", "a.T"),
+            (&["root.proto"], "T", "T"),
+            // Nothing in sight has the name, so the whole set counts.
+            (&[], "T", "a.b.T"),
+            (&["root.proto"], "Only", "a.Only"),
+            (&[], "b.T", "a.b.T"),
+            // With a leading dot it is one type, imported or not.
+            (&["outer.proto"], ".a.b.T", "a.b.T"),
+            (&[], ".T", "T"),
+        ] {
+            assert_eq!(
+                set(imports, &[], name).as_deref(),
+                Ok(expected),
+                "{name} with {imports:?}"
+            );
+        }
+        // One name declared twice has no single meaning, wherever it is looked for.
+        assert!(matches!(
+            set(&[], &["T"], "T"),
+            Err(ResolveError::Descriptor(_))
+        ));
+    }
+
+    /// A public import is in sight, at any distance.
+    #[test]
+    fn a_name_is_seen_through_public_imports() {
+        let mut first = file("first.proto", "x", &["second.proto"], &[], "");
+        let mut second = file("second.proto", "x", &["outer.proto"], &[], "");
+        for passed in [&mut first, &mut second] {
+            passed.public_dependency = vec![0];
+        }
+        let mut files = vec![
+            file("inner.proto", "a.b", &[], &["T"], ""),
+            file("outer.proto", "a", &[], &["T"], ""),
+            second,
+            first,
+            file("ask.proto", "a.b", &["first.proto"], &[], "T"),
+        ];
+        assert_eq!(found(files.clone()).as_deref(), Ok("a.T"));
+        files[3].public_dependency.clear();
+        assert_eq!(found(files).as_deref(), Ok("a.b.T"));
+    }
+
+    #[test]
+    fn a_bundled_file_a_set_imports_may_not_declare_a_name_of_the_set_again() {
+        let set = |import: &[&str], declared: &str| {
+            let own = file("own.proto", "google.protobuf", &[], &[declared], "");
+            let ask = file("ask.proto", "a.b", import, &["T"], "T");
+            found(vec![own, ask])
+        };
+        let timestamp = "google/protobuf/timestamp.proto";
+        assert_eq!(set(&[], "Timestamp").as_deref(), Ok("a.b.T"));
+        assert_eq!(set(&[timestamp], "Mine").as_deref(), Ok("a.b.T"));
+        // `type.proto` imports `any.proto`.
+        for (import, declared) in [
+            (timestamp, "Timestamp"),
+            ("google/protobuf/type.proto", "Any"),
+        ] {
+            assert!(
+                matches!(set(&[import], declared), Err(ResolveError::Descriptor(_))),
+                "{import}"
+            );
+        }
+        // The set's own file of that name stands for the bundled one.
+        let own = file(timestamp, "google.protobuf", &[], &["Timestamp"], "");
+        let ask = file("ask.proto", "a.b", &[timestamp], &["T"], "T");
+        assert_eq!(found(vec![own, ask]).as_deref(), Ok("a.b.T"));
+    }
+
+    /// protoc refuses these two in text. A set that has them has one meaning all the same.
+    #[test]
+    fn json_names_alike_do_not_refuse_a_set() {
+        let mut both = file("both.proto", "x", &[], &["M"], "");
+        let mut second = both.message_type[0].field[0].clone();
+        both.message_type[0].field[0].name = Some("foo_bar".into());
+        second.name = Some("fooBar".into());
+        second.number = Some(2);
+        both.message_type[0].field.push(second);
+        let ask = file("ask.proto", "a.b", &[], &["T"], "T");
+        assert_eq!(found(vec![both, ask]).as_deref(), Ok("a.b.T"));
+    }
+
+    #[test]
+    fn names_that_can_mean_too_much_are_not_covered() {
+        let package = "a.".repeat(50_000) + "a";
+        let mut files: Vec<File> = (0..20)
+            .map(|place| file(&format!("{place}.proto"), &package, &[], &[], "T"))
+            .collect();
+        for (place, file) in files.iter_mut().enumerate() {
+            file.message_type[0].name = Some(format!("Ask{place}"));
+        }
+        assert!(matches!(
+            descriptor::build_files(files),
+            Err(ResolveError::NotCovered(_))
+        ));
     }
 }

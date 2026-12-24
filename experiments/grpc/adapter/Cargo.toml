@@ -26,7 +26,11 @@ hyper-util = { version = "0.1.21", features = ["tokio"] }
 openbindings = { git = "https://github.com/openbindings/sdk", rev = "aa7bffa25ac9e4bf04134110f615536666403b97" }
 prost = "0.14.6"
 prost-types = "0.14.6"
-prost-reflect = { version = "0.16.5", features = ["serde"] }
+# `text-format` reads the option values of a `.proto` text.
+prost-reflect = { version = "0.16.5", features = ["serde", "text-format"] }
+# The parser of a `.proto` text, and the trait by which it says where it stopped.
+protox-parse = "=0.10.0"
+miette = "7.6"
 # TLS, as `ob` has it: rustls with aws-lc-rs, and the operating system's trust.
 rustls-platform-verifier = "0.7.1"
 serde = "1"

@@ -6,8 +6,7 @@
 //! `Interaction`, so nothing can be sent; an authorized handle is dropped unused.
 //!
 //! Verdicts are kept apart. A `NotCovered` refusal for a form the candidate defines and
-//! the prototype declares it does not implement (location-only source, string content)
-//! is missing support and is reported, not failed. Any other disagreement with a case is
+//! the prototype declares it does not implement (location-only source) is missing support and is reported, not failed. Any other disagreement with a case is
 //! an incorrect verdict and fails. An SDK conformance verdict that disagrees with a
 //! fixture is reported as an SDK or fixture divergence, never as an adapter verdict.
 use std::{
@@ -182,12 +181,7 @@ fn uncovered_form(document: &ConformantDocument) -> bool {
     document
         .source("rpc")
         .and_then(|source| source.data())
-        .is_some_and(|data| {
-            data.kind() == JsonKind::Object
-                && data
-                    .get("content")
-                    .is_none_or(|content| content.kind() == JsonKind::String)
-        })
+        .is_some_and(|data| data.kind() == JsonKind::Object && data.get("content").is_none())
 }
 
 #[derive(Default)]

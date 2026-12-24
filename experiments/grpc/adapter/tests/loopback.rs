@@ -631,11 +631,6 @@ fn source_and_binding_data_outside_this_reading_are_refused() {
             selector,
             |e| matches!(e, ResolveError::NotCovered(_)),
         ),
-        (
-            source(r#"{"location":"grpc://127.0.0.1:1","content":"syntax = \"proto3\";"}"#),
-            selector,
-            |e| matches!(e, ResolveError::NotCovered(_)),
-        ),
         // The unpublished candidate identifier is not adopted.
         (
             format!(
@@ -659,7 +654,18 @@ fn source_and_binding_data_outside_this_reading_are_refused() {
             r#","data":{"selector":"a.S/M","method":"M"}"#,
             |e| matches!(e, ResolveError::BindingData(_)),
         ),
-        // An empty set parses; the selector then names nothing.
+        // Text is read as protoc reads it.
+        (
+            source(r#"{"location":"grpc://127.0.0.1:1","content":"syntax = proto3;"}"#),
+            selector,
+            |e| matches!(e, ResolveError::Descriptor(why) if why.contains("line 1, column 10")),
+        ),
+        // Text and a set that declare nothing are read, and the selector names nothing.
+        (
+            source(r#"{"location":"grpc://127.0.0.1:1","content":"syntax = \"proto3\";"}"#),
+            selector,
+            |e| matches!(e, ResolveError::UnknownSelector(_)),
+        ),
         (
             source(&format!(
                 r#"{{"location":"grpc://127.0.0.1:1","content":{CONTENT}}}"#

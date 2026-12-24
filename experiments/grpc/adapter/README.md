@@ -19,7 +19,11 @@ identifier included.
 | `src/reflect.rs` | Server Reflection for location-only sources. |
 | `src/imports.rs` | Makes every file a type can see a direct import, before the pool is built (see [enum values](#enum-values-behind-public-imports)). |
 | `src/editions.rs` | Descriptors with their editions and features, and each Editions file rewritten as proto2 with every setting explicit, because prost-reflect builds no other. |
-| `src/undeclared.rs` | What a set names and does not declare: missing imports dropped, and the messages marked that need a type nothing declares. |
+| `src/finished.rs` | What a finished schema may have although the library refuses it, and the reverse (GRPC-D-09). |
+| `src/undeclared.rs` | What the type names of a set mean: each written out in full, imported or not, missing imports dropped, and the messages marked that need a type nothing declares. |
+| `src/proto_text.rs`, `src/editions_text.rs` | One `.proto` file as text (GRPC-D-08): read by protox-parse, which knows proto2 and proto3, after what it does not know is written another way, and put back afterwards. |
+| `src/text_names.rs`, `src/text_check.rs` | What a compiler does with that text: names by protoc's rules, and the checks protoc makes. |
+| `tests/text/` | Texts with what protoc 33.4 made of each. `python3 tests/text/judge.py tests/text/cases.txt` asks it again. |
 | `src/wire.rs` | Takes out of a received message what protobuf reads as unknown and prost-reflect does not: a field with another wire type, and a closed enum's undeclared number. |
 | `src/descriptor.rs` | Native machinery: descriptors to a `DescriptorPool`, selector to `MethodDescriptor`, bound-closure range check. |
 | `src/google_protobuf.binpb` | The files under `google/protobuf/` that protobuf distributes, for reading `content` and for imports a set leaves out. |
@@ -233,17 +237,18 @@ All of these are refused before dispatch unless noted:
   20 million lookups.
 - Location-only sources through `resolve`. Reflection needs `resolve_reflecting` or
   `attempt` (decision 11).
-- String `content` (single-file `.proto` text).
 - Proxies; connection reuse between calls.
 - Any descriptor set carrying a file with an explicitly empty `syntax`. The whole set is
   withheld, because prost-reflect 0.16.5 cannot build it.
+- `.proto` text over 1 MiB, with brackets more than 100 deep, or with more fields times number
+  ranges in one message than 20 million. `tests/text/cases.txt` names the few texts that protoc
+  takes and this adapter refuses, each as `differs:`.
 - A method that reaches a message set or a message of an edition after 2024. One that reaches a type
   nothing declares is refused by the kind as well (GRPC-P-15).
 - A number other than 0 for a `google.protobuf.NullValue`.
 - Custom options are dropped from a set, whatever their value.
-- **Wider than its cause:** a carried set that prost-reflect's pool builder rejects,
-  such as one that declares a name twice, refuses every binding of that source.
-  The candidate's smallest-unit confinement is not implemented for that case.
+- An enum without a value, and a field number from 19000 to 19999, which protobuf keeps for itself:
+  prost-reflect refuses the whole set, though GRPC-D-09 does not.
 - A stream reset with `NO_ERROR` is reported as a missing status, because hyper hands it
   on as an ordinary end.
 - **A caller that leaves about 10,600 very small messages unread loses the call.** h2 closes the
