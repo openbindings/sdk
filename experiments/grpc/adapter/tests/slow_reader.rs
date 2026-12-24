@@ -10,6 +10,7 @@ use std::{
 #[path = "go_peer/peer.rs"]
 mod peer;
 
+use grpc_kind_trial::NoStatus;
 use peer::{GATHER, MANY, Peer, TALK, item, output, rest};
 use tokio::sync::Mutex;
 
@@ -102,11 +103,33 @@ async fn a_still_reader_stops_a_peer_with_large_messages() {
     stalled(1023 * KIB, 16 * MIB).await;
 }
 
-/// The window counts bytes and not messages, so tiny messages are the most a peer can
-/// make this side hold for each byte it sends.
+/// The window counts bytes and not messages, so tiny messages are the most a peer can make
+/// this side hold for each byte it sends. h2 guards against that: past a number of unread
+/// small frames it closes the connection (`tests/tiny_frames.rs`). A wider limit would let a
+/// hostile server take more memory from a caller that stands still, so it is kept by
+/// decision, and the call is lost rather than held back. The caller gets every value that had
+/// come, and then the reason.
 #[tokio::test]
-async fn a_still_reader_stops_a_peer_with_tiny_messages() {
-    stalled(0, 64 * MIB).await;
+async fn a_still_reader_loses_a_peer_with_tiny_messages_and_learns_why() {
+    let _alone = ALONE.lock().await;
+    let mut peer = Peer::start(&[]).await;
+    let base = begin();
+    let mut outputs = peer.single(MANY, &format!("recv 1;send {ENDLESS} 0"));
+    assert_eq!(output(&mut outputs).await, 1);
+    peer.event("done", |_| true).await;
+    let held = peak(base);
+    let (values, ended) = rest(&mut outputs).await;
+    println!(
+        "MEASURED reader still, tiny messages: {} more values, {} KiB of heap here, {ended:?}",
+        values.len(),
+        held / KIB
+    );
+    assert_eq!(ended, peer::no_status(NoStatus::SmallFrames));
+    let count = u32::try_from(values.len()).expect("few");
+    assert!(count > 1000, "{count}");
+    assert_eq!(values, (2..2 + count).collect::<Vec<_>>());
+    assert!(held <= 16 * MIB, "{held} bytes of heap");
+    assert_eq!(peer.finish().await.calls(), [MANY]);
 }
 
 /// 96 MB through a reader that keeps up: memory follows the window, not the stream.

@@ -196,9 +196,13 @@ async fn unread_values_survive_an_end_without_a_status() {
 }
 
 /// Messages of a few bytes, each in a frame of its own and all within the window, while the
-/// caller stands still. They end nothing, and none is lost.
+/// caller stands still. h2 lets some 10600 of them wait and then closes the connection, a
+/// guard against a server that makes its reader hold far more than it sends. That limit is
+/// kept by decision (README, "Unsupported forms and limitations"). What had come is the
+/// caller's, in order, and the end says why there is no more, although the server's OK was
+/// on its way.
 #[tokio::test]
-async fn many_tiny_messages_wait_for_a_slow_caller() {
+async fn too_many_tiny_messages_end_the_call_of_a_slow_caller_and_say_why() {
     let peer = raw().await;
     let script = "request;headers;tiny 20000;trailers grpc-status=0";
     let mut outputs = peer.single(MANY, script);
@@ -211,8 +215,11 @@ async fn many_tiny_messages_wait_for_a_slow_caller() {
         "caller: {} more values, {ended:?}; its GOAWAY: {goaway:?}",
         values.len()
     );
-    assert_eq!(ended, Ok(()));
-    assert!(values.into_iter().eq(2..=20000));
+    assert_eq!(ended, no_status(NoStatus::SmallFrames));
+    assert_eq!(goaway, ["ENHANCE_YOUR_CALM"]);
+    let last = u32::try_from(values.len()).expect("few") + 1;
+    assert!((10_000..12_000).contains(&last), "{last}");
+    assert!(values.into_iter().eq(2..=last));
     assert_eq!(log.calls(), [MANY]);
 }
 
