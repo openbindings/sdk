@@ -8,6 +8,7 @@
 //! schema cannot state is a [`Loss`]. What cannot be stated at all refuses the method.
 use std::collections::{BTreeMap, BTreeSet};
 
+use grpc_kind_trial::Catalog;
 use prost_reflect::{Cardinality, EnumDescriptor, Kind, MessageDescriptor, MethodDescriptor};
 use serde_json::{Map, Value, json};
 
@@ -159,7 +160,7 @@ impl<'a> Writer<'a> {
             }
         }
         let fields = message.fields().map(|f| {
-            let name = f.json_name().to_owned();
+            let name = Catalog::json_name(&f).to_owned();
             (
                 name,
                 f.kind(),
@@ -193,14 +194,12 @@ impl<'a> Writer<'a> {
             if cardinality == Cardinality::Required {
                 required.push(name.clone());
             }
-            if properties.insert(name.clone(), schema).is_some() {
-                return Err(Unstated {
-                    code: "json-name-taken",
-                    message: format!(
-                        "Two fields of {} have the JSON name {name:?}, so no JSON object holds both.",
-                        message.full_name()
-                    ),
-                });
+            // A message with one of them set is printed under the name they share.
+            if let Some(other) = properties.insert(name.clone(), schema.clone()) {
+                self.lose("json-name-shared", &full_name);
+                if other != schema {
+                    properties.insert(name, json!({"anyOf": [other, schema]}));
+                }
             }
         }
         let mut schema = json!({
@@ -210,6 +209,7 @@ impl<'a> Writer<'a> {
         });
         if !required.is_empty() {
             required.sort();
+            required.dedup();
             schema["required"] = json!(required);
         }
         Ok(schema)
@@ -308,18 +308,17 @@ impl<'a> Writer<'a> {
 }
 
 /// A closed enum prints a declared name. An open one also prints a number it does not
-/// declare. Only proto2 files declare closed enums here.
+/// declare.
 fn values(enumeration: &EnumDescriptor) -> Value {
     let names: Vec<_> = enumeration.values().map(|v| v.name().to_owned()).collect();
     let names = json!({"type": "string", "enum": names});
-    let file = enumeration.parent_file();
-    match file.file_descriptor_proto().syntax() {
-        "" | "proto2" => names,
-        _ => json!({"anyOf": [
-            names,
-            {"type": "integer", "minimum": i32::MIN, "maximum": i32::MAX},
-        ]}),
+    if Catalog::is_closed(enumeration) {
+        return names;
     }
+    json!({"anyOf": [
+        names,
+        {"type": "integer", "minimum": i32::MIN, "maximum": i32::MAX},
+    ]})
 }
 
 /// The comment written directly above the method in its `.proto` file, if the

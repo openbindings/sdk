@@ -19,7 +19,7 @@ use tokio::time::Instant;
 
 use crate::{
     address::DialAddress,
-    descriptor,
+    descriptor, editions,
     error::ResolveError,
     host::Grant,
     reflect::{Access, Listing},
@@ -361,6 +361,18 @@ impl Catalog {
         descriptor::method(&self.pool, selector)
     }
 
+    /// Whether a number that `enumeration` does not declare is refused. An Editions file is
+    /// held as proto2, so its `syntax` does not tell.
+    pub fn is_closed(enumeration: &EnumDescriptor) -> bool {
+        editions::closed(enumeration)
+    }
+
+    /// The JSON name of `field`. The library's own accessor marks one that an earlier field
+    /// of the message has too.
+    pub fn json_name(field: &FieldDescriptor) -> &str {
+        editions::json_name(field).0
+    }
+
     /// Object `content` in the GRPC-D-01 carriage, such as a local descriptor set,
     /// parsed and built exactly as a source's embedded content is.
     pub fn from_content(content: JsonRef<'_>) -> Result<Self, ResolveError> {
@@ -690,14 +702,14 @@ impl Member {
             number: field.number().into(),
             names: Names {
                 name: field.name().to_owned(),
-                json_name: field.json_name().to_owned(),
+                json_name: editions::json_name(field).0.to_owned(),
             },
             form: form(
                 &field.kind(),
                 field.is_map(),
                 field.is_list(),
                 field.cardinality(),
-                field.supports_presence(),
+                field.supports_presence() && !editions::implicit(field),
             ),
             kind: Some(field.kind()),
             oneof: (field.containing_oneof())
@@ -846,16 +858,11 @@ fn form(kind: &Kind, map: bool, list: bool, cardinality: Cardinality, presence: 
     };
     let kind = match kind {
         Kind::Message(_) => "message".to_owned(),
-        Kind::Enum(enumeration) if closed(enumeration) => "closed enum".to_owned(),
+        Kind::Enum(enumeration) if editions::closed(enumeration) => "closed enum".to_owned(),
         Kind::Enum(_) => "open enum".to_owned(),
         scalar => format!("{scalar:?}").to_lowercase(),
     };
     format!("{label} {kind}")
-}
-
-/// As `check_range` reads a file's syntax. Editions files never build here.
-fn closed(enumeration: &EnumDescriptor) -> bool {
-    enumeration.parent_file().file_descriptor_proto().syntax() != "proto3"
 }
 
 /// Upstream evidence behind the wire/name split, offline: what the pinned descriptor
@@ -1399,5 +1406,25 @@ mod gaps {
             !changes.is_empty(),
             "two fields moved into one oneof, but the verdict is Unchanged"
         );
+    }
+
+    /// Both files say only `editions`; the features say what differs.
+    #[test]
+    fn what_a_feature_changes_is_reported() {
+        let file = |presence: &str, held: &str| {
+            let file = format!(
+                r#"{{"name":"g.proto","package":"local.g","syntax":"editions","edition":"EDITION_2023",
+                "messageType":[{{"name":"Req","field":[
+                    {{"name":"n","number":1,"label":"LABEL_OPTIONAL","type":"TYPE_INT32","jsonName":"n","options":{{"features":{{"fieldPresence":"{presence}"}}}}}},
+                    {{"name":"e","number":2,"label":"LABEL_OPTIONAL","type":"TYPE_ENUM","typeName":".local.g.E","jsonName":"e"}}]}}],
+                "enumType":[{{"name":"E","value":[{{"name":"ZERO","number":0}}],"options":{{"features":{{"enumType":"{held}"}}}}}}],
+                SERVICE}}"#
+            );
+            pool(&file, "")
+        };
+        let pinned = file("EXPLICIT", "OPEN");
+        assert_eq!(report(&pinned, &file("EXPLICIT", "OPEN")), []);
+        assert_ne!(report(&pinned, &file("IMPLICIT", "OPEN")), []);
+        assert_ne!(report(&pinned, &file("EXPLICIT", "CLOSED")), []);
     }
 }
