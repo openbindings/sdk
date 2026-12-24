@@ -79,12 +79,16 @@ impl Grant {
         Self::to(destination, deadline)
     }
 
-    /// Send to `target`, in one of the three forms of a `location`, in place of the
-    /// location the source has, and authorize nothing else (GRPC-P-48). It replaces where
-    /// reflection goes too, never the schema or the method. A `grpcs://` location still
-    /// requires TLS: a bare target gets it, and a `grpc://` target is refused.
+    /// Send to `target`, a `grpc://` or `grpcs://` address, in place of the location the
+    /// source has, and authorize nothing else (GRPC-P-48). It replaces where reflection
+    /// goes too, never the schema or the method. A `grpcs://` location still requires
+    /// TLS: a `grpc://` target is then refused, unless this grant elects TLS.
     pub fn replacing(target: &str, deadline: Duration) -> Result<Self, GrantError> {
         let target = DialAddress::parse(target).map_err(GrantError::Destination)?;
+        if target.scheme().is_none() {
+            let why = "an address in place of a location needs grpc:// or grpcs://";
+            return Err(GrantError::Destination(why.into()));
+        }
         let mut grant = Self::to(target.destination().clone(), deadline)?;
         grant.target = Some(target);
         Ok(grant)
@@ -108,8 +112,8 @@ impl Grant {
     }
 
     /// Elect plaintext at the transport point. Required for a bare `host:port` and
-    /// redundant for `grpc://`. It never downgrades `grpcs://` or a grant with TLS
-    /// material: both are refused, for the call and for reflection alike.
+    /// redundant for `grpc://`. It never downgrades `grpcs://` or a grant that elects TLS:
+    /// both are refused, for the call and for reflection alike.
     #[must_use]
     pub fn elect_plaintext(mut self) -> Self {
         self.plaintext = true;
@@ -125,7 +129,7 @@ impl Grant {
     }
 
     /// Trust the certificate authorities in `pem`, and no others, to sign the server's
-    /// certificate. Without this the host's default trust applies. It elects TLS.
+    /// certificate. Without this the host's default trust applies. It does not elect TLS.
     /// Refused unless every certificate in `pem` can be used.
     pub fn with_tls_ca(mut self, pem: &[u8]) -> Result<Self, GrantError> {
         self.tls.trust(pem).map_err(GrantError::Tls)?;
@@ -133,7 +137,8 @@ impl Grant {
     }
 
     /// Identify to a server that asks for a client certificate: the PEM chain and its
-    /// private key. It elects TLS. Refused unless the two belong together.
+    /// private key. It elects TLS. For a host that holds one, this is the choice to
+    /// present it, which only the caller's context makes (GRPC-P-49). Refused unless the two belong together.
     pub fn with_client_identity(mut self, chain: &[u8], key: &[u8]) -> Result<Self, GrantError> {
         self.tls.identify(chain, key).map_err(GrantError::Tls)?;
         Ok(self.renewed())
@@ -304,7 +309,7 @@ fn check_key(key: &str, binary: bool) -> Result<(), GrantError> {
 /// for an address or the reverse.
 pub(crate) fn authorize(location: &DialAddress, grant: &Grant) -> Result<Dial, Refusal> {
     let target = grant.target.as_ref().unwrap_or(location);
-    let secure = is_tls(effective_scheme(location, target)?, grant)?;
+    let secure = is_tls(effective_scheme(location, target, grant)?, grant)?;
     if *target.destination() != grant.destination {
         return Err(Refusal::DestinationMismatch {
             location: target.as_str().to_owned(),
@@ -323,19 +328,24 @@ pub(crate) fn authorize(location: &DialAddress, grant: &Grant) -> Result<Dial, R
 }
 
 /// What a source's `grpcs://` still requires of the target that replaces it. This is the
-/// only place that decides it, because the kind text leaves it open (its question 1): the
-/// target may leave the scheme out, and may not contradict it.
-fn effective_scheme(source: &DialAddress, target: &DialAddress) -> Result<Option<Scheme>, Refusal> {
+/// only place that decides it, because the kind text leaves it open (its question 1): a
+/// target that says plaintext is refused, unless the grant elects TLS for it.
+fn effective_scheme(
+    source: &DialAddress,
+    target: &DialAddress,
+    grant: &Grant,
+) -> Result<Option<Scheme>, Refusal> {
     match (source.scheme(), target.scheme()) {
-        (Some(Scheme::Tls), None) => Ok(Some(Scheme::Tls)),
-        (Some(Scheme::Tls), Some(Scheme::Plaintext)) => Err(Refusal::TransportConflict),
+        (Some(Scheme::Tls), Some(Scheme::Plaintext)) if !grant.tls.elects() => {
+            Err(Refusal::TransportConflict)
+        }
         (_, scheme) => Ok(scheme),
     }
 }
 
-/// GRPC-P-02's table. `grpcs://` is TLS and nothing in a grant makes it plaintext. TLS
-/// material or an election of TLS makes any target TLS (GRPC-P-49). Otherwise `grpc://`
-/// is plaintext and a bare address needs an election.
+/// GRPC-P-02's table. `grpcs://` is TLS and nothing in a grant makes it plaintext. An
+/// election of TLS, by itself or by a server name or client identity, makes any target TLS
+/// (GRPC-P-49). Otherwise `grpc://` is plaintext and a bare address needs an election.
 fn is_tls(scheme: Option<Scheme>, grant: &Grant) -> Result<bool, Refusal> {
     let tls = scheme == Some(Scheme::Tls) || grant.tls.elects();
     if tls && grant.plaintext {
@@ -535,7 +545,7 @@ mod tests {
         }
     }
 
-    /// GRPC-P-49: any TLS material elects TLS.
+    /// GRPC-P-49.
     #[test]
     fn a_name_to_verify_elects_tls() {
         let named = grant().with_server_name("other.example").expect("name");
@@ -546,27 +556,46 @@ mod tests {
         }
     }
 
-    /// G-102 to G-105, and what a `grpcs://` source requires of its replacement.
+    /// GRPC-P-49: whom to trust is the host's own setting, not a choice of TLS.
+    #[test]
+    fn a_ca_elects_nothing() {
+        let trusting = grant()
+            .with_tls_ca(include_bytes!("../tests/fixtures/tls/ca.pem"))
+            .expect("the public test authority");
+        let elected = trusting.clone().elect_plaintext();
+        for (location, want, want_elected) in [
+            ("grpc://127.0.0.1:1", Verdict::Plaintext, Verdict::Plaintext),
+            ("127.0.0.1:1", Verdict::ElectionRequired, Verdict::Plaintext),
+            ("grpcs://127.0.0.1:1", Verdict::Tls, Verdict::Conflict),
+        ] {
+            assert_eq!(verdict(location, &trusting), want, "{location}");
+            assert_eq!(verdict(location, &elected), want_elected, "{location}");
+        }
+    }
+
+    /// G-102 to G-105 and G-333 to G-335: what a `grpcs://` source requires of its
+    /// replacement.
     #[test]
     fn a_replaced_target_keeps_the_tls_its_source_requires() {
-        use Verdict::{Conflict, ElectionRequired, Plaintext, Tls};
+        use Verdict::{Conflict, Plaintext, Tls};
         let sources = ["grpcs://a.example:1", "grpc://a.example:1", "a.example:1"];
         // (target, then the verdict for each source).
         let cases = [
             ("grpcs://b.example:2", [Tls, Tls, Tls]),
-            ("b.example:2", [Tls, ElectionRequired, ElectionRequired]),
             ("grpc://b.example:2", [Conflict, Plaintext, Plaintext]),
         ];
         for (target, wanted) in cases {
             let grant = Grant::replacing(target, Duration::from_secs(1)).expect("a target");
+            let elected = grant.clone().elect_tls();
             for (source, want) in sources.iter().zip(wanted) {
                 assert_eq!(verdict(source, &grant), want, "{source} to {target}");
+                assert_eq!(verdict(source, &elected), Tls, "{source} to {target}");
             }
-            // An election of plaintext does not lift the requirement either.
+            // An election of plaintext does not lift the requirement.
             let elected = grant.elect_plaintext();
             assert_eq!(verdict(sources[0], &elected), Conflict, "{target}");
         }
-        for target in ["https://b.example", "b.example", ""] {
+        for target in ["b.example:2", "https://b.example", "b.example", ""] {
             let refused = Grant::replacing(target, Duration::from_secs(1));
             assert!(
                 matches!(refused, Err(GrantError::Destination(_))),

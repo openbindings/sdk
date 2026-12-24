@@ -136,6 +136,7 @@ func TestScripts(t *testing.T) {
 		{[]string{"-raw"}, traffic + "Many", "recv 1;goaway 1 0;sleep 50;headers;message 1;trailers grpc-status=0", 1, []uint32{1}, codes.OK},
 		{[]string{"-raw"}, traffic + "Many", "request;headers;message 1;fin", 1, []uint32{1}, codes.Unavailable},
 		{[]string{"-raw"}, traffic + "Many", "request;headers;junk;gone", 1, nil, codes.Internal},
+		{[]string{"-raw"}, traffic + "Many", "request;headers;message 1;ping;message 2;trailers grpc-status=0", 1, []uint32{1, 2}, codes.OK},
 		// grpc-go sends a refused call again, also after headers, and the second part answers.
 		{[]string{"-raw"}, traffic + "Many", "request;rst 7|request;headers;message 1;trailers grpc-status=0", 1, []uint32{1}, codes.OK},
 		{[]string{"-raw"}, traffic + "Many", "request;headers;rst 7|request;headers;message 1;trailers grpc-status=0", 1, []uint32{1}, codes.OK},

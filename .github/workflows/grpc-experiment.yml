@@ -153,20 +153,28 @@ jobs:
           fi
           protoc/bin/protoc --version
           echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
+      - name: Look for lists of faults
+        id: lists
+        run: |
+          if ls */*faults.py; then
+            echo "found=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::no faults.py on this branch: this job shows nothing"
+          fi
       # A test that fails anyway would seem to catch its fault.
       - name: The tests pass without a fault
+        if: steps.lists.outputs.found == 'yes'
         run: |
           status=0
-          for faults in */faults.py; do
-            [ -e "$faults" ] || continue
+          for faults in */*faults.py; do
             (cd "$(dirname "$faults")" && cargo test --locked --no-fail-fast) || status=1
           done
           exit "$status"
       - name: Each deliberate fault fails its test
+        if: steps.lists.outputs.found == 'yes'
         run: |
           status=0
-          for faults in */faults.py; do
-            [ -e "$faults" ] || continue
-            (cd "$(dirname "$faults")" && python3 faults.py) || status=1
+          for faults in */*faults.py; do
+            (cd "$(dirname "$faults")" && python3 "$(basename "$faults")") || status=1
           done
           exit "$status"

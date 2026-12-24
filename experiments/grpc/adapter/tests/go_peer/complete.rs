@@ -6,6 +6,7 @@
 use std::time::{Duration, Instant};
 
 use grpc_kind_trial::{Code, Failure, Inputs, LocalFailure, NoStatus, Outputs, SendError};
+use openbindings::JsonValue;
 use tokio::time::sleep;
 
 use crate::peer::{
@@ -162,20 +163,59 @@ async fn a_timeout_after_a_complete_answer_changes_nothing() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// The timeout ends a stream that is not complete, and only then does the caller read.
-/// Whatever it still gets are the first values, without a gap, and then the failure.
+/// A message that has arrived is a value, whether or not the caller has taken it yet. When
+/// the call then ends without a complete answer, and not because the caller gave it up, the
+/// caller gets every value and then the failure (GRPC-P-47). The client answers a PING that
+/// follows the messages, so it had them.
 #[tokio::test]
-async fn unread_values_of_an_unfinished_answer_have_no_gap() {
+async fn unread_values_survive_an_end_without_a_status() {
+    let arrived = "headers;message 1;message 2;message 3;message 4;ping";
+    let mut wrong = Vec::new();
+    for (end, deadline, failure) in [
+        ("gone", SHORT, local(LocalFailure::DeadlineElapsed)),
+        ("fin", DEADLINE, no_status(NoStatus::ConnectionLost)),
+        ("rst 2", DEADLINE, no_status(NoStatus::Reset { code: 2 })),
+        ("rst 8", DEADLINE, no_status(NoStatus::Reset { code: 8 })),
+        ("goaway 0 0", DEADLINE, no_status(NoStatus::ConnectionLost)),
+    ] {
+        for method in [MANY, TALK] {
+            let mut peer = raw().await;
+            let script = format!("recv 1;{arrived};{end}");
+            let (_inputs, mut outputs) = begin(&peer, method, &script, deadline).await;
+            peer.at("ping").await;
+            sleep(3 * SHORT).await;
+            let got = rest(&mut outputs).await;
+            println!("caller: {method} {end}: {got:?}");
+            if got != (vec![1, 2, 3, 4], failure.clone()) {
+                wrong.push((method, end, got));
+            }
+            assert_eq!(peer.finish().await.calls(), [method]);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same when this side ends the call over an input it cannot send.
+#[tokio::test]
+async fn unread_values_survive_a_rejected_input() {
     let mut peer = raw().await;
-    let script = "request;headers;message 1;message 2;message 3;message 4;gone";
-    let (_, mut outputs) = begin(&peer, MANY, script, SHORT).await;
-    sleep(3 * SHORT).await;
+    let script = "recv 1;headers;message 1;message 2;message 3;message 4;ping;gone";
+    let (inputs, mut outputs) = begin(&peer, TALK, script, DEADLINE).await;
+    peer.at("ping").await;
+    let unfit = JsonValue::parse(r#"{"nobody declares this":1}"#).expect("JSON");
+    let refused = bounded("a refusal", inputs.expect("open").send(&unfit)).await;
+    assert!(
+        matches!(refused, Err(SendError::Rejected(_))),
+        "{refused:?}"
+    );
     let (values, ended) = rest(&mut outputs).await;
-    println!("caller: {values:?} of 4, {ended:?}");
-    assert!([1, 2, 3, 4].starts_with(&values), "{values:?}");
-    assert_eq!(ended, local(LocalFailure::DeadlineElapsed));
+    assert!(
+        matches!(ended, Err(Failure::Local(LocalFailure::InputRejected(_)))),
+        "{ended:?}"
+    );
+    assert_eq!(values, [1, 2, 3, 4]);
     peer.event("done", |_| true).await;
-    assert_eq!(peer.finish().await.calls(), [MANY]);
+    assert_eq!(peer.finish().await.calls(), [TALK]);
 }
 
 /// G-362 to G-364: a GOAWAY that covers the call ends nothing, before the answer, between

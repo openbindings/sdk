@@ -29,8 +29,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    ConnectFailure, Event, Failure, Grant, GrpcBinding, Interaction, LocalFailure,
-    ReflectionFailure, Refusal, ResolveError,
+    ConnectFailure, Event, Failure, Grant, GrpcBinding, Interaction, ReflectionFailure, Refusal,
+    ResolveError,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost_types::FileDescriptorSet;
@@ -387,7 +387,7 @@ async fn lookup(interaction: Interaction) -> Outcome {
         {
             Outcome::Completed
         }
-        [Event::Failed(Failure::Local(LocalFailure::NotConnected(ConnectFailure::Tls)))] => {
+        [Event::Failed(Failure::Refused(Refusal::NotConnected(ConnectFailure::Tls)))] => {
             Outcome::NoTls
         }
         _ => Outcome::Other(seen.iter().map(|event| format!("{event:?}")).collect()),
