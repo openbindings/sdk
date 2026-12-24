@@ -41,6 +41,8 @@ enum Then {
     Reset(&'static [u8], Reason),
     /// This body, then close the connection.
     Close(&'static [u8]),
+    /// Close the connection once the request is here, without an answer.
+    Vanish,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -88,6 +90,9 @@ async fn serve(socket: tokio::net::TcpStream, answer: Answer, log: Arc<Mutex<Vec
         log.lock().unwrap().push(request.uri().path().to_owned());
         // The request body stays open, so that only the answer ends the RPC.
         let body = request.into_body();
+        if matches!(answer.then, Then::Vanish) {
+            return;
+        }
         let mut head = Response::new(());
         *head.status_mut() = answer.status.try_into().expect("HTTP status");
         *head.headers_mut() = fields(answer.headers);
@@ -117,6 +122,7 @@ async fn serve(socket: tokio::net::TcpStream, answer: Answer, log: Arc<Mutex<Vec
                 let _ = timeout(Duration::from_millis(50), connection.accept()).await;
                 return;
             }
+            Then::Vanish => unreachable!("the connection is gone"),
         }
         drop(body);
     }
@@ -204,7 +210,12 @@ fn without_a_status() -> Vec<(&'static str, Answer, NoStatus)> {
             NoStatus::Reset { code: 8 },
         ),
         (
-            "connection closed",
+            "connection closed without an answer",
+            grpc(Then::Vanish),
+            NoStatus::ConnectionLost,
+        ),
+        (
+            "connection closed after headers",
             grpc(Then::Close(b"")),
             NoStatus::ConnectionLost,
         ),
@@ -270,7 +281,7 @@ async fn an_end_without_a_status_is_never_a_version_signal() {
         );
         count += 1;
     }
-    assert_eq!(count, 6);
+    assert_eq!(count, 7);
 }
 
 #[tokio::test]

@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use grpc_kind_trial::{Event, GrantError, GrpcBinding, Interaction, LoopbackGrant, Refusal};
+use grpc_kind_trial::{Event, Grant, GrantError, GrpcBinding, Interaction, Refusal};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost_types::FileDescriptorSet;
 use tokio::net::TcpListener;
@@ -197,8 +197,8 @@ impl Loopback {
         );
         Self { addr, probe }
     }
-    fn grant(&self) -> LoopbackGrant {
-        LoopbackGrant::new(self.addr, DEADLINE).expect("loopback grant")
+    fn grant(&self) -> Grant {
+        Grant::new(self.addr, DEADLINE).expect("loopback grant")
     }
 }
 
@@ -217,7 +217,7 @@ fn binding(document: &ConformantDocument) -> GrpcBinding {
     GrpcBinding::resolve(&document.binding("lookup.rpc").expect("binding key")).expect("resolves")
 }
 
-async fn reflect(document: &ConformantDocument, grant: &LoopbackGrant) -> GrpcBinding {
+async fn reflect(document: &ConformantDocument, grant: &Grant) -> GrpcBinding {
     let pending = GrpcBinding::resolve_reflecting(
         &document.binding("lookup.rpc").expect("binding key"),
         grant,
@@ -242,7 +242,7 @@ fn describe(event: &Event) -> String {
 }
 
 /// One `Lookup` of `tea` as the caller observes it: each event in turn.
-async fn lookup(binding: &GrpcBinding, grant: &LoopbackGrant) -> Vec<String> {
+async fn lookup(binding: &GrpcBinding, grant: &Grant) -> Vec<String> {
     let Interaction::Unary(call) = binding.authorize(grant).expect("authorized") else {
         panic!("expected a unary binding");
     };
@@ -260,7 +260,7 @@ async fn lookup(binding: &GrpcBinding, grant: &LoopbackGrant) -> Vec<String> {
     }
 }
 
-fn neighbours(grant: LoopbackGrant) -> LoopbackGrant {
+fn neighbours(grant: Grant) -> Grant {
     NEIGHBOURS
         .iter()
         .fold(grant, |grant, &(key, value)| {

@@ -241,13 +241,17 @@ pub enum NoStatus {
 impl fmt::Display for NoStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ConnectionLost => f.write_str("the connection was lost before a status"),
+            Self::ConnectionLost => f.write_str(
+                "the connection was lost after the RPC was sent; its outcome is unknown",
+            ),
             Self::Reset { code } => write!(f, "the server reset the stream, code {code}"),
             Self::Protocol => f.write_str("the server broke HTTP/2"),
             Self::NotGrpc { http_status } => {
                 write!(f, "the answer, HTTP status {http_status}, is not gRPC")
             }
-            Self::Missing => f.write_str("the response ended without a status"),
+            Self::Missing => {
+                f.write_str("the response ended without a status; the RPC's outcome is unknown")
+            }
         }
     }
 }

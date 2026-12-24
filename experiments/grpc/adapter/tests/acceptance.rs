@@ -12,8 +12,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Event, Failure, GrantError, GrpcBinding, Interaction, LoopbackGrant, Outputs,
-    ReflectionFailure, ResolveError,
+    Event, Failure, Grant, GrantError, GrpcBinding, Interaction, Outputs, ReflectionFailure,
+    ResolveError,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost_types::FileDescriptorSet;
@@ -165,8 +165,8 @@ impl Loopback {
         );
         Self { addr, probe }
     }
-    fn grant(&self) -> LoopbackGrant {
-        LoopbackGrant::new(self.addr, DEADLINE).expect("loopback grant")
+    fn grant(&self) -> Grant {
+        Grant::new(self.addr, DEADLINE).expect("loopback grant")
     }
 }
 
@@ -216,7 +216,7 @@ async fn next(outputs: &mut Outputs) -> Event {
 }
 
 /// One unary invocation as the caller observes it: a refusal, or each event in turn.
-async fn unary(binding: &GrpcBinding, grant: &LoopbackGrant, input: &str) -> Vec<String> {
+async fn unary(binding: &GrpcBinding, grant: &Grant, input: &str) -> Vec<String> {
     let Interaction::Unary(call) = binding.authorize(grant).expect("authorized") else {
         panic!("expected a unary binding");
     };
@@ -346,7 +346,7 @@ async fn gap_oversized_response_is_a_local_failure_not_a_server_status() {
 async fn gap_oversized_reflection_answer_is_local_not_the_sources_status() {
     let server = Loopback::start(Some(provided_set())).await;
     let without = document(LOCATION_ONLY, server.addr.port());
-    let reflect = |grant: &LoopbackGrant| {
+    let reflect = |grant: &Grant| {
         GrpcBinding::resolve_reflecting(&without.binding("lookup.rpc").expect("binding key"), grant)
     };
     // Control: under the default bound the same server's answer resolves.

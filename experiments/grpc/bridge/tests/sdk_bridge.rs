@@ -15,8 +15,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Bidirectional, ClientStreaming, Code, Event, Failure, GrpcBinding, Interaction, LocalFailure,
-    LoopbackGrant, Unary,
+    Bidirectional, ClientStreaming, Code, Event, Failure, Grant, GrpcBinding, Interaction,
+    LocalFailure, Unary,
 };
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
@@ -154,8 +154,8 @@ impl Loopback {
         self.calls.load(Ordering::SeqCst)
     }
     /// Exactly the listener's loopback address, plaintext from the `grpc://` scheme.
-    fn grant(&self) -> LoopbackGrant {
-        LoopbackGrant::new(self.addr, DEADLINE).expect("loopback grant")
+    fn grant(&self) -> Grant {
+        Grant::new(self.addr, DEADLINE).expect("loopback grant")
     }
     /// How the server saw the next exchange end: its own record, not the client's.
     async fn exchange_end(&mut self) -> &'static str {
@@ -191,25 +191,25 @@ fn by_name(document: &ConformantDocument, operation: &str) -> OperationRequest {
 
 // Direct adapter side.
 
-fn interaction(document: &ConformantDocument, key: &str, grant: &LoopbackGrant) -> Interaction {
+fn interaction(document: &ConformantDocument, key: &str, grant: &Grant) -> Interaction {
     GrpcBinding::resolve(&document.binding(key).expect("binding key"))
         .expect("resolves")
         .authorize(grant)
         .expect("authorized")
 }
-fn unary(document: &ConformantDocument, grant: &LoopbackGrant) -> Unary {
+fn unary(document: &ConformantDocument, grant: &Grant) -> Unary {
     match interaction(document, "lookup.rpc", grant) {
         Interaction::Unary(call) => call,
         other => panic!("expected unary, got {other:?}"),
     }
 }
-fn client_streaming(document: &ConformantDocument, grant: &LoopbackGrant) -> ClientStreaming {
+fn client_streaming(document: &ConformantDocument, grant: &Grant) -> ClientStreaming {
     match interaction(document, "collect.rpc", grant) {
         Interaction::ClientStreaming(call) => call,
         other => panic!("expected client-streaming, got {other:?}"),
     }
 }
-fn bidirectional(document: &ConformantDocument, grant: &LoopbackGrant) -> Bidirectional {
+fn bidirectional(document: &ConformantDocument, grant: &Grant) -> Bidirectional {
     match interaction(document, "exchange.rpc", grant) {
         Interaction::Bidirectional(call) => call,
         other => panic!("expected bidirectional, got {other:?}"),
@@ -359,7 +359,7 @@ async fn explicit_authority_mismatch_is_refused_before_dispatch() {
     let server = Loopback::start().await;
     let document = document(server.addr.port());
     let other = SocketAddr::from(([127, 0, 0, 1], server.addr.port().wrapping_add(1)));
-    let grant = LoopbackGrant::new(other, DEADLINE).expect("grant");
+    let grant = Grant::new(other, DEADLINE).expect("grant");
 
     let direct = GrpcBinding::resolve(&document.binding("lookup.rpc").expect("key"))
         .expect("resolves")

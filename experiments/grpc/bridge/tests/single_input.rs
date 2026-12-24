@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 
-use grpc_kind_trial::{Code, Event, Failure, GrpcBinding, Interaction, LoopbackGrant};
+use grpc_kind_trial::{Code, Event, Failure, Grant, GrpcBinding, Interaction};
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use openbindings_invocation::{
@@ -140,8 +140,8 @@ impl Peer {
         Self { addr, records }
     }
     /// Exactly the listener's address, plaintext from `grpc://`, with a credential.
-    fn grant(&self) -> LoopbackGrant {
-        LoopbackGrant::new(self.addr, DEADLINE)
+    fn grant(&self) -> Grant {
+        Grant::new(self.addr, DEADLINE)
             .expect("loopback grant")
             .with_metadata(CREDENTIAL.0, CREDENTIAL.1)
             .expect("credential metadata")

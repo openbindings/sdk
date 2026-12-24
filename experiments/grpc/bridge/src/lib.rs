@@ -3,7 +3,7 @@
 //! limits.
 //!
 //! The bridge only translates. The adapter interprets the binding, applies the
-//! host's [`LoopbackGrant`] and owns the RPC. The SDK owns admission, selection,
+//! host's [`Grant`] and owns the RPC. The SDK owns admission, selection,
 //! cancellation and framing. Nothing is retried, validated, aggregated or forwarded
 //! beyond what the grant carries, and request context is not read.
 //!
@@ -24,8 +24,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Event, Failure, GrpcBinding, Inputs, Interaction, LoopbackGrant, Outputs, PROTOTYPE_KIND,
-    Refusal, ResolveError,
+    Event, Failure, Grant, GrpcBinding, Inputs, Interaction, Outputs, PROTOTYPE_KIND, Refusal,
+    ResolveError,
 };
 use openbindings::JsonValue;
 use openbindings_invocation::{
@@ -36,12 +36,12 @@ use openbindings_invocation::{
 /// A binding invoker for exactly [`PROTOTYPE_KIND`], under one host-supplied grant.
 #[derive(Debug)]
 pub struct Bridge {
-    grant: LoopbackGrant,
+    grant: Grant,
 }
 
 impl Bridge {
     /// Invoke every binding under `grant`, which the host supplies explicitly.
-    pub fn new(grant: LoopbackGrant) -> Self {
+    pub fn new(grant: Grant) -> Self {
         Self { grant }
     }
 }

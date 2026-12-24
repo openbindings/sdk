@@ -16,8 +16,7 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    GrantError, GrpcBinding, Host, LoopbackGrant, PROTOTYPE_KIND, Refusal, ResolveError, Scheme,
-    Shape,
+    Grant, GrantError, GrpcBinding, Host, PROTOTYPE_KIND, Refusal, ResolveError, Scheme, Shape,
 };
 use openbindings::{ConformantDocument, Document, Edit, JsonKind, JsonRef, JsonValue};
 
@@ -84,9 +83,9 @@ fn resolve(document: &ConformantDocument, key: &str) -> Result<GrpcBinding, Reso
     GrpcBinding::resolve(&binding)
 }
 
-fn grant(destination: &str, plaintext: bool) -> LoopbackGrant {
+fn grant(destination: &str, plaintext: bool) -> Grant {
     let destination: SocketAddr = destination.parse().expect("socket address");
-    let grant = LoopbackGrant::new(destination, DEADLINE).unwrap_or_else(|error| panic!("{error}"));
+    let grant = Grant::new(destination, DEADLINE).unwrap_or_else(|error| panic!("{error}"));
     if plaintext {
         grant.elect_plaintext()
     } else {
@@ -95,7 +94,7 @@ fn grant(destination: &str, plaintext: bool) -> LoopbackGrant {
 }
 
 /// Authorize and drop the handle undriven: no RPC is opened.
-fn authorize(grpc: &GrpcBinding, grant: &LoopbackGrant) -> Result<(), Refusal> {
+fn authorize(grpc: &GrpcBinding, grant: &Grant) -> Result<(), Refusal> {
     grpc.authorize(grant).map(drop)
 }
 

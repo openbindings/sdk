@@ -19,8 +19,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Code, Event, Failure, GrpcBinding, Inputs, Interaction, LocalFailure, LoopbackGrant, Outputs,
-    Refusal, SendError,
+    Code, Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, Outputs, Refusal,
+    SendError,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use tokio::{
@@ -289,13 +289,13 @@ impl Peer {
     fn release(&self) {
         self.records.release.notify_one();
     }
-    fn grant(&self) -> LoopbackGrant {
+    fn grant(&self) -> Grant {
         grant(self.addr, DEADLINE)
     }
 }
 
-fn grant(destination: SocketAddr, deadline: Duration) -> LoopbackGrant {
-    LoopbackGrant::new(destination, deadline)
+fn grant(destination: SocketAddr, deadline: Duration) -> Grant {
+    Grant::new(destination, deadline)
         .expect("loopback grant")
         .with_metadata("authorization", TOKEN)
         .expect("metadata")
@@ -331,13 +331,13 @@ fn note_value(text: &str) -> JsonValue {
     json(&format!(r#"{{"text":"{text}"}}"#))
 }
 
-fn interaction(document: &ConformantDocument, key: &str, grant: &LoopbackGrant) -> Interaction {
+fn interaction(document: &ConformantDocument, key: &str, grant: &Grant) -> Interaction {
     GrpcBinding::resolve(&document.binding(key).expect("binding key"))
         .expect("resolves")
         .authorize(grant)
         .expect("authorized")
 }
-fn exchange(document: &ConformantDocument, grant: &LoopbackGrant) -> (Inputs, Outputs) {
+fn exchange(document: &ConformantDocument, grant: &Grant) -> (Inputs, Outputs) {
     match interaction(document, KEY, grant) {
         Interaction::Bidirectional(call) => call.start(),
         other => panic!("expected bidirectional, got {other:?}"),

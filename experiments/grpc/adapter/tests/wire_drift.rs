@@ -30,8 +30,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Catalog, Change, Event, Failure, FieldChange, GrpcBinding, Interaction, LocalFailure,
-    LoopbackGrant, Names, Refusal, Side, Verdict,
+    Catalog, Change, Event, Failure, FieldChange, Grant, GrpcBinding, Interaction, LocalFailure,
+    Names, Refusal, Side, Verdict,
 };
 use openbindings::{Document, Edit, JsonRef, JsonValue};
 use prost::{
@@ -385,7 +385,7 @@ type Outcome = Result<Vec<Event>, Refusal>;
 
 /// One unary `Lookup`: a refusal, or every event up to the terminal.
 async fn lookup(binding: &GrpcBinding, addr: SocketAddr, input: &str) -> Outcome {
-    let grant = LoopbackGrant::new(addr, DEADLINE).expect("loopback grant");
+    let grant = Grant::new(addr, DEADLINE).expect("loopback grant");
     let Interaction::Unary(call) = binding.authorize(&grant).expect("authorized") else {
         panic!("{LOOKUP} is unary");
     };

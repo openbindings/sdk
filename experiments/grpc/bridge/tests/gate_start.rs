@@ -33,7 +33,7 @@ use std::{
     time::Duration,
 };
 
-use grpc_kind_trial::{Code, Failure, GrpcBinding, LoopbackGrant, Refusal};
+use grpc_kind_trial::{Code, Failure, Grant, GrpcBinding, Refusal};
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use openbindings_invocation::{
@@ -278,13 +278,13 @@ fn plaintext(addr: SocketAddr) -> ConformantDocument {
     document(&format!("grpc://{addr}"))
 }
 /// Exactly `destination`, with the synthetic credential.
-fn grant(destination: SocketAddr) -> LoopbackGrant {
-    LoopbackGrant::new(destination, DEADLINE)
+fn grant(destination: SocketAddr) -> Grant {
+    Grant::new(destination, DEADLINE)
         .expect("loopback grant")
         .with_metadata(CREDENTIAL.0, CREDENTIAL.1)
         .expect("credential metadata")
 }
-fn invoker(grant: LoopbackGrant) -> DefaultOperationInvoker<Bridge> {
+fn invoker(grant: Grant) -> DefaultOperationInvoker<Bridge> {
     DefaultOperationInvoker::new(Bridge::new(grant))
 }
 fn json(text: &str) -> JsonValue {
@@ -305,7 +305,7 @@ fn token() -> Vec<Option<String>> {
 
 /// The direct adapter's refusal for `key` under `grant`. The handle it would
 /// otherwise return is dropped undriven, so this dials nothing either way.
-fn direct_refusal(document: &ConformantDocument, key: &str, grant: &LoopbackGrant) -> Refusal {
+fn direct_refusal(document: &ConformantDocument, key: &str, grant: &Grant) -> Refusal {
     let binding =
         GrpcBinding::resolve(&document.binding(key).expect("binding key")).expect("resolves");
     match binding.authorize(grant) {

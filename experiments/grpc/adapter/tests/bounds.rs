@@ -15,8 +15,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Code, Event, Failure, GrpcBinding, Inputs, Interaction, LocalFailure, LoopbackGrant,
-    MessageBound, Outputs, ReflectionFailure, ReflectionVersion, Refusal, ResolveError, SendError,
+    Code, Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, MessageBound,
+    Outputs, ReflectionFailure, ReflectionVersion, Refusal, ResolveError, SendError,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost::Message as _;
@@ -286,11 +286,11 @@ impl Loopback {
         }
     }
 
-    fn grant(&self) -> LoopbackGrant {
-        LoopbackGrant::new(self.addr, DEADLINE).expect("loopback grant")
+    fn grant(&self) -> Grant {
+        Grant::new(self.addr, DEADLINE).expect("loopback grant")
     }
 
-    fn bounded(&self) -> LoopbackGrant {
+    fn bounded(&self) -> Grant {
         self.grant().with_max_message_bytes(BOUND)
     }
 
@@ -317,7 +317,7 @@ fn binding(document: &ConformantDocument, key: &str) -> GrpcBinding {
     GrpcBinding::resolve(&document.binding(key).expect("binding key")).expect("resolves")
 }
 
-async fn reflect(server: &Loopback, grant: &LoopbackGrant) -> Result<GrpcBinding, ResolveError> {
+async fn reflect(server: &Loopback, grant: &Grant) -> Result<GrpcBinding, ResolveError> {
     let document = document(LOCATION_ONLY, server.addr.port());
     GrpcBinding::resolve_reflecting(&document.binding("lookup.rpc").expect("binding key"), grant)
         .await
@@ -337,7 +337,7 @@ fn sku(len: usize) -> JsonValue {
 
 fn start_single(
     binding: &GrpcBinding,
-    grant: &LoopbackGrant,
+    grant: &Grant,
     input: &JsonValue,
 ) -> Result<Outputs, Refusal> {
     match binding.authorize(grant).expect("authorized") {
@@ -347,7 +347,7 @@ fn start_single(
     }
 }
 
-fn start_streaming(binding: &GrpcBinding, grant: &LoopbackGrant) -> (Inputs, Outputs) {
+fn start_streaming(binding: &GrpcBinding, grant: &Grant) -> (Inputs, Outputs) {
     match binding.authorize(grant).expect("authorized") {
         Interaction::ClientStreaming(call) => call.start(),
         Interaction::Bidirectional(call) => call.start(),

@@ -19,8 +19,7 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Code, Event, Failure, GrpcBinding, Inputs, Interaction, LocalFailure, LoopbackGrant, Outputs,
-    Refusal,
+    Code, Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, Outputs, Refusal,
 };
 use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
@@ -241,8 +240,8 @@ impl Peer {
     }
     /// Exactly the listener's loopback address, plaintext from the `grpc://` scheme,
     /// with one granted credential.
-    fn grant(&self) -> LoopbackGrant {
-        LoopbackGrant::new(self.addr, DEADLINE)
+    fn grant(&self) -> Grant {
+        Grant::new(self.addr, DEADLINE)
             .expect("loopback grant")
             .with_metadata("authorization", TOKEN)
             .expect("metadata")
@@ -290,7 +289,7 @@ fn by_name(document: &ConformantDocument, operation: &str) -> OperationRequest {
 
 // Direct adapter side.
 
-fn exchange(document: &ConformantDocument, grant: &LoopbackGrant) -> (Inputs, Outputs) {
+fn exchange(document: &ConformantDocument, grant: &Grant) -> (Inputs, Outputs) {
     let binding =
         GrpcBinding::resolve(&document.binding(KEY).expect("binding key")).expect("resolves");
     match binding.authorize(grant).expect("authorized") {
@@ -450,7 +449,7 @@ async fn sdk_attempt_stays_lazy_and_authorizes_before_reading_input() {
     // A grant for another port: refused when output is polled, before the held
     // value is read and before anything is dialed.
     let other = SocketAddr::from(([127, 0, 0, 1], peer.addr.port().wrapping_add(1)));
-    let elsewhere = LoopbackGrant::new(other, DEADLINE)
+    let elsewhere = Grant::new(other, DEADLINE)
         .expect("grant")
         .with_metadata("authorization", TOKEN)
         .expect("metadata");

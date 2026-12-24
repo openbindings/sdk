@@ -23,7 +23,7 @@ use std::{
     time::Duration,
 };
 
-use grpc_kind_trial::LoopbackGrant;
+use grpc_kind_trial::Grant;
 use grpc_sdk_bridge_trial::Bridge;
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use openbindings_invocation::{
@@ -264,7 +264,7 @@ impl Peer {
         .expect("a conformant OBI")
     }
     fn invoker(&self, cancel: bool) -> (DefaultOperationInvoker<Preempted>, CancellationToken) {
-        let grant = LoopbackGrant::new(self.addr, DEADLINE)
+        let grant = Grant::new(self.addr, DEADLINE)
             .expect("loopback grant")
             .with_metadata(CREDENTIAL.0, CREDENTIAL.1)
             .expect("credential metadata");

@@ -10,7 +10,7 @@ input as finished input, so a call that broke off looked complete to the server.
 
 ## What the bridge is
 
-`src/lib.rs` holds `Bridge { grant: LoopbackGrant }`. It implements `BindingInvoker`
+`src/lib.rs` holds `Bridge { grant: Grant }`. It implements `BindingInvoker`
 and `CanActOnKind`:
 
 - `can_act_on(kind)` is `kind == PROTOTYPE_KIND` (`local.grpc.ac13`). It does no other

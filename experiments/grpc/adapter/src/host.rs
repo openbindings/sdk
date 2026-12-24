@@ -45,9 +45,6 @@ const PROTOCOL_OWNED_KEYS: [&str; 9] = [
 /// without holding any metadata value.
 static NEXT_CONTEXT: AtomicU64 = AtomicU64::new(0);
 
-/// The former name of [`Grant`], from when it could name only a loopback address.
-pub type LoopbackGrant = Grant;
-
 /// What the host authorizes for invocations through a binding.
 #[derive(Clone)]
 pub struct Grant {

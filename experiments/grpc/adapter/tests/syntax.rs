@@ -20,7 +20,7 @@ use std::{
     time::Duration,
 };
 
-use grpc_kind_trial::{Event, GrpcBinding, Interaction, LoopbackGrant, Refusal, ResolveError};
+use grpc_kind_trial::{Event, Grant, GrpcBinding, Interaction, Refusal, ResolveError};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost::Message as _;
 use prost_types::FileDescriptorProto;
@@ -225,7 +225,7 @@ fn json(text: &str) -> JsonValue {
 }
 
 /// One `Lookup` run to its end: each output's text, then the terminal event.
-async fn lookup(binding: &GrpcBinding, grant: &LoopbackGrant) -> Vec<String> {
+async fn lookup(binding: &GrpcBinding, grant: &Grant) -> Vec<String> {
     let Interaction::Unary(call) = binding.authorize(grant).expect("authorized") else {
         panic!("Lookup is unary");
     };
@@ -379,7 +379,7 @@ async fn serve(files: BTreeMap<String, Vec<u8>>) -> (SocketAddr, Probe) {
 async fn declared_syntax_is_decided_once_for_both_paths_and_refusal_sends_nothing() {
     for (why, overrides, expect) in CASES {
         let (addr, probe) = serve(served(overrides)).await;
-        let grant = LoopbackGrant::new(addr, DEADLINE)
+        let grant = Grant::new(addr, DEADLINE)
             .expect("loopback grant")
             .authorize_reflection();
         let from_content = resolve(&obi(addr.port(), Some(content(overrides).as_str())));
@@ -492,7 +492,7 @@ fn resolve_key(doc: &ConformantDocument, key: &str) -> Result<GrpcBinding, Resol
 fn value(doc: &ConformantDocument, key: &str, input: &str) -> Result<(), Refusal> {
     let binding = resolve_key(doc, key).unwrap_or_else(|error| panic!("{key}: {error}"));
     let destination: SocketAddr = LOOPBACK.parse().expect("socket address");
-    let grant = LoopbackGrant::new(destination, Duration::from_secs(1)).expect("loopback grant");
+    let grant = Grant::new(destination, Duration::from_secs(1)).expect("loopback grant");
     let Interaction::Unary(call) = binding.authorize(&grant).expect("authorized") else {
         panic!("{key}: not unary");
     };

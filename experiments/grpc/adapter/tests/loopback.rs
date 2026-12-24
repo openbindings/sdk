@@ -12,8 +12,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Bidirectional, ClientStreaming, Code, Event, Failure, GrantError, GrpcBinding, Interaction,
-    LocalFailure, LoopbackGrant, Refusal, ResolveError, SendError, ServerStreaming, Shape, Unary,
+    Bidirectional, ClientStreaming, Code, Event, Failure, Grant, GrantError, GrpcBinding,
+    Interaction, LocalFailure, Refusal, ResolveError, SendError, ServerStreaming, Shape, Unary,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use tokio::{net::TcpListener, sync::mpsc};
@@ -155,8 +155,8 @@ impl Loopback {
     fn calls(&self) -> usize {
         self.calls.load(Ordering::SeqCst)
     }
-    fn grant(&self) -> LoopbackGrant {
-        LoopbackGrant::new(self.addr, DEADLINE).expect("loopback grant")
+    fn grant(&self) -> Grant {
+        Grant::new(self.addr, DEADLINE).expect("loopback grant")
     }
     async fn exchange_end(&mut self) -> &'static str {
         tokio::time::timeout(Duration::from_secs(5), self.exchange_ends.recv())
@@ -205,25 +205,25 @@ fn json(text: &str) -> JsonValue {
     JsonValue::parse(text).expect("test JSON")
 }
 
-fn unary(binding: &GrpcBinding, grant: &LoopbackGrant) -> Unary {
+fn unary(binding: &GrpcBinding, grant: &Grant) -> Unary {
     match binding.authorize(grant).expect("authorized") {
         Interaction::Unary(call) => call,
         other => panic!("expected unary, got {other:?}"),
     }
 }
-fn server_streaming(binding: &GrpcBinding, grant: &LoopbackGrant) -> ServerStreaming {
+fn server_streaming(binding: &GrpcBinding, grant: &Grant) -> ServerStreaming {
     match binding.authorize(grant).expect("authorized") {
         Interaction::ServerStreaming(call) => call,
         other => panic!("expected server-streaming, got {other:?}"),
     }
 }
-fn client_streaming(binding: &GrpcBinding, grant: &LoopbackGrant) -> ClientStreaming {
+fn client_streaming(binding: &GrpcBinding, grant: &Grant) -> ClientStreaming {
     match binding.authorize(grant).expect("authorized") {
         Interaction::ClientStreaming(call) => call,
         other => panic!("expected client-streaming, got {other:?}"),
     }
 }
-fn bidirectional(binding: &GrpcBinding, grant: &LoopbackGrant) -> Bidirectional {
+fn bidirectional(binding: &GrpcBinding, grant: &Grant) -> Bidirectional {
     match binding.authorize(grant).expect("authorized") {
         Interaction::Bidirectional(call) => call,
         other => panic!("expected bidirectional, got {other:?}"),
@@ -406,7 +406,7 @@ async fn host_deadline_ends_an_idle_exchange() {
     let server = Loopback::start().await;
     let document = document(server.addr.port(), &[]);
     let binding = resolve(&document, "exchange.rpc").expect("resolves");
-    let grant = LoopbackGrant::new(server.addr, Duration::from_millis(300)).expect("grant");
+    let grant = Grant::new(server.addr, Duration::from_millis(300)).expect("grant");
     let (mut inputs, mut outputs) = bidirectional(&binding, &grant).start();
     inputs.send(&json(r#"{"text":"a"}"#)).await.expect("sent");
     expect_output(outputs.next().await, r#"{"text":"a"}"#);
@@ -707,7 +707,7 @@ async fn destination_and_transport_are_checked_before_dispatch() {
     // Location and authorization differ only in port.
     let document = document(port, &[]);
     let binding = resolve(&document, "lookup.rpc").expect("resolves");
-    let other = LoopbackGrant::new(
+    let other = Grant::new(
         SocketAddr::from(([127, 0, 0, 1], port.wrapping_add(1))),
         DEADLINE,
     )
