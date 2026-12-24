@@ -1,0 +1,36 @@
+edition = "2023";
+package vals.e23file;
+// Every feature set once for the whole file, then taken back in places.
+option features.field_presence = IMPLICIT;
+option features.enum_type = CLOSED;
+option features.repeated_field_encoding = EXPANDED;
+option features.message_encoding = DELIMITED;
+
+enum Shut { SHUT_ZERO = 0; SHUT_ONE = 1; }
+enum Kind { option features.enum_type = OPEN; KIND_ZERO = 0; KIND_ONE = 1; }
+message Sub { string id = 1; }
+message Whole {
+  string plain = 1;
+  string maybe = 2 [features.field_presence = EXPLICIT];
+  repeated int32 expanded = 3;
+  repeated int32 packed = 4 [features.repeated_field_encoding = PACKED];
+  Sub delim = 5;
+  Sub prefixed = 6 [features.message_encoding = LENGTH_PREFIXED];
+  map<string, Sub> by = 7;
+  message Nested { enum Deep { DEEP_ZERO = 0; DEEP_ONE = 1; } string id = 1; repeated Deep deep = 2; }
+  Nested nested = 8;
+  repeated Shut shuts = 9;
+  repeated Kind kinds = 10;
+  oneof pick { string a = 11; Sub sub = 12; }
+}
+message Prefixed {
+  string plain = 1;
+  Sub prefixed = 2 [features.message_encoding = LENGTH_PREFIXED];
+  map<string, string> by = 3;
+  repeated Shut shuts = 4;
+}
+
+service Probe {
+  rpc GetWhole(Whole) returns (Whole);
+  rpc GetPrefixed(Prefixed) returns (Prefixed);
+}

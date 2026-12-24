@@ -1,0 +1,15 @@
+syntax = "proto3";
+package vals.mixed;
+import "e23.proto";
+import "e24.proto";
+import "p2.proto";
+
+// A proto3 message holding messages of the other syntaxes.
+message Bag {
+  vals.e24.Order order = 1;
+  vals.e23.Lists lists = 2;
+  vals.p2.Enums old = 3;
+  repeated vals.e23.Presence many = 4;
+  map<string, vals.e24.Order> by = 5;
+}
+service Probe { rpc GetBag(Bag) returns (Bag); }

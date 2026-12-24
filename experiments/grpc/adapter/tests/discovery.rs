@@ -425,7 +425,7 @@ fn a_candidate_outside_the_accepted_range_is_reported_not_adopted() {
                 number: 1,
                 name: "sku".into(),
                 pinned: "singular string".into(),
-                candidate: "required string".into(),
+                candidate: "optional string".into(),
             },
         ),
         field(
@@ -478,8 +478,8 @@ fn empty_and_unbuildable_candidates_follow_the_resolver() {
         // A dangling type reference: the pool builder refuses the whole set.
         r#"{"file": [{"name": "x.proto", "syntax": "proto3", "service": [{"name": "S", "method": [
             {"name": "M", "inputType": ".Missing", "outputType": ".Missing"}]}]}]}"#,
-        // A bracket-keyed extension member: refused before parsing.
-        r#"{"file": [{"name": "x.proto", "syntax": "proto3", "options": {"[local.ext.audit]": true}}]}"#,
+        // A bracketed member of a message that takes no custom options.
+        r#"{"file": [{"name": "x.proto", "syntax": "proto3", "[local.ext.audit]": true}]}"#,
     ] {
         let content = JsonValue::parse(content).expect("JSON");
         assert!(

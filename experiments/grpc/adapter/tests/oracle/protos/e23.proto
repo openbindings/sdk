@@ -1,0 +1,55 @@
+edition = "2023";
+package vals.e23;
+
+enum Kind { KIND_ZERO = 0; KIND_ONE = 1; }
+// Closed, and its first value is not zero, beside fields with implicit presence.
+enum Shut { option features.enum_type = CLOSED; SHUT_ONE = 1; SHUT_TWO = 2; }
+enum Zeroed { option features.enum_type = CLOSED; ZEROED_NONE = 0; ZEROED_ONE = 1; }
+
+message Sub { string id = 1; int32 n = 2 [features.field_presence = IMPLICIT]; }
+message Presence {
+  string plain = 1 [features.field_presence = IMPLICIT];
+  string maybe = 2;
+  int32 n = 3 [features.field_presence = IMPLICIT];
+  double real = 4 [features.field_presence = IMPLICIT];
+  Kind kind = 5 [features.field_presence = IMPLICIT];
+  bytes raw = 6 [features.field_presence = IMPLICIT];
+  string text = 7 [default = "x"];
+  Sub sub = 8;
+  repeated Sub subs = 9;
+  map<string, Sub> by = 10;
+  oneof pick { string a = 11; int32 b = 12; }
+}
+message Lists {
+  repeated int32 packed = 1;
+  repeated int32 expanded = 2 [features.repeated_field_encoding = EXPANDED];
+  repeated string texts = 3;
+}
+message Enums {
+  Shut one = 1;
+  repeated Shut many = 2;
+  map<string, Zeroed> named = 3;
+  oneof pick { Shut chosen = 4; string text = 5; }
+  Kind open = 6;
+}
+message Delimited {
+  Sub plain = 1;
+  Sub delim = 2 [features.message_encoding = DELIMITED];
+  repeated Sub many = 3 [features.message_encoding = DELIMITED];
+}
+message Needy { string id = 1 [features.field_presence = LEGACY_REQUIRED]; int32 n = 2; }
+message Loose { string loose = 1 [features.utf8_validation = NONE]; string strict = 2; }
+message Legacy { option features.json_format = LEGACY_BEST_EFFORT; string id = 1; }
+message Open { string id = 1; extensions 100 to 199; }
+extend Open { string note = 100; repeated int32 nums = 101; Shut ext_shut = 102; Needy strict = 103; }
+
+service Probe {
+  rpc GetPresence(Presence) returns (Presence);
+  rpc GetLists(Lists) returns (Lists);
+  rpc GetEnums(Enums) returns (Enums);
+  rpc GetDelimited(Delimited) returns (Delimited);
+  rpc GetNeedy(Needy) returns (Needy);
+  rpc GetLoose(Loose) returns (Loose);
+  rpc GetLegacy(Legacy) returns (Legacy);
+  rpc GetOpen(Open) returns (Open);
+}

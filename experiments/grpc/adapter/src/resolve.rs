@@ -350,6 +350,8 @@ fn source_parts(data: &JsonValue) -> Result<(DialAddress, Option<JsonRef<'_>>), 
         match name.as_str().as_deref() {
             Some("location") => location = Some(value),
             Some("content") => content = Some(value),
+            // GRPC-D-04: such a member carries no meaning.
+            Some(name) if name.starts_with("x-") => {}
             _ => {
                 return Err(ResolveError::SourceData(format!(
                     "member {} is not defined by this reading",
@@ -387,6 +389,10 @@ fn selector(data: Option<JsonValue>) -> Result<String, ResolveError> {
         .ok_or_else(|| ResolveError::BindingData("data must be an object".into()))?;
     let mut selector = None;
     for JsonMember { name, value } in members {
+        // GRPC-D-05: such a member carries no meaning.
+        if name.as_str().is_some_and(|name| name.starts_with("x-")) {
+            continue;
+        }
         if name.as_str().as_deref() != Some("selector") {
             return Err(ResolveError::BindingData(format!(
                 "member {} is not defined by this reading",

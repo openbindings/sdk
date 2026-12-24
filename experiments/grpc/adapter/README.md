@@ -18,9 +18,13 @@ identifier included.
 | `src/resolve.rs` | Binding interpretation: `GrpcBinding::resolve(&openbindings::Binding)`, with no host, runtime or network. Also the opt-in `resolve_reflecting`, `attempt`, and `authorize`. |
 | `src/reflect.rs` | Server Reflection for location-only sources. |
 | `src/imports.rs` | Makes every file a type can see a direct import, before the pool is built (see [enum values](#enum-values-behind-public-imports)). |
+| `src/editions.rs` | Descriptors with their editions and features, and each Editions file rewritten as proto2 with every setting explicit, because prost-reflect builds no other. |
 | `src/descriptor.rs` | Native machinery: descriptors to a `DescriptorPool`, selector to `MethodDescriptor`, bound-closure range check. |
+| `src/google_protobuf.binpb` | The files under `google/protobuf/` that protobuf distributes, for reading `content` and for imports a set leaves out. |
 | `src/discover.rs` | Offline catalog and drift reports. Never dials and never edits a document. |
 | `src/protojson.rs` | ProtoJSON between SDK `JsonValue`s and `DynamicMessage`s, with no JSON text. Its test module `map_choice` covers a map and a real `oneof`, in memory; `enum_imports` covers [enum values behind public imports](#enum-values-behind-public-imports), `enum_compiled_json` covers [JSON for the compiled set](#json-for-the-compiled-set), `value_gaps` covers [map keys, field masks and other value forms](#map-keys-field-masks-and-other-value-forms), and `value_presence` covers [JSON null and presence](#json-null-and-presence). |
+| `src/protojson_oracle.rs`, `tests/oracle/` | Test only: what protobuf's own C++ and Go libraries answer to the same values, and the kind's own rows. |
+| `tests/editions.rs`, `tests/editions/` | Sets protoc wrote in every syntax and mixed, and sets no compiler writes. |
 | `src/protojson_examples.rs` | Test only: ordinary values through that conversion, both ways, in memory. |
 | `src/address.rs` | GRPC-D-02 dial-address grammar. |
 | `src/host.rs`, `src/tls.rs` | Host-supplied binding context (`Grant`) and the single transport/target decision; its TLS material. |
@@ -106,8 +110,10 @@ The carried meanings are kept:
 
 ## Native ProtoJSON versus JSON text
 
-ProtoJSON semantics come from prost-reflect's parser and printer under their default
-options:
+ProtoJSON semantics come from prost-reflect's parser under its default options, and its
+printer for the types with a text form of their own. `src/protojson.rs` prints the rest and adds
+what the library does not check: required fields, closed enums, one field under two names, and
+fields that share a JSON name.
 - unknown fields are refused and there are no alternate coercions;
 - `json_name` spellings are used;
 - 64-bit integers are written as strings;
@@ -120,12 +126,11 @@ None of this depends on a JSON text roundtrip:
   then `DynamicMessage`. There is no text and no `serde_json::Value`. Integral
   fields take only exact in-range integers. Float and double tokens are rounded once, at
   the field's own width. Free-form numbers cross as exact u64/i64, or as binary64.
-  Non-finite results are refused, with one gap: prost-reflect stores a quoted float or
-  double numeral beyond the field's range as an infinity.
+  Non-finite results are refused, in quotes as well.
 - **Descriptor content:** the same path into `google.protobuf.FileDescriptorSet`.
   **Interim conversion, labelled:** that dynamic message is then transcoded through
-  protobuf binary into `prost_types::FileDescriptorSet` for the pool builder.
-- **Output:** wire bytes, then `DynamicMessage`, then prost-reflect's serializer feeding
+  protobuf binary into the structures of `src/editions.rs` for the pool builder.
+- **Output:** wire bytes, then `DynamicMessage`, then the printer above feeding
   `JsonValue::from_native`, the SDK's native builder, with no text. The SDK marks
   `from_native` as experimental. The text-producing fallback, `from_serializable`, is
   deliberately not used.
@@ -206,14 +211,17 @@ These are the prototype's choices, open to change.
 All of these are refused before dispatch unless noted:
 
 - A set whose files import one another in a cycle, which protobuf does not allow, and a set whose
-  public imports, written out as direct imports, would copy more than 16 MiB of file names.
+  public imports, written out as direct imports, would copy more than 16 MiB of file names. So is
+  a set whose files import so many files that import many that the pool builder would need more than
+  20 million lookups.
 - Location-only sources through `resolve`. Reflection needs `resolve_reflecting` or
   `attempt` (decision 11).
 - String `content` (single-file `.proto` text).
 - Proxies; connection reuse between calls.
-- Any descriptor set carrying an Editions file, or a file with an explicitly empty
-  `syntax`. The whole set is withheld, because prost-reflect 0.16.5 cannot build it.
-  Groups and required presence are checked and refused per the candidate.
+- Any descriptor set carrying a file with an explicitly empty `syntax`. The whole set is
+  withheld, because prost-reflect 0.16.5 cannot build it.
+- A method that reaches a message set or a message of an edition after 2024.
+- Custom options are dropped from a set, whatever their value.
 - **Wider than its cause:** a carried set that prost-reflect's pool builder rejects,
   such as one with a dangling type reference, refuses every binding of that source.
   The candidate's smallest-unit confinement is not implemented for that case.

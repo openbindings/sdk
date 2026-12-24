@@ -20,7 +20,6 @@ use std::{
 
 use prost::Message as _;
 use prost_reflect::DescriptorPool;
-use prost_types::{FileDescriptorProto, FileDescriptorSet};
 use tokio::{
     sync::mpsc,
     time::{Instant, timeout_at},
@@ -33,6 +32,7 @@ use crate::{
     bound::{self, End, Observed},
     connect::{Connection, Dial},
     descriptor,
+    editions::File,
     error::{NoStatus, ReflectionFailure, ReflectionVersion, ResolveError},
     host::{self, Grant, Metadata},
     lookup::Lookup,
@@ -239,6 +239,8 @@ fn ended(version: ReflectionVersion, end: End) -> Stopped {
 /// One reflection request, in the two forms sent.
 #[derive(Clone)]
 pub(crate) enum Ask {
+    /// The full names of the server's services.
+    Services,
     Symbol(String),
     File(String),
     /// The file that declares the extension of `message` with this number.
@@ -252,6 +254,8 @@ pub(crate) enum Ask {
 pub(crate) enum Answer {
     /// Encoded file descriptors.
     Files(Vec<Vec<u8>>),
+    /// The full names of the services listed.
+    Services(Vec<String>),
     /// The server's answer that it has nothing under the name asked for.
     NotFound,
     /// An error response. [`Session::ask`] never returns it.
@@ -283,6 +287,7 @@ macro_rules! open_session {
             ServerReflectionRequest {
                 host: String::new(),
                 message_request: Some(match ask {
+                    Ask::Services => MessageRequest::ListServices(String::new()),
                     Ask::Symbol(symbol) => MessageRequest::FileContainingSymbol(symbol),
                     Ask::File(name) => MessageRequest::FileByFilename(name),
                     Ask::Extension { message, number } => {
@@ -327,6 +332,9 @@ macro_rules! open_session {
                     response.map(|response| match response.message_response {
                         Some(MessageResponse::FileDescriptorResponse(files)) => {
                             Answer::Files(files.file_descriptor_proto)
+                        }
+                        Some(MessageResponse::ListServicesResponse(list)) => {
+                            Answer::Services(list.service.into_iter().map(|s| s.name).collect())
                         }
                         Some(MessageResponse::ErrorResponse(error)) => {
                             Answer::Error(Code::from(error.error_code))
@@ -427,16 +435,68 @@ impl Work for Schema {
     }
 }
 
+/// Every service a server lists, with the files that declare them, for a tool that offers
+/// them to an author.
+pub(crate) struct Listing;
+
+/// What a server says it has.
+pub(crate) struct Listed {
+    pub(crate) closure: Closure,
+    /// Services it lists and describes, in order of name.
+    pub(crate) described: Vec<String>,
+    /// Services it lists and does not describe, in order of name.
+    pub(crate) undescribed: Vec<String>,
+}
+
+impl Work for Listing {
+    type Found = Listed;
+
+    async fn run(&self, session: &mut Session<'_>) -> Result<Listed, Stopped> {
+        let names = match session.ask(Ask::Services).await? {
+            Answer::Services(names) => names,
+            Answer::NotFound => Vec::new(),
+            _ => return Err(ReflectionFailure::Protocol("an answer of another kind").into()),
+        };
+        // Each name may cost a request, as each file may.
+        if names.len() > MAX_FILES {
+            return Err(ReflectionFailure::ClosureBound { limit: MAX_FILES }.into());
+        }
+        let mut closure = Closure::default();
+        let (mut described, mut undescribed) = (Vec::new(), Vec::new());
+        for name in names.into_iter().collect::<BTreeSet<_>>() {
+            // One file can declare several services.
+            if !closure.services.contains(&name) {
+                closure.fetch(session, Ask::Symbol(name.clone())).await?;
+            }
+            let known = closure.services.contains(&name);
+            let names = if known {
+                &mut described
+            } else {
+                &mut undescribed
+            };
+            names.push(name);
+        }
+        closure.complete(session).await?;
+        Ok(Listed {
+            closure,
+            described,
+            undescribed,
+        })
+    }
+}
+
 /// A file-import closure keyed by file name, within [`MAX_FILES`] and [`MAX_BYTES`]. A
 /// name seen again must carry an equal descriptor; a different one is a conflict, never
 /// a replacement.
 #[derive(Clone, Default)]
 pub(crate) struct Closure {
-    files: BTreeMap<String, FileDescriptorProto>,
+    files: BTreeMap<String, File>,
     /// The files' encoded size.
     bytes: usize,
     /// Imports that no held file supplies.
     missing: BTreeSet<String>,
+    /// The full names of the services the files declare.
+    services: BTreeSet<String>,
 }
 
 impl Closure {
@@ -470,7 +530,7 @@ impl Closure {
     }
 
     fn add(&mut self, encoded: &[u8]) -> Result<(), ResolveError> {
-        let file = FileDescriptorProto::decode(encoded).map_err(|error| {
+        let file = File::decode(encoded).map_err(|error| {
             ResolveError::Descriptor(format!("a reflected file does not decode: {error}"))
         })?;
         let name = file.name().to_owned();
@@ -497,6 +557,12 @@ impl Closure {
                 self.missing.insert(import.clone());
             }
         }
+        for service in &file.service {
+            self.services.insert(match file.package() {
+                "" => service.name().to_owned(),
+                package => format!("{package}.{}", service.name()),
+            });
+        }
         self.files.insert(name, file);
         Ok(())
     }
@@ -506,20 +572,18 @@ impl Closure {
     /// declared twice across files.
     pub(crate) fn pool(&self) -> Result<DescriptorPool, ResolveError> {
         let file = ordered(&self.files)?.into_iter().cloned().collect();
-        descriptor::build(FileDescriptorSet { file })
+        descriptor::build_files(file)
     }
 }
 
 /// Depth-first, imports first. The path is held here and not on the stack, because a
 /// server chooses its length.
-fn ordered(
-    files: &BTreeMap<String, FileDescriptorProto>,
-) -> Result<Vec<&FileDescriptorProto>, ResolveError> {
+fn ordered(files: &BTreeMap<String, File>) -> Result<Vec<&File>, ResolveError> {
     let mut ordered = Vec::with_capacity(files.len());
     // `false` marks a file on the current path, so meeting it again is a cycle.
     let mut done = HashMap::new();
     // Each file on the path, with the position of its next import.
-    let mut path: Vec<(&str, &FileDescriptorProto, usize)> = Vec::new();
+    let mut path: Vec<(&str, &File, usize)> = Vec::new();
     for (name, file) in files {
         if !done.contains_key(name.as_str()) {
             done.insert(name.as_str(), false);
@@ -554,12 +618,12 @@ mod tests {
     use super::*;
 
     fn file(name: &str, imports: &[&str], padding: usize) -> Vec<u8> {
-        FileDescriptorProto {
+        File {
             name: Some(name.to_owned()),
             syntax: Some("proto3".to_owned()),
             package: (padding > 0).then(|| "p".repeat(padding)),
             dependency: imports.iter().map(ToString::to_string).collect(),
-            ..FileDescriptorProto::default()
+            ..File::default()
         }
         .encode_to_vec()
     }
@@ -610,6 +674,41 @@ mod tests {
             closure.add(&file("c.proto", &[], 256)),
             Err(ReflectionFailure::ClosureBytes { limit: MAX_BYTES }.into())
         );
+    }
+
+    /// What protoc wrote in every syntax and edition reads the same from a server as from
+    /// `content`, features included: the two schemas are equal, and so is every rule for
+    /// values that rests on them.
+    #[test]
+    fn a_reflected_schema_is_the_one_the_same_content_gives() {
+        let sets = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/editions");
+        let mut read = 0;
+        for entry in std::fs::read_dir(sets).expect("the sets") {
+            let path = entry.expect("an entry").path();
+            if path.extension().is_none_or(|extension| extension != "json") {
+                continue;
+            }
+            let content = std::fs::read_to_string(&path).expect("a set");
+            let content = openbindings::JsonValue::parse(&content).expect("JSON");
+            let mut closure = Closure::default();
+            for file in descriptor::encoded_files(content.view()).expect("files") {
+                closure.add(&file).expect("a file");
+            }
+            let embedded = descriptor::pool(content.view()).expect("the set builds");
+            let reflected = closure.pool().expect("the closure builds");
+            for name in closure.files.keys() {
+                let file = |pool: &DescriptorPool| {
+                    let file = pool.get_file_by_name(name).expect("the file");
+                    let mut file = file.file_descriptor_proto().clone();
+                    // The order of the imports added follows the order of the files.
+                    file.dependency.sort();
+                    file
+                };
+                assert_eq!(file(&reflected), file(&embedded), "{name} of {path:?}");
+            }
+            read += 1;
+        }
+        assert!(read >= 20, "{read} sets");
     }
 
     #[test]

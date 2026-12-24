@@ -162,7 +162,7 @@ fn refusal_matches(class: &str, error: &ResolveError) -> bool {
         | "content_invalid_type" => matches!(error, E::SourceData(_)),
         // A present non-string location is ill-typed data before it is a bad address.
         "location_invalid" => matches!(error, E::Location(_) | E::SourceData(_)),
-        "content_unknown_member" | "content_extension_member" | "content_unbuildable" => {
+        "content_unknown_member" | "content_unbuildable" => {
             matches!(error, E::Descriptor(_))
         }
         "binding_data_absent"
@@ -1192,8 +1192,8 @@ fn untrusted_nesting_stays_bounded() {
         "deep-array: {got:?}"
     );
 
-    // An extension member far down is still found.
-    let mut message = String::from(r#"{"name": "M", "options": {"[local.ext.deep]": true}}"#);
+    // An unknown member far down is still found.
+    let mut message = String::from(r#"{"name": "M", "options": {"nope": true}}"#);
     for _ in 0..40 {
         message = format!(r#"{{"name": "W", "nestedType": [{message}]}}"#);
     }
@@ -1204,10 +1204,10 @@ fn untrusted_nesting_stays_bounded() {
             &message,
         )],
     );
-    let got = resolve(&conformant(&hidden, "deep-extension"), "lookupStock.rpc");
+    let got = resolve(&conformant(&hidden, "deep-unknown"), "lookupStock.rpc");
     assert!(
         matches!(got, Err(ResolveError::Descriptor(_))),
-        "deep-extension: {got:?}"
+        "deep-unknown: {got:?}"
     );
 }
 

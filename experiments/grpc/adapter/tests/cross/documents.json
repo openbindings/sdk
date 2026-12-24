@@ -26,7 +26,7 @@
       }},
       {"op": "add", "path": "/operations/legacyGet", "value": {}},
       {"op": "add", "path": "/bindings/legacyGet.rpc", "value": {"operation": "legacyGet", "source": "rpc", "data": {"selector": "local.b1.legacy.Legacy/Get"}}}
-    ], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"legacyGet.rpc": {"refused": "closure_out_of_range"}}}},
+    ], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"legacyGet.rpc": {"shape": "unary", "path": "/local.b1.legacy.Legacy/Get"}}}},
     {"id": "DOC-P-009", "patch": [{"op": "add", "path": "/operations/watchStock/x-cardinality", "value": "unary"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
     {"id": "DOC-P-010", "patch": [
       {"op": "add", "path": "/bindings/exchangeNotes.rpc/idempotent", "value": true},
@@ -94,7 +94,7 @@
     {"id": "DOC-N-113", "patch": [{"op": "replace", "path": "/sources/rpc/data/content", "value": 42}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "content_invalid_type"}}, "bindings": {"*": {"refused": "source_refused"}}}},
     {"id": "DOC-N-114", "patch": [{"op": "add", "path": "/sources/rpc/data/content/x-note", "value": "hi"}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "content_unknown_member"}}, "bindings": {"*": {"refused": "source_refused"}}}},
     {"id": "DOC-N-115", "patch": [{"op": "add", "path": "/sources/rpc/data/content/file/0/messageType/0/field/0/fieldX", "value": 1}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "content_unknown_member"}}, "bindings": {"*": {"refused": "source_refused"}}}},
-    {"id": "DOC-N-116", "patch": [{"op": "add", "path": "/sources/rpc/data/content/file/0/service/0/method/0/options", "value": {"[local.ext.audit]": true}}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "content_extension_member"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-116", "patch": [{"op": "add", "path": "/sources/rpc/data/content/file/0/service/0/method/0/options", "value": {"[local.ext.audit]": true}}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
     {"id": "DOC-N-117", "patch": [{"op": "replace", "path": "/sources/rpc/data/content/file/0/service/0/method/0/inputType", "value": ".local.b1.Missing"}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "content_unbuildable"}}, "bindings": {"*": {"refused": "source_refused"}}}},
     {"id": "DOC-N-118", "patch": [{"op": "add", "path": "/sources/rpc/data/tls", "value": true}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "data_unknown_member"}}, "bindings": {"*": {"refused": "source_refused"}}}},
     {"id": "DOC-N-119", "patch": [{"op": "add", "path": "/sources/rpc/data/selector", "value": "local.b1.Stock/Lookup"}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "data_unknown_member"}}, "bindings": {"*": {"refused": "source_refused"}}}},
@@ -108,7 +108,7 @@
       {"op": "remove", "path": "/sources/rpc/data/content"},
       {"op": "replace", "path": "/bindings/lookupStock.rpc/data/selector", "value": "local.b1.Stock.Lookup"}
     ], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {"*": "deferred_reflection", "lookupStock.rpc": {"refused": "selector_malformed"}}}},
-    {"id": "DOC-N-127", "patch": [{"op": "add", "path": "/sources/rpc/data/x-note", "value": "n"}], "expect": {"obi": "valid", "sources": {"rpc": {"refused": "data_unknown_member"}}, "bindings": {"*": {"refused": "source_refused"}}}},
+    {"id": "DOC-N-127", "patch": [{"op": "add", "path": "/sources/rpc/data/x-note", "value": "n"}], "expect": {"obi": "valid", "sources": {"rpc": "accepted"}, "bindings": {}}},
     {"id": "DOC-N-128", "$comment": "Message and service share local.b1.legacy.Old: the pool refuses the duplicate symbol.", "patch": [{"op": "add", "path": "/sources/rpc/data/content/file/-", "value": {
       "name": "legacy.proto", "package": "local.b1.legacy",
       "messageType": [{"name": "Old", "field": [{"name": "id", "number": 1, "label": "LABEL_OPTIONAL", "type": "TYPE_INT32", "jsonName": "id"}]}],

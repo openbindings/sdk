@@ -27,6 +27,7 @@ mod call;
 mod connect;
 mod descriptor;
 mod discover;
+mod editions;
 mod error;
 mod host;
 mod imports;
@@ -40,7 +41,9 @@ pub use address::{Destination, DialAddress, Host, Scheme};
 pub use call::{
     Bidirectional, ClientStreaming, Event, Inputs, Interaction, Outputs, ServerStreaming, Unary,
 };
-pub use discover::{Catalog, Change, Discovered, Drift, FieldChange, Names, Side, Verdict};
+pub use discover::{
+    Catalog, Change, Discovered, Drift, FieldChange, Names, Reflected, Side, Verdict,
+};
 pub use error::{
     ConnectFailure, Failure, GrantError, LocalFailure, MessageBound, NoStatus, ReflectionFailure,
     ReflectionVersion, Refusal, ResolveError, SendError, ServerText, ValueError,
@@ -55,3 +58,4 @@ pub use tonic::Code;
 pub const PROTOTYPE_KIND: &str = "local.grpc.ac13";
 
 mod protojson_examples;
+mod protojson_oracle;

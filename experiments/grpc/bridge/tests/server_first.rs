@@ -21,8 +21,9 @@ use std::{
 use grpc_kind_trial::{
     Code, Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, Outputs, Refusal,
 };
-use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge};
+use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
+use openbindings_context::Context;
 use openbindings_invocation::{
     CancellationToken, DefaultOperationInvoker, InvocationControl, InvocationError,
     InvocationOutput, OperationRequest, OutputEvent, OutputFrame, WriteError,
@@ -53,6 +54,7 @@ const BOUND: usize = 16;
 const LONG: usize = 32;
 const REFUSED: &str = r#"{"code":"ERR_REFUSED"}"#;
 const FAILED: &str = r#"{"code":"ERR_EXECUTION_FAILED"}"#;
+const STATUS: &str = r#"{"code":"openbindings.grpc.status"}"#;
 const CANCELLED: &str = r#"{"code":"ERR_CANCELLED"}"#;
 const DEADLINE: Duration = Duration::from_secs(10);
 const WAIT: Duration = Duration::from_secs(5);
@@ -246,8 +248,12 @@ impl Peer {
             .with_metadata("authorization", TOKEN)
             .expect("metadata")
     }
+    /// The same limits for the bridge. The credential is each attempt's context.
+    fn host(&self) -> Host {
+        Host::new(Reach::Only(self.addr), DEADLINE)
+    }
     fn invoker(&self) -> DefaultOperationInvoker<Bridge> {
-        DefaultOperationInvoker::new(Bridge::new(self.grant()))
+        DefaultOperationInvoker::new(Bridge::new(self.host()))
     }
 }
 
@@ -284,7 +290,12 @@ fn is_note(value: &JsonValue, text: &str) -> bool {
     value.semantic_eq(&note_value(text)) == Some(true)
 }
 fn by_name(document: &ConformantDocument, operation: &str) -> OperationRequest {
-    OperationRequest::operation(document.clone(), operation)
+    OperationRequest::operation(document.clone(), operation).with_context(context())
+}
+/// The synthetic credential, as this attempt's context.
+fn context() -> Context {
+    let text = format!(r#"{{"metadata":{{"authorization":"{}"}}}}"#, TOKEN);
+    Context::try_from(json(&text)).expect("context")
 }
 
 // Direct adapter side.
@@ -449,10 +460,7 @@ async fn sdk_attempt_stays_lazy_and_authorizes_before_reading_input() {
     // A grant for another port: refused when output is polled, before the held
     // value is read and before anything is dialed.
     let other = SocketAddr::from(([127, 0, 0, 1], peer.addr.port().wrapping_add(1)));
-    let elsewhere = Grant::new(other, DEADLINE)
-        .expect("grant")
-        .with_metadata("authorization", TOKEN)
-        .expect("metadata");
+    let elsewhere = Host::new(Reach::Only(other), DEADLINE);
     let invoker = DefaultOperationInvoker::new(Bridge::new(elsewhere));
     let call = invoker
         .invoke(by_name(&document, "exchange"), CancellationToken::new())
@@ -523,7 +531,7 @@ async fn sdk_held_first_value_is_decided_before_dispatch() {
 
     // Over the grant's message bound.
     let bounded_invoker =
-        DefaultOperationInvoker::new(Bridge::new(peer.grant().with_max_message_bytes(BOUND)));
+        DefaultOperationInvoker::new(Bridge::new(peer.host().with_max_message_bytes(BOUND)));
     let call = bounded_invoker
         .invoke(by_name(&document, "exchange"), CancellationToken::new())
         .expect("admitted");
@@ -689,7 +697,7 @@ async fn sdk_early_and_late_failure_after_demand() {
         .expect("admitted");
     let control = call.control();
     let (mut input, mut output) = call.split();
-    assert_eq!(sdk_error(Some(first(&mut output).await)), FAILED);
+    assert_eq!(sdk_error(Some(first(&mut output).await)), STATUS);
     assert!(matches!(
         diagnostic(&control),
         AdapterOutcome::Failed(Failure::Status {
@@ -709,7 +717,7 @@ async fn sdk_early_and_late_failure_after_demand() {
     let control = call.control();
     let (_input, mut output) = call.split();
     expect_greeting(Some(first(&mut output).await));
-    assert_eq!(sdk_error(next(&mut output).await), FAILED);
+    assert_eq!(sdk_error(next(&mut output).await), STATUS);
     assert!(matches!(
         diagnostic(&control),
         AdapterOutcome::Failed(Failure::Status {
@@ -732,7 +740,7 @@ async fn sdk_early_and_late_failure_after_demand() {
     bounded(input.send(note_value("fail")))
         .await
         .expect("accepted");
-    assert_eq!(sdk_error(next(&mut output).await), FAILED);
+    assert_eq!(sdk_error(next(&mut output).await), STATUS);
     assert!(matches!(
         diagnostic(&control),
         AdapterOutcome::Failed(Failure::Status {

@@ -1,6 +1,7 @@
 //! `FileDescriptorProto.syntax` on both pool paths. prost-reflect 0.16.5 panics on any
 //! syntax but absent, `"proto2"` or `"proto3"`; the adapter decides first, in
-//! `descriptor::build`, which the embedded and reflected paths share.
+//! `descriptor::build_files`, which the embedded and reflected paths share, and writes an
+//! Editions file as proto2.
 //!
 //! Prefixes: `declared_` is behaviour the draft or `descriptor.proto` states;
 //! `coverage_` is this prototype's declared limitation; `control_` pins behaviour that
@@ -108,12 +109,12 @@ const CASES: &[(&str, &[Override], Expect)] = &[
     (
         "an Editions rider, unreachable",
         &[("a.proto", Some("editions"))],
-        Expect::Limitation("Editions"),
+        Expect::Resolves,
     ),
     (
         "an Editions bound file",
         &[("stock.proto", Some("editions"))],
-        Expect::Limitation("Editions"),
+        Expect::Resolves,
     ),
     (
         "an explicitly empty syntax",
@@ -500,51 +501,31 @@ fn value(doc: &ConformantDocument, key: &str, input: &str) -> Result<(), Refusal
 }
 
 #[tokio::test]
-async fn coverage_an_editions_file_withholds_every_binding_of_its_set() {
-    let doc = any_set(ED_PROTO);
-    let errors: Vec<ResolveError> = KEYS
-        .iter()
-        .map(|(key, _)| {
-            resolve_key(&doc, key)
-                .err()
-                .unwrap_or_else(|| panic!("{key}: resolved"))
-        })
-        .collect();
-    // The unreachable file, the bound one, and the binding whose Any could have named
-    // it: one limitation of the set, never an invalid-content or range verdict.
-    for ((key, _), error) in KEYS.iter().zip(&errors) {
-        assert!(
-            matches!(error, ResolveError::NotCovered(form) if form.contains("Editions")),
-            "{key}: {error:?}"
-        );
-    }
-    assert!(
-        errors.windows(2).all(|pair| pair[0] == pair[1]),
-        "{errors:?}"
-    );
-}
-
-#[tokio::test]
-async fn control_without_editions_the_same_set_keeps_todays_any_behaviour() {
+async fn an_any_names_a_message_of_a_proto3_or_an_editions_file() {
     assert!(
         ED_PROTO.contains(ED_HEADER),
         "fixture edit target is missing"
     );
-    let doc = any_set(&ED_PROTO.replacen(ED_HEADER, r#""syntax":"proto3""#, 1));
-    for (key, _) in KEYS {
-        resolve_key(&doc, key).unwrap_or_else(|error| panic!("{key}: {error}"));
-    }
-    // Resolution over the whole carried set.
-    for input in [
-        r#"{"any":{"@type":"type.googleapis.com/local.ed.Ed","x":"a"}}"#,
-        r#"{"any":{"@type":"type.googleapis.com/local.svc.Plain","text":"a"}}"#,
+    for ed in [
+        ED_PROTO.to_owned(),
+        ED_PROTO.replacen(ED_HEADER, r#""syntax":"proto3""#, 1),
     ] {
-        assert_eq!(value(&doc, "envelope", input), Ok(()), "{input}");
+        let doc = any_set(&ed);
+        for (key, _) in KEYS {
+            resolve_key(&doc, key).unwrap_or_else(|error| panic!("{key}: {error}"));
+        }
+        // Resolution over the whole carried set.
+        for input in [
+            r#"{"any":{"@type":"type.googleapis.com/local.ed.Ed","x":"a"}}"#,
+            r#"{"any":{"@type":"type.googleapis.com/local.svc.Plain","text":"a"}}"#,
+        ] {
+            assert_eq!(value(&doc, "envelope", input), Ok(()), "{input}");
+        }
+        let refused = value(
+            &doc,
+            "envelope",
+            r#"{"any":{"@type":"type.googleapis.com/local.ed.Missing"}}"#,
+        );
+        assert!(matches!(refused, Err(Refusal::Input(_))), "{refused:?}");
     }
-    let refused = value(
-        &doc,
-        "envelope",
-        r#"{"any":{"@type":"type.googleapis.com/local.ed.Missing"}}"#,
-    );
-    assert!(matches!(refused, Err(Refusal::Input(_))), "{refused:?}");
 }

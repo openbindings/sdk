@@ -286,6 +286,23 @@ FAULTS = [
         'Err(_) => return local(LocalFailure::DeadlineElapsed),\n    };',
     ),
     Fault(
+        'reflected-features-lost',
+        ['--lib'],
+        'a_reflected_schema_is_the_one_the_same_content_gives',
+        'src/reflect.rs',
+        '        let name = file.name().to_owned();\n        if name.is_empty() {',
+        '        let mut file = file;\n        file.options = None;\n'
+        '        let name = file.name().to_owned();\n        if name.is_empty() {',
+    ),
+    Fault(
+        'no-value-unchecked',
+        ['--test', 'editions'],
+        'no_value_is_refused_where_an_empty_message_is_not_valid',
+        'src/call.rs',
+        'protojson::no_input(&request).map_err(Refusal::Input)?',
+        'DynamicMessage::new(request)',
+    ),
+    Fault(
         'name-does-not-elect',
         ['--lib'],
         'a_name_to_verify_elects_tls',

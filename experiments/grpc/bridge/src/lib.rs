@@ -1,11 +1,12 @@
 //! Isolated experiment: the sibling gRPC adapter (`grpc-kind-trial`)
-//! behind the SDK's [`BindingInvoker`]. See `README.md` for coverage and
-//! limits.
+//! behind the SDK's [`BindingInvoker`]. See `README.md` for coverage and limits.
 //!
-//! The bridge only translates. The adapter interprets the binding, applies the
-//! host's [`Grant`] and owns the RPC. The SDK owns admission, selection,
-//! cancellation and framing. Nothing is retried, validated, aggregated or forwarded
-//! beyond what the grant carries, and request context is not read.
+//! The bridge only translates. The adapter interprets the binding and owns the RPC. The
+//! SDK owns admission, selection, cancellation and framing. For each attempt the bridge
+//! builds one grant from the [`Host`]'s limits and that attempt's context, and drops it
+//! with the attempt. What is missing is reported to the caller as `CONTEXT_REQUIRED`:
+//! a bare address needs a transport election, and a source without a schema needs
+//! consent to Server Reflection. Nothing is assumed, retried, validated or aggregated.
 //!
 //! Server-first bidirectional startup: once the call is authorized, input the SDK
 //! already holds when the provider first runs is the adapter's first value, decided
@@ -15,42 +16,156 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod context;
+mod pull;
+mod schema;
+
 use std::{
     fmt,
-    future::{Future, Ready, poll_fn, ready},
+    future::{Future, poll_fn},
     pin::{Pin, pin},
     sync::Arc,
     task::Poll,
 };
 
+pub use context::{Host, Reach, Reflection};
+use context::{Needs, Problem, Supplied};
 use grpc_kind_trial::{
-    Event, Failure, Grant, GrpcBinding, Inputs, Interaction, Outputs, PROTOTYPE_KIND, Refusal,
-    ResolveError,
+    Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, Outputs, PROTOTYPE_KIND,
+    Refusal, ResolveError,
 };
-use openbindings::JsonValue;
+use openbindings::{Binding, JsonValue};
+use openbindings_context::Context;
 use openbindings_invocation::{
     BindingInvoker, BindingRequest, CanActOnKind, CancellationToken, ContextChallenge,
     InvocationError, ProviderInput, ProviderIo, ProviderOutput,
 };
+pub use pull::{PullProblem, Puller};
+use tokio::time::{Instant, timeout_at};
 
-/// A binding invoker for exactly [`PROTOTYPE_KIND`], under one host-supplied grant.
-#[derive(Debug)]
+/// The kind's identifier for a call that the server ended with a status other than `OK`.
+pub const STATUS: &str = "openbindings.grpc.status";
+/// The kind's identifier for an answer that is not what the method promises.
+pub const RESPONSE: &str = "openbindings.grpc.response";
+
+/// A binding invoker for exactly [`PROTOTYPE_KIND`], under one host's limits.
+#[derive(Clone, Copy, Debug)]
 pub struct Bridge {
-    grant: Grant,
+    host: Host,
 }
 
 impl Bridge {
-    /// Invoke every binding under `grant`, which the host supplies explicitly.
-    pub fn new(grant: Grant) -> Self {
-        Self { grant }
+    /// Invoke every binding under `host`'s limits and each attempt's own context.
+    pub fn new(host: Host) -> Self {
+        Self { host }
+    }
+
+    /// Everything that is decided before anything is dialed.
+    async fn decide(&self, binding: &Binding, context: Option<&Context>) -> Result<Decided, Stop> {
+        let supplied = Supplied::read(context)?;
+        let Some(location) = context::location(binding) else {
+            // Only the adapter says what is wrong with a source.
+            let refused = GrpcBinding::resolve(binding).expect_err("a call needs a location");
+            return Err(Stop::Outcome(AdapterOutcome::Unresolved(refused)));
+        };
+        let grant = self.host.grant(&location, &supplied)?;
+        // This grant holds no consent to reflection, so the adapter dials nothing here:
+        // it resolves an embedded schema, or says that it would have to reflect.
+        let resolved = match GrpcBinding::resolve_reflecting(binding, &grant).await {
+            Ok(resolved) => Some(resolved),
+            Err(ResolveError::ReflectionNotAuthorized(_)) if supplied.reflection != Some(false) => {
+                None
+            }
+            Err(error) => return Err(Stop::Outcome(AdapterOutcome::Unresolved(error))),
+        };
+        let needs = Needs {
+            transport: !location.contains("://") && !supplied.settles_transport(),
+            // Reflection goes where the call goes (GRPC-P-18), so it is the same server.
+            reflection: resolved.is_none()
+                && supplied.reflection.is_none()
+                && !self.host.reflects_unasked(),
+        };
+        if let Some(challenge) = needs.challenge(&location) {
+            return Err(Stop::Needs(challenge));
+        }
+        let grant = match resolved {
+            Some(_) => grant,
+            None => grant.authorize_reflection(),
+        };
+        Ok(Decided {
+            resolved,
+            grant,
+            timed: supplied.timeout.is_some(),
+        })
+    }
+
+    async fn interaction(
+        &self,
+        binding: &Binding,
+        context: Option<&Context>,
+    ) -> Result<(Interaction, Option<Instant>), Stop> {
+        let begun = Instant::now();
+        let Decided {
+            resolved,
+            grant,
+            timed,
+        } = self.decide(binding, context).await?;
+        // The caller's own time covers the whole invocation, reflection and waiting for
+        // input included (GRPC-P-58). The host's deadline alone is for each RPC, so that a
+        // caller who is slow to give input is not cut off.
+        let until = timed.then(|| begun + grant.deadline());
+        let resolved = match (resolved, until) {
+            (Some(resolved), _) => Ok(resolved),
+            (None, Some(until)) => {
+                GrpcBinding::resolve_reflecting_until(binding, &grant, until).await
+            }
+            (None, None) => GrpcBinding::resolve_reflecting(binding, &grant).await,
+        };
+        let resolved = resolved.map_err(AdapterOutcome::Unresolved)?;
+        let interaction = match until {
+            Some(until) => resolved.authorize_until(&grant, until),
+            None => resolved.authorize(&grant),
+        };
+        Ok((interaction.map_err(AdapterOutcome::Refused)?, until))
+    }
+}
+
+/// An attempt that lacks nothing.
+struct Decided {
+    /// `None` if the server has to be asked for the schema, which `grant` then allows.
+    resolved: Option<GrpcBinding>,
+    grant: Grant,
+    /// Whether the caller said how long the invocation may take.
+    timed: bool,
+}
+
+/// Why nothing of the bound method was sent.
+enum Stop {
+    Needs(ContextChallenge),
+    Outcome(AdapterOutcome),
+}
+impl From<AdapterOutcome> for Stop {
+    fn from(outcome: AdapterOutcome) -> Self {
+        Self::Outcome(outcome)
+    }
+}
+impl From<Problem> for Stop {
+    fn from(problem: Problem) -> Self {
+        Self::Outcome(match problem {
+            Problem::Context(why) => AdapterOutcome::Context(why),
+            Problem::Refused(refusal) => AdapterOutcome::Refused(refusal),
+        })
     }
 }
 
 /// The adapter's own account of an unsuccessful attempt, reported unchanged as the
-/// attempt's local diagnostic. The portable terminal carries only an SDK code.
+/// attempt's local diagnostic. The portable terminal carries a code and nothing else.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AdapterOutcome {
-    /// [`GrpcBinding::resolve`] refused the binding; nothing was sent.
+    /// The attempt's context cannot be used as it is; nothing was sent.
+    Context(String),
+    /// The adapter could not resolve the binding. Reflection may have been asked;
+    /// the bound method was not called.
     Unresolved(ResolveError),
     /// [`GrpcBinding::authorize`] or a single-input `start` refused; nothing was sent.
     Refused(Refusal),
@@ -62,6 +177,7 @@ pub enum AdapterOutcome {
 impl fmt::Display for AdapterOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Context(_) => "the attempt's context cannot be used",
             Self::Unresolved(_) => "the adapter could not resolve the binding",
             Self::Refused(_) => "the adapter refused before dispatch",
             Self::Failed(_) => "the adapter reported an unsuccessful end",
@@ -78,7 +194,8 @@ impl CanActOnKind for Bridge {
 
 impl BindingInvoker for Bridge {
     type Invoke<'a> = Pin<Box<dyn Future<Output = Result<(), InvocationError>> + 'a>>;
-    type Preflight<'a> = Ready<Result<Option<ContextChallenge>, InvocationError>>;
+    type Preflight<'a> =
+        Pin<Box<dyn Future<Output = Result<Option<ContextChallenge>, InvocationError>> + 'a>>;
 
     fn handle_invoke<'a>(
         &'a self,
@@ -96,18 +213,29 @@ impl BindingInvoker for Bridge {
                 .interface
                 .binding(&request.binding)
                 .ok_or_else(InvocationError::binding_not_found)?;
-            let binding = GrpcBinding::resolve(&binding)
-                .map_err(|error| report(&sink, AdapterOutcome::Unresolved(error)))?;
-            let interaction = binding
-                .authorize(&self.grant)
-                .map_err(|refusal| report(&sink, AdapterOutcome::Refused(refusal)))?;
+            let interaction = self.interaction(&binding, request.context.as_ref()).await;
+            let (interaction, until) = interaction.map_err(|stop| match stop {
+                Stop::Needs(challenge) => InvocationError::challenge(challenge),
+                Stop::Outcome(outcome) => report(&sink, outcome),
+            })?;
             let started = match interaction {
-                Interaction::Unary(call) => call.start(at_most_one(&mut source).await?.as_ref()),
+                Interaction::Unary(call) => {
+                    let input = in_time(until, &sink, at_most_one(&mut source)).await?;
+                    call.start(input.as_ref())
+                }
                 Interaction::ServerStreaming(call) => {
-                    call.start(at_most_one(&mut source).await?.as_ref())
+                    let input = in_time(until, &sink, at_most_one(&mut source)).await?;
+                    call.start(input.as_ref())
                 }
                 Interaction::ClientStreaming(call) => {
-                    let (inputs, outputs) = call.start();
+                    let (mut inputs, outputs) = call.start();
+                    // Nothing is opened before the first value, so nothing in the adapter
+                    // watches the time until then.
+                    match in_time(until, &sink, async { Ok(source.next().await) }).await? {
+                        // A refused value surfaces on outputs.
+                        Some(value) => drop(inputs.send(&value).await),
+                        None => drop(inputs.close()),
+                    }
                     return exchange(inputs, outputs, source, &mut sink).await;
                 }
                 Interaction::Bidirectional(call) => {
@@ -142,12 +270,32 @@ impl BindingInvoker for Bridge {
         })
     }
 
+    /// The needs an attempt with the same context would report. Nothing is dialed, so
+    /// with consent to reflection it cannot say whether the server knows the method.
     fn handle_preflight<'a>(
         &'a self,
-        _request: BindingRequest,
-        _control: CancellationToken,
+        request: BindingRequest,
+        _: CancellationToken,
     ) -> Self::Preflight<'a> {
-        ready(Ok(None))
+        Box::pin(async move {
+            let binding = request
+                .interface
+                .binding(&request.binding)
+                .ok_or_else(InvocationError::binding_not_found)?;
+            match self.decide(&binding, request.context.as_ref()).await {
+                Ok(Decided {
+                    resolved: Some(resolved),
+                    grant,
+                    ..
+                }) => match resolved.authorize(&grant) {
+                    Ok(_) => Ok(None),
+                    Err(_) => Err(InvocationError::refused()),
+                },
+                Ok(_) => Ok(None),
+                Err(Stop::Needs(challenge)) => Ok(Some(challenge)),
+                Err(Stop::Outcome(_)) => Err(InvocationError::refused()),
+            }
+        })
     }
 }
 
@@ -161,6 +309,23 @@ impl BindingInvoker for Bridge {
 async fn already_available(source: &mut ProviderInput) -> Poll<Option<JsonValue>> {
     let mut next = pin!(source.next());
     poll_fn(|cx| Poll::Ready(next.as_mut().poll(cx))).await
+}
+
+/// Wait for the caller's input no longer than the caller's own time. Nothing was opened,
+/// so the end of it is a refusal.
+async fn in_time<T>(
+    until: Option<Instant>,
+    sink: &ProviderOutput,
+    input: impl Future<Output = Result<T, InvocationError>>,
+) -> Result<T, InvocationError> {
+    let Some(until) = until else {
+        return input.await;
+    };
+    let given = timeout_at(until, input).await;
+    given.unwrap_or_else(|_| {
+        let late = AdapterOutcome::Refused(Refusal::DeadlineElapsed);
+        Err(report(sink, late))
+    })
 }
 
 /// The adapter's zero-or-one input, complete only at the SDK's graceful end of
@@ -220,16 +385,35 @@ async fn relay(mut outputs: Outputs, sink: &mut ProviderOutput) -> Result<(), In
     }
 }
 
-/// `ERR_REFUSED` only where the adapter guarantees nothing was dispatched; otherwise
-/// `ERR_EXECUTION_FAILED`, which claims no cause. The adapter's outcome itself stays
-/// a local diagnostic: no gRPC status or failure class is encoded as a portable code.
+/// What the caller is told, as the candidate text's sections 9.4 and 12 have it.
+///
+/// - `ERR_REFUSED`: the call was never opened, and that is known.
+/// - [`STATUS`]: the server itself ended the call with a status other than `OK`.
+/// - [`RESPONSE`]: what the server sent cannot become the values that the method promises.
+/// - `ERR_EXECUTION_FAILED`: anything else. Whether the method ran is not known. A response
+///   that needs a declaration the server gave no answer about is one of these (GRPC-P-52).
+///
+/// The adapter's outcome itself stays a local diagnostic: no gRPC status leaves with the
+/// error.
 fn report(sink: &ProviderOutput, outcome: AdapterOutcome) -> InvocationError {
     let error = match &outcome {
-        AdapterOutcome::Unresolved(_)
+        AdapterOutcome::Context(_)
+        | AdapterOutcome::Unresolved(_)
         | AdapterOutcome::Refused(_)
         | AdapterOutcome::Failed(Failure::Refused(_)) => InvocationError::refused(),
+        AdapterOutcome::Failed(Failure::Status { .. }) => coded(STATUS),
+        AdapterOutcome::Failed(Failure::Local(
+            LocalFailure::ResponseDecode(_)
+            | LocalFailure::ResponseCardinality { .. }
+            | LocalFailure::ResponseCompressed
+            | LocalFailure::ResponseMalformed,
+        )) => coded(RESPONSE),
         AdapterOutcome::Failed(_) => InvocationError::execution_failed(),
     };
     sink.report_diagnostic(Arc::new(outcome));
     error
+}
+
+fn coded(code: &str) -> InvocationError {
+    InvocationError::new(code, None).expect("a code without data")
 }

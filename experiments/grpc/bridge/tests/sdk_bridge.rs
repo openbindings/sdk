@@ -18,7 +18,7 @@ use grpc_kind_trial::{
     Bidirectional, ClientStreaming, Code, Event, Failure, Grant, GrpcBinding, Interaction,
     LocalFailure, Unary,
 };
-use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge};
+use grpc_sdk_bridge_trial::{AdapterOutcome, Bridge, Host, Reach};
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use openbindings_invocation::{
     CancellationToken, DefaultOperationInvoker, InvocationControl, InvocationError,
@@ -156,6 +156,10 @@ impl Loopback {
     /// Exactly the listener's loopback address, plaintext from the `grpc://` scheme.
     fn grant(&self) -> Grant {
         Grant::new(self.addr, DEADLINE).expect("loopback grant")
+    }
+    /// The same limits for the bridge.
+    fn host(&self) -> Host {
+        Host::new(Reach::Only(self.addr), DEADLINE)
     }
     /// How the server saw the next exchange end: its own record, not the client's.
     async fn exchange_end(&mut self) -> &'static str {
@@ -298,7 +302,7 @@ async fn operation_selection_delegates_unary_and_matches_direct() {
     let expected = direct_output(bounded(direct.next()).await);
     assert!(matches!(bounded(direct.next()).await, Event::Completed));
 
-    let invoker = DefaultOperationInvoker::new(Bridge::new(server.grant()));
+    let invoker = DefaultOperationInvoker::new(Bridge::new(server.host()));
     // The SDK selects through CanActOnKind alone; the operation has one binding.
     let selected = invoker
         .select(
@@ -348,7 +352,7 @@ async fn operation_selection_delegates_unary_and_matches_direct() {
     let (mut input, mut output) = call.split();
     input.close();
     let error = sdk_error(next_event(&mut output).await);
-    assert_eq!(encoded(&error), r#"{"code":"ERR_EXECUTION_FAILED"}"#);
+    assert_eq!(encoded(&error), r#"{"code":"openbindings.grpc.status"}"#);
     assert_eq!(diagnostic(&control), AdapterOutcome::Failed(direct));
     assert!(bounded(output.next()).await.is_none());
     assert_eq!(server.calls(), 4);
@@ -366,7 +370,8 @@ async fn explicit_authority_mismatch_is_refused_before_dispatch() {
         .authorize(&grant)
         .expect_err("refused");
 
-    let invoker = DefaultOperationInvoker::new(Bridge::new(grant));
+    let invoker =
+        DefaultOperationInvoker::new(Bridge::new(Host::new(Reach::Only(other), DEADLINE)));
     let call = invoker
         .invoke(by_name(&document, "lookup"), CancellationToken::new())
         .expect("admitted");
@@ -400,7 +405,7 @@ async fn bidirectional_reply_arrives_before_the_next_input() {
     assert!(matches!(bounded(outputs.next()).await, Event::Completed));
     assert_eq!(server.exchange_end().await, "half-closed");
 
-    let invoker = DefaultOperationInvoker::new(Bridge::new(server.grant()));
+    let invoker = DefaultOperationInvoker::new(Bridge::new(server.host()));
     let call = invoker
         .invoke(by_name(&document, "exchange"), CancellationToken::new())
         .expect("admitted");
@@ -426,7 +431,7 @@ async fn bidirectional_reply_arrives_before_the_next_input() {
 async fn empty_half_close_matches_direct() {
     let mut server = Loopback::start().await;
     let document = document(server.addr.port());
-    let invoker = DefaultOperationInvoker::new(Bridge::new(server.grant()));
+    let invoker = DefaultOperationInvoker::new(Bridge::new(server.host()));
 
     // Client-streaming: zero request messages, one response.
     let (mut inputs, mut outputs) = client_streaming(&document, &server.grant()).start();
@@ -478,7 +483,7 @@ async fn late_failure_keeps_earlier_output() {
     ));
     assert_eq!(server.exchange_end().await, "failed");
 
-    let invoker = DefaultOperationInvoker::new(Bridge::new(server.grant()));
+    let invoker = DefaultOperationInvoker::new(Bridge::new(server.host()));
     let call = invoker
         .invoke(by_name(&document, "exchange"), CancellationToken::new())
         .expect("admitted");
@@ -492,7 +497,7 @@ async fn late_failure_keeps_earlier_output() {
         .await
         .expect("accepted");
     let error = sdk_error(next_event(&mut output).await);
-    assert_eq!(encoded(&error), r#"{"code":"ERR_EXECUTION_FAILED"}"#);
+    assert_eq!(encoded(&error), r#"{"code":"openbindings.grpc.status"}"#);
     assert_eq!(diagnostic(&control), AdapterOutcome::Failed(direct));
     // The SDK ends the frame sequence; the adapter instead repeats its terminal.
     assert!(bounded(output.next()).await.is_none());
@@ -517,7 +522,7 @@ async fn cancel_and_output_drop_reset_rather_than_half_close() {
     assert_ne!(server.exchange_end().await, "half-closed");
     drop(inputs);
 
-    let invoker = DefaultOperationInvoker::new(Bridge::new(server.grant()));
+    let invoker = DefaultOperationInvoker::new(Bridge::new(server.host()));
 
     // SDK cancellation: the provider future, holding the adapter handles, is dropped
     // at the next output poll, and the adapter cancels its RPC.
@@ -572,7 +577,7 @@ async fn dropping_unclosed_input_resets_the_call_directly_and_through_the_sdk() 
     );
     assert_ne!(server.exchange_end().await, "half-closed");
 
-    let invoker = DefaultOperationInvoker::new(Bridge::new(server.grant()));
+    let invoker = DefaultOperationInvoker::new(Bridge::new(server.host()));
     let call = invoker
         .invoke(by_name(&document, "exchange"), CancellationToken::new())
         .expect("admitted");
