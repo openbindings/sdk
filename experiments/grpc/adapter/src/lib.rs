@@ -33,6 +33,7 @@ mod error;
 mod host;
 mod imports;
 mod lookup;
+mod named;
 mod protojson;
 mod reflect;
 mod resolve;

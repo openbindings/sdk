@@ -21,6 +21,7 @@ use tokio::time::{Instant, timeout_at};
 
 use crate::{
     error::{ReflectionFailure, ResolveError},
+    named::Root,
     reflect::{Access, Ask, Closure, MAX_FILES, Session, Stopped, Work},
     wire,
 };
@@ -166,7 +167,13 @@ impl Work for More<'_> {
             // That the server has none settles the matter (GRPC-P-17).
             closure.fetch(session, ask).await?;
         }
-        closure.complete(session).await?;
+        let needs: Vec<_> = (self.needs.iter().cloned())
+            .map(|need| match need {
+                Need::Symbol(name) => Root::Symbol(name),
+                Need::Extension { message, number } => Root::Extension { message, number },
+            })
+            .collect();
+        closure.complete(session, &needs).await?;
         Ok(closure)
     }
 }

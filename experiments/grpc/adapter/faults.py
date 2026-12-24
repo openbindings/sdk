@@ -281,6 +281,33 @@ FAULTS = [
         '                self.absent.insert(name);\n',
         '                return Err(ReflectionFailure::Protocol("an import is missing").into());\n',
     ),
+    # a name that no import leads to is not asked for
+    Fault(
+        'name-not-asked-for',
+        ['--test', 'reflection'],
+        'a_type_is_found_by_name_and_asked_for_where_no_import_leads_to_it',
+        'src/reflect.rs',
+        '        while let Some(undeclared) = names.undeclared() {',
+        '        while let Some(undeclared) = names.undeclared().filter(|_| false) {',
+    ),
+    # what an answer needs in turn is not followed
+    Fault(
+        'names-followed-once',
+        ['--test', 'reflection'],
+        'a_type_is_found_by_name_and_asked_for_where_no_import_leads_to_it',
+        'src/named.rs',
+        '                self.pending.extend(types.iter().cloned());\n                self.followed',
+        '                self.followed',
+    ),
+    # only the outermost full name is asked for, or only the innermost
+    Fault(
+        'one-meaning',
+        ['--lib'],
+        'a_relative_name_can_mean_one_in_each_scope_around_it',
+        'src/named.rs',
+        '.take(if full { 1 } else { usize::MAX })',
+        '.take(1)',
+    ),
     # a selector written as descriptors write names is only not found
     Fault(
         'dotted-selector-is-unknown',
@@ -304,8 +331,8 @@ FAULTS = [
         ['--test', 'reflection'],
         'an_import_the_server_does_not_give_counts_only_where_it_is_needed',
         'src/reflect.rs',
-        '| ReflectionFailure::Protocol(_),\n                ))) => session.stream = None,',
-        '| ReflectionFailure::Protocol(_),\n                ))) => {}',
+        '| ReflectionFailure::Protocol(_),\n            ))) => session.stream = None,',
+        '| ReflectionFailure::Protocol(_),\n            ))) => {}',
     ),
     # a limit of this host's evaluator reads like a wrong value of the caller's
     Fault(

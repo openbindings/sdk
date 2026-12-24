@@ -36,6 +36,7 @@ use crate::{
     error::{NoStatus, ReflectionFailure, ReflectionVersion, ResolveError},
     host::{self, Grant, Metadata},
     lookup::Lookup,
+    named::{Names, Root},
 };
 
 /// The implementation's two bounds on everything held from one server, so a hostile one
@@ -416,7 +417,8 @@ impl Work for Schema {
             // As the embedded path reports a service the schema does not have.
             return Err(ResolveError::UnknownSelector(self.selector.clone()).into());
         }
-        closure.complete(session).await?;
+        let needs = [Root::Method(self.selector.clone())];
+        closure.complete(session, &needs).await?;
         Ok(closure)
     }
 }
@@ -472,7 +474,8 @@ impl Work for Listing {
             };
             names.push(name);
         }
-        closure.complete(session).await?;
+        let needs: Vec<_> = described.iter().cloned().map(Root::Service).collect();
+        closure.complete(session, &needs).await?;
         Ok(Listed {
             closure,
             described,
@@ -487,6 +490,8 @@ impl Work for Listing {
 #[derive(Clone, Default)]
 pub(crate) struct Closure {
     files: BTreeMap<String, File>,
+    /// Their names, in the order they came.
+    order: Vec<String>,
     /// The files' encoded size.
     bytes: usize,
     /// Imports that no held file supplies, still to be asked for.
@@ -494,6 +499,8 @@ pub(crate) struct Closure {
     /// Imports the server did not give when asked by name. They are no fault by themselves
     /// (GRPC-P-15, GRPC-P-17), and are not asked for again.
     absent: BTreeSet<String>,
+    /// Types it did not give when asked by full name, likewise.
+    unknown: BTreeSet<String>,
     /// The full names of the services the files declare.
     services: BTreeSet<String>,
 }
@@ -517,30 +524,79 @@ impl Closure {
         }
     }
 
-    /// Ask once for every import still missing, by name. One the server does not give, for
-    /// whatever reason, stays out (GRPC-P-17). This side's own limits still end the work.
-    pub(crate) async fn complete(&mut self, session: &mut Session<'_>) -> Result<(), Stopped> {
-        while let Some(name) = self.missing.first().cloned() {
-            match self.fetch(session, Ask::File(name.clone())).await {
-                Ok(_) => {}
-                Err(Stopped::Failed(ResolveError::Reflection(
-                    ReflectionFailure::ErrorResponse { .. },
-                ))) => {}
-                // The stream ended. The next import is asked for on a new one.
-                Err(Stopped::Failed(ResolveError::Reflection(
-                    ReflectionFailure::Status { .. }
-                    | ReflectionFailure::NoStatus { .. }
-                    | ReflectionFailure::Protocol(_),
-                ))) => session.stream = None,
-                Err(stopped) => return Err(stopped),
-            }
-            if self.missing.remove(&name) {
-                // Each costs a request, as each file may.
-                if self.absent.len() >= MAX_FILES {
-                    return Err(ReflectionFailure::ClosureBound { limit: MAX_FILES }.into());
+    /// Ask for every import still missing, by name, and then for every type `needs` lead to
+    /// that no file declares, each once. What the server does not give, for whatever reason,
+    /// stays out (GRPC-P-17). This side's own limits still end the work.
+    pub(crate) async fn complete(
+        &mut self,
+        session: &mut Session<'_>,
+        needs: &[Root],
+    ) -> Result<(), Stopped> {
+        self.complete_imports(session).await?;
+        let mut names = Names::default();
+        let mut known = self.tell(&mut names, 0);
+        for need in needs {
+            names.want(need);
+        }
+        while let Some(undeclared) = names.undeclared() {
+            for name in undeclared.names() {
+                if self.unknown.contains(&name) {
+                    continue;
                 }
+                self.try_fetch(session, Ask::Symbol(name.clone())).await?;
+                self.complete_imports(session).await?;
+                known = self.tell(&mut names, known);
+                if names.declared_now(&undeclared) {
+                    break;
+                }
+                self.check_absent()?;
+                self.unknown.insert(name);
+            }
+        }
+        Ok(())
+    }
+
+    /// Tell `names` of the files after the first `known`, and return how many there are.
+    fn tell(&self, names: &mut Names, known: usize) -> usize {
+        for name in &self.order[known..] {
+            names.add(&self.files[name]);
+        }
+        self.order.len()
+    }
+
+    async fn complete_imports(&mut self, session: &mut Session<'_>) -> Result<(), Stopped> {
+        while let Some(name) = self.missing.first().cloned() {
+            self.try_fetch(session, Ask::File(name.clone())).await?;
+            if self.missing.remove(&name) {
+                self.check_absent()?;
                 self.absent.insert(name);
             }
+        }
+        Ok(())
+    }
+
+    /// As [`Self::fetch`], where every answer without a file only means that none is given.
+    async fn try_fetch(&mut self, session: &mut Session<'_>, ask: Ask) -> Result<(), Stopped> {
+        match self.fetch(session, ask).await {
+            Ok(_) => {}
+            Err(Stopped::Failed(ResolveError::Reflection(ReflectionFailure::ErrorResponse {
+                ..
+            }))) => {}
+            // The stream ended. What is asked for next opens a new one.
+            Err(Stopped::Failed(ResolveError::Reflection(
+                ReflectionFailure::Status { .. }
+                | ReflectionFailure::NoStatus { .. }
+                | ReflectionFailure::Protocol(_),
+            ))) => session.stream = None,
+            Err(stopped) => return Err(stopped),
+        }
+        Ok(())
+    }
+
+    /// Whether one more may be absent. Each costs a request, as each file may.
+    fn check_absent(&self) -> Result<(), ReflectionFailure> {
+        if self.absent.len() + self.unknown.len() >= MAX_FILES {
+            return Err(ReflectionFailure::ClosureBound { limit: MAX_FILES });
         }
         Ok(())
     }
@@ -579,6 +635,7 @@ impl Closure {
                 package => format!("{package}.{}", service.name()),
             });
         }
+        self.order.push(name.clone());
         self.files.insert(name, file);
         Ok(())
     }

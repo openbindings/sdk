@@ -16,7 +16,7 @@ use grpc_kind_trial::{
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost::Message;
-use prost_types::{DescriptorProto, FileDescriptorProto, FileDescriptorSet};
+use prost_types::{DescriptorProto, FieldDescriptorProto, FileDescriptorProto, FileDescriptorSet};
 use tokio::{net::TcpListener, sync::mpsc};
 use tokio_stream::{
     Stream,
@@ -1090,4 +1090,109 @@ async fn a_limit_of_this_side_is_not_an_import_the_server_lacks() {
         refused,
         Some(ResolveError::Reflection(ReflectionFailure::DeadlineElapsed))
     );
+}
+
+/// A server need not send what a file imports, nor say that it imports anything. A type is
+/// found by its name in whatever was sent, and one that is in no file is asked for by name,
+/// the innermost full name it can mean first (GRPC-P-17). A method that needs one the server
+/// does not give is refused, and no other.
+#[tokio::test]
+async fn a_type_is_found_by_name_and_asked_for_where_no_import_leads_to_it() {
+    let declares = |name: &str, package: &str, message: &str, of: Option<&str>| {
+        let field = of.map(|of| FieldDescriptorProto {
+            name: Some("held".into()),
+            number: Some(1),
+            label: Some(1),
+            r#type: Some(11),
+            type_name: Some(of.into()),
+            ..FieldDescriptorProto::default()
+        });
+        FileDescriptorProto {
+            name: Some(name.into()),
+            package: Some(package.into()),
+            syntax: Some("proto3".into()),
+            message_type: vec![DescriptorProto {
+                name: Some(message.into()),
+                field: field.into_iter().collect(),
+                ..DescriptorProto::default()
+            }],
+            ..FileDescriptorProto::default()
+        }
+    };
+    let mut stock = provided_set().file.remove(0);
+    for method in &mut stock.service[0].method {
+        match method.name() {
+            // Written as compilers write it, and as some servers do.
+            "Watch" => method.output_type = Some(".far.Full".into()),
+            "Lookup" => method.output_type = Some("far.Relative".into()),
+            "Collect" => method.output_type = Some(".far.Gone".into()),
+            _ => {}
+        }
+    }
+    let files = [
+        // One of them needs another in turn.
+        (
+            "far.Full",
+            declares("full.proto", "far", "Full", Some(".far.Deep")),
+        ),
+        ("far.Deep", declares("deep.proto", "far", "Deep", None)),
+        (
+            "far.Relative",
+            declares("relative.proto", "far", "Relative", None),
+        ),
+    ];
+    let lookup = [
+        "local.b1.Stock",
+        "local.b1.far.Relative",
+        "local.far.Relative",
+        "far.Relative",
+    ];
+    let watch = ["local.b1.Stock", "far.Full", "far.Deep"];
+    let collect = ["local.b1.Stock", "far.Gone"];
+    for at_once in [false, true] {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (told, files, stock) = (asked.clone(), files.clone(), stock.clone());
+        let server = Loopback::scripted(move |request| {
+            let MessageRequest::FileContainingSymbol(symbol) = request else {
+                return Reply::Error(Code::Unimplemented);
+            };
+            told.lock().unwrap().push(symbol.clone());
+            if symbol == "local.b1.Stock" {
+                let more = files
+                    .iter()
+                    .filter(|_| at_once)
+                    .map(|(_, file)| file.clone());
+                return Reply::Files([stock.clone()].into_iter().chain(more).collect());
+            }
+            (files.iter().find(|(declared, _)| declared == symbol))
+                .map_or(Reply::Error(Code::NotFound), |(_, file)| {
+                    Reply::Files(vec![file.clone()])
+                })
+        })
+        .await;
+        let document = location_only(server.addr.port(), &[]);
+        let consent = reflecting(server.addr);
+        for (key, asks) in [
+            ("watch.rpc", &watch[..]),
+            ("lookup.rpc", &lookup),
+            ("collect.rpc", &collect),
+        ] {
+            let case = format!("{key}, all at once: {at_once}");
+            let binding = reflect(&document, key, &consent).await.err();
+            if key == "collect.rpc" {
+                assert!(
+                    matches!(binding, Some(ResolveError::SchemaRange(Class::Unusable, _))),
+                    "{case}: {binding:?}"
+                );
+            } else {
+                assert_eq!(binding, None, "{case}");
+            }
+            // What was sent already is not asked for.
+            let known = at_once && key != "collect.rpc";
+            let asks = if known { &asks[..1] } else { asks };
+            let asked = std::mem::take(&mut *asked.lock().unwrap());
+            assert_eq!(asked, asks, "{case}");
+        }
+        assert_eq!(server.probe.calls(), 0);
+    }
 }
