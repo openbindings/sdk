@@ -27,7 +27,7 @@ pub struct Server {
 
 impl Server {
     /// Starts it with what the case says of the server, and waits until it listens.
-    pub async fn start(case: &Case, schema: Option<&[u8]>) -> (Self, Value) {
+    pub async fn start(case: &Case) -> (Self, Value) {
         let mut plan = Map::new();
         plan.insert("destinations".into(), json!(case.destinations()));
         if let Some(certificate) = &case.host.certificate {
@@ -37,7 +37,7 @@ impl Server {
         let asks = host.asks_for_client_certificate;
         plan.insert("asksForClientCertificate".into(), asks.into());
         plan.insert("refusesConnections".into(), host.refuses_connections.into());
-        if let Some(schema) = schema {
+        if let Some(schema) = case.schema() {
             plan.insert("compiled".into(), STANDARD.encode(schema).into());
         } else if let Some(carried) = case.carried() {
             plan.insert("carried".into(), carried.clone());

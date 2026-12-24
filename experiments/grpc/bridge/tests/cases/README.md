@@ -7,7 +7,6 @@ here, and the counts in `main.rs` have to follow.
 ```sh
 cargo test --test cases                       # all, about a minute
 cargo test --test cases -- G-079 G-080        # only these
-CASES_AS_WRITTEN=1 cargo test --test cases    # the adapter gets .proto text as it stands
 ```
 
 The tests need protoc 33.4 and the `go` of the [independent server](../../../go-peer/README.md)

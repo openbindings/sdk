@@ -182,11 +182,6 @@ func serveCase() {
 	ready := map[string]any{}
 	if server.plan.Compiled != "" {
 		server.schema = compiled(server.plan.Compiled)
-		text, err := protojson.Marshal(server.schema)
-		if err != nil {
-			log.Fatal(err)
-		}
-		ready["descriptors"] = json.RawMessage(text)
 	}
 	for _, service := range server.plan.Reflection {
 		if service.Compiled != "" {

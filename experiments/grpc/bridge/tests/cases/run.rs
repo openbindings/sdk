@@ -84,21 +84,15 @@ impl<F: Future<Output = Ended>> Watch<F> {
 
 /// What was not as the case expects, nothing if it is met, and whether the evaluator was
 /// called under another name.
-pub async fn run(case: &Case, schema: Option<Vec<u8>>, as_written: bool) -> (Vec<String>, bool) {
+pub async fn run(case: &Case) -> (Vec<String>, bool) {
     let evaluator = Arc::new(Jsonata::default());
-    let wrong = take_steps(case, schema, as_written, &evaluator).await;
+    let wrong = take_steps(case, &evaluator).await;
     (wrong, evaluator.renamed.load(Ordering::Relaxed))
 }
 
-async fn take_steps(
-    case: &Case,
-    schema: Option<Vec<u8>>,
-    as_written: bool,
-    evaluator: &Arc<Jsonata>,
-) -> Vec<String> {
-    let (server, ready) = Server::start(case, schema.as_deref()).await;
-    let descriptors = Some(&ready["descriptors"]).filter(|set| !as_written && !set.is_null());
-    let document = match case.document(descriptors) {
+async fn take_steps(case: &Case, evaluator: &Arc<Jsonata>) -> Vec<String> {
+    let (server, ready) = Server::start(case).await;
+    let document = match case.document() {
         Ok(document) => document,
         Err(why) => return vec![why],
     };
