@@ -17,11 +17,12 @@
 //! What only a compiler enforces (naming style, symbol visibility, option imports) has
 //! no part in a call and is not read.
 //!
-//! Two more things the library refuses or misreads are settled on the way: fields that
-//! share a JSON name ([`json_name`]) and message sets ([`uncovered`]).
+//! Three more things the library refuses or misreads are settled on the way: fields that
+//! share a JSON name ([`json_name`]), files whose import is missing ([`withhold`]) and
+//! message sets ([`uncovered`]).
 use std::collections::HashSet;
 
-use prost_reflect::{EnumDescriptor, FieldDescriptor, MessageDescriptor};
+use prost_reflect::{EnumDescriptor, FieldDescriptor, FileDescriptor, MessageDescriptor, Syntax};
 
 use crate::error::ResolveError;
 
@@ -36,7 +37,11 @@ const CLOSED: i32 = 2;
 const PACKED: i32 = 1;
 const DELIMITED: i32 = 2;
 const JSON_ALLOW: i32 = 1;
-const JSON_UNKNOWN: i32 = 0;
+
+/// In place of `json_format`, on a file no method may reach: its edition is a later one, or
+/// one of its imports is missing.
+const LATER_EDITION: i32 = 0;
+const INCOMPLETE: i32 = -1;
 
 const LABEL_REQUIRED: i32 = 2;
 const LABEL_REPEATED: i32 = 3;
@@ -73,6 +78,9 @@ pub(crate) struct File {
     pub extension: Vec<Field>,
     #[prost(message, optional, tag = "8")]
     pub options: Option<FileOptions>,
+    /// The comments, which a source pull describes operations with.
+    #[prost(message, optional, tag = "9")]
+    pub source_code_info: Option<prost_types::SourceCodeInfo>,
     #[prost(string, optional, tag = "12")]
     pub syntax: Option<String>,
     #[prost(int32, optional, tag = "14")]
@@ -207,8 +215,7 @@ pub(crate) struct Features {
 
 impl Features {
     /// `edition_defaults` in `descriptor.proto`. An edition this adapter does not know is
-    /// read by the last one it knows and marked by an unknown `json_format`, so that only a
-    /// method reaching it is refused.
+    /// read by the last one it knows, so that the set builds, and marked for [`uncovered`].
     fn of_edition(edition: i32) -> Self {
         let features = |presence, open, packed, json| Self {
             field_presence: Some(presence),
@@ -220,8 +227,7 @@ impl Features {
         match edition {
             EDITION_PROTO2 => features(1, CLOSED, 2, 2),
             EDITION_PROTO3 => features(IMPLICIT, 1, PACKED, JSON_ALLOW),
-            EDITION_2023 | EDITION_2024 => features(1, 1, PACKED, JSON_ALLOW),
-            _ => features(1, 1, PACKED, JSON_UNKNOWN),
+            _ => features(1, 1, PACKED, JSON_ALLOW),
         }
     }
 
@@ -248,20 +254,89 @@ impl Features {
 
 /// Rewrites an Editions file as proto2 with every setting explicit, and leaves the others
 /// as they are but for the markers this module reads back.
-pub(crate) fn lower(file: &mut File) -> Result<(), ResolveError> {
+pub(crate) fn lower(file: &mut File, names: &HashSet<String>) -> Result<(), ResolveError> {
     let invalid = |why: String, file: &File| {
         ResolveError::Descriptor(format!("file {:?}: {why}", file.name()))
     };
+    let mut mark = None;
     let features = if file.syntax() == "editions" {
         let Some(edition) = file.edition.filter(|&edition| edition >= EDITION_PROTO2) else {
             return Err(invalid("syntax \"editions\" with no edition".into(), file));
         };
         file.syntax = Some("proto2".into());
+        if ![EDITION_PROTO2, EDITION_PROTO3, EDITION_2023, EDITION_2024].contains(&edition) {
+            mark = Some(LATER_EDITION);
+        }
         Some(Features::of_edition(edition))
     } else {
         None
     };
-    lower_elements(file, features).map_err(|why| invalid(why, file))
+    lower_elements(file, features).map_err(|why| invalid(why, file))?;
+    if file.dependency.iter().any(|import| !names.contains(import)) {
+        withhold(file, names);
+        mark = Some(INCOMPLETE);
+    }
+    if mark.is_some() {
+        file.options = Some(FileOptions {
+            features: Some(Features {
+                json_format: mark,
+                ..Features::default()
+            }),
+        });
+    }
+    Ok(())
+}
+
+/// GRPC-P-15: a file with an import that is not in the set makes only the methods that need
+/// the file unusable. The library builds no set with such a file, so all that can name a
+/// missing type goes: imports, fields, extensions, and the types of methods, which take a
+/// message of their own. The marked file keeps every reader from using what is left.
+fn withhold(file: &mut File, names: &HashSet<String>) {
+    fn empty(message: &mut Message) {
+        message.field.clear();
+        message.extension.clear();
+        message.oneof_decl.clear();
+        message.options = None;
+        message.nested_type.iter_mut().for_each(empty);
+    }
+    let mut place = 0;
+    let places: Vec<Option<i32>> = (file.dependency.iter())
+        .map(|import| {
+            let kept = names.contains(import).then_some(place);
+            place += i32::from(kept.is_some());
+            kept
+        })
+        .collect();
+    let gone = i32::try_from(places.len()).unwrap_or(i32::MAX) - place;
+    // A mark on no import stays one, to be refused as such.
+    let moved = |marks: &mut Vec<i32>| {
+        *marks = (marks.iter())
+            .filter_map(|&mark| {
+                match usize::try_from(mark).ok().and_then(|mark| places.get(mark)) {
+                    Some(place) => *place,
+                    None => Some(if mark < 0 { mark } else { mark - gone }),
+                }
+            })
+            .collect();
+    };
+    moved(&mut file.public_dependency);
+    moved(&mut file.weak_dependency);
+    file.dependency.retain(|import| names.contains(import));
+    file.message_type.iter_mut().for_each(empty);
+    file.extension.clear();
+    let stand_in = "MissingImport_";
+    let type_name = match file.package() {
+        "" => format!(".{stand_in}"),
+        package => format!(".{package}.{stand_in}"),
+    };
+    file.message_type.push(Message {
+        name: Some(stand_in.into()),
+        ..Message::default()
+    });
+    for method in (file.service.iter_mut()).flat_map(|service| &mut service.method) {
+        method.input_type = Some(type_name.clone());
+        method.output_type = Some(type_name.clone());
+    }
 }
 
 /// `None` stands for a file that is not an Editions file, which may state no features.
@@ -303,11 +378,7 @@ fn lower_message(
     proto3: bool,
 ) -> Result<(), String> {
     let options = message.options.get_or_insert_default();
-    let features = inherit(outer, options.features)?;
-    options.features = features.map(|features| Features {
-        json_format: features.json_format,
-        ..Features::default()
-    });
+    let features = inherit(outer, options.features.take())?;
     let scope = format!("{scope}.{}", message.name());
     // A map field and its entry's value stay length-prefixed whatever they inherit.
     let entries: Vec<String> = (message.nested_type.iter())
@@ -355,7 +426,6 @@ fn lower_enum(enumeration: &mut Enum, outer: Inherited) -> Result<(), String> {
     let options = enumeration.options.get_or_insert_default();
     options.features = inherit(outer, options.features)?.map(|features| Features {
         enum_type: features.enum_type,
-        json_format: features.json_format,
         ..Features::default()
     });
     Ok(())
@@ -440,24 +510,29 @@ pub(crate) fn json_name(field: &FieldDescriptor) -> (&str, bool) {
     (name, name.len() < lowered.len())
 }
 
-const LATER_EDITION: &str = "is of an edition whose features this adapter does not know";
+/// Whether `name` is the JSON name of two fields of `message`, or that of none, spelled as
+/// this module writes the second.
+pub(crate) fn ambiguous(message: &MessageDescriptor, name: &str) -> bool {
+    name.starts_with(SHARED)
+        || message.parent_file().syntax() == Syntax::Proto2
+            && (message.get_field_by_json_name(&format!("{SHARED}{name}"))).is_some()
+}
 
-/// Why a message in a bound closure cannot be sent or read here, if it cannot.
+/// Why a message cannot be sent or read here, if it cannot.
 pub(crate) fn uncovered(message: &MessageDescriptor) -> Option<&'static str> {
-    let options = read::<MessageOptions>(message.options());
-    if options.message_set_wire_format() {
+    if read::<MessageOptions>(message.options()).message_set_wire_format() {
         return Some("is a message set, whose encoding prost-reflect does not have");
     }
-    later(options.features).then_some(LATER_EDITION)
+    withheld(&message.parent_file())
 }
 
-/// As [`uncovered`].
-pub(crate) fn uncovered_enum(enumeration: &EnumDescriptor) -> Option<&'static str> {
-    later(read::<EnumOptions>(enumeration.options()).features).then_some(LATER_EDITION)
-}
-
-fn later(features: Option<Features>) -> bool {
-    features.is_some_and(|features| features.json_format == Some(JSON_UNKNOWN))
+/// Why nothing `file` declares can be used, if so.
+pub(crate) fn withheld(file: &FileDescriptor) -> Option<&'static str> {
+    match read::<FileOptions>(file.options()).features?.json_format {
+        Some(LATER_EDITION) => Some("is of an edition whose features this adapter does not know"),
+        Some(INCOMPLETE) => Some("is in a file whose import the descriptor set does not have"),
+        _ => None,
+    }
 }
 
 /// The library keeps options as their bytes and has no name for `features`.

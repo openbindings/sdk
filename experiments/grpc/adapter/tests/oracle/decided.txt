@@ -1,0 +1,141 @@
+# Where the adapter departs from an answer in answers.txt, in the columns of that file. Rules are those of the
+# kind's text, the guide is https://protobuf.dev/programming-guides/json/. OPEN marks what is no decision but a
+# gap.
+
+# GRPC-P-36: a closed enum cannot hold a number it does not declare. C++ sends it all the same.
+vals.p2.Enums	json	{"one":0}	refused
+vals.p2.Enums	json	{"one":9}	refused
+vals.p2.Enums	json	{"many":["KIND_A",9]}	refused
+vals.p2.Enums	json	{"named":{"k":9}}	refused
+vals.p2.Enums	json	{"chosen":9}	refused
+vals.p2.Open	json	{"[vals.p2.ext_kind]":9}	refused
+vals.e23.Enums	json	{"one":0}	refused
+vals.e23.Enums	json	{"one":9}	refused
+vals.e23.Enums	json	{"many":[1,9]}	refused
+vals.e23.Enums	json	{"named":{"k":9}}	refused
+vals.e23.Enums	json	{"chosen":9}	refused
+vals.e23.Open	json	{"[vals.e23.ext_shut]":9}	refused
+vals.e23file.Whole	json	{"nested":{"deep":[9]}}	refused
+vals.e23file.Whole	json	{"shuts":[9]}	refused
+vals.e24.Order	json	{"oldKind":9}	refused
+vals.mixed.Bag	json	{"old":{"one":9}}	refused
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/vals.p2.Enums","one":9}}	refused
+
+# GRPC-P-36: a number written as a string is no enum name.
+vals.p2.Enums	json	{"one":"2"}	refused
+
+# GRPC-P-34: null is no list element and no map value.
+vals.p3.Enums	json	{"many":[null]}	refused
+vals.p3.Numbers	json	{"ds":[null]}	refused
+vals.p3.Numbers	json	{"fs":{"k":null}}	refused
+vals.p3.Wrapped	json	{"ds":[null]}	refused
+vals.p3.Keys	json	{"text":{"a":null}}	refused
+
+# The JSON guide: null for a repeated field is the empty list.
+vals.p3.Free	json	{"values":null}	
+
+# GRPC-P-35: one field under both its names.
+vals.p3.Names	json	{"foo_bar":"a","fooBar":"b"}	refused
+vals.p3.Names	json	{"fooBar":"a","foo_bar":"b"}	refused
+vals.p3.Names	json	{"custom":1,"other":2}	refused
+vals.p3.Names	json	{"listOf":[1],"list_of":[2]}	refused
+vals.p3.Names	json	{"subOne":{"id":"a"},"sub_one":{"n":1}}	refused
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/vals.p3.Names","foo_bar":"a","fooBar":"b"}}	refused
+
+# GRPC-P-35: a space is no digit.
+vals.p3.Keys	json	{"i32":{" 1":"v"}}	refused
+
+# GRPC-P-32: a number is taken at its exact value, and this one is the largest int64.
+vals.p3.Numbers	json	{"i64":9.223372036854775807e18}	10ffffffffffffffff7f
+
+# The JSON guide: a string holds what a JSON number would. C++ reads what C's strtod reads.
+vals.p3.Numbers	json	{"i32":"+1"}	refused
+vals.p3.Numbers	json	{"i32":"01"}	refused
+vals.p3.Numbers	json	{"i32":"0x1"}	refused
+vals.p3.Numbers	json	{"d":"nan"}	refused
+vals.p3.Numbers	json	{"d":"inf"}	refused
+vals.p3.Numbers	json	{"d":"INFINITY"}	refused
+vals.p3.Numbers	json	{"d":"infinity"}	refused
+vals.p3.Numbers	json	{"d":"+1.5"}	refused
+vals.p3.Numbers	json	{"d":"1."}	refused
+vals.p3.Numbers	json	{"d":".5"}	refused
+vals.p3.Numbers	json	{"d":" 1.5"}	refused
+vals.p3.Numbers	json	{"d":"1.5 "}	refused
+vals.p3.Numbers	json	{"d":"0x10"}	refused
+vals.p3.Numbers	json	{"d":"+Infinity"}	refused
+vals.p3.Numbers	json	{"d":"-NaN"}	refused
+vals.p3.Numbers	json	{"d":"01.5"}	refused
+vals.p3.Numbers	json	{"f":"Inf"}	refused
+
+# GRPC-P-32: not finite once read, so it cannot be sent. C++ refuses it for a float only.
+vals.p3.Numbers	json	{"d":"1e309"}	refused
+vals.p3.Numbers	json	{"d":"-1e309"}	refused
+vals.p3.Numbers	json	{"ds":[1,"NaN","1e400"]}	refused
+vals.p3.Wrapped	json	{"d":"1e400"}	refused
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.DoubleValue","value":"1e400"}}	refused
+
+# GRPC-P-31: zero is sent without a sign, and sets no field without presence.
+vals.p3.Numbers	json	{"d":-0.0}	
+vals.p3.Numbers	json	{"d":"-0.0"}	
+vals.p3.Numbers	json	{"d":"-0"}	
+vals.p3.Free	json	{"value":-0.0}	0a09110000000000000000
+vals.e23.Presence	json	{"real":-0.0}	
+
+# The JSON guide: true and false, a wrapper as the value it wraps, a FieldMask as a string, a list as an array.
+vals.p3.Wrapped	json	{"flag":"true"}	refused
+vals.p3.Wrapped	json	{"d":{"value":1}}	refused
+vals.p3.Times	json	{"mask":{"paths":["a"]}}	refused
+vals.p3.Free	json	{"list":{}}	refused
+
+# No such time. The JSON guide wants RFC 3339, and a protobuf Timestamp has no leap second.
+vals.p3.Times	json	{"at":"1970-02-30T00:00:00Z"}	refused
+vals.p3.Times	json	{"at":"1972-06-30T23:59:60Z"}	refused
+vals.p3.Times	json	{"at":"1970-01-01T24:00:00Z"}	refused
+
+# GRPC-P-64: a FieldMask path that does not come back unchanged.
+vals.p3.Times	json	{"mask":"foo_bar"}	refused
+vals.p3.Times	json	{"mask":"a,,b"}	refused
+vals.p3.Times	wire	1a080a06666f6f426172	refused
+
+# GRPC-P-46: a Value with nothing set, at any depth. C++ leaves it out, or ends the process.
+vals.p3.Free	wire	0a00	refused
+vals.p3.Free	wire	0a0432020a00	refused
+vals.p3.Free	wire	0a092a070a050a01611200	refused
+vals.p3.Free	wire	0a072a050a030a0161	refused
+vals.p3.Free	wire	12070a050a01611200	refused
+vals.p3.Free	wire	12050a030a0161	refused
+vals.p3.Free	wire	1a020a00	refused
+vals.p3.Free	wire	2a00	refused
+vals.p3.Free	wire	32050a016b1200	refused
+vals.p3.Free	wire	32030a016b	refused
+vals.p3.Free	wire	3a00	refused
+vals.p3.Free	wire	0a027801	refused
+vals.p3.Free	wire	522b0a29747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e56616c7565	refused
+vals.p3.Free	wire	52330a2d747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e4c69737456616c756512020a00	refused
+
+# GRPC-P-46: text that is not UTF-8, also where the schema lets it pass. C++ prints something else.
+vals.e23.Loose	wire	0a01ff	refused
+
+# GRPC-P-39: google.protobuf.Empty is among the bundled files. The C++ program was not given it.
+vals.p3.Free	wire	522b0a29747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e456d707479	{"any":{"@type":"type.googleapis.com/google.protobuf.Empty","value":{}}}
+
+# GRPC-P-45: the same float, in fewer digits.
+vals.p3.Numbers	wire	2dffff7f7f	{"f":3.4028235e+38}
+
+# OPEN, prost-reflect: it reads no number but 0 for google.protobuf.NullValue, whose only name is that of 0.
+vals.p3.Free	json	{"nothing":1}	refused
+vals.p3.Free	json	{"nothing":5}	refused
+
+# OPEN, prost-reflect: a field number the schema has, with another wire type. Protobuf takes it for an
+# unknown field and reads on. The library refuses the message.
+vals.p2.Grouped	wire	0a030a0161	refused
+vals.e23.Delimited	wire	12030a0161	refused
+vals.p3.Names	wire	0801	refused
+vals.p3.Names	wire	0d00000000	refused
+
+# OPEN, prost-reflect: a number a closed enum does not declare, sent after a value it does declare for the
+# same field or oneof. The library has let go of the first value when the adapter sees the second.
+vals.p2.Enums	wire	08010809	{}
+vals.p2.Enums	wire	3201742809	{}
+vals.e23.Enums	wire	2a01742009	{}
+vals.mixed.Bag	wire	1a0408010809	{"old":{}}

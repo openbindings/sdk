@@ -282,8 +282,57 @@ FAULTS = [
         ['--test', 'connection'],
         'a_call_that_ends_leaves_no_connection_whatever_ends_it',
         'src/call.rs',
-        'Err(_) => return refused(Refusal::DeadlineElapsed),\n    };',
-        'Err(_) => return local(LocalFailure::DeadlineElapsed),\n    };',
+        'LocalFailure::DeadlineElapsed => Refusal::DeadlineElapsed,\n',
+        '',
+    ),
+    # an input that ends the call takes values, or the server's end, from the caller
+    Fault(
+        'input-end-aborts',
+        ['--test', 'input_ends'],
+        'values_of_an_incomplete_answer_stand_and_nothing_more_is_waited_for',
+        'src/call.rs',
+        'self.given_up.send_replace(Some(reason));',
+        'self.cancel(reason);',
+    ),
+    Fault(
+        'reset-before-reading',
+        ['--test', 'input_ends'],
+        'values_of_an_incomplete_answer_stand_and_nothing_more_is_waited_for',
+        'src/call.rs',
+        'self.given_up.send_replace(Some(reason));',
+        'self.stop_request();\n        self.given_up.send_replace(Some(reason));',
+    ),
+    Fault(
+        'input-end-outranks-server',
+        ['--test', 'input_ends'],
+        'a_complete_answer_stands_when_the_input_then_ends_the_call',
+        'src/call.rs',
+        '            match end {\n                Some(end) => end,\n                None => return local(reason),',
+        '            match end.filter(|_| false) {\n                Some(end) => end,\n                None => return local(reason),',
+    ),
+    Fault(
+        'input-end-waits',
+        ['--test', 'input_ends'],
+        'a_silent_server_does_not_hold_a_call_its_input_has_ended',
+        'src/call.rs',
+        'reason = self.given_up() => Err(reason),',
+        'reason = std::future::pending() => Err(reason),',
+    ),
+    Fault(
+        'drop-half-closes',
+        ['--test', 'input_ends'],
+        'values_of_an_incomplete_answer_stand_and_nothing_more_is_waited_for',
+        'src/call.rs',
+        'Poll::Ready(None) => Poll::Pending,',
+        'Poll::Ready(None) => Poll::Ready(None),',
+    ),
+    Fault(
+        'unopened-is-local',
+        ['--test', 'input_ends'],
+        'a_value_that_cannot_be_sent_refuses_a_call_that_is_not_open_yet',
+        'src/call.rs',
+        '        LocalFailure::InputRejected(error) => Refusal::Input(error),\n',
+        '',
     ),
     Fault(
         'reflected-features-lost',
@@ -384,6 +433,201 @@ FAULTS = [
         'src/error.rs',
         '            if acts(c) {',
         '            if acts(c) && SHOWN == 0 {',
+    ),
+    # Values and descriptors: protojson.rs, editions.rs, descriptor.rs and imports.rs.
+    # a set may ask for any number of import lookups
+    Fault(
+        'import-work',
+        ['--lib'],
+        'a_set_that_would_take_too_much_work_is_not_covered',
+        'src/imports.rs',
+        'usize = 20_000_000',
+        'usize = usize::MAX',
+    ),
+    # a weak mark on no import comes to name an appended one
+    Fault(
+        'weak-mark',
+        ['--lib'],
+        'a_weak_mark_past_the_end_is_refused_though_imports_are_appended',
+        'src/imports.rs',
+        '            check_weak_places(file)?;',
+        '            let _ = check_weak_places(file);',
+    ),
+    # a file with a missing import refuses the whole set, or is used as if whole
+    Fault(
+        'missing-import',
+        ['--lib'],
+        'a_missing_file_refuses_only_the_methods_that_need_its_importer',
+        'src/editions.rs',
+        '        withhold(file, names);\n',
+        '',
+    ),
+    Fault(
+        'missing-import-used',
+        ['--lib'],
+        'a_missing_file_refuses_only_the_methods_that_need_its_importer',
+        'src/editions.rs',
+        '        mark = Some(INCOMPLETE);\n',
+        '',
+    ),
+    # one JSON name on two fields refuses a set protoc allows
+    Fault(
+        'shared-json-name',
+        ['--lib'],
+        'the_kinds_own_value_rows_pass',
+        'src/editions.rs',
+        '        while may_share &&',
+        '        while false && may_share &&',
+    ),
+    # an Editions field without presence sends and shows its default
+    Fault(
+        'implicit-presence',
+        ['--lib'],
+        'the_adapter_answers_as_protobuf_does',
+        'src/protojson.rs',
+        '            || editions::implicit(&field) && is_zero(value)\n',
+        '',
+    ),
+    # the bundled google.protobuf files are not added
+    Fault(
+        'bundled-files',
+        ['--lib'],
+        'the_kinds_own_value_rows_pass',
+        'src/descriptor.rs',
+        '    add_bundled(&mut file);\n',
+        '    let _ = add_bundled;\n',
+    ),
+    # a custom option in JSON content is an unknown member
+    Fault(
+        'custom-option',
+        ['--test', 'cross'],
+        'document_cases',
+        'src/descriptor.rs',
+        '    name.starts_with(\'[\')\n',
+        '    false && name.starts_with(\'[\')\n',
+    ),
+    # an x- member of a source is refused
+    Fault(
+        'x-member',
+        ['--test', 'cross'],
+        'document_cases',
+        'src/resolve.rs',
+        'Some(name) if name.starts_with("x-") => {}',
+        'Some(name) if name.starts_with("x-?") => {}',
+    ),
+    # a number a closed enum does not declare is sent
+    Fault(
+        'closed-enum',
+        ['--lib'],
+        'the_kinds_own_value_rows_pass',
+        'src/protojson.rs',
+        'if !declared && editions::closed(declaring)',
+        'if false && !declared && editions::closed(declaring)',
+    ),
+    # null under a field's second name counts as a value
+    Fault(
+        'null-second-name',
+        ['--lib'],
+        'the_kinds_own_value_rows_pass',
+        'src/protojson.rs',
+        '                        && (value.kind() != JsonKind::Null || takes_null(&field))\n',
+        '',
+    ),
+    # a message without its required field is sent and shown
+    Fault(
+        'required',
+        ['--lib'],
+        'the_kinds_own_value_rows_pass',
+        'src/protojson.rs',
+        '    if matches!(side, Settle::Sent | Settle::Received)\n',
+        '    if false\n',
+    ),
+    # null for a repeated Value is a list of one null
+    Fault(
+        'null-list',
+        ['--lib'],
+        'the_adapter_answers_as_protobuf_does',
+        'src/protojson.rs',
+        'if value.kind() == JsonKind::Null && matches!',
+        'if false && matches!',
+    ),
+    # 0 is no NullValue
+    Fault(
+        'null-value-0',
+        ['--lib'],
+        'the_adapter_answers_as_protobuf_does',
+        'src/protojson.rs',
+        '                Some(Ok(0)) if matches!',
+        '                Some(Ok(0)) if false && matches!',
+    ),
+    # 1e2 is a map key
+    Fault(
+        'map-key',
+        ['--lib'],
+        'the_kinds_own_value_rows_pass',
+        'src/protojson.rs',
+        '                        let key = map_key_number(&name)\n',
+        '                        let key = exact_numeral(&name)\n',
+    ),
+    # an Any without a type needs one
+    Fault(
+        'empty-any',
+        ['--lib'],
+        'the_kinds_own_value_rows_pass',
+        'src/protojson.rs',
+        '            JsonKind::Object if self.is_empty_any() =>',
+        '            JsonKind::Object if false && self.is_empty_any() =>',
+    ),
+    # a FieldMask path is changed on the way
+    Fault(
+        'mask-in',
+        ['--lib'],
+        'the_kinds_own_value_rows_pass',
+        'src/protojson.rs',
+        '            if text.contains(\'_\') {',
+        '            if false && text.contains(\'_\') {',
+    ),
+    Fault(
+        'mask-out',
+        ['--lib'],
+        'the_kinds_own_value_rows_pass',
+        'src/protojson.rs',
+        'mask.paths.iter().find(|path| !comes_back(path))',
+        'mask.paths.iter().find(|_| false)',
+    ),
+    # digits below a nanosecond are cut off, and nanoseconds out of range become seconds
+    Fault(
+        'nanoseconds-in',
+        ['--lib'],
+        'the_adapter_answers_as_protobuf_does',
+        'src/protojson.rs',
+        '.count() > 9 {',
+        '.count() > 99 {',
+    ),
+    Fault(
+        'nanoseconds-out',
+        ['--lib'],
+        'the_adapter_answers_as_protobuf_does',
+        'src/protojson.rs',
+        '                if !fits.contains(&raw.nanos) {',
+        '                if false && !fits.contains(&raw.nanos) {',
+    ),
+    # negative zero is left out of an answer, or sent with its sign
+    Fault(
+        'minus-zero-out',
+        ['--lib'],
+        'the_kinds_own_value_rows_pass',
+        'src/protojson.rs',
+        '            && negative_zero()\n',
+        '            && false && negative_zero()\n',
+    ),
+    Fault(
+        'minus-zero-in',
+        ['--lib'],
+        'the_adapter_answers_as_protobuf_does',
+        'src/protojson.rs',
+        'if zero { "0" } else { token }',
+        'if false && zero { "0" } else { token }',
     ),
 ]
 

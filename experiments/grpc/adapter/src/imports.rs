@@ -25,8 +25,8 @@ const OVER_BOUND: &str = "a descriptor set whose public imports, written out as 
      exceed this adapter's bound";
 const OVER_WORK: &str = "a descriptor set whose files import too many files that import many";
 
-/// Leaves an import that names no file in the set for the pool builder to refuse, and refuses
-/// a public mark on no import and files that import one another in a cycle.
+/// Skips an import that names no file in the set, of which [`crate::editions::lower`] leaves
+/// none, and refuses a public mark on no import and files that import one another in a cycle.
 pub(crate) fn make_direct(files: &mut [File]) -> Result<(), ResolveError> {
     let added = {
         let by_name: HashMap<&str, usize> = (files.iter().enumerate())
@@ -171,7 +171,10 @@ fn imports_first(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::descriptor;
+    use crate::{
+        descriptor,
+        editions::{Field, Message},
+    };
 
     /// `imports` marks a public import with `+`.
     fn file(name: &str, imports: &[&str]) -> File {
@@ -255,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn a_public_mark_on_no_import_and_a_missing_file_are_refused() {
+    fn a_public_mark_on_no_import_is_refused() {
         for place in [-1, 1] {
             let mut marked = file("a", &["b"]);
             marked.public_dependency = vec![place];
@@ -263,9 +266,53 @@ mod tests {
                 descriptor::build_files(vec![file("b", &[]), marked]).expect_err("no such import");
             assert!(matches!(error, ResolveError::Descriptor(_)), "{error}");
         }
-        let error =
-            descriptor::build_files(vec![file("a", &["+gone"])]).expect_err("a missing file");
-        assert!(error.to_string().contains("gone"), "{error}");
+    }
+
+    /// `middle` imports a file the set lacks, before the one it passes on to `top`. Its own
+    /// method is refused, and `top` still finds what `middle` made visible.
+    #[test]
+    fn a_missing_file_refuses_only_the_methods_that_need_its_importer() {
+        let declaring = |mut file: File, message: &str, of: &str| {
+            file.message_type = vec![Message {
+                name: Some(message.into()),
+                field: vec![Field {
+                    name: Some("held".into()),
+                    number: Some(1),
+                    label: Some(1),
+                    r#type: Some(11),
+                    type_name: Some(format!(".{of}")),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }];
+            file.service = vec![prost_types::ServiceDescriptorProto {
+                name: Some(format!("{message}Service")),
+                method: vec![prost_types::MethodDescriptorProto {
+                    name: Some("Get".into()),
+                    input_type: Some(format!(".{message}")),
+                    output_type: Some(format!(".{message}")),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }];
+            file
+        };
+        let pool = descriptor::build_files(vec![
+            declaring(file("base", &[]), "Base", "Base"),
+            declaring(file("middle", &["+gone", "+base"]), "Middle", "Gone"),
+            declaring(file("top", &["middle"]), "Top", "Base"),
+            declaring(file("other", &["middle"]), "Other", "Middle"),
+        ])
+        .expect("the rest of the set");
+        let usable = |selector: &str| {
+            descriptor::method(&pool, selector).and_then(|method| descriptor::check_range(&method))
+        };
+        assert_eq!(usable("BaseService/Get"), Ok(()));
+        assert_eq!(usable("TopService/Get"), Ok(()));
+        for selector in ["MiddleService/Get", "OtherService/Get"] {
+            let error = usable(selector).expect_err(selector);
+            assert!(error.to_string().contains("import"), "{error}");
+        }
     }
 
     /// Each layer's two files publicly import both files of the next, so the paths double with

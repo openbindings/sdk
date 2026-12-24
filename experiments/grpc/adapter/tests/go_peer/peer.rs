@@ -417,6 +417,15 @@ pub fn status(code: grpc_kind_trial::Code) -> Result<(), Failure> {
     })
 }
 
+/// The timeout ended the call. Either side may see it first (GRPC-P-58): this one, or the
+/// server, which then answers DEADLINE_EXCEEDED or, as grpc-go also does, only resets the
+/// stream with CANCEL.
+pub fn timed_out(ended: &Result<(), Failure>) -> bool {
+    *ended == local(LocalFailure::DeadlineElapsed)
+        || *ended == status(grpc_kind_trial::Code::DeadlineExceeded)
+        || *ended == no_status(NoStatus::Reset { code: 8 })
+}
+
 pub fn local(failure: LocalFailure) -> Result<(), Failure> {
     Err(Failure::Local(failure))
 }

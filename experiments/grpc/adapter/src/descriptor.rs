@@ -17,8 +17,8 @@ use crate::{
 const EMPTY_SYNTAX_SET: &str = "a descriptor set carrying a file with an explicitly empty syntax; \
      prost-reflect 0.16.5 cannot build it, so the whole set is withheld";
 
-/// The files under `google/protobuf/` that protobuf distributes, `descriptor.proto` of
-/// v35.0 among them. `tests/oracle/README.md` says how the copy was made.
+/// The files under `google/protobuf/` that protobuf v35.0 distributes with its compiler
+/// (GRPC-D-11). `tests/oracle/README.md` says how the copy was made.
 static BUNDLED: &[u8] = include_bytes!("google_protobuf.binpb");
 
 /// The bundled files, imports first.
@@ -80,7 +80,9 @@ pub(crate) fn encoded_files(content: JsonRef<'_>) -> Result<Vec<Vec<u8>>, crate:
 pub(crate) fn build_files(mut file: Vec<File>) -> Result<DescriptorPool, ResolveError> {
     check_syntax(&file)?;
     add_bundled(&mut file);
-    file.iter_mut().try_for_each(editions::lower)?;
+    let names = file.iter().map(|file| file.name().to_owned()).collect();
+    file.iter_mut()
+        .try_for_each(|file| editions::lower(file, &names))?;
     imports::make_direct(&mut file)?;
     DescriptorPool::decode(editions::Set { file }.encode_to_vec().as_slice())
         .map_err(|error| ResolveError::Descriptor(error.to_string()))
@@ -173,6 +175,10 @@ pub(crate) fn check_range(method: &MethodDescriptor) -> Result<(), ResolveError>
         None => Ok(()),
         Some(why) => Err(ResolveError::SchemaRange(format!("{name} {why}"))),
     };
+    refuse(
+        method.full_name(),
+        editions::withheld(&method.parent_service().parent_file()),
+    )?;
     let mut seen = HashSet::new();
     let mut pending = vec![method.input(), method.output()];
     while let Some(message) = pending.pop() {
@@ -184,7 +190,10 @@ pub(crate) fn check_range(method: &MethodDescriptor) -> Result<(), ResolveError>
             match field.kind() {
                 Kind::Message(nested) => pending.push(nested),
                 Kind::Enum(declared) => {
-                    refuse(declared.full_name(), editions::uncovered_enum(&declared))?;
+                    refuse(
+                        declared.full_name(),
+                        editions::withheld(&declared.parent_file()),
+                    )?;
                 }
                 _ => {}
             }

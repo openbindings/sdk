@@ -616,7 +616,12 @@ async fn a_large_schema_resolves_one_file_at_a_time() {
     )
     .await
     .expect("resolves");
-    assert_eq!(binding.method().parent_pool().files().len(), FILES);
+    // The bundled files are in every pool.
+    let pool = binding.method().parent_pool();
+    let reflected = pool
+        .files()
+        .filter(|file| !file.name().starts_with("google/protobuf/"));
+    assert_eq!(reflected.count(), FILES);
     assert_eq!(server.probe.streams(), (1, 0), "one stream");
 }
 

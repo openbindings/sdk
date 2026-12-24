@@ -9,6 +9,9 @@
 //! is recorded in the shared lifecycle, first writer wins, and is read once the
 //! channel drains.
 //!
+//! Only a caller who gives up the outputs aborts the driver. An input that ends the call
+//! asks the driver to stop, which first takes what has arrived.
+//!
 //! Server-first bidirectional startup: the undispatched request side sits behind a
 //! [`Gate`] that a bidirectional call's [`Outputs`] can also reach. Whichever handle
 //! first needs the RPC opens it, exactly once: a first value or `close()` as for
@@ -353,7 +356,9 @@ impl Drop for Outputs {
 }
 
 /// The input side of a client-streaming or bidirectional invocation. Close it to
-/// end input; dropping it unclosed cancels the RPC instead of half-closing.
+/// end input; dropping it unclosed cancels the RPC instead of half-closing. When a value that
+/// cannot be sent, or that drop, ends the call, the outputs first give the values that had
+/// arrived, and then the server's own end if its answer was complete.
 pub struct Inputs {
     request: MessageDescriptor,
     lookup: Option<Lookup>,
@@ -557,8 +562,8 @@ impl Inputs {
             return match message {
                 Ok(message) => messages.send(message).await.map_err(|_| SendError::Ended),
                 Err(unsent) => {
-                    // The RPC is in flight: no un-dispatch, only cancellation.
-                    self.shared.cancel(unsent.cancellation());
+                    // Dispatched. Whether the RPC is open yet, the driver knows.
+                    self.shared.give_up(unsent.cancellation());
                     self.state = InputState::Done;
                     Err(unsent.rejected())
                 }
@@ -597,7 +602,7 @@ impl Inputs {
 impl Drop for Inputs {
     fn drop(&mut self) {
         if !matches!(self.state, InputState::Done) {
-            self.shared.cancel(LocalFailure::InputAbandoned);
+            self.shared.give_up(LocalFailure::InputAbandoned);
         }
     }
 }
@@ -610,6 +615,8 @@ struct Shared {
     deadline: OnceLock<Option<Instant>>,
     /// Whether a terminal is recorded.
     over: watch::Sender<bool>,
+    /// Why the input ends the call, for the driver.
+    given_up: watch::Sender<Option<LocalFailure>>,
 }
 
 #[derive(Default)]
@@ -629,6 +636,7 @@ impl Shared {
             }),
             deadline: OnceLock::new(),
             over: watch::Sender::new(false),
+            given_up: watch::Sender::new(None),
         })
     }
     /// The invocation's instant, or `None` once it has passed.
@@ -643,6 +651,45 @@ impl Shared {
         // The sender is `self`, so waiting ends only with the value.
         let _ = self.over.subscribe().wait_for(|over| *over).await;
     }
+    /// The input ends the call for `reason`. What had arrived by then is the caller's
+    /// (GRPC-P-47, GRPC-P-52), so the driver ends it, without waiting for the server.
+    fn give_up(&self, reason: LocalFailure) {
+        if self.lock().driver.is_none() {
+            // Nothing dispatched.
+            return self.cancel(reason);
+        }
+        self.given_up.send_replace(Some(reason));
+    }
+    /// Once the input ends the call: why.
+    async fn given_up(&self) -> LocalFailure {
+        let mut given_up = self.given_up.subscribe();
+        // The sender is `self`, so waiting ends only with a reason.
+        let reason = given_up.wait_for(Option::is_some).await;
+        (reason.ok())
+            .and_then(|reason| reason.clone())
+            .unwrap_or(LocalFailure::InputAbandoned)
+    }
+    /// Why the call goes no further, if it does not.
+    fn stopped(&self, deadline: Instant) -> Option<LocalFailure> {
+        let late = || (Instant::now() >= deadline).then_some(LocalFailure::DeadlineElapsed);
+        self.given_up.borrow().clone().or_else(late)
+    }
+    /// `step`, or why the call goes no further if that comes first.
+    async fn within<T>(
+        &self,
+        deadline: Instant,
+        step: impl Future<Output = T>,
+    ) -> Result<T, LocalFailure> {
+        let step = async {
+            tokio::select! {
+                // What is there is taken.
+                biased;
+                done = step => Ok(done),
+                reason = self.given_up() => Err(reason),
+            }
+        };
+        (timeout_at(deadline, step).await).unwrap_or(Err(LocalFailure::DeadlineElapsed))
+    }
     fn lock(&self) -> MutexGuard<'_, SharedState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -654,15 +701,18 @@ impl Shared {
         state.driver = Some(tokio::spawn(driver).abort_handle());
         true
     }
-    /// Record the driver's terminal unless a cancellation came first, then end the
-    /// request stream with a reset rather than a half-close.
-    fn finish(&self, terminal: Event) {
-        let mut state = self.lock();
-        state.terminal.get_or_insert(terminal);
-        self.over.send_replace(true);
-        if let Some(stop) = state.stop_request.take() {
+    /// End the request stream with a reset rather than a half-close. The driver does so only
+    /// once it reads no more: our reset could take the place of the server's end.
+    fn stop_request(&self) {
+        if let Some(stop) = self.lock().stop_request.take() {
             let _ = stop.send(());
         }
+    }
+    /// Record the driver's terminal unless a cancellation came first.
+    fn finish(&self, terminal: Event) {
+        self.lock().terminal.get_or_insert(terminal);
+        self.over.send_replace(true);
+        self.stop_request();
     }
     /// Once a terminal is recorded the RPC is over: a late cancellation neither
     /// replaces it nor aborts a driver still delivering outputs received before it.
@@ -686,6 +736,14 @@ impl Shared {
             .clone()
             .unwrap_or(local(LocalFailure::Cancelled))
     }
+}
+
+/// What had arrived when the driver stopped. The caller gets it before the terminal.
+#[derive(Default)]
+struct Undelivered {
+    value: Option<JsonValue>,
+    /// The messages after it, still to be read.
+    messages: Vec<Bytes>,
 }
 
 /// A request item. `Abort` makes the encoder fail, which resets the HTTP/2 stream:
@@ -716,14 +774,12 @@ impl Stream for RequestStream {
         }
         match this.messages.poll_recv(cx) {
             Poll::Ready(Some(message)) => Poll::Ready(Some(Outgoing::Message(message))),
-            Poll::Ready(None) => {
+            Poll::Ready(None) if this.closed.load(Ordering::SeqCst) => {
                 this.done = true;
-                if this.closed.load(Ordering::SeqCst) {
-                    Poll::Ready(None)
-                } else {
-                    Poll::Ready(Some(Outgoing::Abort))
-                }
+                Poll::Ready(None)
             }
+            // Gone unclosed: `stop` follows, once the driver has read what arrived.
+            Poll::Ready(None) => Poll::Pending,
             Poll::Pending => Poll::Pending,
         }
     }
@@ -739,12 +795,36 @@ where
         shared.finish(refused(Refusal::DeadlineElapsed));
         return;
     };
-    let mut undelivered = Vec::new();
-    let terminal = exchange(target, messages, deadline, &events, &mut undelivered).await;
+    let mut undelivered = Undelivered::default();
+    let mut terminal = exchange(
+        &target,
+        messages,
+        deadline,
+        &events,
+        &shared,
+        &mut undelivered,
+    )
+    .await;
+    shared.stop_request();
+    let mut values = Vec::from_iter(undelivered.value);
+    for wire in undelivered.messages {
+        match read(&target, wire, deadline).await {
+            Ok(value) => values.push(value),
+            Err(failure) => {
+                // No time to ask the server what this message needs. A reason of this
+                // side's that ended the call before stays the reason.
+                let late = failure == LocalFailure::DeadlineElapsed;
+                if !(late && matches!(terminal, Event::Failed(Failure::Local(_)))) {
+                    terminal = local(failure);
+                }
+                break;
+            }
+        }
+    }
     // Recorded before the last delivery, so a handle dropped from here on cannot
     // replace it. The caller reads it once this sender drops.
     shared.finish(terminal);
-    for value in undelivered {
+    for value in values {
         if events.send(Event::Output(value)).await.is_err() {
             return;
         }
@@ -754,29 +834,30 @@ where
 /// Connects, sends the one RPC and reads it to its end. The connection is this RPC's
 /// alone and is given up on return, before the last value waits for the caller.
 ///
-/// Every wait on the peer is bounded by `deadline`. A wait on the caller is bounded by
-/// the same instant, but what has arrived by then stands: every whole message as a value
-/// (GRPC-P-47), and the status if the answer is complete (GRPC-P-52). `undelivered` then
-/// holds the outputs the caller has yet to take, which precede the terminal.
+/// Every wait is bounded by `deadline`, and ends when the input ends the call. What has
+/// arrived by then stands: every whole message as a value (GRPC-P-47), and the status if the
+/// answer is complete (GRPC-P-52). `undelivered` then holds the outputs the caller has yet to
+/// take, which precede the terminal.
 ///
 /// A single-response kind never waits on the caller. Its message is held until the final
 /// status and is read only on `OK` (GRPC-P-46, GRPC-P-47), so no failure ever follows its
 /// value, and any other status decides whatever the message was.
 async fn exchange<S>(
-    target: Target,
+    target: &Target,
     messages: S,
     deadline: Instant,
     events: &mpsc::Sender<Event>,
-    undelivered: &mut Vec<JsonValue>,
+    shared: &Shared,
+    undelivered: &mut Undelivered,
 ) -> Event
 where
     S: Stream<Item = Outgoing> + Send + 'static,
 {
     let single = matches!(target.shape, Shape::Unary | Shape::ClientStreaming);
-    let connection = match timeout_at(deadline, target.dial.connect()).await {
+    let connection = match shared.within(deadline, target.dial.connect()).await {
         Ok(Ok(connection)) => connection,
         Ok(Err(why)) => return refused(Refusal::NotConnected(why)),
-        Err(_) => return refused(Refusal::DeadlineElapsed),
+        Err(reason) => return unopened(reason),
     };
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
@@ -795,75 +876,83 @@ where
     let mut grpc = Grpc::with_origin(transport, target.dial.origin())
         .max_decoding_message_size(target.max_message_bytes)
         .max_encoding_message_size(target.max_message_bytes);
-    match timeout_at(deadline, grpc.ready()).await {
+    match shared.within(deadline, grpc.ready()).await {
         Ok(Ok(())) => {}
         Ok(Err(_)) => return refused(Refusal::NotConnected(ConnectFailure::Closed)),
-        Err(_) => return refused(Refusal::DeadlineElapsed),
+        Err(reason) => return unopened(reason),
+    }
+    if let Some(reason) = shared.stopped(deadline) {
+        return unopened(reason);
     }
     let call = grpc.streaming(request, target.path.clone(), WireCodec);
-    let mut responses = match timeout_at(deadline, call).await {
+    let mut responses = match shared.within(deadline, call).await {
         Ok(Ok(response)) => response.into_inner(),
         Ok(Err(_)) => return ended(observed.failure(0)),
-        Err(_) => return local(LocalFailure::DeadlineElapsed),
+        Err(reason) => return local(reason),
     };
     let mut held = None;
     let mut received = 0;
-    loop {
-        let Ok(next) = timeout_at(deadline, responses.message()).await else {
-            return local(LocalFailure::DeadlineElapsed);
-        };
-        let wire = match next {
-            Ok(Some(wire)) => wire,
-            end => {
-                let end = match end {
-                    Ok(_) => observed.end(received),
-                    Err(_) => observed.failure(received),
-                };
-                if !single || end != End::Completed {
-                    return ended(end);
-                }
-                let (Some(wire), 1) = (held, received) else {
-                    return local(LocalFailure::ResponseCardinality { received });
-                };
-                return match read(&target, wire, deadline).await {
-                    Ok(value) => {
-                        undelivered.push(value);
-                        Event::Completed
-                    }
-                    Err(failure) => local(failure),
-                };
-            }
+    // How the answer ended, or why this side reads no more of it.
+    let end = loop {
+        if let Some(reason) = shared.stopped(deadline) {
+            break Err(reason);
+        }
+        let wire = match shared.within(deadline, responses.message()).await {
+            Ok(Ok(Some(wire))) => wire,
+            Ok(Ok(None)) => break Ok(observed.end(received)),
+            Ok(Err(_)) => break Ok(observed.failure(received)),
+            Err(reason) => break Err(reason),
         };
         received += 1;
         if single {
-            // Further messages are only counted. The status is still to come, but a
-            // server that never stops sending must not outlast the deadline.
-            if received > 1 && Instant::now() >= deadline {
-                return local(LocalFailure::DeadlineElapsed);
-            }
+            // Further messages are only counted.
             held.get_or_insert(wire);
             continue;
         }
-        let value = match read(&target, wire, deadline).await {
-            Ok(value) => value,
-            Err(failure) => return local(failure),
+        let value = match shared
+            .within(deadline, read(target, wire.clone(), deadline))
+            .await
+        {
+            Ok(Ok(value)) => value,
+            Ok(Err(failure)) => return local(failure),
+            Err(reason) => {
+                undelivered.messages.push(wire);
+                break Err(reason);
+            }
         };
-        match timeout_at(deadline, events.reserve()).await {
+        match shared.within(deadline, events.reserve()).await {
             Ok(Ok(permit)) => permit.send(Event::Output(value)),
             Ok(Err(_)) => return local(LocalFailure::Cancelled),
-            Err(_) => {
-                let (rest, end) = arrived(&mut responses, &observed, received).await;
-                undelivered.push(value);
-                for wire in rest {
-                    match read(&target, wire, deadline).await {
-                        Ok(value) => undelivered.push(value),
-                        Err(failure) => return local(failure),
-                    }
-                }
-                return end.map_or(local(LocalFailure::DeadlineElapsed), ended);
+            Err(reason) => {
+                undelivered.value = Some(value);
+                break Err(reason);
             }
         }
+    };
+    let end = match end {
+        Ok(end) => end,
+        Err(reason) => {
+            let (rest, end) = arrived(&mut responses, &observed, received).await;
+            received += rest.len();
+            if single {
+                held = held.or(rest.into_iter().next());
+            } else {
+                undelivered.messages.extend(rest);
+            }
+            match end {
+                Some(end) => end,
+                None => return local(reason),
+            }
+        }
+    };
+    if !single || end != End::Completed {
+        return ended(end);
     }
+    let (Some(wire), 1) = (held, received) else {
+        return local(LocalFailure::ResponseCardinality { received });
+    };
+    undelivered.messages.push(wire);
+    Event::Completed
 }
 
 /// A response message as its value. The server is asked first for what the schema lacks.
@@ -885,8 +974,7 @@ async fn read(target: &Target, wire: Bytes, deadline: Instant) -> Result<JsonVal
 }
 
 /// What can be read of the answer without waiting: its whole messages, and how it ended,
-/// or `None` if it was not complete when the deadline passed. More than [`UNREAD`] cannot
-/// have arrived by then.
+/// or `None` if it is not complete. More than [`UNREAD`] cannot have arrived.
 async fn arrived(
     responses: &mut Streaming<Bytes>,
     observed: &Observed,
@@ -929,6 +1017,18 @@ fn ended(end: End) -> Event {
 /// How an invocation ends that opened no RPC.
 fn refused(refusal: Refusal) -> Event {
     Event::Failed(Failure::Refused(refusal))
+}
+
+/// As [`refused`], for what stopped the call: a value that cannot be sent refuses it as long
+/// as the RPC is not open (GRPC-P-41).
+fn unopened(reason: LocalFailure) -> Event {
+    refused(match reason {
+        LocalFailure::DeadlineElapsed => Refusal::DeadlineElapsed,
+        LocalFailure::InputRejected(error) => Refusal::Input(error),
+        LocalFailure::InputBound(bound) => Refusal::InputBound(bound),
+        LocalFailure::InputLookup(error) => Refusal::InputLookup(error),
+        reason => return local(reason),
+    })
 }
 
 fn local(failure: LocalFailure) -> Event {
