@@ -3,14 +3,14 @@
 //! is a failure without a status (GRPC-P-52). A call is sent again only when the peer said
 //! that it never processed it and nothing of an answer arrived (GRPC-P-59). The names
 //! G-362 to G-379 are the kind's vectors for the same questions.
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use grpc_kind_trial::{Code, Failure, Inputs, LocalFailure, NoStatus, Outputs, SendError};
 use tokio::time::sleep;
 
 use crate::peer::{
-    DEADLINE, GATHER, Log, MANY, ONE, Peer, TALK, bounded, item, local, no_status, output, rest,
-    start_gather, start_single, start_talk, status,
+    DEADLINE, GATHER, Log, MANY, ODD_ONE, ONE, Peer, TALK, bounded, item, local, no_status, output,
+    rest, start_gather, start_single, start_talk, status,
 };
 
 const SHORT: Duration = Duration::from_millis(300);
@@ -351,6 +351,30 @@ fn unusable(ended: &Result<(), Failure>) -> bool {
     )
 }
 
+/// Waiting for that status does not outlast the timeout, also when the messages nobody can
+/// use never stop.
+#[tokio::test]
+async fn a_single_answer_that_never_ends_stops_at_the_timeout() {
+    for args in [&[][..], &["-gzip-always"]] {
+        let mut peer = Peer::start(args).await;
+        let grant = peer.grant("recv 1;send 1000000 3000", 2 * SHORT);
+        let began = Instant::now();
+        let mut outputs = start_single(peer.call_with(ODD_ONE, &grant));
+        let (values, ended) = rest(&mut outputs).await;
+        let took = began.elapsed();
+        println!("caller: {args:?}: {ended:?} after {took:?}");
+        assert!(values.is_empty(), "{values:?}");
+        assert!(
+            ended == local(LocalFailure::DeadlineElapsed)
+                || ended == status(Code::DeadlineExceeded),
+            "{ended:?}"
+        );
+        assert!(took >= 2 * SHORT && took < 6 * SHORT, "{took:?}");
+        peer.event("done", |_| true).await;
+        assert_eq!(peer.finish().await.calls(), [ODD_ONE]);
+    }
+}
+
 /// In a stream the first message nobody can read ends the call when it arrives, and the
 /// peer, which would wait for ever, is told (GRPC-P-46).
 #[tokio::test]
@@ -365,6 +389,15 @@ async fn a_streamed_message_that_cannot_be_read_ends_the_call_at_once() {
             assert!(unusable(&ended), "{script}: {ended:?}");
             let reset = peer.event("rst", |_| true).await;
             assert_eq!(reset["code"], "CANCEL", "{script}");
+            assert_eq!(peer.finish().await.calls(), [method]);
+
+            // A status right behind it comes too late to decide.
+            let peer = raw().await;
+            let script = format!("recv 1;headers;message 1;{unread};trailers grpc-status=14");
+            let (_inputs, mut outputs) = begin(&peer, method, &script, DEADLINE).await;
+            let (values, ended) = rest(&mut outputs).await;
+            assert_eq!(values, [1], "{script}");
+            assert!(unusable(&ended), "{script}: {ended:?}");
             assert_eq!(peer.finish().await.calls(), [method]);
         }
     }
