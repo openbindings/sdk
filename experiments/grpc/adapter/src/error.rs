@@ -119,8 +119,6 @@ pub enum ReflectionFailure {
     /// source's status, and never a version signal. A request over the bound is not
     /// sent; a first one opens no stream.
     MessageBound(MessageBound),
-    /// An import the closure names could not be obtained.
-    MissingImport(String),
     /// Two different descriptors arrived under one file name.
     ConflictingFile(String),
     /// The reflected files import one another in a cycle.
@@ -150,7 +148,6 @@ impl fmt::Display for ReflectionFailure {
             Self::Protocol(why) => write!(f, "protocol: {why}"),
             Self::DeadlineElapsed => f.write_str("the grant's deadline elapsed"),
             Self::MessageBound(bound) => write!(f, "local bound: {bound}"),
-            Self::MissingImport(name) => write!(f, "import {name:?} could not be obtained"),
             Self::ConflictingFile(name) => write!(f, "two different descriptors for {name:?}"),
             Self::ImportCycle(name) => write!(f, "import cycle through {name:?}"),
             Self::ClosureBound { limit } => write!(f, "the closure exceeds {limit} files"),

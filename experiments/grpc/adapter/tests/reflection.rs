@@ -16,7 +16,7 @@ use grpc_kind_trial::{
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost::Message;
-use prost_types::{FileDescriptorProto, FileDescriptorSet};
+use prost_types::{DescriptorProto, FileDescriptorProto, FileDescriptorSet};
 use tokio::{net::TcpListener, sync::mpsc};
 use tokio_stream::{
     Stream,
@@ -30,7 +30,7 @@ use tonic::{
 };
 use tonic_reflection::{
     pb::v1::{
-        FileDescriptorResponse, ServerReflectionRequest, ServerReflectionResponse,
+        ErrorResponse, FileDescriptorResponse, ServerReflectionRequest, ServerReflectionResponse,
         server_reflection_request::MessageRequest,
         server_reflection_response::MessageResponse,
         server_reflection_server::{ServerReflection, ServerReflectionServer},
@@ -226,6 +226,10 @@ fn gate(
 /// A scripted `v1` reply, for answers the upstream server never gives.
 enum Reply {
     Files(Vec<FileDescriptorProto>),
+    /// An error response with this code. The stream goes on.
+    Error(Code),
+    /// The stream ends with this status instead of an answer.
+    End(Code),
     /// Report `held`, then hold the RPC until the client abandons it.
     Hang,
 }
@@ -273,6 +277,26 @@ impl ServerReflection for Scripted {
                         if replies.send(Ok(answer)).await.is_err() {
                             break;
                         }
+                    }
+                    Reply::Error(code) => {
+                        let error = ErrorResponse {
+                            error_code: code as i32,
+                            error_message: "synthetic".into(),
+                        };
+                        let answer = ServerReflectionResponse {
+                            valid_host: String::new(),
+                            original_request: None,
+                            message_response: Some(MessageResponse::ErrorResponse(error)),
+                        };
+                        if replies.send(Ok(answer)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Reply::End(code) => {
+                        if code != Code::Ok {
+                            let _ = replies.send(Err(Status::new(code, "synthetic"))).await;
+                        }
+                        return;
                     }
                     Reply::Hang => {
                         let _ = ends.send("held");
@@ -985,22 +1009,86 @@ async fn cancelled_or_failed_reflection_never_dispatches_the_call() {
     assert_eq!(server.end().await, "held");
     assert_eq!(server.end().await, "cancelled");
     assert_eq!((server.probe.streams(), server.probe.calls()), ((1, 0), 0));
+}
 
-    // An import the server cannot supply fails resolution.
+/// An import the server does not give, for whatever reason, is no fault by itself: only a
+/// method that needs a type from it is refused (GRPC-P-15, GRPC-P-17). A stream that ends over
+/// one import is no reason to give up on the next.
+#[tokio::test]
+async fn an_import_the_server_does_not_give_counts_only_where_it_is_needed() {
+    let refusals: [fn() -> Reply; 5] = [
+        || Reply::Error(Code::NotFound),
+        || Reply::Error(Code::Internal),
+        || Reply::End(Code::NotFound),
+        || Reply::End(Code::Ok),
+        // An answer, but not the file asked for.
+        || Reply::Files(Vec::new()),
+    ];
+    for (case, refuse) in refusals.into_iter().enumerate() {
+        // Asked for in this order.
+        let (absent, present) = ("local/b1/absent.proto", "local/b1/present.proto");
+        let mut stock = provided_set().file.remove(0);
+        stock.dependency.extend([absent.into(), present.into()]);
+        // `Lookup` needs neither. `Watch` returns a type of the file that is there, `Collect`
+        // one of the file that is not.
+        for method in &mut stock.service[0].method {
+            match method.name() {
+                "Watch" => method.output_type = Some(".local.b1.Present".into()),
+                "Collect" => method.output_type = Some(".local.b1.Absent".into()),
+                _ => {}
+            }
+        }
+        let other = FileDescriptorProto {
+            name: Some(present.into()),
+            package: Some("local.b1".into()),
+            syntax: Some("proto3".into()),
+            message_type: vec![DescriptorProto {
+                name: Some("Present".into()),
+                ..DescriptorProto::default()
+            }],
+            ..FileDescriptorProto::default()
+        };
+        let server = Loopback::scripted(move |request| match request {
+            MessageRequest::FileByFilename(name) if name == absent => refuse(),
+            MessageRequest::FileByFilename(name) if name == present => {
+                Reply::Files(vec![other.clone()])
+            }
+            _ => Reply::Files(vec![stock.clone()]),
+        })
+        .await;
+        let document = location_only(server.addr.port(), &[]);
+        let consent = reflecting(server.addr);
+        for key in ["lookup.rpc", "watch.rpc"] {
+            let binding = reflect(&document, key, &consent).await;
+            assert!(binding.is_ok(), "case {case}, {key}: {:?}", binding.err());
+        }
+        let refused = reflect(&document, "collect.rpc", &consent).await.err();
+        assert!(
+            matches!(refused, Some(ResolveError::SchemaRange(_))),
+            "case {case}: {refused:?}"
+        );
+        assert_eq!(server.probe.calls(), 0, "case {case}");
+    }
+}
+
+/// What this side does not allow still ends the lookup, also over an import nobody needs.
+#[tokio::test]
+async fn a_limit_of_this_side_is_not_an_import_the_server_lacks() {
     let absent = "local/b1/absent.proto";
     let mut stock = provided_set().file.remove(0);
     stock.dependency.push(absent.into());
-    let server = Loopback::scripted(move |_| Reply::Files(vec![stock.clone()])).await;
-    let error = reflect(
-        &location_only(server.addr.port(), &[]),
-        "lookup.rpc",
-        &reflecting(server.addr),
-    )
-    .await
-    .expect_err("refused");
+    let server = Loopback::scripted(move |request| match request {
+        MessageRequest::FileByFilename(_) => Reply::Hang,
+        _ => Reply::Files(vec![stock.clone()]),
+    })
+    .await;
+    let short = Grant::new(server.addr, Duration::from_millis(500))
+        .expect("grant")
+        .authorize_reflection();
+    let document = location_only(server.addr.port(), &[]);
+    let refused = reflect(&document, "lookup.rpc", &short).await.err();
     assert_eq!(
-        error,
-        ResolveError::Reflection(ReflectionFailure::MissingImport(absent.into()))
+        refused,
+        Some(ResolveError::Reflection(ReflectionFailure::DeadlineElapsed))
     );
-    assert_eq!((server.probe.streams(), server.probe.calls()), ((1, 0), 0));
 }

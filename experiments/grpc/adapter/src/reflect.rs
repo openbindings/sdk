@@ -494,8 +494,11 @@ pub(crate) struct Closure {
     files: BTreeMap<String, File>,
     /// The files' encoded size.
     bytes: usize,
-    /// Imports that no held file supplies.
+    /// Imports that no held file supplies, still to be asked for.
     missing: BTreeSet<String>,
+    /// Imports the server did not give when asked by name. They are no fault by themselves
+    /// (GRPC-P-15, GRPC-P-17), and are not asked for again.
+    absent: BTreeSet<String>,
     /// The full names of the services the files declare.
     services: BTreeSet<String>,
 }
@@ -519,12 +522,29 @@ impl Closure {
         }
     }
 
-    /// Fetch every import still missing, by name.
+    /// Ask once for every import still missing, by name. One the server does not give, for
+    /// whatever reason, stays out (GRPC-P-17). This side's own limits still end the work.
     pub(crate) async fn complete(&mut self, session: &mut Session<'_>) -> Result<(), Stopped> {
         while let Some(name) = self.missing.first().cloned() {
-            let found = self.fetch(session, Ask::File(name.clone())).await?;
-            if !found || !self.files.contains_key(&name) {
-                return Err(ReflectionFailure::MissingImport(name).into());
+            match self.fetch(session, Ask::File(name.clone())).await {
+                Ok(_) => {}
+                Err(Stopped::Failed(ResolveError::Reflection(
+                    ReflectionFailure::ErrorResponse { .. },
+                ))) => {}
+                // The stream ended. The next import is asked for on a new one.
+                Err(Stopped::Failed(ResolveError::Reflection(
+                    ReflectionFailure::Status { .. }
+                    | ReflectionFailure::NoStatus { .. }
+                    | ReflectionFailure::Protocol(_),
+                ))) => session.stream = None,
+                Err(stopped) => return Err(stopped),
+            }
+            if self.missing.remove(&name) {
+                // Each costs a request, as each file may.
+                if self.absent.len() >= MAX_FILES {
+                    return Err(ReflectionFailure::ClosureBound { limit: MAX_FILES }.into());
+                }
+                self.absent.insert(name);
             }
         }
         Ok(())
@@ -553,8 +573,10 @@ impl Closure {
             return Err(ReflectionFailure::ClosureBytes { limit: MAX_BYTES }.into());
         }
         self.missing.remove(&name);
+        self.absent.remove(&name);
         for import in &file.dependency {
-            if *import != name && !self.files.contains_key(import) {
+            let held = self.files.contains_key(import) || self.absent.contains(import);
+            if *import != name && !held {
                 self.missing.insert(import.clone());
             }
         }
@@ -568,9 +590,9 @@ impl Closure {
         Ok(())
     }
 
-    /// Every file after its imports, then the embedded path's pool builder. Missing
-    /// imports and import cycles are refused here; the builder refuses symbols
-    /// declared twice across files.
+    /// Every file after its imports, then the embedded path's pool builder. Import cycles
+    /// are refused here. The builder sets absent imports aside, and refuses symbols declared
+    /// twice across files.
     pub(crate) fn pool(&self) -> Result<DescriptorPool, ResolveError> {
         let file = ordered(&self.files)?.into_iter().cloned().collect();
         descriptor::build_files(file)
@@ -602,11 +624,11 @@ fn ordered(files: &BTreeMap<String, File>) -> Result<Vec<&File>, ResolveError> {
                 Some(true) => {}
                 Some(false) => return Err(ReflectionFailure::ImportCycle(import.clone()).into()),
                 None => {
-                    let file = files
-                        .get(import)
-                        .ok_or_else(|| ReflectionFailure::MissingImport(import.clone()))?;
-                    done.insert(import, false);
-                    path.push((import, file, 0));
+                    // One that is absent has no place in the order.
+                    if let Some(file) = files.get(import) {
+                        done.insert(import, false);
+                        path.push((import, file, 0));
+                    }
                 }
             }
         }

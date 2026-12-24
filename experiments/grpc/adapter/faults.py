@@ -227,6 +227,23 @@ FAULTS = [
         'if let Some(address_of) = &self.addresses {',
         'if let Some(address_of) = (self.addresses.as_ref()).filter(|at| at(&self.to).is_some()) {',
     ),
+    # an import the server does not give refuses every method, or ends the search
+    Fault(
+        'absent-import-refuses',
+        ['--test', 'reflection'],
+        'an_import_the_server_does_not_give_counts_only_where_it_is_needed',
+        'src/reflect.rs',
+        '                self.absent.insert(name);\n',
+        '                return Err(ReflectionFailure::Protocol("an import is missing").into());\n',
+    ),
+    Fault(
+        'ended-stream-is-asked-again',
+        ['--test', 'reflection'],
+        'an_import_the_server_does_not_give_counts_only_where_it_is_needed',
+        'src/reflect.rs',
+        '| ReflectionFailure::Protocol(_),\n                ))) => session.stream = None,',
+        '| ReflectionFailure::Protocol(_),\n                ))) => {}',
+    ),
     # the connection outlives its call
     Fault(
         'connection-kept',
