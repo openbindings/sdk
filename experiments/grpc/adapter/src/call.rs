@@ -1141,3 +1141,34 @@ impl Decoder for WireDecoder {
         Ok(Some(src.copy_to_bytes(src.remaining())))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A server that sees the end of the input takes it for complete, so an input dropped
+    /// unclosed never ends: it waits for the driver, and then aborts.
+    #[tokio::test]
+    async fn only_a_closed_input_ends_the_request() {
+        for closes in [false, true] {
+            let (sender, messages) = mpsc::channel(1);
+            let (stop, stopped) = oneshot::channel();
+            let mut request = pin!(RequestStream {
+                messages,
+                closed: Arc::new(AtomicBool::new(closes)),
+                stop: stopped,
+                done: false,
+            });
+            drop(sender);
+            let first = poll_fn(|cx| Poll::Ready(request.as_mut().poll_next(cx))).await;
+            if closes {
+                assert!(matches!(first, Poll::Ready(None)));
+                continue;
+            }
+            assert!(first.is_pending());
+            stop.send(()).expect("the request waits");
+            let last = poll_fn(|cx| request.as_mut().poll_next(cx)).await;
+            assert!(matches!(last, Some(Outgoing::Abort)));
+        }
+    }
+}

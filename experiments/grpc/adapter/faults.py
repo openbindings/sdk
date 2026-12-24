@@ -408,8 +408,8 @@ FAULTS = [
     ),
     Fault(
         'drop-half-closes',
-        ['--test', 'input_ends'],
-        'values_of_an_incomplete_answer_stand_and_nothing_more_is_waited_for',
+        ['--lib'],
+        'only_a_closed_input_ends_the_request',
         'src/call.rs',
         'Poll::Ready(None) => Poll::Pending,',
         'Poll::Ready(None) => Poll::Ready(None),',
@@ -578,8 +578,8 @@ FAULTS = [
         ['--test', 'adaptation'],
         'an_endless_stream_without_a_value_ends_at_the_deadline_or_when_cancelled',
         'src/call.rs',
-        '        let late = || (Instant::now() >= deadline).then_some(LocalFailure::DeadlineElapsed);',
-        '        let late = || None.filter(|_: &LocalFailure| Instant::now() >= deadline);',
+        '            Ok(Ok(None)) => continue,',
+        '            Ok(Ok(None)) => while let Ok(Some(_)) = responses.message().await {},',
     ),
     Fault(
         'reflected-features-lost',
