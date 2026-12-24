@@ -5,8 +5,8 @@
 //! Every route to one call is driven, supplied descriptors first, then reflection. The
 //! listener terminates TLS itself with the public test leaf (`localhost` and 127.0.0.1),
 //! so accepts, finished and failed handshakes, and RPCs are counted separately. Every
-//! listener is on this computer, and `localhost` is the only name looked up. That says
-//! nothing about real networks, public authorities or load balancers.
+//! listener is on this computer, and no name service is asked: `localhost` is this computer
+//! without one. That says nothing about real networks, public authorities or load balancers.
 //!
 //! `[record]` rows go to stderr (`-- --nocapture`) and carry each handshake failure as
 //! the server saw it. `fixtures/tls/make.sh` makes the certificates again.
@@ -669,10 +669,10 @@ async fn a_client_identity_reaches_the_server_that_asks_for_one() {
 // ---------------------------------------------------------------------------
 // Names
 
-/// The listener has 127.0.0.1 only. Where `localhost` is ::1 as well, the call also has
-/// to go on to the address that accepts.
+/// The listener has 127.0.0.1 only. `localhost` is ::1 first, so the call also has to go on
+/// to the address that accepts.
 #[tokio::test]
-async fn a_name_is_looked_up_verified_and_sent_as_the_authority() {
+async fn localhost_is_reached_verified_and_sent_as_the_authority() {
     for host in ["localhost", "LocalHost"] {
         for route in Route::ALL {
             let server = Listener::start(Peer::Grpc).await;

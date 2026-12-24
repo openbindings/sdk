@@ -897,7 +897,7 @@ FAULTS = [
     Fault(
         'authority',
         ['--test', 'tls'],
-        'a_name_is_looked_up_verified_and_sent_as_the_authority',
+        'localhost_is_reached_verified_and_sent_as_the_authority',
         'src/connect.rs',
         'format!("{scheme}://{}", self.to)',
         'format!("{scheme}://{}", self.to).to_ascii_lowercase()',
@@ -905,7 +905,7 @@ FAULTS = [
     Fault(
         'first-address-only',
         ['--test', 'tls'],
-        'a_name_is_looked_up_verified_and_sent_as_the_authority',
+        'localhost_is_reached_verified_and_sent_as_the_authority',
         'src/connect.rs',
         'let mut waiting = addresses.into_iter();',
         'let mut waiting = addresses.into_iter().take(1);',
