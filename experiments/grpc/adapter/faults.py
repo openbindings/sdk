@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""Deliberate faults in the adapter. Each is put in, the test that guards against it must
+run and fail, and the file is put back. Run the ordinary tests first: a test that already
+fails proves nothing here.
+
+    python3 faults.py [NAME ...]        all of them, or only those named
+
+Ends with 0 only if every fault was caught.
+"""
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import NamedTuple
+
+ADAPTER = Path(__file__).resolve().parent
+LIMIT = 300  # seconds for building and running one test
+
+
+class Fault(NamedTuple):
+    name: str
+    target: list[str]  # the test target, as cargo takes it
+    test: str  # the test that must fail
+    file: str
+    text: str  # must occur exactly once
+    faulty: str
+
+
+FAULTS = [
+    # tonic's own code is reported as if the server had sent it
+    Fault(
+        'tonics-status',
+        ['--test', 'outcomes'],
+        'an_end_the_server_gave_no_status_for_is_never_shown_as_one',
+        'src/call.rs',
+        '        Ok(Err(_)) => return ended(observed.failure(0)),',
+        '        Ok(Err(status)) => return Event::Failed(Failure::Status { code: status.code(), message: None }),',
+    ),
+    # any HTTP error is read as UNIMPLEMENTED, or none is
+    Fault(
+        'http-falls-back',
+        ['--test', 'outcomes'],
+        'an_end_without_a_status_is_never_a_version_signal',
+        'src/reflect.rs',
+        'NoStatus::NotGrpc { http_status: 404 }',
+        'NoStatus::NotGrpc { .. }',
+    ),
+    Fault(
+        '404-ends',
+        ['--test', 'outcomes'],
+        'v1alpha_is_asked_when_the_server_says_it_does_not_implement_v1',
+        'src/reflect.rs',
+        'NoStatus::NotGrpc { http_status: 404 }',
+        'NoStatus::NotGrpc { http_status: 599 }',
+    ),
+    Fault(
+        'words-are-a-status',
+        ['--test', 'outcomes'],
+        'an_end_the_server_gave_no_status_for_is_never_shown_as_one',
+        'src/bound.rs',
+        '        return None;\n    }\n    let number',
+        '        return Some(Code::Unknown);\n    }\n    let number',
+    ),
+    Fault(
+        'port-0',
+        ['--test', 'loopback'],
+        'locations_outside_the_three_dial_forms_are_refused',
+        'src/address.rs',
+        '            .filter(|port| *port != 0)\n',
+        '',
+    ),
+    # an answer this side cannot read counts as UNIMPLEMENTED, as tonic words it
+    Fault(
+        'gzip-falls-back',
+        ['--test', 'outcomes'],
+        'v1alpha_is_asked_when_the_server_says_it_does_not_implement_v1',
+        'src/reflect.rs',
+        '        End::Compressed => ReflectionFailure::Protocol("an answer is compressed"),',
+        '        End::Compressed => return Err(Stopped::Unimplemented),',
+    ),
+    # tonic gets to see details, message and encoding
+    Fault(
+        'unread-is-read',
+        ['--test', 'outcomes'],
+        'a_servers_status_keeps_its_code_and_message_and_withholds_the_response',
+        'src/bound.rs',
+        '        for name in UNREAD {',
+        '        for name in ["x-none"; UNREAD.len()] {',
+    ),
+    # a single response is handed over before the final status
+    Fault(
+        'not-withheld',
+        ['--test', 'outcomes'],
+        'a_servers_status_keeps_its_code_and_message_and_withholds_the_response',
+        'src/call.rs',
+        '        if single {\n            held = Some(value);\n            continue;\n        }\n',
+        '',
+    ),
+    Fault(
+        'half-a-message',
+        ['--test', 'outcomes'],
+        'a_response_this_side_cannot_read_is_its_own_failure',
+        'src/bound.rs',
+        '            self.observed.lock().partial = true;',
+        '',
+    ),
+    # the connection outlives its call
+    Fault(
+        'connection-kept',
+        ['--test', 'connection'],
+        'a_call_that_ends_leaves_no_connection_whatever_ends_it',
+        'src/call.rs',
+        '    let left = deadline.saturating_duration_since(Instant::now());',
+        '    let connection = std::mem::ManuallyDrop::new(connection);\n    let left = deadline.saturating_duration_since(Instant::now());',
+    ),
+    Fault(
+        'no-linger-end',
+        ['--test', 'sockets'],
+        'a_peer_that_stops_reading_cannot_keep_the_socket_of_a_cancelled_call',
+        'src/connect.rs',
+        'tokio::time::sleep(LINGER).await;',
+        'std::future::pending::<()>().await;',
+    ),
+    Fault(
+        'asks-every-time',
+        ['--test', 'lookup'],
+        'a_type_the_server_does_not_have_cannot_be_sent',
+        'src/lookup.rs',
+        '            asked.extend(missing);\n',
+        '',
+    ),
+    Fault(
+        'input-not-searched',
+        ['--test', 'lookup'],
+        'a_type_an_input_names_is_asked_for_once',
+        'src/lookup.rs',
+        '    let mut pending = vec![(Slot::One(root.clone()), value.view())];',
+        "    let mut pending = Vec::<(Slot, JsonRef<'_>)>::new();\n    let _ = (root, value);",
+    ),
+    Fault(
+        'response-not-searched',
+        ['--test', 'lookup'],
+        'a_type_only_a_response_names_is_asked_for',
+        'src/lookup.rs',
+        '    let mut pending = vec![(root.clone(), wire.clone())];',
+        '    let mut pending = Vec::<(MessageDescriptor, Bytes)>::new();\n    let _ = (root, wire);',
+    ),
+    Fault(
+        'range-not-checked',
+        ['--test', 'lookup'],
+        'a_number_nobody_declares_is_left_out',
+        'src/lookup.rs',
+        '(descriptor.extension_ranges()).any(|range| range.contains(&number))',
+        'number > 0',
+    ),
+    Fault(
+        'lookup-outlives-call',
+        ['--test', 'lookup'],
+        'a_server_that_does_not_answer_holds_neither_the_call_nor_a_connection',
+        'src/call.rs',
+        '() = self.shared.over() => return Err(SendError::Ended),',
+        '() = std::future::pending::<()>() => return Err(SendError::Ended),',
+    ),
+    Fault(
+        '32-files',
+        ['--test', 'reflection'],
+        'a_large_schema_resolves_one_file_at_a_time',
+        'src/reflect.rs',
+        'const MAX_FILES: usize = 4096;',
+        'const MAX_FILES: usize = 32;',
+    ),
+    Fault(
+        'bare-target-forgets-tls',
+        ['--test', 'tls'],
+        'a_replaced_target_is_reached_over_the_tls_its_source_requires',
+        'src/host.rs',
+        '(Some(Scheme::Tls), None) => Ok(Some(Scheme::Tls))',
+        '(Some(Scheme::Tls), None) => Ok(None)',
+    ),
+    Fault(
+        'target-in-the-clear',
+        ['--test', 'tls'],
+        'a_replaced_target_is_reached_over_the_tls_its_source_requires',
+        'src/host.rs',
+        'Err(Refusal::TransportConflict),\n        (_, scheme)',
+        'Ok(Some(Scheme::Plaintext)),\n        (_, scheme)',
+    ),
+    Fault(
+        'name-does-not-elect',
+        ['--lib'],
+        'a_name_to_verify_elects_tls',
+        'src/tls.rs',
+        ' || self.name.is_some()',
+        '',
+    ),
+    Fault(
+        'space-kept',
+        ['--lib'],
+        'a_metadata_value_that_might_not_arrive_as_given_is_refused',
+        'src/host.rs',
+        "            || value.starts_with(' ')\n",
+        '',
+    ),
+    # a failed TLS handshake is followed by plaintext
+    Fault(
+        'downgrade',
+        ['--test', 'tls'],
+        'a_plaintext_peer_is_never_answered_in_plaintext',
+        'src/connect.rs',
+        '                let stream = TlsConnector::from(tls.config.clone())\n                    .connect(tls.name.clone(), tcp)\n                    .await\n                    .map_err(|error| tls_failure(&error))?;',
+        '                let Ok(stream) = TlsConnector::from(tls.config.clone())\n                    .connect(tls.name.clone(), tcp)\n                    .await\n                else {\n                    return handshake(reach(self.addresses().await?).await?).await;\n                };',
+    ),
+    Fault(
+        'no-alpn-check',
+        ['--test', 'tls'],
+        'a_verified_peer_that_does_not_select_h2_is_sent_nothing',
+        'src/connect.rs',
+        'stream.get_ref().1.alpn_protocol() != Some(H2)',
+        'stream.get_ref().1.alpn_protocol() == Some(b"never")',
+    ),
+    # the granted name to verify is ignored
+    Fault(
+        'name-ignored',
+        ['--test', 'tls'],
+        'a_certificate_for_another_name_ends_in_the_handshake',
+        'src/tls.rs',
+        'match (&self.name, host) {',
+        "match (&None::<ServerName<'static>>, host) {",
+    ),
+    Fault(
+        'identity-ignored',
+        ['--test', 'tls'],
+        'a_client_identity_reaches_the_server_that_asks_for_one',
+        'src/tls.rs',
+        'let mut config = match &self.identity {',
+        'let mut config = match &None::<Arc<CertifiedKey>> {',
+    ),
+    # the authority is not what the location says
+    Fault(
+        'authority',
+        ['--test', 'tls'],
+        'a_name_is_looked_up_verified_and_sent_as_the_authority',
+        'src/connect.rs',
+        'format!("{scheme}://{}", self.to)',
+        'format!("{scheme}://{}", self.to).to_ascii_lowercase()',
+    ),
+    Fault(
+        'first-address-only',
+        ['--test', 'tls'],
+        'a_name_is_looked_up_verified_and_sent_as_the_authority',
+        'src/connect.rs',
+        'let mut waiting = addresses.into_iter();',
+        'let mut waiting = addresses.into_iter().take(1);',
+    ),
+    Fault(
+        'no-conflict',
+        ['--test', 'tls'],
+        'a_plaintext_election_beside_tls_is_refused_before_any_dial',
+        'src/host.rs',
+        '    if tls && grant.plaintext {',
+        '    if tls && grant.plaintext && scheme.is_none() {',
+    ),
+    Fault(
+        'text-unescaped',
+        ['--lib'],
+        'a_status_message_is_shown_on_one_line_bounded_and_without_acting',
+        'src/error.rs',
+        '            if acts(c) {',
+        '            if acts(c) && SHOWN == 0 {',
+    ),
+]
+
+
+def caught(fault: Fault) -> str | None:
+    """Why the fault was not caught, or None."""
+    path = ADAPTER / fault.file
+    original = path.read_bytes()
+    text = original.decode()
+    if text.count(fault.text) != 1:
+        return f"its place occurs {text.count(fault.text)} times in {fault.file}"
+    try:
+        path.write_text(text.replace(fault.text, fault.faulty), newline="")
+        command = ["cargo", "test", "--locked", *fault.target, "--", fault.test]
+        run = subprocess.run(
+            command, cwd=ADAPTER, capture_output=True, text=True, timeout=LIMIT
+        )
+    except subprocess.TimeoutExpired:
+        return f"no result after {LIMIT} s"
+    finally:
+        path.write_bytes(original)
+    if run.returncode and re.search(
+        rf"^test (\S+::)?{fault.test} .*FAILED$|^    (\S+::)?{fault.test}$",
+        run.stdout,
+        re.MULTILINE,
+    ):
+        return None
+    output = (run.stdout + run.stderr).splitlines()
+    return "\n".join([f"{fault.test} did not run and fail", *output[-40:]])
+
+
+def main() -> int:
+    wanted = sys.argv[1:]
+    unknown = {*wanted} - {fault.name for fault in FAULTS}
+    if unknown:
+        sys.exit(f"no such fault: {', '.join(sorted(unknown))}")
+    missed = 0
+    for fault in FAULTS:
+        if wanted and fault.name not in wanted:
+            continue
+        why = caught(fault)
+        missed += why is not None
+        print(f"{'MISSED' if why else 'caught'}  {fault.name}: {why or fault.test}", flush=True)
+    print(f"{missed} missed")
+    return int(missed > 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

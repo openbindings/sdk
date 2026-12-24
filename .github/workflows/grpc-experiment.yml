@@ -1,0 +1,109 @@
+# The gRPC experiment on Linux and Windows. ci.yml does not build experiments/.
+name: gRPC experiment
+
+on:
+  push:
+    branches: ['claude/grpc-**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # One build folder: the crates share most of what they build.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  # For Windows without NASM. The objects are part of the locked aws-lc-sys crate.
+  AWS_LC_SYS_PREBUILT_NASM: '1'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: experiments/grpc
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Read Rust toolchain
+        id: rust-version
+        working-directory: .
+        run: sed -n 's/^channel = "\(.*\)"$/version=\1/p' rust-toolchain.toml >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master
+        with:
+          toolchain: ${{ steps.rust-version.outputs.version }}
+          components: rustfmt, clippy
+      - name: Install protoc
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            choco install protoc --yes --no-progress
+          else
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends protobuf-compiler
+          fi
+          protoc --version
+      # Every step below runs for every crate, also after a failure.
+      - name: Format
+        run: |
+          status=0
+          for crate in adapter bridge protobuf-shared; do
+            (cd "$crate" && cargo fmt --check) || status=1
+          done
+          exit "$status"
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          for crate in adapter bridge protobuf-shared; do
+            (cd "$crate" && cargo clippy --locked --all-targets -- -D warnings) || status=1
+          done
+          exit "$status"
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          for crate in adapter bridge protobuf-shared; do
+            (cd "$crate" && cargo test --locked --no-fail-fast) || status=1
+          done
+          exit "$status"
+
+  faults:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: experiments/grpc/adapter
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Read Rust toolchain
+        id: rust-version
+        working-directory: .
+        run: sed -n 's/^channel = "\(.*\)"$/version=\1/p' rust-toolchain.toml >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master
+        with:
+          toolchain: ${{ steps.rust-version.outputs.version }}
+      - name: Install protoc
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends protobuf-compiler
+      # A test that fails anyway would seem to catch its fault.
+      - name: The tests pass without a fault
+        run: cargo test --locked
+      - name: Each deliberate fault fails its test
+        run: python3 faults.py

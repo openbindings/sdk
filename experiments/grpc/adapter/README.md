@@ -230,6 +230,10 @@ cargo test --locked
 The first build fetches the locked crates and the pinned SDK revision. Once they are fetched,
 add `--offline`. The tests bind 127.0.0.1 only.
 
+`python3 faults.py` puts each of a list of deliberate faults into the code, one at a time, and
+passes only if the test that guards against it then fails. The workflow `grpc-experiment.yml`
+runs the tests on Linux and Windows and the faults on Linux.
+
 ### Enum values behind public imports
 
 A file sees what it imports and everything those imports pass on with `import public`, over any
