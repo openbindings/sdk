@@ -81,8 +81,8 @@ pub(crate) fn build_files(mut file: Vec<File>) -> Result<DescriptorPool, Resolve
     check_syntax(&file)?;
     add_bundled(&mut file);
     file.iter_mut().try_for_each(editions::lower)?;
-    undeclared::set_aside(&mut file);
-    imports::make_direct(&mut file)?;
+    let found = undeclared::set_aside(&mut file);
+    imports::make_direct(&mut file, &found)?;
     DescriptorPool::decode(editions::Set { file }.encode_to_vec().as_slice())
         .map_err(|error| ResolveError::Descriptor(error.to_string()))
 }
