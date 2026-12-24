@@ -159,19 +159,19 @@ GIVEN_UP = {
     ),
 }
 faults.FAULTS += [
-    faults.Fault(f"{name}-{number}", ["--test", target], test, file, text, faulty)
-    for name, file, text, faulty in [
+    faults.Fault(f"{name}-{number}", ["--test", target], test, file, text, faulty, also)
+    for name, file, text, faulty, also in [
         (
             "given-up-is-finished",
             "../adapter/src/call.rs",
-            "return Poll::Ready(Some(Outgoing::Abort));",
-            "return Poll::Ready(None);",
+            *faults.LOOKS_COMPLETE[1:],
         ),
         (
             "given-up-is-an-error",
             "../adapter/src/connect.rs",
             "h2::Reason::CANCEL",
             "h2::Reason::INTERNAL_ERROR",
+            (),
         ),
     ]
     for number, (target, test) in enumerate(

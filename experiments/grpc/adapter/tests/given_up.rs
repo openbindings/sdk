@@ -1,0 +1,348 @@
+//! What a server gets when the caller ends a call whose input is still open, as the frames on
+//! the wire have it: `RST_STREAM` with CANCEL, and never `END_STREAM`, by which a server would
+//! take half an input for all of it. An HTTP/2 library may hide the one behind the other, so
+//! the bytes are read before any library sees them.
+//! Loopback 127.0.0.1 only, against a peer that answers as scripted.
+use std::{
+    io,
+    net::SocketAddr,
+    pin::Pin,
+    sync::{Arc, Mutex},
+    task::{Context, Poll, ready},
+    time::Duration,
+};
+
+use grpc_kind_trial::{
+    Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, Outputs, SendError,
+};
+use openbindings::{JsonValue, validate_document};
+use prost::bytes::Bytes;
+use tokio::{
+    io::{AsyncRead, AsyncWrite, ReadBuf},
+    net::{TcpListener, TcpStream},
+    sync::oneshot,
+    time::timeout,
+};
+use tonic::codegen::http::{HeaderMap, HeaderValue, Response};
+
+const EMBEDDED: &str = include_str!("fixtures/stock.obi.json");
+/// The bound on every wait here, far below the long deadline.
+const PATIENCE: Duration = Duration::from_secs(5);
+const LONG: Duration = Duration::from_secs(60);
+const SHORT: Duration = Duration::from_secs(1);
+/// The note "a".
+const NOTE: &[u8] = b"\0\0\0\0\x03\x0a\x01a";
+
+/// How the input side of a stream ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// `END_STREAM`, on DATA or HEADERS: the input is complete.
+    Finished,
+    /// `RST_STREAM` with this code.
+    Reset(u32),
+}
+const CANCEL: End = End::Reset(8);
+
+/// The frames a client sends (RFC 9113, 4.1), of which only the ends are kept.
+#[derive(Default)]
+struct Wire {
+    unread: Vec<u8>,
+    greeted: bool,
+    ends: Vec<End>,
+}
+
+impl Wire {
+    fn read(&mut self, bytes: &[u8]) {
+        const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+        self.unread.extend_from_slice(bytes);
+        if !self.greeted {
+            if self.unread.len() < PREFACE.len() {
+                return;
+            }
+            assert!(self.unread.starts_with(PREFACE), "HTTP/2");
+            self.unread.drain(..PREFACE.len());
+            self.greeted = true;
+        }
+        while let [a, b, c, kind, flags, _, _, _, _, rest @ ..] = self.unread.as_slice() {
+            let length = u32::from_be_bytes([0, *a, *b, *c]) as usize;
+            let Some(payload) = rest.get(..length) else {
+                return;
+            };
+            match kind {
+                0 | 1 if flags & 1 == 1 => self.ends.push(End::Finished),
+                3 => {
+                    let code = payload.try_into().expect("four bytes");
+                    self.ends.push(End::Reset(u32::from_be_bytes(code)));
+                }
+                _ => {}
+            }
+            self.unread.drain(..9 + length);
+        }
+    }
+}
+
+/// The peer's socket. What it reads is recorded first.
+struct Tap {
+    socket: TcpStream,
+    wire: Arc<Mutex<Wire>>,
+}
+
+impl AsyncRead for Tap {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buffer.filled().len();
+        ready!(Pin::new(&mut self.socket).poll_read(cx, buffer))?;
+        let mut wire = self.wire.lock().expect("no panic");
+        wire.read(&buffer.filled()[before..]);
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for Tap {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.socket).poll_write(cx, bytes)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.socket).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.socket).poll_shutdown(cx)
+    }
+}
+
+/// How far the peer answers. It never ends the input side itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    Nothing,
+    Headers,
+    /// Headers and one note.
+    Note,
+    /// The whole answer, with status OK.
+    Whole,
+}
+
+struct Peer {
+    addr: SocketAddr,
+    /// Fires when the answer is sent.
+    answered: oneshot::Receiver<()>,
+    /// Every end of the input side, once the connection is closed.
+    ends: oneshot::Receiver<Vec<End>>,
+}
+
+/// The peer of one call: it reads one message and answers.
+async fn peer(answer: Answer) -> Peer {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+    let addr = listener.local_addr().expect("address");
+    let (sent, answered) = oneshot::channel();
+    let (gone, ends) = oneshot::channel();
+    tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.expect("a connection");
+        let wire = Arc::new(Mutex::new(Wire::default()));
+        let tap = Tap {
+            socket,
+            wire: wire.clone(),
+        };
+        let mut connection = h2::server::handshake(tap).await.expect("HTTP/2");
+        let (request, mut respond) = (connection.accept().await)
+            .expect("a request")
+            .expect("readable");
+        let (over, mut hold) = oneshot::channel::<()>();
+        let rpc = tokio::spawn(async move {
+            let mut request = request.into_body();
+            request.data().await.expect("a message").expect("readable");
+            let mut stream = (answer != Answer::Nothing).then(|| {
+                let mut head = Response::new(());
+                let grpc = HeaderValue::from_static("application/grpc");
+                head.headers_mut().insert("content-type", grpc);
+                respond.send_response(head, false).expect("headers")
+            });
+            if let Some(stream) = &mut stream {
+                if matches!(answer, Answer::Note | Answer::Whole) {
+                    (stream.send_data(Bytes::from_static(NOTE), false)).expect("data");
+                }
+                if answer == Answer::Whole {
+                    let mut trailers = HeaderMap::new();
+                    trailers.insert("grpc-status", HeaderValue::from_static("0"));
+                    stream.send_trailers(trailers).expect("trailers");
+                }
+            }
+            let _ = sent.send(());
+            // Dropped earlier, any of these could end the stream from this side.
+            let _ = (&mut hold).await;
+            drop((request, respond, stream));
+        });
+        // Runs the connection, until the client closes it.
+        while let Some(Ok(_)) = connection.accept().await {}
+        drop(over);
+        rpc.await.expect("no panic");
+        let ends = std::mem::take(&mut wire.lock().expect("no panic").ends);
+        let _ = gone.send(ends);
+    });
+    Peer {
+        addr,
+        answered,
+        ends,
+    }
+}
+
+/// What the caller does to give the call up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    Cancel,
+    DropOutputs,
+    DropInputs,
+    /// A later value that does not fit the request message.
+    Unfit,
+    /// Nothing: the time is over.
+    Deadline,
+}
+const WAYS: [Way; 5] = [
+    Way::Cancel,
+    Way::DropOutputs,
+    Way::DropInputs,
+    Way::Unfit,
+    Way::Deadline,
+];
+
+fn json(text: &str) -> JsonValue {
+    JsonValue::parse(text).expect("test JSON")
+}
+
+fn start(addr: SocketAddr, deadline: Duration) -> (Inputs, Outputs) {
+    let text = EMBEDDED.replace("PORT", &addr.port().to_string());
+    let document = (validate_document(text.as_bytes()).expect("supported version"))
+        .conformant()
+        .expect("a conformant OBI");
+    let binding = GrpcBinding::resolve(&document.binding("exchange.rpc").expect("binding"))
+        .expect("resolves");
+    let grant = Grant::new(addr, deadline).expect("grant");
+    match binding.authorize(&grant).expect("authorized") {
+        Interaction::Bidirectional(call) => call.start(),
+        other => panic!("not bidirectional: {other:?}"),
+    }
+}
+
+async fn last(outputs: &mut Outputs) -> Event {
+    loop {
+        match timeout(PATIENCE, outputs.next()).await.expect("in time") {
+            Event::Output(_) => {}
+            end => return end,
+        }
+    }
+}
+
+/// The ends of the input side of a call that is given up when the peer has answered so far.
+async fn given_up(answer: Answer, way: Way) -> Vec<End> {
+    let peer = peer(answer).await;
+    let deadline = if way == Way::Deadline { SHORT } else { LONG };
+    let (mut inputs, mut outputs) = start(peer.addr, deadline);
+    let first = json(r#"{"text":"x"}"#);
+    inputs.send(&first).await.expect("sent");
+    (timeout(PATIENCE, peer.answered).await)
+        .expect("in time")
+        .expect("the peer runs");
+    if answer == Answer::Note {
+        let note = timeout(PATIENCE, outputs.next()).await.expect("in time");
+        assert!(matches!(note, Event::Output(_)), "{note:?}");
+    }
+    // The input side stays with the caller, unclosed, unless dropping it is the way.
+    let mut held = Some(inputs);
+    match way {
+        Way::Cancel => outputs.cancel(),
+        Way::DropInputs => held = None,
+        Way::Unfit => {
+            let inputs = held.as_mut().expect("held");
+            let sent = inputs.send(&json(r#"{"nobody declares this":1}"#)).await;
+            assert!(matches!(sent, Err(SendError::Rejected(_))), "{sent:?}");
+        }
+        Way::DropOutputs | Way::Deadline => {}
+    }
+    if way != Way::DropOutputs {
+        let end = last(&mut outputs).await;
+        let right = match (way, &end) {
+            (_, Event::Failed(Failure::Local(why))) => match way {
+                Way::Cancel => *why == LocalFailure::Cancelled,
+                Way::DropInputs => *why == LocalFailure::InputAbandoned,
+                Way::Unfit => matches!(why, LocalFailure::InputRejected(_)),
+                Way::Deadline => *why == LocalFailure::DeadlineElapsed,
+                Way::DropOutputs => false,
+            },
+            _ => false,
+        };
+        assert!(right, "{answer:?}, {way:?}: {end:?}");
+    }
+    drop(outputs);
+    let ends = (timeout(PATIENCE, peer.ends).await)
+        .expect("the connection is given up")
+        .expect("the peer runs");
+    drop(held);
+    ends
+}
+
+async fn every_way(ways: &[Way]) {
+    for answer in [Answer::Nothing, Answer::Headers, Answer::Note] {
+        for &way in ways {
+            let ends = given_up(answer, way).await;
+            assert_eq!(ends, [CANCEL], "{answer:?}, {way:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_call_given_up_is_one_reset_on_the_wire_and_never_a_finished_input() {
+    every_way(&WAYS).await;
+}
+
+/// The same with the connection on another thread than the call, where it may send at any
+/// moment what the call has queued.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_given_up_is_never_a_finished_input_on_several_threads_either() {
+    every_way(&WAYS).await;
+    for _ in 0..20 {
+        // Without the one that waits for its time.
+        every_way(&WAYS[..4]).await;
+    }
+}
+
+/// A server may answer in full and still read. What the caller did not finish is not finished
+/// by that either.
+#[tokio::test]
+async fn an_answer_does_not_finish_an_input_that_is_still_open() {
+    let peer = peer(Answer::Whole).await;
+    let (mut inputs, mut outputs) = start(peer.addr, LONG);
+    let first = json(r#"{"text":"x"}"#);
+    inputs.send(&first).await.expect("sent");
+    let end = last(&mut outputs).await;
+    assert!(matches!(end, Event::Completed), "{end:?}");
+    let ends = (timeout(PATIENCE, peer.ends).await)
+        .expect("the connection is given up")
+        .expect("the peer runs");
+    assert_eq!(ends, [CANCEL]);
+}
+
+/// The other side of it: this record does see an input that the caller finished.
+#[tokio::test]
+async fn an_input_the_caller_closed_is_finished_on_the_wire() {
+    let peer = peer(Answer::Note).await;
+    let (mut inputs, mut outputs) = start(peer.addr, LONG);
+    let first = json(r#"{"text":"x"}"#);
+    inputs.send(&first).await.expect("sent");
+    inputs.close().expect("closed");
+    let note = timeout(PATIENCE, outputs.next()).await.expect("in time");
+    assert!(matches!(note, Event::Output(_)), "{note:?}");
+    // Nothing ends the call but its caller, so that the end of the input is on its way.
+    let quiet = timeout(SHORT, outputs.next()).await;
+    assert!(quiet.is_err(), "{quiet:?}");
+    drop(outputs);
+    let ends = (timeout(PATIENCE, peer.ends).await)
+        .expect("the connection is given up")
+        .expect("the peer runs");
+    assert_eq!(ends.first(), Some(&End::Finished), "{ends:?}");
+}
