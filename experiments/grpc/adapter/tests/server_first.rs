@@ -22,6 +22,7 @@ use grpc_kind_trial::{
     Code, Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, Outputs, Refusal,
     SendError,
 };
+use h2::Reason;
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use tokio::{
     net::TcpListener,
@@ -32,6 +33,10 @@ use tokio_stream::{
     wrappers::{ReceiverStream, TcpListenerStream},
 };
 use tonic::{Request, Response, Status, Streaming, transport::Server};
+
+#[path = "input_end/mod.rs"]
+mod input_end;
+use input_end::{Telling, reset};
 
 mod b1 {
     include!(concat!(env!("OUT_DIR"), "/local.b1.rs"));
@@ -78,13 +83,16 @@ enum Script {
     GreetThenAbort,
 }
 
+/// Given up, and never a half-close.
+const GIVEN_UP: End = End::Reset(Some(Reason::CANCEL));
+
 /// How the peer saw the request stream end, under any script that reads it.
 #[derive(Debug, PartialEq, Eq)]
 enum End {
     /// A half-close.
     Eof,
-    /// A reset or other error: never a clean end of input.
-    Reset,
+    /// A reset or other error: never a clean end of input. With the code of the reset.
+    Reset(Option<Reason>),
     /// The peer ended the RPC on `fail`.
     Failed,
 }
@@ -202,7 +210,7 @@ impl Stock for Service {
                         let _ = replies.send(Ok(received)).await;
                     }
                     Ok(None) => break End::Eof,
-                    Err(_) => break End::Reset,
+                    Err(status) => break End::Reset(reset(&status)),
                 }
             };
             let _ = ends.send(end);
@@ -246,7 +254,7 @@ impl Peer {
         });
         tokio::spawn(
             Server::builder()
-                .add_service(service)
+                .add_service(Telling(service))
                 .serve_with_incoming(incoming),
         );
         Self {
@@ -426,7 +434,7 @@ async fn authorized_start_opens_nothing_until_output_demand() {
         failure(bounded(outputs.next()).await),
         Failure::Local(LocalFailure::InputAbandoned)
     );
-    assert_eq!(peer.end().await, End::Reset);
+    assert_eq!(peer.end().await, GIVEN_UP);
     assert!(peer.take_received().is_empty());
     assert_eq!(peer.take_authorization(), [Some(TOKEN.to_owned())]);
 }
@@ -538,7 +546,7 @@ async fn after_demand_a_bad_value_cancels_once_and_resets() {
         matches!(rejected, Failure::Local(LocalFailure::InputRejected(_))),
         "{rejected:?}"
     );
-    assert_eq!(peer.end().await, End::Reset, "never a half-close");
+    assert_eq!(peer.end().await, GIVEN_UP, "never a half-close");
     assert_eq!(
         bounded(inputs.send(&note_value("late"))).await,
         Err(SendError::Closed)
@@ -554,7 +562,7 @@ async fn after_demand_a_bad_value_cancels_once_and_resets() {
         matches!(rejected, Failure::Local(LocalFailure::InputBound(_))),
         "{rejected:?}"
     );
-    assert_eq!(peer.end().await, End::Reset);
+    assert_eq!(peer.end().await, GIVEN_UP);
 
     settle().await;
     assert!(peer.take_received().is_empty(), "nothing rejected was sent");
@@ -602,7 +610,7 @@ async fn first_value_while_held(
     assert_eq!(failure(bounded(outputs.next()).await), terminal, "final");
     assert_eq!(
         peer.end().await,
-        End::Reset,
+        GIVEN_UP,
         "{script:?}: reset while held, never a half-close"
     );
     assert_eq!(
@@ -697,7 +705,7 @@ async fn half_close_and_cancellation_around_demand() {
         failure(bounded(outputs.next()).await),
         Failure::Local(LocalFailure::Cancelled)
     );
-    assert_eq!(peer.end().await, End::Reset);
+    assert_eq!(peer.end().await, GIVEN_UP);
     drop(inputs);
 
     // Cancel before demand: nothing is ever opened, by either handle.

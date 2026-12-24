@@ -85,10 +85,11 @@ async fn next(outputs: &mut Outputs) -> Event {
 
 /// `M { s: "a" }`.
 const A: &[u8] = b"\x0a\x01a";
-/// Ends only at a limit: the first never returns, the second asks for a text of 1 GB.
+/// Ends only at a limit of the evaluator: the first never returns, the second asks for a text
+/// larger than its memory. JSONata itself ends one above 10 million characters with an error.
 const ENDLESS: [&str; 2] = [
     "($again := function($n) { $again($n + 1) }; $again(0))",
-    "$pad('secret', 1000000000)",
+    "$pad('secret', 9000000)",
 ];
 
 /// GRPC-P-72: an evaluation that goes past a bound fails, and as any failure of `input` and

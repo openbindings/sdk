@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deliberate faults in the adapter. Each is put in, the test that guards against it must
+"""Deliberate faults in the adapter. Each is put in, every test that guards against it must
 run and fail, and the file is put back. The tests run once without a fault before that: one
 that does not pass then proves nothing, so its faults are not tried and count as not proven.
 
@@ -21,11 +21,27 @@ LIMIT = 300  # seconds for building and running one test
 class Fault(NamedTuple):
     name: str
     target: list[str]  # the test target, as cargo takes it
-    test: str  # the test that must fail
+    test: str  # the test that must fail, or several with spaces between: all of them must
     file: str
     text: str  # must occur exactly once
     faulty: str
 
+
+# Every test that sees a server's side of an input the caller gave up.
+GIVEN_UP = ['--test', 'bounds', '--test', 'loopback', '--test', 'server_first']
+GIVEN_UP_TESTS = ' '.join(
+    [
+        'an_over_bound_later_input_is_not_sent_and_cancels_the_rpc',
+        'cancel_after_reply_cancels_the_rpc',
+        'dropping_unclosed_input_cancels_rather_than_half_closes',
+        'later_input_that_does_not_unmarshal_cancels_the_rpc',
+        'a_bad_first_value_before_response_headers_cancels_once_and_resets',
+        'a_bad_first_value_before_the_greeting_cancels_once_and_resets',
+        'after_demand_a_bad_value_cancels_once_and_resets',
+        'authorized_start_opens_nothing_until_output_demand',
+        'half_close_and_cancellation_around_demand',
+    ]
+)
 
 FAULTS = [
     # tonic's own code is reported as if the server had sent it
@@ -175,6 +191,24 @@ FAULTS = [
         'src/connect.rs',
         'h2::Reason::CANCEL',
         'h2::Reason::INTERNAL_ERROR',
+    ),
+    # the same, for every end of an open input
+    Fault(
+        'given-up-with-another-code',
+        GIVEN_UP,
+        GIVEN_UP_TESTS,
+        'src/connect.rs',
+        'h2::Reason::CANCEL',
+        'h2::Reason::INTERNAL_ERROR',
+    ),
+    # an input that was given up looks complete
+    Fault(
+        'given-up-looks-complete',
+        GIVEN_UP,
+        GIVEN_UP_TESTS,
+        'src/call.rs',
+        'return Poll::Ready(Some(Outgoing::Abort));',
+        'return Poll::Ready(None);',
     ),
     # the connection outlives its call
     Fault(
@@ -429,6 +463,15 @@ FAULTS = [
         'src/resolve.rs',
         '        adaptation.fits(&method.input())?;\n',
         '',
+    ),
+    # the pool holds a second field of one JSON name under another
+    Fault(
+        'shared-json-name-missed',
+        ['--test', 'adaptation'],
+        'the_kinds_rows_hold',
+        'src/adapt.rs',
+        'editions::json_name(field).0 == slot',
+        'field.json_name() == slot',
     ),
     Fault(
         'two-slots-one-field',
@@ -822,7 +865,7 @@ FAULTS = [
 @functools.cache
 def clean(target: tuple[str, ...]) -> str:
     """What the tests of a target say without a fault."""
-    command = ["cargo", "test", "--locked", *target]
+    command = ["cargo", "test", "--locked", "--no-fail-fast", *target]
     try:
         run = subprocess.run(
             command, cwd=ADAPTER, capture_output=True, text=True, timeout=LIMIT
@@ -838,8 +881,9 @@ def clean(target: tuple[str, ...]) -> str:
 
 def green(target: list[str], test: str) -> bool:
     """Whether the test runs and passes without a fault. Ask before a fault is put in."""
-    lines = re.findall(rf"^test (?:\S+::)?{test} .*", clean(tuple(target)), re.MULTILINE)
-    return bool(lines) and all(line.endswith("... ok") for line in lines)
+    out = clean(tuple(target))
+    runs = [re.findall(rf"^test (?:\S+::)?{name} .*", out, re.MULTILINE) for name in test.split()]
+    return all(lines and all(line.endswith("... ok") for line in lines) for lines in runs)
 
 
 def caught(fault: Fault) -> str | None:
@@ -851,7 +895,8 @@ def caught(fault: Fault) -> str | None:
         return f"its place occurs {text.count(fault.text)} times in {fault.file}"
     try:
         path.write_text(text.replace(fault.text, fault.faulty), newline="")
-        command = ["cargo", "test", "--locked", *fault.target, "--", fault.test]
+        names = fault.test.split()
+        command = ["cargo", "test", "--locked", "--no-fail-fast", *fault.target, "--", *names]
         run = subprocess.run(
             command, cwd=ADAPTER, capture_output=True, text=True, timeout=LIMIT
         )
@@ -859,14 +904,17 @@ def caught(fault: Fault) -> str | None:
         return f"no result after {LIMIT} s"
     finally:
         path.write_bytes(original)
-    if run.returncode and re.search(
-        rf"^test (\S+::)?{fault.test} .*FAILED$|^    (\S+::)?{fault.test}$",
-        run.stdout,
-        re.MULTILINE,
-    ):
+    unmoved = [
+        name
+        for name in names
+        if not re.search(
+            rf"^test (\S+::)?{name} .*FAILED$|^    (\S+::)?{name}$", run.stdout, re.MULTILINE
+        )
+    ]
+    if run.returncode and not unmoved:
         return None
     output = (run.stdout + run.stderr).splitlines()
-    return "\n".join([f"{fault.test} did not run and fail", *output[-40:]])
+    return "\n".join([f"{', '.join(unmoved)} did not run and fail", *output[-40:]])
 
 
 def main() -> int:

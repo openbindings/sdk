@@ -253,6 +253,10 @@ All of these are refused before dispatch unless noted:
   still gets every value that arrived, 10,573 messages of 9 bytes in the measured case, and then
   `NoStatus::SmallFrames`, never an end that looks complete. h2 has a setting that would lift the
   limit, `data_frame_budget`, but hyper does not offer it.
+- **A server built with tonic sees a cancelled input as ended.** The adapter resets a call that is given
+  up with CANCEL, gRPC's code for it, and tonic's server gives its handler that as the ordinary end of
+  the request stream, whichever client cancelled. A server that must not act on an incomplete upload
+  needs a last message that says it is complete.
 - Compressed messages are not read. No compression is offered.
 - Reflection asks for one file at a time, so a server that never sends imports along costs
   one round trip for each.

@@ -16,6 +16,7 @@ use grpc_kind_trial::{
     GrpcBinding, Interaction, LocalFailure, Refusal, ResolveError, SendError, ServerStreaming,
     Shape, Unary,
 };
+use h2::Reason;
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use tokio::{net::TcpListener, sync::mpsc};
 use tokio_stream::{
@@ -23,6 +24,10 @@ use tokio_stream::{
     wrappers::{ReceiverStream, TcpListenerStream},
 };
 use tonic::{Request, Response, Status, Streaming, transport::Server};
+
+#[path = "input_end/mod.rs"]
+mod input_end;
+use input_end::{Telling, reset};
 
 mod b1 {
     include!(concat!(env!("OUT_DIR"), "/local.b1.rs"));
@@ -111,6 +116,7 @@ impl Stock for StockService {
                         }
                     }
                     Ok(None) => break "half-closed",
+                    Err(status) if reset(&status) == Some(Reason::CANCEL) => break "cancelled",
                     Err(_) => break "reset",
                 }
             };
@@ -143,7 +149,7 @@ impl Loopback {
         };
         tokio::spawn(
             Server::builder()
-                .add_service(StockServer::new(service))
+                .add_service(Telling(StockServer::new(service)))
                 .serve_with_incoming(TcpListenerStream::new(listener)),
         );
         Self {
@@ -364,7 +370,7 @@ async fn cancel_after_reply_cancels_the_rpc() {
         Event::Failed(Failure::Local(LocalFailure::Cancelled))
     ));
     // The server sees a reset, never a half-close it could mistake for complete input.
-    assert_ne!(server.exchange_end().await, "half-closed");
+    assert_eq!(server.exchange_end().await, "cancelled");
     drop(inputs);
 }
 
@@ -399,7 +405,7 @@ async fn dropping_unclosed_input_cancels_rather_than_half_closes() {
         outputs.next().await,
         Event::Failed(Failure::Local(LocalFailure::InputAbandoned))
     ));
-    assert_ne!(server.exchange_end().await, "half-closed");
+    assert_eq!(server.exchange_end().await, "cancelled");
 }
 
 #[tokio::test]
@@ -478,7 +484,7 @@ async fn later_input_that_does_not_unmarshal_cancels_the_rpc() {
         outputs.next().await,
         Event::Failed(Failure::Local(LocalFailure::InputRejected(_)))
     ));
-    assert_ne!(server.exchange_end().await, "half-closed");
+    assert_eq!(server.exchange_end().await, "cancelled");
 }
 
 // ---------------------------------------------------------------------------
