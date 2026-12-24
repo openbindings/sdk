@@ -2,13 +2,17 @@ use crate::ComparisonFailureKind as FailureKind;
 use crate::{
     ComparisonFailure as Failure, ComparisonLimits, Decision, SchemaInput, Unresolved,
     budget::Attempt,
-    normalize::{get_value as get, is, outside},
+    normalize::{get as shared_value, get_value as get, is, outside},
     value::{
         self, Object, Value,
         membership::{Membership, contains_sorted},
     },
 };
-use std::{cmp::Ordering, fmt};
+use std::{
+    cmp::Ordering,
+    fmt,
+    sync::{Arc, LazyLock},
+};
 
 mod finite;
 
@@ -116,6 +120,13 @@ impl Comparison {
     /// The deciding profile keyword, when a decision is present.
     pub fn finding(&self) -> Option<&'static str> {
         self.decision().map(Decision::keyword)
+    }
+    /// Storage the answer keeps once it is returned.
+    pub(crate) fn retained_bytes(&self) -> usize {
+        self.reason
+            .as_ref()
+            .map_or(0, String::len)
+            .saturating_add(self.decision().map_or(0, Decision::retained_bytes))
     }
     fn compatible() -> Self {
         Self {
@@ -240,6 +251,12 @@ fn array<'a>(map: &'a Object, key: &str) -> &'a [Value] {
         _ => &[],
     }
 }
+/// What an absent member schema admits, as one target every position shares.
+fn unconstrained() -> &'static Value {
+    static TOP: LazyLock<Value> =
+        LazyLock::new(|| Value::Shared(Arc::new(Value::Object(Object::new()))));
+    &TOP
+}
 fn properties(map: &Object) -> Option<&Object> {
     match get(map, "properties") {
         Some(Value::Object(map)) => Some(map),
@@ -347,6 +364,26 @@ fn walk_position(
     coverage: bool,
     attempt: &mut Attempt<'_>,
 ) -> Result<Comparison, Failure> {
+    let (Value::Shared(t), Value::Shared(c)) = (target, candidate) else {
+        return decide(direction, target, candidate, depth, coverage, attempt);
+    };
+    if let Some(known) = attempt.known_comparison(direction, (t, c), depth, coverage)? {
+        return Ok(known);
+    }
+    let (height, answer) = attempt.within(depth, |attempt| {
+        decide(direction, target, candidate, depth, coverage, attempt)
+    })?;
+    attempt.keep_comparison(direction, (t, c), height, coverage, &answer)?;
+    Ok(answer)
+}
+fn decide(
+    direction: Direction,
+    target: &Value,
+    candidate: &Value,
+    depth: usize,
+    coverage: bool,
+    attempt: &mut Attempt<'_>,
+) -> Result<Comparison, Failure> {
     attempt.depth(depth)?;
     if value::equal(target, candidate, depth, attempt)? {
         return Ok(Comparison::compatible());
@@ -398,7 +435,7 @@ fn walk_position(
     // A union covers whole counterparts. In particular a nominally untyped
     // flowing union must not fail the plain receiver's type after coverage.
     if coverage && (union(flow).is_some() || union(accepts).is_some()) {
-        return unions(direction, t, c, depth, attempt);
+        return unions(direction, target, candidate, depth, attempt);
     }
     let flowing_value = if input { target } else { candidate };
     let mut result = compare_constraints(direction, t, c, flowing_value, depth, attempt)?;
@@ -463,13 +500,12 @@ fn compare_containers(
         } else if zero_items(flow, attempt)? {
             Comparison::compatible()
         } else {
-            let top = Value::Object(Object::new());
             nested(
                 Step::Items,
                 recurse(
                     direction,
-                    get(flow, "items").unwrap_or(&top),
-                    get(accepts, "items").unwrap_or(&top),
+                    shared_value(flow, "items").unwrap_or(unconstrained()),
+                    shared_value(accepts, "items").unwrap_or(unconstrained()),
                     depth + 1,
                     attempt,
                 )?,
@@ -638,10 +674,9 @@ fn objects(
             );
         }
     }
-    let top = Value::Object(Object::new());
     let (fp, rp) = (properties(flow), properties(accepts));
-    let fa = get(flow, "additionalProperties").unwrap_or(&top);
-    let ra = get(accepts, "additionalProperties").unwrap_or(&top);
+    let fa = shared_value(flow, "additionalProperties").unwrap_or(unconstrained());
+    let ra = shared_value(accepts, "additionalProperties").unwrap_or(unconstrained());
     let skipped = get(accepts, "patternProperties").is_some();
     let mut fi = fp.into_iter().flat_map(|m| m.iter()).peekable();
     let mut ri = rp.into_iter().flat_map(|m| m.iter()).peekable();
@@ -1217,19 +1252,20 @@ fn common_type_failure(
 }
 fn unions(
     direction: Direction,
-    t: &Object,
-    c: &Object,
+    target: &Value,
+    candidate: &Value,
     depth: usize,
     attempt: &mut Attempt<'_>,
 ) -> Result<Comparison, Failure> {
     let input = direction == Direction::Input;
     let (flow, accepts, side, other) = if input {
-        (t, c, "target", "candidate")
+        (target, candidate, "target", "candidate")
     } else {
-        (c, t, "candidate", "target")
+        (candidate, target, "candidate", "target")
     };
-    let flow_whole = Value::Object(copy_map(flow, depth, attempt)?);
-    let receiver_whole = Value::Object(copy_map(accepts, depth, attempt)?);
+    let flow_whole = whole(flow, depth, attempt)?;
+    let receiver_whole = whole(accepts, depth, attempt)?;
+    let (flow, accepts) = (object(flow)?, object(accepts)?);
     let variants = union(flow).unwrap_or_else(|| std::slice::from_ref(&flow_whole));
     let choices = union(accepts).unwrap_or_else(|| std::slice::from_ref(&receiver_whole));
     let flow_siblings = if union(flow).is_some() {
@@ -1317,6 +1353,21 @@ fn unions(
         fold(&mut result, comparison);
     }
     Ok(result)
+}
+/// One side of a union comparison without its definitions. It meets every
+/// variant of the other side, so it is shared like a referenced target.
+fn whole(value: &Value, depth: usize, attempt: &mut Attempt<'_>) -> Result<Value, Failure> {
+    if let Value::Shared(target) = value
+        && let Value::Object(map) = &**target
+        && get(map, "$defs").is_none()
+    {
+        return Ok(Value::Shared(target.clone()));
+    }
+    let mark = attempt.allocation_mark();
+    let map = copy_map(object(value)?, depth, attempt)?;
+    attempt.allocate(size_of::<Value>() + 2 * size_of::<usize>())?;
+    attempt.hold_since(mark);
+    Ok(Value::Shared(Arc::new(Value::Object(map))))
 }
 fn copy_map(map: &Object, depth: usize, attempt: &mut Attempt<'_>) -> Result<Object, Failure> {
     let mut result = Object::new();

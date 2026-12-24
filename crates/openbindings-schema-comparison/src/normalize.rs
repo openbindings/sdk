@@ -23,6 +23,8 @@ pub(crate) fn get<'a, T>(map: &'a BTreeMap<Name, T>, text: &str) -> Option<&'a T
     }
     map.get(&key[..text.len()])
 }
+/// The value under a keyword. A lookup that must know a target it has met
+/// before uses [`get`], which keeps it shared.
 pub(crate) fn get_value<'a>(map: &'a Object, text: &str) -> Option<&'a Value> {
     get(map, text).map(Value::view)
 }
@@ -1011,7 +1013,17 @@ pub(crate) fn top_keyword(
         return Ok(matches!(value,Value::Array(v) if v.is_empty()));
     }
     if is(key, "items") || is(key, "additionalProperties") {
-        return top(value, depth + 1, attempt);
+        // Both can name one target, so what it admits is decided once.
+        let Value::Shared(target) = value else {
+            return top(value, depth + 1, attempt);
+        };
+        if let Some(known) = attempt.known_top(target, depth + 1)? {
+            return Ok(known);
+        }
+        let (height, answer) =
+            attempt.within(depth + 1, |attempt| top(value, depth + 1, attempt))?;
+        attempt.keep_top(target, height, answer);
+        return Ok(answer);
     }
     Ok(false)
 }

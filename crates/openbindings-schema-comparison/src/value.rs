@@ -304,7 +304,25 @@ fn equal_in(
     targets: Option<&Targets<'_>>,
     attempt: &mut Attempt<'_>,
 ) -> Result<bool, Failure> {
-    attempt.scratch(|attempt| equal_scratch(left, right, depth, targets, attempt))
+    let decide = |attempt: &mut Attempt<'_>| {
+        attempt.scratch(|attempt| equal_scratch(left, right, depth, targets, attempt))
+    };
+    // A shared target has no free back-reference or unresolved cycle. The
+    // same allocation denotes the same closed form even across input sides,
+    // and two of them compare alike wherever they meet.
+    let (Value::Shared(a), Value::Shared(b)) = (left, right) else {
+        return decide(attempt);
+    };
+    if std::sync::Arc::ptr_eq(a, b) {
+        attempt.depth(depth)?;
+        return Ok(true);
+    }
+    if let Some(known) = attempt.known_equal((a, b), depth)? {
+        return Ok(known);
+    }
+    let (height, answer) = attempt.within(depth, decide)?;
+    attempt.keep_equal((a, b), height, answer);
+    Ok(answer)
 }
 fn equal_scratch(
     left: &Value,
@@ -314,13 +332,6 @@ fn equal_scratch(
     attempt: &mut Attempt<'_>,
 ) -> Result<bool, Failure> {
     attempt.depth(depth)?;
-    // A shared target has no free back-reference or unresolved cycle. The
-    // same allocation denotes the same closed form even across input sides.
-    if let (Value::Shared(a), Value::Shared(b)) = (left, right)
-        && std::sync::Arc::ptr_eq(a, b)
-    {
-        return Ok(true);
-    }
     Ok(match (left.view(), right.view()) {
         (Value::Recursive(a, av), Value::Recursive(b, bv)) => {
             let frame = Targets {

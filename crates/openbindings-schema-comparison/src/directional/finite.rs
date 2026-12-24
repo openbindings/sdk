@@ -1,5 +1,11 @@
 //! The profile's literal inclusion proof. Refusal here is no counterexample.
 use super::*;
+use std::collections::BTreeMap;
+
+/// Whether a shared receiver accepts one part of the authored value, by their
+/// addresses, with how far below its position deciding it went. Both outlive
+/// the check of that value, which brings the two together along many paths.
+type Known = BTreeMap<(usize, usize), (usize, bool)>;
 
 pub(super) fn inclusion(
     flow: &Object,
@@ -24,7 +30,7 @@ pub(super) fn inclusion(
     // Prepare root membership once, retaining n log n work for finite sets.
     let checker = Literal::new(receiver, source.len(), depth, attempt)?;
     for value in source {
-        if !attempt.scratch(|attempt| checker.accepts(value, depth, attempt))? {
+        if !attempt.scratch(|attempt| checker.accepts(value, depth, &mut Known::new(), attempt))? {
             return Ok(false);
         }
     }
@@ -32,6 +38,8 @@ pub(super) fn inclusion(
 }
 
 struct Literal<'a> {
+    // The address of a shared receiver.
+    shared: Option<usize>,
     map: Option<&'a Object>,
     membership: Option<Membership<'a>>,
     only_finite: bool,
@@ -67,7 +75,12 @@ impl<'a> Literal<'a> {
         let only_finite = map.is_some_and(|map| {
             constraints(map).all(|(key, _)| is(key, "const") || is(key, "enum"))
         });
+        let shared = match schema {
+            Value::Shared(target) => Some(Arc::as_ptr(target).addr()),
+            _ => None,
+        };
         Ok(Self {
+            shared,
             map,
             membership,
             only_finite,
@@ -78,6 +91,31 @@ impl<'a> Literal<'a> {
         &self,
         value: &Value,
         depth: usize,
+        known: &mut Known,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<bool, Failure> {
+        let Some(shared) = self.shared else {
+            return self.decide(value, depth, known, attempt);
+        };
+        let key = (std::ptr::from_ref(value).addr(), shared);
+        attempt.work(known.len().saturating_add(1).ilog2() as usize + 1)?;
+        if let Some(&(height, accepted)) = known.get(&key)
+            && attempt.reaches(depth, height)
+        {
+            return Ok(accepted);
+        }
+        let (height, accepted) =
+            attempt.within(depth, |attempt| self.decide(value, depth, known, attempt))?;
+        attempt.allocate(3 * size_of::<((usize, usize), (usize, bool))>())?;
+        known.insert(key, (height, accepted));
+        Ok(accepted)
+    }
+
+    fn decide(
+        &self,
+        value: &Value,
+        depth: usize,
+        known: &mut Known,
         attempt: &mut Attempt<'_>,
     ) -> Result<bool, Failure> {
         attempt.depth(depth)?;
@@ -116,17 +154,17 @@ impl<'a> Literal<'a> {
                 if !length(map, "minItems", "maxItems", values.len(), attempt)? {
                     return Ok(false);
                 }
-                if let Some(items) = get(map, "items") {
+                if let Some(items) = shared_value(map, "items") {
                     let checker = Self::new(items, values.len(), depth + 1, attempt)?;
                     for value in values {
-                        if !checker.accepts(value, depth + 1, attempt)? {
+                        if !checker.accepts(value, depth + 1, known, attempt)? {
                             return Ok(false);
                         }
                     }
                 }
                 true
             }
-            Value::Object(values) => object_members(map, values, depth, attempt)?,
+            Value::Object(values) => object_members(map, values, depth, known, attempt)?,
             _ => true,
         };
         if !accepted {
@@ -134,7 +172,12 @@ impl<'a> Literal<'a> {
         }
         if let Some(Value::Union(variants)) = get(map, "anyOf") {
             for variant in variants {
-                if Self::new(variant, 1, depth + 1, attempt)?.accepts(value, depth + 1, attempt)? {
+                if Self::new(variant, 1, depth + 1, attempt)?.accepts(
+                    value,
+                    depth + 1,
+                    known,
+                    attempt,
+                )? {
                     return Ok(true);
                 }
             }
@@ -204,6 +247,7 @@ fn object_members(
     map: &Object,
     values: &Object,
     depth: usize,
+    known: &mut Known,
     attempt: &mut Attempt<'_>,
 ) -> Result<bool, Failure> {
     for required in array(map, "required") {
@@ -214,7 +258,7 @@ fn object_members(
             return Ok(false);
         }
     }
-    let additional = get(map, "additionalProperties")
+    let additional = shared_value(map, "additionalProperties")
         .map(|schema| Literal::new(schema, values.len(), depth + 1, attempt))
         .transpose()?;
     for (name, value) in values {
@@ -223,9 +267,14 @@ fn object_members(
             .transpose()?
             .flatten();
         let accepted = if let Some(schema) = property {
-            Literal::new(schema, 1, depth + 1, attempt)?.accepts(value, depth + 1, attempt)?
+            Literal::new(schema, 1, depth + 1, attempt)?.accepts(
+                value,
+                depth + 1,
+                known,
+                attempt,
+            )?
         } else if let Some(checker) = &additional {
-            checker.accepts(value, depth + 1, attempt)?
+            checker.accepts(value, depth + 1, known, attempt)?
         } else {
             true
         };

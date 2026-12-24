@@ -192,12 +192,21 @@ One shared attempt covers both sides, reference lookup, normalization, merges
 and comparison. Conjunction checks index closed branches and branches declaring
 properties, charge every remaining pair check and stop once retention is known.
 Conjunctions of empty objects need only linear work in their branch count.
+A schema that several references name is normalized once at each depth, and two
+such targets are compared once however many paths bring them together. A small
+document can name one schema along more paths than could ever be walked, so work
+follows the pairs of targets that meet, not the paths to them. Three shapes can
+still repeat work: a target on a cycle through the compared schema, whose form
+depends on the path, distinct schemas merged by `allOf`, and references and
+inline schemas that alternate between the two sides at every level. The first
+two end at the memory allowance.
 Work is uncapped by default (`max_work: None`). A time bound is the caller's
 choice, through `WorkControl` cancellation or `Some(work_units)`. Memory keeps
 a default 64 MiB conservative allowance for storage held at once, and depth 128.
 Slot scratch is released after each check; reports, persistent reference indexes
-and shared normalized targets stay charged. Depth can be tightened but the
-fixed ceiling remains 128. Work units and reservations are SDK policy, not a
+and shared normalized targets stay charged. Answers kept for later paths use only
+room nothing else needs, so keeping them never causes a refusal. Depth can be
+tightened but the fixed ceiling remains 128. Work units and reservations are SDK policy, not a
 portable cost metric or a bound on caller-owned input storage. A refused attempt
 stays refused; fresh retries use unchanged inputs. `identical_with_control` observes
 cooperative cancellation at work and allocation boundaries. It never publishes a
@@ -209,7 +218,10 @@ enum subsets, const against enum, and required subsets at 1,000, 4,000 and 16,00
 values. Each fourfold increase may use at most eight times the work: fixed-width
 `n log n` growth fits, while quadratic growth does not. It also bounds extra
 cancellation polls by four, independently of input width. These are deterministic
-SDK work and poll checks, not duration guarantees.
+SDK work and poll checks, not duration guarantees. A schema named twice at each
+of 10, 20 and 40 levels may use at most five times the work per doubling.
+`tests/shared_targets.rs` checks that shared targets answer exactly as the same
+schemas written out.
 
 The fixture harness passes all 72 ordinary and 15 JSON-text identity groups, and all
 226 ordinary and 32 exact directional groups. Every corpus document is a conformant OBI. The nine supplied-resource and

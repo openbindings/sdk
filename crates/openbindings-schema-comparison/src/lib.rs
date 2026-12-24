@@ -12,6 +12,7 @@ mod merge;
 mod normalize;
 mod reference;
 mod reference_identity;
+mod settled;
 mod value;
 
 pub use budget::ComparisonLimits;

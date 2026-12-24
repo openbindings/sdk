@@ -2,6 +2,13 @@
 
 ## Working draft
 
+- Schema comparison compares two referenced schemas once, however many paths
+  bring them together. The work used to double with each level that named the
+  one below it twice, so a legal document of 40 small schemas never finished
+  comparing. Answers are unchanged, and some comparisons that a limit refused
+  now have one. A lone reference inside `allOf` also stays shared, where each
+  use used to hold its own copy.
+
 - Separate operation-value assessment from invocation. Construct
   `DefaultOperationInvoker::new(provider)`, select via `OperationRequest` and
   evaluate schemas separately as needed. Inputs can now reach a provider
