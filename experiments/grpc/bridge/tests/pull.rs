@@ -362,7 +362,7 @@ async fn each_form_of_a_value_has_its_schema() {
     assert_eq!(pull(&pulled.document).await.statuses(), ["current"; 4]);
 }
 
-/// Compilers allow it in proto2 and refuse it in proto3.
+/// A compiler refuses this in proto3 text. A finished set is taken as it is (GRPC-D-09).
 #[tokio::test]
 async fn two_fields_with_one_json_name_are_said_plainly() {
     let set = |syntax: &str| {
@@ -375,20 +375,17 @@ async fn two_fields_with_one_json_name_are_said_plainly() {
         line.unwrap().extend([one, two]);
         bare(&set)
     };
-    let pulled = pull(&set("proto2")).await;
-    assert_eq!(
-        pulled.additions["schemas"]["w.Line"]["properties"]["aB"],
-        json!({"anyOf": [{"type": "boolean"}, {"type": "string"}]})
-    );
-    let lossy = pulled.report["added"][0]["lossy"].to_string();
-    assert!(lossy.contains("json-name-shared"), "{lossy}");
-    assert!(lossy.contains("w.Line.aB"), "{lossy}");
-    assert!(matches!(
-        attempt(&set("proto3"), "").await,
-        Err(PullError::Provider(PullFailure::Operational(
-            PullProblem::Schema(_)
-        )))
-    ));
+    for syntax in ["proto2", "proto3"] {
+        let pulled = pull(&set(syntax)).await;
+        assert_eq!(
+            pulled.additions["schemas"]["w.Line"]["properties"]["aB"],
+            json!({"anyOf": [{"type": "boolean"}, {"type": "string"}]}),
+            "{syntax}"
+        );
+        let lossy = pulled.report["added"][0]["lossy"].to_string();
+        assert!(lossy.contains("json-name-shared"), "{syntax}: {lossy}");
+        assert!(lossy.contains("w.Line.aB"), "{syntax}: {lossy}");
+    }
 }
 
 /// What a compiler wrote. The edition decides what its enums hold, and a required field, a
