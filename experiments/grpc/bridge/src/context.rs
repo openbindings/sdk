@@ -172,7 +172,7 @@ impl Supplied {
                 _ => {
                     return Err(Problem::Context(format!(
                         "context member {} is not one that gRPC calls take here: transport, metadata, timeoutMillis or reflection",
-                        member.name.json().text()
+                        member.name.text()
                     )));
                 }
             }
