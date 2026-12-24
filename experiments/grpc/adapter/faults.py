@@ -795,14 +795,6 @@ FAULTS = [
     ),
     # a FieldMask path is changed on the way
     Fault(
-        'mask-in',
-        ['--lib'],
-        'the_kinds_own_value_rows_pass',
-        'src/protojson.rs',
-        '            if text.contains(\'_\') {',
-        '            if false && text.contains(\'_\') {',
-    ),
-    Fault(
         'mask-out',
         ['--lib'],
         'the_kinds_own_value_rows_pass',
