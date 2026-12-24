@@ -128,6 +128,14 @@ FAULTS = [
         'if size > 0 {',
     ),
     Fault(
+        'received-values-lost',
+        ['--test', 'outcomes'],
+        'an_answer_complete_before_the_deadline_stands_when_read_after_it',
+        'src/call.rs',
+        'Poll::Pending => return (rest, None),',
+        'Poll::Pending => return (Vec::new(), None),',
+    ),
+    Fault(
         'half-a-message',
         ['--test', 'outcomes'],
         'a_response_this_side_cannot_read_is_its_own_failure',
@@ -151,6 +159,15 @@ FAULTS = [
         'src/connect.rs',
         'tokio::time::sleep(LINGER).await;',
         'std::future::pending::<()>().await;',
+    ),
+    Fault(
+        'an-end-is-an-answer',
+        ['--test', 'lookup'],
+        'a_lookup_that_fails_is_told_apart_from_the_call',
+        'src/reflect.rs',
+        'Some(Err(_)) => return Err(ended(',
+        'Some(Err(status)) if status.code() == Code::NotFound => return Ok(Answer::NotFound),\n'
+        '            Some(Err(_)) => return Err(ended(',
     ),
     Fault(
         'asks-every-time',

@@ -606,7 +606,8 @@ async fn read_late(addr: SocketAddr) -> Vec<Event> {
     all(outputs).await
 }
 
-/// G-370, for a caller that is slow to read. What was not complete by then is over.
+/// G-370, for a caller that is slow to read. An answer that is not complete by then ends in
+/// the deadline, after every value that had arrived (GRPC-P-47).
 #[tokio::test]
 async fn an_answer_complete_before_the_deadline_stands_when_read_after_it() {
     let all_three = |events: &[Event]| {
@@ -643,7 +644,14 @@ async fn an_answer_complete_before_the_deadline_stands_when_read_after_it() {
     for then in [Then::Hang(THREE), Then::Endless(THREE)] {
         let (addr, _) = peer(grpc(then)).await;
         let events = read_late(addr).await;
-        assert!(elapsed(&events[events.len() - 1..]), "{then:?}: {events:?}");
+        let (last, values) = events.split_last().expect("an end");
+        assert!(elapsed(std::slice::from_ref(last)), "{then:?}: {last:?}");
+        let more = matches!(then, Then::Endless(_));
+        assert!(values.len() == 3 || more && values.len() > 3, "{then:?}");
+        assert!(
+            all_three(&[&values[..3], &events[..1]].concat()),
+            "{then:?}"
+        );
     }
 }
 

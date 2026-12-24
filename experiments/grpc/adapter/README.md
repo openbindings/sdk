@@ -174,8 +174,9 @@ These are the prototype's choices, open to change.
    `OK`. Any other status decides, also over a message that cannot be read, and zero or more
    than one message is then a local `ResponseCardinality` failure.
 8. **Deadline is required.** It runs from dispatch, rides as `grpc-timeout` and is also
-   enforced locally. Expiry cancels the RPC, unless its whole answer had arrived: that answer
-   stands, however late the caller reads it. Under `attempt` with a location-only source,
+   enforced locally. Expiry cancels the RPC, unless its whole answer had arrived. What has
+   arrived stands, however late the caller reads it: every whole message of a stream as a
+   value, and the status if the answer was complete. Under `attempt` with a location-only source,
    one instant fixed at the first poll covers both reflection and the call. A host that does
    the two separately gives both the same instant with `resolve_reflecting_until` and
    `authorize_until`. If it passes before the RPC is opened, the call is refused

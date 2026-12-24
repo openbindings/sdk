@@ -146,6 +146,8 @@ enum Reply {
     Error(Code),
     /// No answer, and the stream stays open.
     Silence,
+    /// No answer, and the stream ends with this status.
+    End(Code),
 }
 
 type Table = BTreeMap<&'static str, Reply>;
@@ -242,8 +244,12 @@ async fn rpc(
         while let Some(message) = framed(&mut held) {
             let answer = if reflection {
                 match reflect(&message, &table, &log) {
-                    Some(answer) => answer,
-                    None => continue,
+                    Ok(Some(answer)) => answer,
+                    Ok(None) => continue,
+                    Err(code) => {
+                        let _ = stream.send_trailers(ending(code));
+                        return;
+                    }
                 }
             } else {
                 log.lock().unwrap().push(hex(&message));
@@ -256,9 +262,13 @@ async fn rpc(
             let _ = stream.send_data(frame.into(), false);
         }
     }
+    let _ = stream.send_trailers(ending(Code::Ok));
+}
+
+fn ending(code: Code) -> HeaderMap {
     let mut trailers = HeaderMap::new();
-    trailers.insert("grpc-status", HeaderValue::from_static("0"));
-    let _ = stream.send_trailers(trailers);
+    trailers.insert("grpc-status", HeaderValue::from(code as i32));
+    trailers
 }
 
 /// The next whole message in `held`, taken out.
@@ -268,7 +278,8 @@ fn framed(held: &mut Vec<u8>) -> Option<Vec<u8>> {
     (held.len() >= end).then(|| held.drain(..end).skip(5).collect())
 }
 
-fn reflect(message: &[u8], table: &Table, log: &Log) -> Option<Vec<u8>> {
+/// The answer, or the status that ends the stream instead.
+fn reflect(message: &[u8], table: &Table, log: &Log) -> Result<Option<Vec<u8>>, Code> {
     let request = ServerReflectionRequest::decode(message).expect("a reflection request");
     let asked = match request.message_request.expect("a request") {
         MessageRequest::FileContainingSymbol(name) | MessageRequest::FileByFilename(name) => name,
@@ -287,7 +298,8 @@ fn reflect(message: &[u8], table: &Table, log: &Log) -> Option<Vec<u8>> {
                 file_descriptor_proto: vec![file.encode_to_vec()],
             })
         }
-        Some(Reply::Silence) => return None,
+        Some(Reply::Silence) => return Ok(None),
+        Some(Reply::End(code)) => return Err(*code),
         reply => MessageResponse::ErrorResponse(ErrorResponse {
             error_code: match reply {
                 Some(Reply::Error(code)) => *code as i32,
@@ -300,7 +312,7 @@ fn reflect(message: &[u8], table: &Table, log: &Log) -> Option<Vec<u8>> {
         message_response: Some(answer),
         ..ServerReflectionResponse::default()
     };
-    Some(response.encode_to_vec())
+    Ok(Some(response.encode_to_vec()))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -487,34 +499,47 @@ async fn a_number_nobody_declares_is_left_out() {
     assert_eq!(peer.seen(), ["call", "", "t.v1.M#101"]);
 }
 
-/// An answer that is not "none" settles nothing, so the message can be neither sent nor
-/// read. It is no status of the bound RPC, and the next call asks again.
+/// An answer that is not "none" settles nothing, nor does a stream that ends without one,
+/// whatever its status (G-430). The message can then be neither sent nor read. It is no
+/// status of the bound RPC, and the next call asks again.
 #[tokio::test]
 async fn a_lookup_that_fails_is_told_apart_from_the_call() {
-    let mut table = table();
-    let denied = Reply::Error(Code::PermissionDenied);
-    table.insert("p.v1.P", denied);
-    let failed = || {
-        let (version, code) = (ReflectionVersion::V1, Code::PermissionDenied);
-        Box::new(ResolveError::Reflection(ReflectionFailure::ErrorResponse {
-            version,
-            code,
-        }))
-    };
-    let peer = Peer::start(table.clone(), None).await;
-    let (binding, grant) = reflected(&peer, "U", DEADLINE).await;
-    for _ in 0..2 {
-        let events = call(&binding, &grant, WITH_P).await;
-        let want = Failure::Refused(Refusal::InputLookup(failed()));
-        assert_eq!(*failure(&events), want);
-        assert_eq!(peer.seen(), ["p.v1.P"], "and no call");
-    }
+    let version = ReflectionVersion::V1;
+    let (denied, none) = (Code::PermissionDenied, Code::NotFound);
+    for (reply, why) in [
+        (
+            Reply::Error(denied),
+            ReflectionFailure::ErrorResponse {
+                version,
+                code: denied,
+            },
+        ),
+        (
+            Reply::End(none),
+            ReflectionFailure::Status {
+                version,
+                code: none,
+            },
+        ),
+    ] {
+        let mut table = table();
+        table.insert("p.v1.P", reply);
+        let failed = Box::new(ResolveError::Reflection(why));
+        let peer = Peer::start(table.clone(), None).await;
+        let (binding, grant) = reflected(&peer, "U", DEADLINE).await;
+        for _ in 0..2 {
+            let events = call(&binding, &grant, WITH_P).await;
+            let want = Failure::Refused(Refusal::InputLookup(failed.clone()));
+            assert_eq!(*failure(&events), want);
+            assert_eq!(peer.seen(), ["p.v1.P"], "and no call");
+        }
 
-    let peer = Peer::start(table, Some(any_response())).await;
-    let (binding, grant) = reflected(&peer, "U", DEADLINE).await;
-    let events = call(&binding, &grant, "{}").await;
-    let want = Failure::Local(LocalFailure::ResponseLookup(failed()));
-    assert_eq!(*failure(&events), want);
+        let peer = Peer::start(table, Some(any_response())).await;
+        let (binding, grant) = reflected(&peer, "U", DEADLINE).await;
+        let events = call(&binding, &grant, "{}").await;
+        let want = Failure::Local(LocalFailure::ResponseLookup(failed));
+        assert_eq!(*failure(&events), want);
+    }
 }
 
 /// A message without room for extensions has none.
