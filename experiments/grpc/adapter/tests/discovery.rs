@@ -475,9 +475,9 @@ fn empty_and_unbuildable_candidates_follow_the_resolver() {
         assert_eq!(verdict, removed(&[]), "{key}");
     }
     for content in [
-        // A dangling type reference: the pool builder refuses the whole set.
-        r#"{"file": [{"name": "x.proto", "syntax": "proto3", "service": [{"name": "S", "method": [
-            {"name": "M", "inputType": ".Missing", "outputType": ".Missing"}]}]}]}"#,
+        // One message twice: the pool builder refuses the whole set.
+        r#"{"file": [{"name": "x.proto", "syntax": "proto3",
+            "messageType": [{"name": "Twice"}, {"name": "Twice"}]}]}"#,
         // A bracketed member of a message that takes no custom options.
         r#"{"file": [{"name": "x.proto", "syntax": "proto3", "[local.ext.audit]": true}]}"#,
     ] {

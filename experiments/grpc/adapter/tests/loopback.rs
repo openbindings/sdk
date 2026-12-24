@@ -527,11 +527,6 @@ fn unknown_or_malformed_selectors_are_refused() {
 #[test]
 fn malformed_descriptor_content_is_refused() {
     for edit in [
-        // A dangling type reference.
-        (
-            r#""inputType": ".local.b1.Item""#,
-            r#""inputType": ".local.b1.Missing""#,
-        ),
         // An unknown member of FileDescriptorProto.
         (
             r#""syntax": "proto3""#,
@@ -581,6 +576,20 @@ fn the_schema_range_applies_to_the_bound_closure_only() {
     for key in ["collect.rpc", "exchange.rpc"] {
         resolve(&document, key).expect("closure excludes Item");
     }
+}
+
+#[test]
+fn a_type_nothing_declares_refuses_only_the_binding_that_needs_it() {
+    let document = document(
+        1,
+        &[(
+            r#""inputType": ".local.b1.Item""#,
+            r#""inputType": ".local.b1.Missing""#,
+        )],
+    );
+    let error = resolve(&document, "lookup.rpc").unwrap_err();
+    assert!(matches!(error, ResolveError::SchemaRange(_)), "{error}");
+    resolve(&document, "exchange.rpc").expect("needs no such type");
 }
 
 #[test]

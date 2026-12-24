@@ -18,7 +18,7 @@
 //! no part in a call and is not read.
 //!
 //! Three more things the library refuses or misreads are settled on the way: fields that
-//! share a JSON name ([`json_name`]), files whose import is missing ([`withhold`]) and
+//! share a JSON name ([`json_name`]), types nothing declares ([`crate::undeclared`]) and
 //! message sets ([`uncovered`]).
 use std::collections::HashSet;
 
@@ -38,10 +38,10 @@ const PACKED: i32 = 1;
 const DELIMITED: i32 = 2;
 const JSON_ALLOW: i32 = 1;
 
-/// In place of `json_format`, on a file no method may reach: its edition is a later one, or
-/// one of its imports is missing.
+/// In place of `json_format`, on what no method may reach: a file of a later edition, and a
+/// message that names a type nothing declares.
 const LATER_EDITION: i32 = 0;
-const INCOMPLETE: i32 = -1;
+pub(crate) const INCOMPLETE: i32 = -1;
 
 const LABEL_REQUIRED: i32 = 2;
 const LABEL_REPEATED: i32 = 3;
@@ -254,7 +254,7 @@ impl Features {
 
 /// Rewrites an Editions file as proto2 with every setting explicit, and leaves the others
 /// as they are but for the markers this module reads back.
-pub(crate) fn lower(file: &mut File, names: &HashSet<String>) -> Result<(), ResolveError> {
+pub(crate) fn lower(file: &mut File) -> Result<(), ResolveError> {
     let invalid = |why: String, file: &File| {
         ResolveError::Descriptor(format!("file {:?}: {why}", file.name()))
     };
@@ -272,10 +272,6 @@ pub(crate) fn lower(file: &mut File, names: &HashSet<String>) -> Result<(), Reso
         None
     };
     lower_elements(file, features).map_err(|why| invalid(why, file))?;
-    if file.dependency.iter().any(|import| !names.contains(import)) {
-        withhold(file, names);
-        mark = Some(INCOMPLETE);
-    }
     if mark.is_some() {
         file.options = Some(FileOptions {
             features: Some(Features {
@@ -285,58 +281,6 @@ pub(crate) fn lower(file: &mut File, names: &HashSet<String>) -> Result<(), Reso
         });
     }
     Ok(())
-}
-
-/// GRPC-P-15: a file with an import that is not in the set makes only the methods that need
-/// the file unusable. The library builds no set with such a file, so all that can name a
-/// missing type goes: imports, fields, extensions, and the types of methods, which take a
-/// message of their own. The marked file keeps every reader from using what is left.
-fn withhold(file: &mut File, names: &HashSet<String>) {
-    fn empty(message: &mut Message) {
-        message.field.clear();
-        message.extension.clear();
-        message.oneof_decl.clear();
-        message.options = None;
-        message.nested_type.iter_mut().for_each(empty);
-    }
-    let mut place = 0;
-    let places: Vec<Option<i32>> = (file.dependency.iter())
-        .map(|import| {
-            let kept = names.contains(import).then_some(place);
-            place += i32::from(kept.is_some());
-            kept
-        })
-        .collect();
-    let gone = i32::try_from(places.len()).unwrap_or(i32::MAX) - place;
-    // A mark on no import stays one, to be refused as such.
-    let moved = |marks: &mut Vec<i32>| {
-        *marks = (marks.iter())
-            .filter_map(|&mark| {
-                match usize::try_from(mark).ok().and_then(|mark| places.get(mark)) {
-                    Some(place) => *place,
-                    None => Some(if mark < 0 { mark } else { mark - gone }),
-                }
-            })
-            .collect();
-    };
-    moved(&mut file.public_dependency);
-    moved(&mut file.weak_dependency);
-    file.dependency.retain(|import| names.contains(import));
-    file.message_type.iter_mut().for_each(empty);
-    file.extension.clear();
-    let stand_in = "MissingImport_";
-    let type_name = match file.package() {
-        "" => format!(".{stand_in}"),
-        package => format!(".{package}.{stand_in}"),
-    };
-    file.message_type.push(Message {
-        name: Some(stand_in.into()),
-        ..Message::default()
-    });
-    for method in (file.service.iter_mut()).flat_map(|service| &mut service.method) {
-        method.input_type = Some(type_name.clone());
-        method.output_type = Some(type_name.clone());
-    }
 }
 
 /// `None` stands for a file that is not an Editions file, which may state no features.
@@ -520,19 +464,21 @@ pub(crate) fn ambiguous(message: &MessageDescriptor, name: &str) -> bool {
 
 /// Why a message cannot be sent or read here, if it cannot.
 pub(crate) fn uncovered(message: &MessageDescriptor) -> Option<&'static str> {
-    if read::<MessageOptions>(message.options()).message_set_wire_format() {
+    let options = read::<MessageOptions>(message.options());
+    if options.message_set_wire_format() {
         return Some("is a message set, whose encoding prost-reflect does not have");
+    }
+    if options.features.and_then(|features| features.json_format) == Some(INCOMPLETE) {
+        return Some("needs a type that nothing in the source's schema declares");
     }
     withheld(&message.parent_file())
 }
 
 /// Why nothing `file` declares can be used, if so.
 pub(crate) fn withheld(file: &FileDescriptor) -> Option<&'static str> {
-    match read::<FileOptions>(file.options()).features?.json_format {
-        Some(LATER_EDITION) => Some("is of an edition whose features this adapter does not know"),
-        Some(INCOMPLETE) => Some("is in a file whose import the descriptor set does not have"),
-        _ => None,
-    }
+    let features = read::<FileOptions>(file.options()).features?;
+    (features.json_format == Some(LATER_EDITION))
+        .then_some("is of an edition whose features this adapter does not know")
 }
 
 /// The library keeps options as their bytes and has no name for `features`.

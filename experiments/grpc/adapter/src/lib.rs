@@ -37,6 +37,8 @@ mod protojson;
 mod reflect;
 mod resolve;
 mod tls;
+mod undeclared;
+mod wire;
 
 pub use adapt::{EvaluationError, Evaluator};
 pub use address::{Destination, DialAddress, Host, Scheme};

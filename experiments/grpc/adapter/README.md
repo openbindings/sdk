@@ -19,6 +19,8 @@ identifier included.
 | `src/reflect.rs` | Server Reflection for location-only sources. |
 | `src/imports.rs` | Makes every file a type can see a direct import, before the pool is built (see [enum values](#enum-values-behind-public-imports)). |
 | `src/editions.rs` | Descriptors with their editions and features, and each Editions file rewritten as proto2 with every setting explicit, because prost-reflect builds no other. |
+| `src/undeclared.rs` | What a set names and does not declare: missing imports dropped, and the messages marked that need a type nothing declares. |
+| `src/wire.rs` | Takes out of a received message what protobuf reads as unknown and prost-reflect does not: a field with another wire type, and a closed enum's undeclared number. |
 | `src/descriptor.rs` | Native machinery: descriptors to a `DescriptorPool`, selector to `MethodDescriptor`, bound-closure range check. |
 | `src/google_protobuf.binpb` | The files under `google/protobuf/` that protobuf distributes, for reading `content` and for imports a set leaves out. |
 | `src/discover.rs` | Offline catalog and drift reports. Never dials and never edits a document. |
@@ -233,17 +235,13 @@ All of these are refused before dispatch unless noted:
 - Proxies; connection reuse between calls.
 - Any descriptor set carrying a file with an explicitly empty `syntax`. The whole set is
   withheld, because prost-reflect 0.16.5 cannot build it.
-- A method that reaches a message set, a message of an edition after 2024, or a file whose import
-  the set does not have. A type that only such a file's `import public` would make visible still
-  refuses the whole set.
-- A response whose field arrives with another wire type than the schema gives it. Protobuf takes that
-  for an unknown field; prost-reflect refuses the message.
+- A method that reaches a message set or a message of an edition after 2024. One that reaches a type
+  nothing declares is refused by the kind as well (GRPC-P-15).
 - A number other than 0 for a `google.protobuf.NullValue`.
-- **Answered otherwise:** when a response sets one field or `oneof` twice and the last value is one its
-  closed enum does not declare, the earlier value is lost too.
 - Custom options are dropped from a set, whatever their value.
 - **Wider than its cause:** a carried set that prost-reflect's pool builder rejects,
-  such as one with a dangling type reference, refuses every binding of that source.
+  such as one that declares a name twice, or names a type of a file it has and does not
+  import, refuses every binding of that source.
   The candidate's smallest-unit confinement is not implemented for that case.
 - A stream reset with `NO_ERROR` is reported as a missing status, because hyper hands it
   on as an ordinary end.

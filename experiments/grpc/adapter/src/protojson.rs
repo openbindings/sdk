@@ -31,7 +31,7 @@ use serde::{
     ser::{Error as _, SerializeMap as _},
 };
 
-use crate::{descriptor, editions, error::ValueError};
+use crate::{descriptor, editions, error::ValueError, wire};
 
 // Implementation bound, matching protobuf's default parser recursion limit.
 const MAX_NESTING: usize = 100;
@@ -85,7 +85,7 @@ pub(crate) fn json_from_message(
     descriptor: &MessageDescriptor,
     wire: Bytes,
 ) -> Result<JsonValue, ValueError> {
-    let mut message = DynamicMessage::decode(descriptor.clone(), wire).map_err(|error| {
+    let mut message = wire::decode(descriptor.clone(), wire).map_err(|error| {
         ValueError::new(format!(
             "response does not decode as {}: {error}",
             descriptor.full_name()
@@ -116,9 +116,7 @@ const NOTHING: &str = "\0/google.protobuf.SourceContext";
 
 /// Refuses a message that misses a required field, as protobuf's parsers and serializers
 /// do. Clears an Editions field without presence that holds its default, which would
-/// otherwise be sent and shown. In a received message a number its closed enum does not
-/// declare is an unknown field, so it goes too, and its map entry with it. Recursion is
-/// bounded by the depth a message is read at.
+/// otherwise be sent and shown. Recursion is bounded by the depth a message is read at.
 fn settle(message: &mut DynamicMessage, side: Settle) -> Result<(), String> {
     let descriptor = message.descriptor();
     if matches!(side, Settle::Packed | Settle::Unpacked) {
@@ -129,23 +127,16 @@ fn settle(message: &mut DynamicMessage, side: Settle) -> Result<(), String> {
     }
     let mut unset: Vec<FieldDescriptor> = Vec::new();
     for (field, value) in message.fields_mut() {
-        if !settle_value(&field.kind(), value, side)?
-            || editions::implicit(&field) && is_zero(value)
-        {
+        settle_value(&field.kind(), value, side)?;
+        if editions::implicit(&field) && is_zero(value) {
             unset.push(field);
         }
     }
     for field in unset {
         message.clear_field(&field);
     }
-    let mut unset = Vec::new();
     for (extension, value) in message.extensions_mut() {
-        if !settle_value(&extension.kind(), value, side)? {
-            unset.push(extension);
-        }
-    }
-    for extension in unset {
-        message.clear_extension(&extension);
+        settle_value(&extension.kind(), value, side)?;
     }
     // No proto3 field is required, and most messages are proto3.
     if matches!(side, Settle::Sent | Settle::Received)
@@ -188,15 +179,14 @@ fn payload(any: &DynamicMessage, raw: &prost_types::Any) -> Result<DynamicMessag
                 raw.type_url
             )
         })?;
-    DynamicMessage::decode(descriptor, raw.value.as_slice()).map_err(|error| error.to_string())
+    wire::decode(descriptor, raw.value.clone().into()).map_err(|error| error.to_string())
 }
 
 fn covered(name: &str, why_not: Option<&str>) -> Result<(), String> {
     why_not.map_or(Ok(()), |why| Err(format!("{name} {why}")))
 }
 
-/// Whether anything of the value remains.
-fn settle_value(kind: &Kind, value: &mut Value, side: Settle) -> Result<bool, String> {
+fn settle_value(kind: &Kind, value: &mut Value, side: Settle) -> Result<(), String> {
     if let Kind::Enum(declaring) = kind
         && matches!(side, Settle::Packed | Settle::Unpacked)
     {
@@ -205,46 +195,14 @@ fn settle_value(kind: &Kind, value: &mut Value, side: Settle) -> Result<bool, St
             editions::withheld(&declaring.parent_file()),
         )?;
     }
-    match (value, kind) {
-        (Value::Message(message), _) => settle(message, side).map(|()| true),
-        (Value::List(list), Kind::Message(_)) => {
-            for value in list {
-                settle_value(kind, value, side)?;
-            }
-            Ok(true)
-        }
-        (Value::Map(map), Kind::Message(entry)) => {
-            let kind = entry.map_entry_value_field().kind();
-            for value in map.values_mut() {
-                if let Value::Message(message) = value {
-                    settle(message, side)?;
-                }
-            }
-            if let Some(declared) = declared(&kind, side) {
-                map.retain(|_, value| declared(value));
-            }
-            Ok(!map.is_empty())
-        }
-        (Value::List(list), kind) => {
-            if let Some(declared) = declared(kind, side) {
-                list.retain(declared);
-            }
-            Ok(!list.is_empty())
-        }
-        (value, kind) => Ok(declared(kind, side).is_none_or(|declared| declared(value))),
+    match value {
+        Value::Message(message) => settle(message, side),
+        Value::List(list) => (list.iter_mut().filter_map(Value::as_message_mut))
+            .try_for_each(|message| settle(message, side)),
+        Value::Map(map) => (map.values_mut().filter_map(Value::as_message_mut))
+            .try_for_each(|message| settle(message, side)),
+        _ => Ok(()),
     }
-}
-
-/// For a received value of a closed enum, whether the enum declares it.
-fn declared(kind: &Kind, side: Settle) -> Option<impl Fn(&Value) -> bool> {
-    let Kind::Enum(declaring) = kind else {
-        return None;
-    };
-    let declares = |value: &Value| {
-        (value.as_enum_number()).is_some_and(|number| declaring.get_value(number).is_some())
-    };
-    (matches!(side, Settle::Received | Settle::Unpacked) && editions::closed(declaring))
-        .then_some(declares)
 }
 
 /// The default an absent field without presence reads as.
@@ -332,10 +290,17 @@ impl Serialize for Printed<'_> {
     }
 }
 
+/// GRPC-P-64: whether `path` is names of ASCII letters, digits and underscores, joined by dots.
+fn is_path(path: &str) -> bool {
+    path.split('.').all(|name| {
+        !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    })
+}
+
 /// GRPC-P-64: whether a `snake_case` path is itself again after `lowerCamelCase`.
 fn comes_back(path: &str) -> bool {
-    !path.is_empty()
-        && !path.contains(|c: char| c.is_ascii_uppercase() || c == ',')
+    is_path(path)
+        && !path.contains(|c: char| c.is_ascii_uppercase())
         && (path.split('_').skip(1)).all(|part| part.starts_with(|c: char| c.is_ascii_lowercase()))
 }
 
@@ -762,13 +727,16 @@ fn exact_value(value: JsonRef<'_>) -> Option<Result<i128, Inexact>> {
     }
 }
 
-/// GRPC-P-35: the integer a map key spells, decimal digits with an optional sign.
-fn map_key_number(text: &str) -> Result<i128, Inexact> {
-    let digits = text.strip_prefix(['-', '+']).unwrap_or(text);
+/// GRPC-P-35: the integer a map key spells: decimal digits, and before them a sign if the type
+/// has one.
+fn map_key_number(integral: Integral, text: &str) -> Result<i128, Inexact> {
+    let signed = *integral.range().start() < 0;
+    let sign = |first: char| signed && matches!(first, '-' | '+');
+    let digits = text.strip_prefix(sign).unwrap_or(text);
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(Inexact::Malformed);
     }
-    text.parse().map_err(|_| Inexact::Range)
+    (text.parse().map_err(|_| Inexact::Range)).and_then(|n| integral.admits(n))
 }
 
 fn exact_in(integral: Integral, value: JsonRef<'_>) -> Option<Result<i128, Inexact>> {
@@ -888,11 +856,9 @@ fn check_members(root: Slot, value: JsonRef<'_>) -> Result<(), String> {
                 for JsonMember { name, value } in value.members().expect("object members") {
                     let Some(name) = name.as_str() else { continue };
                     if let Some(integral) = object.key() {
-                        let key = map_key_number(&name)
-                            .and_then(|n| integral.admits(n))
-                            .map_err(|why| {
-                                refusal(format_args!("{} map key", integral.name()), why)
-                            })?;
+                        let key = map_key_number(integral, &name).map_err(|why| {
+                            refusal(format_args!("{} map key", integral.name()), why)
+                        })?;
                         if !keys.insert(key) {
                             return Err(format!("two {} map keys name {key}", integral.name()));
                         }
@@ -952,8 +918,8 @@ fn check_text(name: &str, text: &str) -> Result<(), String> {
             if text.contains('_') {
                 return Err("a FieldMask path is written in lowerCamelCase".to_owned());
             }
-            if !text.is_empty() && text.split(',').any(str::is_empty) {
-                return Err(format!("{text:?} has an empty FieldMask path"));
+            if !text.is_empty() && !text.split(',').all(is_path) {
+                return Err(format!("{text:?} is no list of FieldMask paths"));
             }
         }
         _ => {}
@@ -1232,8 +1198,7 @@ impl<'de, 'a, I: Iterator<Item = JsonMember<'a>>> MapAccess<'de> for Members<'a,
         // An integral map key crosses as its plain numeral (`01` as `1`).
         let name = match self.slot.key() {
             Some(integral) => Cow::Owned(
-                map_key_number(&name)
-                    .and_then(|n| integral.admits(n))
+                map_key_number(integral, &name)
                     .map_err(|why| {
                         DeError(refusal(format_args!("{} map key", integral.name()), why))
                     })?
