@@ -15,11 +15,12 @@
 //! client streaming, or an output poll with input open and nothing sent. An output poll
 //! dispatches no other shape.
 use std::{
+    collections::BTreeSet,
     fmt,
     future::{Future, poll_fn},
     pin::{Pin, pin},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll},
@@ -32,7 +33,7 @@ use prost::{
 };
 use prost_reflect::{DynamicMessage, MessageDescriptor};
 use tokio::{
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
     task::AbortHandle,
     time::{Instant, timeout_at},
 };
@@ -48,8 +49,12 @@ use crate::{
     bound::{self, End, Observed},
     budget::Budget,
     connect::Dial,
-    error::{ConnectFailure, Failure, LocalFailure, MessageBound, Refusal, SendError, ValueError},
+    error::{
+        ConnectFailure, Failure, LocalFailure, MessageBound, ReflectionFailure, Refusal,
+        ResolveError, SendError, ValueError,
+    },
     host::{Grant, Metadata},
+    lookup::{self, Lookup, Need},
     protojson,
     resolve::{GrpcBinding, Shape},
 };
@@ -103,7 +108,9 @@ pub struct Bidirectional(Target);
 impl Unary {
     /// Unmarshal `input` (absence is the empty request message) and dispatch. An
     /// input that does not unmarshal, or whose encoding exceeds the grant's message
-    /// bound, is refused before dispatch.
+    /// bound, is refused before dispatch. If the server first has to be asked for a type or
+    /// an extension the input names, that follows this return, and a refusal then comes
+    /// from the outputs as [`Failure::Refused`].
     pub fn start(self, input: Option<&JsonValue>) -> Result<Outputs, Refusal> {
         start_single(self.0, input)
     }
@@ -139,6 +146,9 @@ struct Target {
     path: PathAndQuery,
     request: MessageDescriptor,
     response: MessageDescriptor,
+    /// What a message may still need, for a reflected schema.
+    request_lookup: Option<Lookup>,
+    response_lookup: Option<Lookup>,
     shape: Shape,
     budget: Budget,
     metadata: Vec<Metadata>,
@@ -151,7 +161,10 @@ pub(crate) fn interaction(
     grant: &Grant,
     budget: Budget,
 ) -> Interaction {
+    let reflected = binding.reflected.as_ref();
     let target = Target {
+        request_lookup: reflected.and_then(|reflected| reflected.request.clone()),
+        response_lookup: reflected.and_then(|reflected| reflected.response.clone()),
         dial,
         path: binding.path.clone(),
         request: binding.method.input(),
@@ -170,15 +183,29 @@ pub(crate) fn interaction(
 }
 
 fn start_single(target: Target, input: Option<&JsonValue>) -> Result<Outputs, Refusal> {
-    let message = match input {
-        None => DynamicMessage::new(target.request.clone()),
-        Some(value) => protojson::input_message(&target.request, value).map_err(Refusal::Input)?,
-    };
-    bound::check(message.encoded_len(), target.max_message_bytes).map_err(Refusal::InputBound)?;
     let shared = Shared::new(None);
     let (events_tx, events) = mpsc::channel(OUTPUT_BUFFER);
-    let messages = tokio_stream::once(Outgoing::Message(message));
-    shared.launch(drive(target, messages, events_tx, shared.clone()));
+    // `None` if the server has to be asked first.
+    let request = match (&target.request_lookup, input) {
+        (Some(lookup), Some(value)) => lookup.ready(&target.request, needed_by(value)),
+        _ => Some(target.request.clone()),
+    };
+    match (request, input) {
+        (None, Some(value)) => {
+            let value = value.clone();
+            shared.launch(look_up_and_drive(target, value, events_tx, shared.clone()));
+        }
+        (request, input) => {
+            let request = request.unwrap_or_else(|| target.request.clone());
+            let message = match input {
+                None => DynamicMessage::new(request),
+                Some(value) => message(&request, value, target.max_message_bytes)
+                    .map_err(|unsent| unsent.refusal())?,
+            };
+            let messages = tokio_stream::once(Outgoing::Message(message));
+            shared.launch(drive(target, messages, events_tx, shared.clone()));
+        }
+    }
     Ok(Outputs {
         events,
         shared,
@@ -187,12 +214,69 @@ fn start_single(target: Target, input: Option<&JsonValue>) -> Result<Outputs, Re
     })
 }
 
+/// `value` as a message that can be sent.
+fn message(
+    request: &MessageDescriptor,
+    value: &JsonValue,
+    limit: usize,
+) -> Result<DynamicMessage, Unsent> {
+    let message = protojson::input_message(request, value).map_err(Unsent::Value)?;
+    bound::check(message.encoded_len(), limit).map_err(Unsent::Bound)?;
+    Ok(message)
+}
+
+fn needed_by(value: &JsonValue) -> impl Fn(&MessageDescriptor) -> BTreeSet<Need> {
+    |request| lookup::needed_by_input(request, value)
+}
+
+/// `request` in a schema that has what `value` names, as far as the server has it.
+async fn looked_up(
+    lookup: &Lookup,
+    request: &MessageDescriptor,
+    value: &JsonValue,
+    deadline: Option<Instant>,
+) -> Result<MessageDescriptor, Unsent> {
+    match deadline {
+        Some(deadline) => lookup.complete(request, deadline, needed_by(value)).await,
+        None => Err(ReflectionFailure::DeadlineElapsed.into()),
+    }
+    .map_err(|error| Unsent::Lookup(Box::new(error)))
+}
+
+/// As [`drive`], for a value the server is asked about first. The bound RPC is not open
+/// while it is, so a value that cannot be sent is refused.
+async fn look_up_and_drive(
+    target: Target,
+    value: JsonValue,
+    events: mpsc::Sender<Event>,
+    shared: Arc<Shared>,
+) {
+    let message = match &target.request_lookup {
+        Some(lookup) => {
+            let deadline = shared.deadline(target.budget);
+            looked_up(lookup, &target.request, &value, deadline)
+                .await
+                .and_then(|request| message(&request, &value, target.max_message_bytes))
+        }
+        None => message(&target.request, &value, target.max_message_bytes),
+    };
+    match message {
+        Ok(message) => {
+            let messages = tokio_stream::once(Outgoing::Message(message));
+            drive(target, messages, events, shared).await;
+        }
+        Err(unsent) => shared.finish(Event::Failed(unsent.failure())),
+    }
+}
+
 /// `on_demand`: the outputs may open the RPC (bidirectional only).
 fn start_streaming(target: Target, on_demand: bool) -> (Inputs, Outputs) {
     let (stop_tx, stop) = oneshot::channel();
     let shared = Shared::new(Some(stop_tx));
     let (events_tx, events) = mpsc::channel(OUTPUT_BUFFER);
     let request = target.request.clone();
+    let lookup = target.request_lookup.clone();
+    let budget = target.budget;
     let max_message_bytes = target.max_message_bytes;
     let gate = Gate::new(Launch {
         target,
@@ -207,6 +291,8 @@ fn start_streaming(target: Target, on_demand: bool) -> (Inputs, Outputs) {
     };
     let inputs = Inputs {
         request,
+        lookup,
+        budget,
         max_message_bytes,
         state: InputState::Pending(gate),
         shared,
@@ -267,6 +353,8 @@ impl Drop for Outputs {
 /// end input; dropping it unclosed cancels the RPC instead of half-closing.
 pub struct Inputs {
     request: MessageDescriptor,
+    lookup: Option<Lookup>,
+    budget: Budget,
     max_message_bytes: usize,
     state: InputState,
     shared: Arc<Shared>,
@@ -358,11 +446,13 @@ impl Launch {
     }
 }
 
-/// Why an input value is not sent: it does not unmarshal, or its encoding exceeds the
-/// grant's message bound. Both are decided before the value is queued.
+/// Why an input value is not sent: it does not unmarshal, its encoding exceeds the grant's
+/// message bound, or the server could not be asked what it needs. All are decided before
+/// the value is queued.
 enum Unsent {
     Value(ValueError),
     Bound(MessageBound),
+    Lookup(Box<ResolveError>),
 }
 
 impl Unsent {
@@ -371,40 +461,69 @@ impl Unsent {
         match self {
             Self::Value(error) => Refusal::Input(error.clone()),
             Self::Bound(bound) => Refusal::InputBound(*bound),
+            Self::Lookup(error) => Refusal::InputLookup(error.clone()),
         }
+    }
+    /// The terminal that goes with [`Self::refusal`]. A deadline that passed while the
+    /// server was asked is no judgment of the value.
+    fn failure(&self) -> Failure {
+        if self.is_late() {
+            Failure::Local(LocalFailure::DeadlineElapsed)
+        } else {
+            Failure::Refused(self.refusal())
+        }
+    }
+    fn is_late(&self) -> bool {
+        let late = ResolveError::Reflection(ReflectionFailure::DeadlineElapsed);
+        matches!(self, Self::Lookup(error) if **error == late)
     }
     fn refused(self) -> SendError {
         match self {
             Self::Value(error) => SendError::Refused(error),
             Self::Bound(bound) => SendError::RefusedBound(bound),
+            Self::Lookup(error) => SendError::RefusedLookup(error),
         }
     }
     /// As a later value: the RPC in flight is cancelled.
     fn cancellation(&self) -> LocalFailure {
         match self {
+            _ if self.is_late() => LocalFailure::DeadlineElapsed,
             Self::Value(error) => LocalFailure::InputRejected(error.clone()),
             Self::Bound(bound) => LocalFailure::InputBound(*bound),
+            Self::Lookup(error) => LocalFailure::InputLookup(error.clone()),
         }
     }
     fn rejected(self) -> SendError {
         match self {
             Self::Value(error) => SendError::Rejected(error),
             Self::Bound(bound) => SendError::RejectedBound(bound),
+            Self::Lookup(error) => SendError::RejectedLookup(error),
         }
     }
 }
 
 impl Inputs {
     /// Unmarshal and send one input value. Returns once the value is queued, which
-    /// does not establish that the server consumed it.
+    /// does not establish that the server consumed it. If the value names a type or an
+    /// extension the reflected schema lacks, the server is asked for it first, within the
+    /// call's deadline, which then runs from here if nothing was dispatched before.
     pub async fn send(&mut self, value: &JsonValue) -> Result<(), SendError> {
-        let limit = self.max_message_bytes;
-        let message = protojson::input_message(&self.request, value)
-            .map_err(Unsent::Value)
-            .and_then(|message| {
-                bound::check(message.encoded_len(), limit).map_err(Unsent::Bound)?;
-                Ok(message)
-            });
+        let request = match &self.lookup {
+            None => Ok(self.request.clone()),
+            Some(lookup) => match lookup.ready(&self.request, needed_by(value)) {
+                Some(request) => Ok(request),
+                None if matches!(self.state, InputState::Done) => return Err(SendError::Closed),
+                None => {
+                    let deadline = self.shared.deadline(self.budget);
+                    tokio::select! {
+                        request = looked_up(lookup, &self.request, value, deadline) => request,
+                        // Nobody waits for the answer any more.
+                        () = self.shared.over() => return Err(SendError::Ended),
+                    }
+                }
+            },
+        };
+        let message = request.and_then(|request| message(&request, value, self.max_message_bytes));
         let opening = match &self.state {
             InputState::Pending(gate) => Some(gate.take()),
             _ => None,
@@ -415,8 +534,7 @@ impl Inputs {
                 self.state = InputState::Done;
                 return match message {
                     Err(unsent) => {
-                        let refusal = Failure::Refused(unsent.refusal());
-                        let _ = launch.events.try_send(Event::Failed(refusal));
+                        let _ = launch.events.try_send(Event::Failed(unsent.failure()));
                         Err(unsent.refused())
                     }
                     Ok(message) => match launch.start(&self.shared, Some(message), false) {
@@ -490,6 +608,11 @@ impl Drop for Inputs {
 /// Lifecycle shared by the handles and the driver.
 struct Shared {
     state: Mutex<SharedState>,
+    /// The one instant that bounds the invocation, fixed by whatever first needs it.
+    /// `None` if it had passed by then.
+    deadline: OnceLock<Option<Instant>>,
+    /// Whether a terminal is recorded.
+    over: watch::Sender<bool>,
 }
 
 #[derive(Default)]
@@ -507,7 +630,21 @@ impl Shared {
                 stop_request,
                 ..SharedState::default()
             }),
+            deadline: OnceLock::new(),
+            over: watch::Sender::new(false),
         })
+    }
+    /// The invocation's instant, or `None` once it has passed.
+    fn deadline(&self, budget: Budget) -> Option<Instant> {
+        let now = Instant::now();
+        (self.deadline)
+            .get_or_init(|| budget.at(now).map(|(deadline, _)| deadline))
+            .filter(|deadline| *deadline > now)
+    }
+    /// Once a terminal is recorded.
+    async fn over(&self) {
+        // The sender is `self`, so waiting ends only with the value.
+        let _ = self.over.subscribe().wait_for(|over| *over).await;
     }
     fn lock(&self) -> MutexGuard<'_, SharedState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -525,6 +662,7 @@ impl Shared {
     fn finish(&self, terminal: Event) {
         let mut state = self.lock();
         state.terminal.get_or_insert(terminal);
+        self.over.send_replace(true);
         if let Some(stop) = state.stop_request.take() {
             let _ = stop.send(());
         }
@@ -537,6 +675,7 @@ impl Shared {
             return;
         }
         state.terminal = Some(local(reason));
+        self.over.send_replace(true);
         if let Some(stop) = state.stop_request.take() {
             let _ = stop.send(());
         }
@@ -597,9 +736,9 @@ async fn drive<S>(target: Target, messages: S, events: mpsc::Sender<Event>, shar
 where
     S: Stream<Item = Outgoing> + Send + 'static,
 {
-    let Some((deadline, _)) = target.budget.at(Instant::now()) else {
-        // An attempt's instant has passed: nothing is opened or sent, and the budget
-        // is not renewed for the call.
+    let Some(deadline) = shared.deadline(target.budget) else {
+        // The instant has passed: nothing is opened or sent, and the budget is not
+        // renewed for the call.
         shared.finish(local(LocalFailure::DeadlineElapsed));
         return;
     };
@@ -690,7 +829,20 @@ where
         if single && received > 1 {
             return local(LocalFailure::ResponseCardinality { received });
         }
-        let value = match protojson::json_from_message(&target.response, wire) {
+        let response = match &target.response_lookup {
+            None => target.response.clone(),
+            Some(lookup) => {
+                let needs = |response: &_| lookup::needed_by_response(response, &wire);
+                match lookup.complete(&target.response, deadline, needs).await {
+                    Ok(response) => response,
+                    Err(ResolveError::Reflection(ReflectionFailure::DeadlineElapsed)) => {
+                        return local(LocalFailure::DeadlineElapsed);
+                    }
+                    Err(error) => return local(LocalFailure::ResponseLookup(Box::new(error))),
+                }
+            }
+        };
+        let value = match protojson::json_from_message(&response, wire) {
             Ok(value) => value,
             Err(error) => return local(LocalFailure::ResponseDecode(error)),
         };

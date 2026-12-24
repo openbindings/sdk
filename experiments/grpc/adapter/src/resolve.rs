@@ -17,6 +17,7 @@ use crate::{
     descriptor,
     error::{Refusal, ResolveError},
     host::{self, Grant},
+    lookup::{self, Lookup},
     reflect::Reflection,
 };
 
@@ -56,8 +57,19 @@ pub struct GrpcBinding {
     pub(crate) method: MethodDescriptor,
     pub(crate) shape: Shape,
     pub(crate) path: PathAndQuery,
-    /// For a reflected schema, the identity of the grant whose context fetched it.
-    reflected_under: Option<u64>,
+    /// For a schema that came by Server Reflection.
+    pub(crate) reflected: Option<Reflected>,
+}
+
+/// Where a reflected schema came from.
+#[derive(Clone, Debug)]
+pub(crate) struct Reflected {
+    /// The identity of the grant whose context fetched it.
+    context: u64,
+    /// What a request message and a response message may still need, if they can need
+    /// anything.
+    pub(crate) request: Option<Lookup>,
+    pub(crate) response: Option<Lookup>,
 }
 
 impl GrpcBinding {
@@ -82,6 +94,10 @@ impl GrpcBinding {
     /// first poll, and binds the schema exactly as `resolve` binds embedded content.
     /// Dropping the future cancels reflection.
     ///
+    /// When a message of a call then names a type or an extension that the schema lacks,
+    /// the server is asked for that too, under the same grant and within the call's
+    /// deadline (GRPC-P-17).
+    ///
     /// A reflected binding authorizes only under `grant` or a clone of it. The future
     /// borrows neither argument, so it can be spawned.
     pub fn resolve_reflecting(
@@ -99,8 +115,8 @@ impl GrpcBinding {
                     context,
                     reflection,
                 } => {
-                    let pool = reflection.pool().await?;
-                    Self::bind(key, location, &pool, &selector, Some(context))
+                    let lookup = reflection.fetch().await?;
+                    Self::reflected(key, location, &selector, lookup, context)
                 }
             }
         }
@@ -145,8 +161,8 @@ impl GrpcBinding {
                     reflection,
                 } => {
                     let deadline = Instant::now() + grant.deadline;
-                    let pool = reflection.pool_until(deadline).await?;
-                    let resolved = Self::bind(key, location, &pool, &selector, Some(context))?;
+                    let lookup = reflection.fetch_until(deadline).await?;
+                    let resolved = Self::reflected(key, location, &selector, lookup, context)?;
                     let interaction = resolved
                         .authorize_within(&grant, Budget::Until(deadline))
                         .map_err(ResolveError::Refused)?;
@@ -166,10 +182,7 @@ impl GrpcBinding {
 
     /// [`Self::authorize`], with the bound call's deadline falling as `budget` says.
     fn authorize_within(&self, grant: &Grant, budget: Budget) -> Result<Interaction, Refusal> {
-        if self
-            .reflected_under
-            .is_some_and(|context| context != grant.context)
-        {
+        if (self.reflected.as_ref()).is_some_and(|reflected| reflected.context != grant.context) {
             return Err(Refusal::ReflectedUnderAnotherGrant);
         }
         let dial = host::authorize(&self.location, grant)?;
@@ -197,6 +210,23 @@ impl GrpcBinding {
         &self.method
     }
 
+    fn reflected(
+        key: String,
+        location: DialAddress,
+        selector: &str,
+        lookup: Lookup,
+        context: u64,
+    ) -> Result<Self, ResolveError> {
+        let mut binding = Self::bind(key, location, &lookup.pool(), selector)?;
+        let for_message = |message| lookup::possible(&message).then(|| lookup.clone());
+        binding.reflected = Some(Reflected {
+            context,
+            request: for_message(binding.method.input()),
+            response: for_message(binding.method.output()),
+        });
+        Ok(binding)
+    }
+
     /// The tail both paths share: the selector's method in `pool`, the range check,
     /// the route from the resolved descriptor and the shape from the method alone.
     fn bind(
@@ -204,7 +234,6 @@ impl GrpcBinding {
         location: DialAddress,
         pool: &DescriptorPool,
         selector: &str,
-        reflected_under: Option<u64>,
     ) -> Result<Self, ResolveError> {
         let method = descriptor::method(pool, selector)?;
         descriptor::check_range(&method)?;
@@ -218,7 +247,7 @@ impl GrpcBinding {
             shape: Shape::of(&method),
             method,
             path,
-            reflected_under,
+            reflected: None,
         })
     }
 }
@@ -231,7 +260,7 @@ fn embedded(
 ) -> Result<GrpcBinding, ResolveError> {
     let selector = selector(binding.data())?;
     let pool = descriptor::pool(content)?;
-    GrpcBinding::bind(binding.key().to_owned(), location, &pool, &selector, None)
+    GrpcBinding::bind(binding.key().to_owned(), location, &pool, &selector)
 }
 
 /// What the reflecting path decided before dialing.

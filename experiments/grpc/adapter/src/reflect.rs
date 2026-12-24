@@ -35,6 +35,7 @@ use crate::{
     descriptor,
     error::{NoStatus, ReflectionFailure, ReflectionVersion, ResolveError},
     host::{self, Grant, Metadata},
+    lookup::Lookup,
 };
 
 /// The implementation's two bounds on everything held from one server, so a hostile one
@@ -43,7 +44,7 @@ use crate::{
 /// files and a few megabytes, because it has a file for every resource and enum. Files
 /// are bounded apart from bytes because each may cost a request: every request after the
 /// first must add a file, so there are at most `MAX_FILES + 1` per stream.
-const MAX_FILES: usize = 4096;
+pub(crate) const MAX_FILES: usize = 4096;
 /// The files' encoded size. Four answers of the default message bound.
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
@@ -245,6 +246,11 @@ fn ended(version: ReflectionVersion, end: End) -> Result<Answer, Stopped> {
 pub(crate) enum Ask {
     Symbol(String),
     File(String),
+    /// The file that declares the extension of `message` with this number.
+    Extension {
+        message: String,
+        number: u32,
+    },
 }
 
 /// One reflection response, version-neutral.
@@ -289,12 +295,23 @@ macro_rules! open_session {
     ($name:ident, $request:ident, $($pb:ident)::+) => {
         /// `ask` as this version's request message.
         fn $request(ask: Ask) -> $($pb)::+::ServerReflectionRequest {
-            use $($pb)::+::{ServerReflectionRequest, server_reflection_request::MessageRequest};
+            use $($pb)::+::{
+                ExtensionRequest, ServerReflectionRequest,
+                server_reflection_request::MessageRequest,
+            };
             ServerReflectionRequest {
                 host: String::new(),
                 message_request: Some(match ask {
                     Ask::Symbol(symbol) => MessageRequest::FileContainingSymbol(symbol),
                     Ask::File(name) => MessageRequest::FileByFilename(name),
+                    Ask::Extension { message, number } => {
+                        // Protobuf's largest field number is far below.
+                        let extension_number = i32::try_from(number).unwrap_or(i32::MAX);
+                        MessageRequest::FileContainingExtension(ExtensionRequest {
+                            containing_type: message,
+                            extension_number,
+                        })
+                    }
                 }),
             }
         }
@@ -398,21 +415,18 @@ impl Reflection {
         })
     }
 
-    /// The closure as a pool. One budget, the grant's deadline from the first poll,
-    /// covers both versions.
-    pub(crate) async fn pool(self) -> Result<DescriptorPool, ResolveError> {
+    /// The closure, and the way to more of the server's schema. One budget, the grant's
+    /// deadline from the first poll, covers both versions.
+    pub(crate) async fn fetch(self) -> Result<Lookup, ResolveError> {
         let deadline = Instant::now() + self.access.deadline;
-        self.pool_until(deadline).await
+        self.fetch_until(deadline).await
     }
 
-    /// As [`Self::pool`], within an instant the caller fixed: an attempt's, which its
+    /// As [`Self::fetch`], within an instant the caller fixed: an attempt's, which its
     /// bound call then draws on as well.
-    pub(crate) async fn pool_until(
-        self,
-        deadline: Instant,
-    ) -> Result<DescriptorPool, ResolveError> {
+    pub(crate) async fn fetch_until(self, deadline: Instant) -> Result<Lookup, ResolveError> {
         let closure = self.access.run(&self.schema, deadline).await?;
-        closure.into_pool()
+        Lookup::new(self.access, closure)
     }
 }
 
@@ -436,7 +450,7 @@ impl Work for Schema {
 /// A file-import closure keyed by file name, within [`MAX_FILES`] and [`MAX_BYTES`]. A
 /// name seen again must carry an equal descriptor; a different one is a conflict, never
 /// a replacement.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Closure {
     files: BTreeMap<String, FileDescriptorProto>,
     /// The files' encoded size.
@@ -510,7 +524,7 @@ impl Closure {
     /// Every file after its imports, then the embedded path's pool builder. Missing
     /// imports and import cycles are refused here; the builder refuses symbols
     /// declared twice across files.
-    pub(crate) fn into_pool(self) -> Result<DescriptorPool, ResolveError> {
+    pub(crate) fn pool(&self) -> Result<DescriptorPool, ResolveError> {
         let file = ordered(&self.files)?.into_iter().cloned().collect();
         descriptor::build(FileDescriptorSet { file })
     }
@@ -592,7 +606,7 @@ mod tests {
                 closure.add(&file("more.proto", &[], 0)),
                 Err(ReflectionFailure::ClosureBound { limit: MAX_FILES }.into())
             );
-            let pool = closure.into_pool().expect("a pool");
+            let pool = closure.pool().expect("a pool");
             assert_eq!(pool.files().len(), MAX_FILES);
         };
         std::thread::Builder::new()
@@ -630,7 +644,7 @@ mod tests {
         closure.add(&file("c.proto", &[], 0)).expect("c");
         assert!(closure.missing.is_empty());
         assert!(matches!(
-            closure.into_pool(),
+            closure.pool(),
             Err(ResolveError::Reflection(ReflectionFailure::ImportCycle(_)))
         ));
     }

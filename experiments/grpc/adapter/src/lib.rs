@@ -30,6 +30,7 @@ mod discover;
 mod error;
 mod host;
 mod imports;
+mod lookup;
 mod protojson;
 mod reflect;
 mod resolve;

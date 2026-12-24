@@ -24,6 +24,7 @@ identifier included.
 | `src/protojson_examples.rs` | Test only: ordinary values through that conversion, both ways, in memory. |
 | `src/address.rs` | GRPC-D-02 dial-address grammar. |
 | `src/host.rs`, `src/tls.rs` | Host-supplied binding context (`Grant`) and the single transport/target decision; its TLS material. |
+| `src/lookup.rs` | What a message needs beyond the reflected schema: `Any` types and extensions, asked for once for each binding. |
 | `src/connect.rs` | The connection: name lookup, TCP, TLS, HTTP/2. One per RPC, and one per reflection resolution. |
 | `src/budget.rs`, `src/bound.rs` | When the deadline falls; what the server sent, recorded before tonic reads it. |
 | `src/call.rs`, `src/error.rs` | Adapter: one typed handle per declared method kind, one RPC per invocation; its outcomes. |
@@ -32,6 +33,7 @@ identifier included.
 | `tests/transport_choice.rs` | What each location form sends, with and without a plaintext election, for the call and for reflection. |
 | `tests/tls.rs` | Certificates, names, client identity and refusals against a listener that has TLS. One ignored test asks for a name and is for a sandbox without lookups. |
 | `tests/outcomes.rs` | Scripted answers: what is the server's status and what is not, for the call and for reflection. |
+| `tests/lookup.rs` | `Any` types and extensions asked for by reflection, and lookups that fail, stall or are given up. |
 | `tests/connection.rs`, `sockets.rs` | A call or resolution that ends leaves no connection, whatever ends it. |
 | `tests/metadata.rs`, `bounds.rs`, `acceptance.rs`, `syntax.rs` | Metadata grants, message bounds, regressions for both, declared `syntax`. |
 | `tests/server_first.rs` | Bidirectional dispatch on output demand. |
@@ -184,6 +186,10 @@ These are the prototype's choices, open to change.
     files and 16 MiB encoded, against a hostile server and far above any honest service we
     know of. A reflected binding can be authorized only under the same grant or a clone of
     it.
+    A type that an `Any` names, or an extension that an input names or a response numbers,
+    is asked for when a message needs it, under the same grant and within the call's
+    deadline. An input that needs one is refused before the bound RPC opens. A unary or
+    server-streaming call then reports the refusal through its outputs.
 12. **One connection per RPC.** It is made at dispatch and closed when the RPC ends, at the
     latest one second later if the server no longer reads. Nothing is dialed or sent twice.
 
