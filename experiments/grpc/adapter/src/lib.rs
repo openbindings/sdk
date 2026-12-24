@@ -49,8 +49,8 @@ pub use discover::{
     Catalog, Change, Discovered, Drift, FieldChange, Names, Reflected, Side, Verdict,
 };
 pub use error::{
-    ConnectFailure, Failure, GrantError, LocalFailure, MessageBound, NoStatus, ReflectionFailure,
-    ReflectionVersion, Refusal, ResolveError, SendError, ServerText, ValueError,
+    Class, ConnectFailure, Failure, GrantError, LocalFailure, MessageBound, NoStatus,
+    ReflectionFailure, ReflectionVersion, Refusal, ResolveError, SendError, ServerText, ValueError,
 };
 pub use host::Grant;
 pub use resolve::{GrpcBinding, Shape};

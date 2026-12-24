@@ -11,8 +11,8 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Code, Event, Grant, GrpcBinding, Interaction, ReflectionFailure, ReflectionVersion, Refusal,
-    ResolveError, Shape,
+    Class, Code, Event, Grant, GrpcBinding, Interaction, ReflectionFailure, ReflectionVersion,
+    Refusal, ResolveError, Shape,
 };
 use openbindings::{ConformantDocument, JsonValue, validate_document};
 use prost::Message;
@@ -1064,7 +1064,7 @@ async fn an_import_the_server_does_not_give_counts_only_where_it_is_needed() {
         }
         let refused = reflect(&document, "collect.rpc", &consent).await.err();
         assert!(
-            matches!(refused, Some(ResolveError::SchemaRange(_))),
+            matches!(refused, Some(ResolveError::SchemaRange(Class::Unusable, _))),
             "case {case}: {refused:?}"
         );
         assert_eq!(server.probe.calls(), 0, "case {case}");

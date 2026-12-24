@@ -355,7 +355,10 @@ impl Adapter {
         (self.evaluator.as_ref())
             .ok_or(EvaluationError::Unsupported)
             .and_then(|evaluator| evaluator.evaluate(text, value, metadata))
-            .map_err(|why| ValueError::new(format!("the binding's {member} expression {why}")))
+            .map_err(|why| {
+                let message = format!("the binding's {member} expression {why}");
+                ValueError::evaluation(message, why)
+            })
     }
 }
 

@@ -9,7 +9,7 @@ use prost_reflect::{DescriptorPool, Kind, MessageDescriptor, MethodDescriptor};
 
 use crate::{
     editions::{self, File},
-    error::ResolveError,
+    error::{Class, ResolveError},
     imports, protojson, undeclared,
 };
 
@@ -170,9 +170,9 @@ pub(crate) fn method(
 /// GRPC-P-16, evaluated over the bound method's closure only: every message and enum the
 /// schema language has is accepted. What remains is what this adapter does not cover yet.
 pub(crate) fn check_range(method: &MethodDescriptor) -> Result<(), ResolveError> {
-    let refuse = |name: &str, why: Option<&str>| match why {
+    let refuse = |name: &str, why: Option<(Class, &str)>| match why {
         None => Ok(()),
-        Some(why) => Err(ResolveError::SchemaRange(format!("{name} {why}"))),
+        Some((class, why)) => Err(ResolveError::SchemaRange(class, format!("{name} {why}"))),
     };
     refuse(
         method.full_name(),

@@ -1,5 +1,5 @@
 //! Compares what was seen with what a case expects, as `kind/format.json` says.
-use grpc_kind_trial::{EvaluationError, ReflectionFailure, Refusal, ResolveError};
+use grpc_kind_trial::{Class, EvaluationError, Refusal, ResolveError};
 use grpc_sdk_bridge_trial::AdapterOutcome;
 use openbindings::{JsonKind, JsonRef, JsonValue};
 use openbindings_invocation::InvocationError;
@@ -146,10 +146,10 @@ fn outcome(case: &Case, seen: &Seen<'_>, wrong: &mut Vec<String>) {
             wrong.push("refused for a destination that this runner does not serve".into());
         }
         match (&expected.class, &seen.diagnostic) {
-            (Some(wanted), Some(told)) if !classes(told).contains(&wanted.as_str()) => {
+            (Some(wanted), Some(told)) if class(told) != Some(wanted.as_str()) => {
                 wrong.push(format!(
-                    "refusal class {:?} as this runner reads it, expected {wanted}",
-                    classes(told)
+                    "refusal class {:?}, expected {wanted}",
+                    class(told)
                 ));
             }
             // Then there is nothing to compare, which the log has to show.
@@ -192,47 +192,24 @@ fn required(schema: &Value, under: &str, found: &mut Vec<String>) {
     }
 }
 
-/// The refusal classes of the kind's section 12 that the adapter's own account can mean. The
-/// adapter reports no class, so this reading is the runner's. Empty where none fits.
-fn classes(told: &AdapterOutcome) -> &'static [&'static str] {
-    match told {
-        AdapterOutcome::Context(_) => &["cannotBeSent"],
-        AdapterOutcome::Unresolved(why) => match why {
-            ResolveError::SourceData(_)
-            | ResolveError::Location(_)
-            | ResolveError::Descriptor(_)
-            | ResolveError::BindingData(_)
-            | ResolveError::Selector(_) => &["notValid"],
-            ResolveError::NotCovered(_) => &["notSupported"],
-            ResolveError::UnknownSelector(_) | ResolveError::Slot(_) => &["unusable"],
-            // It covers both what is defective and what the kind leaves out.
-            ResolveError::SchemaRange(_) => &["unusable", "excluded"],
-            ResolveError::Reflection(ReflectionFailure::DeadlineElapsed) => &["cannotBeSent"],
-            ResolveError::Reflection(_) => &["unusable"],
-            ResolveError::Refused(why) => refusal(why),
-            _ => &[],
-        },
-        AdapterOutcome::Refused(why) => refusal(why),
-        AdapterOutcome::Failed(grpc_kind_trial::Failure::Refused(why)) => refusal(why),
-        AdapterOutcome::Failed(_) => &[],
-    }
-}
-
-fn refusal(why: &Refusal) -> &'static [&'static str] {
-    match why {
-        Refusal::TransportElectionRequired
-        | Refusal::TransportConflict
-        | Refusal::Input(_)
-        | Refusal::InputBound(_)
-        | Refusal::InputLookup(_)
-        | Refusal::DeadlineElapsed => &["cannotBeSent"],
-        Refusal::Expression {
-            why: EvaluationError::Syntax,
-            ..
-        } => &["notValid"],
-        Refusal::Expression { .. } | Refusal::NoEvaluator => &["notSupported"],
-        _ => &[],
-    }
+/// The class of the kind's section 12 that the adapter gives its refusal, if it gives one.
+fn class(told: &AdapterOutcome) -> Option<&'static str> {
+    let class = match told {
+        // The bridge refused the context before it asked the adapter.
+        AdapterOutcome::Context(_) => Some(Class::CannotBeSent),
+        AdapterOutcome::Unresolved(why) => why.class(),
+        AdapterOutcome::Refused(why)
+        | AdapterOutcome::Failed(grpc_kind_trial::Failure::Refused(why)) => why.class(),
+        AdapterOutcome::Failed(_) => None,
+    };
+    Some(match class? {
+        Class::NotValid => "notValid",
+        Class::Unusable => "unusable",
+        Class::Excluded => "excluded",
+        Class::CannotBeSent => "cannotBeSent",
+        Class::NotSupported => "notSupported",
+        _ => "another",
+    })
 }
 
 /// What differs between the output values and those expected.

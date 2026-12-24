@@ -171,7 +171,7 @@ fn refusal_matches(class: &str, error: &ResolveError) -> bool {
         | "selector_missing" => matches!(error, E::BindingData(_)),
         "selector_malformed" => matches!(error, E::Selector(_)),
         "selector_unresolved" => matches!(error, E::UnknownSelector(_)),
-        "closure_out_of_range" => matches!(error, E::SchemaRange(_)),
+        "closure_out_of_range" => matches!(error, E::SchemaRange(..)),
         other => panic!("unknown refusal class {other:?}"),
     }
 }

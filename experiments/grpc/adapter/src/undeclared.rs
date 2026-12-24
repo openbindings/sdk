@@ -198,7 +198,7 @@ mod tests {
     use openbindings::JsonValue;
     use prost_reflect::DescriptorPool;
 
-    use crate::{ResolveError, descriptor, protojson};
+    use crate::{Class, ResolveError, descriptor, protojson};
 
     /// `near.proto` imports a file that is not there and declares `Fine`, `Holder` and `Maps`,
     /// of which the last two name `.gone.Type`, and `Found`, which names a type of a file that
@@ -270,7 +270,10 @@ mod tests {
             let range = descriptor::check_range(&method);
             assert_eq!(range.is_ok(), usable, "{}: {range:?}", method.name());
             if let Err(error) = range {
-                assert!(matches!(error, ResolveError::SchemaRange(_)), "{error}");
+                assert!(
+                    matches!(error, ResolveError::SchemaRange(Class::Unusable, _)),
+                    "{error}"
+                );
             }
         }
         // Of a file with no import at all.

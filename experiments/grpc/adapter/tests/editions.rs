@@ -7,7 +7,7 @@
 //! empty message.
 use std::time::Duration;
 
-use grpc_kind_trial::{Catalog, Grant, GrpcBinding, Interaction, Refusal, ResolveError};
+use grpc_kind_trial::{Catalog, Class, Grant, GrpcBinding, Interaction, Refusal, ResolveError};
 use openbindings::{JsonValue, validate_document};
 
 const SETS: &[(&str, &str)] = &[
@@ -183,7 +183,7 @@ fn a_later_edition_is_out_of_range_and_does_not_withhold_the_set() {
     let ranges = ranges(&later).expect("the set builds");
     for (method, range) in ranges {
         assert!(
-            matches!(&range, Err(ResolveError::SchemaRange(text)) if text.contains("edition")),
+            matches!(&range, Err(ResolveError::SchemaRange(Class::Excluded, text)) if text.contains("edition")),
             "{method}: {range:?}"
         );
     }
@@ -202,7 +202,7 @@ fn one_message_out_of_range_leaves_the_other_methods() {
     );
     let ranges = ranges(&set).expect("the set builds");
     assert!(
-        matches!(&ranges[0].1, Err(ResolveError::SchemaRange(text)) if text.contains("message set")),
+        matches!(&ranges[0].1, Err(ResolveError::SchemaRange(Class::NotSupported, text)) if text.contains("message set")),
         "{ranges:?}"
     );
     assert_eq!(ranges[1].1, Ok(()));

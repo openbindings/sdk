@@ -552,13 +552,11 @@ impl Closure {
 
     fn add(&mut self, encoded: &[u8]) -> Result<(), ResolveError> {
         let file = File::decode(encoded).map_err(|error| {
-            ResolveError::Descriptor(format!("a reflected file does not decode: {error}"))
+            ReflectionFailure::Descriptor(format!("a file does not decode: {error}"))
         })?;
         let name = file.name().to_owned();
         if name.is_empty() {
-            return Err(ResolveError::Descriptor(
-                "a reflected file descriptor has no name".into(),
-            ));
+            return Err(ReflectionFailure::Descriptor("a file has no name".into()).into());
         }
         match self.files.get(&name) {
             Some(known) if *known == file => return Ok(()),
@@ -595,7 +593,11 @@ impl Closure {
     /// twice across files.
     pub(crate) fn pool(&self) -> Result<DescriptorPool, ResolveError> {
         let file = ordered(&self.files)?.into_iter().cloned().collect();
-        descriptor::build_files(file)
+        descriptor::build_files(file).map_err(|error| match error {
+            // Of a server's files, not of the source's data.
+            ResolveError::Descriptor(why) => ReflectionFailure::Descriptor(why).into(),
+            error => error,
+        })
     }
 }
 

@@ -31,7 +31,11 @@ use serde::{
     ser::{Error as _, SerializeMap as _},
 };
 
-use crate::{descriptor, editions, error::ValueError, wire};
+use crate::{
+    descriptor, editions,
+    error::{Class, ValueError},
+    wire,
+};
 
 // Implementation bound, matching protobuf's default parser recursion limit.
 const MAX_NESTING: usize = 100;
@@ -182,8 +186,8 @@ fn payload(any: &DynamicMessage, raw: &prost_types::Any) -> Result<DynamicMessag
     wire::decode(descriptor, raw.value.clone().into()).map_err(|error| error.to_string())
 }
 
-fn covered(name: &str, why_not: Option<&str>) -> Result<(), String> {
-    why_not.map_or(Ok(()), |why| Err(format!("{name} {why}")))
+fn covered(name: &str, why_not: Option<(Class, &str)>) -> Result<(), String> {
+    why_not.map_or(Ok(()), |(_, why)| Err(format!("{name} {why}")))
 }
 
 fn settle_value(kind: &Kind, value: &mut Value, side: Settle) -> Result<(), String> {

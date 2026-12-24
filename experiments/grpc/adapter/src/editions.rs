@@ -24,7 +24,7 @@ use std::collections::HashSet;
 
 use prost_reflect::{EnumDescriptor, FieldDescriptor, FileDescriptor, MessageDescriptor, Syntax};
 
-use crate::error::ResolveError;
+use crate::error::{Class, ResolveError};
 
 const EDITION_PROTO2: i32 = 998;
 const EDITION_PROTO3: i32 = 999;
@@ -463,22 +463,26 @@ pub(crate) fn ambiguous(message: &MessageDescriptor, name: &str) -> bool {
 }
 
 /// Why a message cannot be sent or read here, if it cannot.
-pub(crate) fn uncovered(message: &MessageDescriptor) -> Option<&'static str> {
+pub(crate) fn uncovered(message: &MessageDescriptor) -> Option<(Class, &'static str)> {
     let options = read::<MessageOptions>(message.options());
     if options.message_set_wire_format() {
-        return Some("is a message set, whose encoding prost-reflect does not have");
+        let why = "is a message set, whose encoding prost-reflect does not have";
+        return Some((Class::NotSupported, why));
     }
     if options.features.and_then(|features| features.json_format) == Some(INCOMPLETE) {
-        return Some("needs a type that nothing in the source's schema declares");
+        let why = "needs a type that nothing in the source's schema declares";
+        return Some((Class::Unusable, why));
     }
     withheld(&message.parent_file())
 }
 
 /// Why nothing `file` declares can be used, if so.
-pub(crate) fn withheld(file: &FileDescriptor) -> Option<&'static str> {
+pub(crate) fn withheld(file: &FileDescriptor) -> Option<(Class, &'static str)> {
     let features = read::<FileOptions>(file.options()).features?;
-    (features.json_format == Some(LATER_EDITION))
-        .then_some("is of an edition whose features this adapter does not know")
+    (features.json_format == Some(LATER_EDITION)).then_some((
+        Class::Excluded,
+        "is of an edition whose features this adapter does not know",
+    ))
 }
 
 /// The library keeps options as their bytes and has no name for `features`.

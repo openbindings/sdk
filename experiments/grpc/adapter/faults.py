@@ -244,6 +244,24 @@ FAULTS = [
         '| ReflectionFailure::Protocol(_),\n                ))) => session.stream = None,',
         '| ReflectionFailure::Protocol(_),\n                ))) => {}',
     ),
+    # a limit of this host's evaluator reads like a wrong value of the caller's
+    Fault(
+        'evaluator-limit-is-the-callers',
+        ['--test', 'adaptation'],
+        'an_evaluation_without_end_is_stopped_and_fails',
+        'src/error.rs',
+        'matches!(why, EvaluationError::Limit | EvaluationError::Unsupported)',
+        'false && matches!(why, EvaluationError::Limit)',
+    ),
+    # a type nothing declares reads like something the kind leaves out
+    Fault(
+        'undeclared-is-excluded',
+        ['--test', 'loopback'],
+        'a_type_nothing_declares_refuses_only_the_binding_that_needs_it',
+        'src/editions.rs',
+        'Some((Class::Unusable, why))',
+        'Some((Class::Excluded, why))',
+    ),
     # the connection outlives its call
     Fault(
         'connection-kept',

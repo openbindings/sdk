@@ -12,7 +12,7 @@ use std::{
 };
 
 use grpc_kind_trial::{
-    Bidirectional, ClientStreaming, Code, DialAddress, Event, Failure, Grant, GrantError,
+    Bidirectional, Class, ClientStreaming, Code, DialAddress, Event, Failure, Grant, GrantError,
     GrpcBinding, Interaction, LocalFailure, Refusal, ResolveError, SendError, ServerStreaming,
     Shape, Unary,
 };
@@ -574,7 +574,7 @@ fn the_schema_range_applies_to_the_bound_closure_only() {
     for key in ["lookup.rpc", "watch.rpc"] {
         let error = resolve(&document, key).unwrap_err();
         assert!(
-            matches!(error, ResolveError::SchemaRange(_)),
+            matches!(error, ResolveError::SchemaRange(Class::NotSupported, _)),
             "{key}: {error}"
         );
     }
@@ -594,7 +594,7 @@ fn a_type_nothing_declares_refuses_only_the_binding_that_needs_it() {
         )],
     );
     let error = resolve(&document, "lookup.rpc").unwrap_err();
-    assert!(matches!(error, ResolveError::SchemaRange(_)), "{error}");
+    assert_eq!(error.class(), Some(Class::Unusable), "{error}");
     resolve(&document, "exchange.rpc").expect("needs no such type");
 }
 

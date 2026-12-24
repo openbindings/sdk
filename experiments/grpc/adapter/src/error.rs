@@ -4,6 +4,22 @@ use std::fmt;
 
 use crate::{adapt::EvaluationError, address::Destination};
 
+/// Where a refusal comes from, in the kind's own classes (its section 12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Class {
+    /// Source or binding data that is not valid.
+    NotValid,
+    /// A method, or a declaration it needs, that is missing or defective.
+    Unusable,
+    /// Something the kind leaves out by name (GRPC-P-61).
+    Excluded,
+    /// A condition of this invocation: its input, its context or its time.
+    CannotBeSent,
+    /// Something the kind allows, and this adapter or this host does not do (GRPC-P-12).
+    NotSupported,
+}
+
 /// Why a binding cannot be interpreted. Resolution sends nothing of the bound method;
 /// only the opt-in reflecting path may have opened reflection streams.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,8 +33,8 @@ pub enum ResolveError {
     Location(String),
     /// A form the candidate defines but this path does not implement.
     NotCovered(&'static str),
-    /// `content` is not a well-formed `FileDescriptorSet` in canonical JSON (GRPC-D-01),
-    /// or a reflected descriptor does not decode or build.
+    /// `content` is not a well-formed `FileDescriptorSet` in canonical JSON (GRPC-D-01), or
+    /// builds no schema.
     Descriptor(String),
     /// Binding `data` is absent, not an object, or has an undefined or ill-typed member.
     BindingData(String),
@@ -29,8 +45,10 @@ pub enum ResolveError {
     /// A slot of the binding's member map names no field of the request type, fits two, or
     /// names one that another slot names (GRPC-P-69).
     Slot(String),
-    /// The bound method's message closure leaves the accepted schema range.
-    SchemaRange(String),
+    /// The bound method's message closure leaves the accepted schema range. The class is
+    /// [`Class::Unusable`] for a type nothing declares, [`Class::Excluded`] for a file the
+    /// kind leaves out, and [`Class::NotSupported`] for what only this adapter lacks.
+    SchemaRange(Class, String),
     /// Reflecting path: the grant does not separately authorize reflection, or that
     /// authorization cannot be used here. Nothing was dialed.
     ReflectionNotAuthorized(&'static str),
@@ -55,7 +73,7 @@ impl fmt::Display for ResolveError {
                 write!(f, "selector {selector:?} matches no method in the schema")
             }
             Self::Slot(why) => write!(f, "member map: {why}"),
-            Self::SchemaRange(why) => write!(f, "schema range: {why}"),
+            Self::SchemaRange(_, why) => write!(f, "schema range: {why}"),
             Self::ReflectionNotAuthorized(why) => write!(f, "reflection not authorized: {why}"),
             Self::Refused(refusal) => write!(f, "refused before reflection: {refusal}"),
             Self::Reflection(failure) => write!(f, "reflection: {failure}"),
@@ -63,6 +81,26 @@ impl fmt::Display for ResolveError {
     }
 }
 impl std::error::Error for ResolveError {}
+
+impl ResolveError {
+    /// The class of the refusal. `None` where the kind has none: for a source of another
+    /// kind, and where no connection was made.
+    pub fn class(&self) -> Option<Class> {
+        Some(match self {
+            Self::KindNotCovered(_) => return None,
+            Self::SourceData(_)
+            | Self::Location(_)
+            | Self::Descriptor(_)
+            | Self::BindingData(_)
+            | Self::Selector(_) => Class::NotValid,
+            Self::UnknownSelector(_) | Self::Slot(_) => Class::Unusable,
+            Self::SchemaRange(class, _) => *class,
+            Self::NotCovered(_) | Self::ReflectionNotAuthorized(_) => Class::NotSupported,
+            Self::Refused(refusal) => return refusal.class(),
+            Self::Reflection(failure) => return failure.class(),
+        })
+    }
+}
 
 impl From<ReflectionFailure> for ResolveError {
     fn from(failure: ReflectionFailure) -> Self {
@@ -119,6 +157,8 @@ pub enum ReflectionFailure {
     /// source's status, and never a version signal. A request over the bound is not
     /// sent; a first one opens no stream.
     MessageBound(MessageBound),
+    /// A file the server gave does not decode, or its files build no schema.
+    Descriptor(String),
     /// Two different descriptors arrived under one file name.
     ConflictingFile(String),
     /// The reflected files import one another in a cycle.
@@ -148,6 +188,7 @@ impl fmt::Display for ReflectionFailure {
             Self::Protocol(why) => write!(f, "protocol: {why}"),
             Self::DeadlineElapsed => f.write_str("the grant's deadline elapsed"),
             Self::MessageBound(bound) => write!(f, "local bound: {bound}"),
+            Self::Descriptor(why) => write!(f, "the server's schema: {why}"),
             Self::ConflictingFile(name) => write!(f, "two different descriptors for {name:?}"),
             Self::ImportCycle(name) => write!(f, "import cycle through {name:?}"),
             Self::ClosureBound { limit } => write!(f, "the closure exceeds {limit} files"),
@@ -156,6 +197,26 @@ impl fmt::Display for ReflectionFailure {
     }
 }
 impl std::error::Error for ReflectionFailure {}
+
+impl ReflectionFailure {
+    fn class(&self) -> Option<Class> {
+        Some(match self {
+            Self::NotConnected(_) => return None,
+            Self::DeadlineElapsed => Class::CannotBeSent,
+            Self::MessageBound(_) | Self::ClosureBound { .. } | Self::ClosureBytes { .. } => {
+                Class::NotSupported
+            }
+            Self::Status { .. }
+            | Self::ErrorResponse { .. }
+            | Self::Unavailable
+            | Self::NoStatus { .. }
+            | Self::Protocol(_)
+            | Self::Descriptor(_)
+            | Self::ConflictingFile(_)
+            | Self::ImportCycle(_) => Class::Unusable,
+        })
+    }
+}
 
 /// A message over the grant's `max_message_bytes`. The host's own bound, decided
 /// locally: never a status the server sent.
@@ -424,6 +485,33 @@ impl fmt::Display for Refusal {
 }
 impl std::error::Error for Refusal {}
 
+impl Refusal {
+    /// The class of the refusal. `None` where the kind has none: no connection was made, or
+    /// the host has no trust to judge a server by.
+    pub fn class(&self) -> Option<Class> {
+        Some(match self {
+            Self::NotConnected(_) | Self::TrustUnavailable(_) => return None,
+            Self::Input(error) if error.beyond => Class::NotSupported,
+            Self::TransportElectionRequired
+            | Self::TransportConflict
+            | Self::Input(_)
+            | Self::InputLookup(_)
+            | Self::DeadlineElapsed => Class::CannotBeSent,
+            Self::Expression {
+                why: EvaluationError::Syntax,
+                ..
+            } => Class::NotValid,
+            // This host's own limits and policy.
+            Self::InputBound(_)
+            | Self::DestinationNotAuthorized(_)
+            | Self::DestinationMismatch { .. }
+            | Self::ReflectedUnderAnotherGrant
+            | Self::NoEvaluator
+            | Self::Expression { .. } => Class::NotSupported,
+        })
+    }
+}
+
 /// How an invocation ended without success. Emitted outputs stand.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -487,20 +575,34 @@ pub enum LocalFailure {
 
 /// A value that has no image on the other side of the ProtoJSON correspondence.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ValueError(String);
+pub struct ValueError {
+    message: String,
+    /// Whether an evaluator did not go further, and nothing is wrong with the value.
+    beyond: bool,
+}
 
 impl ValueError {
     pub(crate) fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self {
+            message: message.into(),
+            beyond: false,
+        }
+    }
+    /// Why an expression gave no value.
+    pub(crate) fn evaluation(message: String, why: EvaluationError) -> Self {
+        Self {
+            message,
+            beyond: matches!(why, EvaluationError::Limit | EvaluationError::Unsupported),
+        }
     }
     /// Diagnostic text. It can quote input or descriptor names; treat it as untrusted.
     pub fn message(&self) -> &str {
-        &self.0
+        &self.message
     }
 }
 impl fmt::Display for ValueError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 impl std::error::Error for ValueError {}

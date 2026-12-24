@@ -2,7 +2,7 @@
 use std::{sync::Arc, time::Duration};
 
 use grpc_kind_trial::{
-    EvaluationError, Event, Failure, Grant, GrpcBinding, Interaction, LocalFailure, Outputs,
+    Class, EvaluationError, Event, Failure, Grant, GrpcBinding, Interaction, LocalFailure, Outputs,
     Refusal, ResolveError, SendError,
 };
 use openbindings::JsonValue;
@@ -104,6 +104,8 @@ async fn an_evaluation_without_end_is_stopped_and_fails() {
         let Some(Refusal::Input(why)) = refused else {
             panic!("{expression}: {refused:?}");
         };
+        let class = Refusal::Input(why.clone()).class();
+        assert_eq!(class, Some(Class::NotSupported), "{expression}");
         let said = why.to_string();
         assert!(said.contains("input") && said.contains("limit"), "{said}");
         assert!(

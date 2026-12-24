@@ -443,7 +443,7 @@ fn a_candidate_outside_the_accepted_range_is_reported_not_adopted() {
         assert!(
             matches!(
                 &changes[2..],
-                [Change::OutOfRange(ResolveError::SchemaRange(_))]
+                [Change::OutOfRange(ResolveError::SchemaRange(..))]
             ),
             "{key}: {changes:?}"
         );
