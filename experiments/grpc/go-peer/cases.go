@@ -20,6 +20,7 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -489,7 +490,11 @@ func (s *caseStream) message(message []byte) {
 }
 
 func answered(status int, more ...[2]string) [][2]string {
-	return append([][2]string{{":status", strconv.Itoa(status)}, {"content-type", "application/grpc"}}, more...)
+	head := [][2]string{{":status", strconv.Itoa(status)}}
+	if !slices.ContainsFunc(more, func(one [2]string) bool { return one[0] == "content-type" }) {
+		head = append(head, [2]string{"content-type", "application/grpc"})
+	}
+	return append(head, more...)
 }
 
 // lost closes the connection. What was sent before still arrives: the end follows it.

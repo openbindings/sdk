@@ -133,6 +133,10 @@ func TestCaseSteps(t *testing.T) {
 		{"HTTP status in headers of their own", []string{
 			`{"http":503,"metadata":[["x-a","b"]]}`, `{"status":7}`,
 		}, nil, codes.PermissionDenied},
+		// grpc-go gives up on such an answer, and names the content type it got.
+		{"another content type", []string{
+			`{"metadata":[["content-type","text/html"]]}`, `{"status":7}`,
+		}, nil, codes.Unknown},
 		{"HTTP status alone", []string{`{"http":404}`}, nil, codes.Unimplemented},
 		{"no status", []string{answer, `{"http":200}`}, []uint32{7}, codes.Internal},
 		{"reset", []string{answer, `{"reset":"INTERNAL_ERROR"}`}, []uint32{7}, codes.Internal},
@@ -195,6 +199,9 @@ func TestCaseSteps(t *testing.T) {
 				t.Errorf("message %v", message)
 			}
 			server.event("halfClose")
+			if c.name == "another content type" && !strings.Contains(status.Convert(err).Message(), `"text/html"`) {
+				t.Errorf("message %q", status.Convert(err).Message())
+			}
 			if c.name == "reset" {
 				if own := server.event("resets"); own["code"] != "INTERNAL_ERROR" {
 					t.Errorf("its own reset %v", own)
