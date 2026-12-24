@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "adapter"))
 import faults  # noqa: E402
 
+ADAPT = "../adapter/src/adapt.rs"
 CONNECT = "../adapter/src/connect.rs"
 
 faults.ADAPTER = HERE
@@ -80,6 +81,99 @@ faults.FAULTS = [
             "self.addresses.as_ref().and_then(|of| of(&self.to))\n"
             '            .map_or_else(|| format!("{scheme}://{}", self.to), '
             '|address| format!("{scheme}://{address}"))\n',
+        ),
+        # What a binding's `input` and `output` do to the values.
+        (
+            "input-expression-ignored",
+            "G-271",
+            ADAPT,
+            'Input::Expression(text) => self.evaluate("input", text, value, None),',
+            "Input::Expression(_) => Ok(value.cloned()),",
+        ),
+        (
+            "output-expression-ignored",
+            "G-326",
+            ADAPT,
+            'Some(text) => self.evaluate("output", text, Some(&value), self.metadata.as_ref()),',
+            "Some(_) => Ok(Some(value)),",
+        ),
+        (
+            "one-evaluation-for-a-stream",
+            "G-312",
+            "../adapter/src/call.rs",
+            "            Ok(Ok(Some(value))) => value,",
+            "            Ok(Ok(Some(_))) if received > 1 => continue,\n"
+            "            Ok(Ok(Some(value))) => value,",
+        ),
+        (
+            "map-member-lost",
+            "G-272",
+            ADAPT,
+            "object.extend(supplied.map(|supplied| (name, supplied)));",
+            "object.extend(supplied.filter(|_| object.is_empty()).map(|supplied| (name, supplied)));",
+        ),
+        (
+            "taken-member-stays-in-the-rest",
+            "G-275",
+            ADAPT,
+            "                        rest.remove(taken.as_str());",
+            "                        let _ = taken;",
+        ),
+        (
+            "map-not-judged",
+            "G-283",
+            "../adapter/src/resolve.rs",
+            "        adaptation.fits(&method.input())?;\n",
+            "",
+        ),
+        (
+            "shared-json-name-missed",
+            "G-426",
+            ADAPT,
+            "editions::json_name(field).0 == slot",
+            "field.json_name() == slot",
+        ),
+        (
+            "two-slots-one-field",
+            "G-284",
+            ADAPT,
+            "if !taken.insert(number(request, slot).map_err(ResolveError::Slot)?) {",
+            "if taken.insert(number(request, slot).map_err(ResolveError::Slot)?) && false {",
+        ),
+        (
+            "input-failure-swallowed",
+            "G-307",
+            ADAPT,
+            'Input::Expression(text) => self.evaluate("input", text, value, None),',
+            'Input::Expression(text) => Ok(self.evaluate("input", text, value, None).unwrap_or(None)),',
+        ),
+        (
+            "output-failure-swallowed",
+            "G-320",
+            ADAPT,
+            'Some(text) => self.evaluate("output", text, Some(&value), self.metadata.as_ref()),',
+            'Some(text) => Ok(self.evaluate("output", text, Some(&value), self.metadata.as_ref()).unwrap_or(None)),',
+        ),
+        (
+            "metadata-withheld",
+            "G-428",
+            ADAPT,
+            'Some(text) => self.evaluate("output", text, Some(&value), self.metadata.as_ref()),',
+            'Some(text) => self.evaluate("output", text, Some(&value), None),',
+        ),
+        (
+            "protocol-headers-shown",
+            "G-427",
+            ADAPT,
+            ".filter(|name| host::check_key(name.as_str(), is_binary(name)).is_ok())",
+            ".filter(|name| host::check_key(name.as_str(), is_binary(name)).is_ok() || !is_binary(name))",
+        ),
+        (
+            "joined-binary-not-split",
+            "G-429",
+            ADAPT,
+            "(text.split(','))",
+            "std::iter::once(text)",
         ),
     ]
 ]

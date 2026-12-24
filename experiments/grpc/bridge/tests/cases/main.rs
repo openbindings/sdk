@@ -135,7 +135,7 @@ fn main() -> ExitCode {
                             println!("test {} ... ok", case.id);
                         }
                         Verdict::NotMet(why) => {
-                            told[2] += 1;
+                            told[3] += 1;
                             println!("test {} ... FAILED", case.id);
                             println!("  {}: {title} [{}]", case.id, case.rules.join(", "));
                             for line in why {
@@ -143,7 +143,7 @@ fn main() -> ExitCode {
                             }
                         }
                         Verdict::Declined(why) => {
-                            told[3] += 1;
+                            told[2] += 1;
                             println!("test {} ... ignored, DECLINED, {title}: {why}", case.id);
                         }
                         Verdict::NotRun(why) => {
@@ -155,12 +155,12 @@ fn main() -> ExitCode {
             });
         }
     });
-    let [written, compiled, not_met, declined, not_run] = told.into_inner().expect("counts");
-    let total = written + compiled + not_met + declined + not_run;
+    let [written, compiled, declined, not_met, not_run] = told.into_inner().expect("counts");
+    let total = written + compiled + declined + not_met + not_run;
     assert_eq!(total, cases.len(), "a case without an end");
     println!(
         "test result: {}. {total} cases, {written} met as written, {compiled} met with a compiled schema, \
-         {not_met} not met, {declined} declined, {not_run} not run",
+         {declined} declined, {not_met} not met, {not_run} not run",
         if not_met == 0 { "ok" } else { "FAILED" }
     );
     if not_met == 0 {

@@ -148,7 +148,7 @@ fn outcome(case: &Case, seen: &Seen<'_>, wrong: &mut Vec<String>) {
         match (&expected.class, &seen.diagnostic) {
             (Some(wanted), Some(told)) if !classes(told).contains(&wanted.as_str()) => {
                 wrong.push(format!(
-                    "refusal class {:?}, expected {wanted}",
+                    "refusal class {:?} as this runner reads it, expected {wanted}",
                     classes(told)
                 ));
             }
