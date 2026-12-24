@@ -1,9 +1,9 @@
 //! Source pull for the prototype kind, through the SDK's [`SourcePuller`].
 //!
 //! A source with a schema is read as it is written, and nothing is dialed. A source
-//! without one is read by Server Reflection, under this pull's own context, after the
-//! caller has agreed to it. When the source has a schema and the caller agrees to
-//! reflection as well, the server is only compared with it: the recorded schema stays
+//! without one is read by Server Reflection, under this pull's own context, if the host
+//! agrees. When the source has a schema and the tool asks for a comparison
+//! ([`Puller::comparing`]), the server is only compared with it: the recorded schema stays
 //! what bindings mean, and differences are notices.
 //!
 //! Author edits are kept. An operation or schema that reads otherwise than this puller
@@ -11,8 +11,8 @@
 use std::{collections::BTreeSet, fmt, future::Future, pin::Pin};
 
 use grpc_kind_trial::{
-    Catalog, Change, DialAddress, Discovered, FieldChange, Grant, GrpcBinding, Names,
-    PROTOTYPE_KIND, Reflected, Refusal, ResolveError, Shape, Side, Verdict,
+    Catalog, Change, DialAddress, Discovered, FieldChange, GrpcBinding, Names, PROTOTYPE_KIND,
+    Reflected, Refusal, ResolveError, Shape, Side, Verdict,
 };
 use openbindings::{Binding, ConformantDocument, JsonValue, Operation};
 use openbindings_schema_comparison::{
@@ -25,7 +25,8 @@ use openbindings_source_pull::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    context::{Host, Needs, Problem, Supplied},
+    NOT_AGREED,
+    context::{self, Host, Problem, Supplied},
     schema::{Projection, Schemas, Unstated, comment, deprecated, reference},
 };
 
@@ -39,11 +40,21 @@ const INFRASTRUCTURE: [&str; 3] = [
 /// Reads sources of the prototype kind within the host's limits.
 pub struct Puller {
     host: Host,
+    compares: bool,
 }
 impl Puller {
-    /// Reflection goes only where `host` allows, and only with the caller's consent.
+    /// Reflection goes only where `host` allows, and only if it agrees.
     pub fn new(host: Host) -> Self {
-        Self { host }
+        Self {
+            host,
+            compares: false,
+        }
+    }
+    /// Ask the server also when the source records a schema, to say where the two differ.
+    #[must_use]
+    pub fn comparing(mut self) -> Self {
+        self.compares = true;
+        self
     }
 }
 
@@ -131,44 +142,30 @@ impl Puller {
         let supplied = Supplied::read(request.context())?;
         let recorded = content.map(|content| Catalog::from_content(content.view()));
         let recorded = recorded.transpose().map_err(PullProblem::Schema)?;
-        let consent = match (&recorded, supplied.reflection) {
+        if recorded.is_some() && !self.compares {
             // Nothing is dialed, so nothing about the call matters.
-            (Some(_), None | Some(false)) => {
-                return Ok(Read::Schema {
-                    recorded,
-                    server: None,
-                });
-            }
-            (None, Some(false)) => {
-                return Err(PullProblem::Schema(ResolveError::ReflectionNotAuthorized(
-                    "the source holds no schema, and reflection was refused",
-                )));
-            }
-            // The source's own address, which is where its calls go.
-            (_, given) => given == Some(true) || self.host.reflects_unasked(),
-        };
-        let grant = self.host.grant(&location, &supplied)?;
-        let needs = Needs {
-            transport: !location.contains("://") && !supplied.settles_transport(),
-            reflection: !consent,
-        };
-        if let Some(challenge) = needs.challenge(&location) {
-            return Ok(Read::Needs(challenge));
+            return Ok(Read::Schema {
+                recorded,
+                server: None,
+            });
         }
-        let server = Some(reflect(&location, grant.authorize_reflection()).await?);
+        let (grant, target) = self.host.grant(&location, &supplied)?;
+        if target.unsettled {
+            return Ok(Read::Needs(context::challenge(&location)));
+        }
+        if !self.host.lets_reflect(&target).await {
+            return Err(PullProblem::Schema(ResolveError::ReflectionNotAuthorized(
+                NOT_AGREED,
+            )));
+        }
+        let server = Catalog::reflect(&location, &grant.authorize_reflection()).await;
+        let server = Some(server.map_err(PullProblem::Schema)?);
         Ok(Read::Schema { recorded, server })
     }
 }
 
-async fn reflect(location: &str, grant: Grant) -> Result<Reflected, PullProblem> {
-    let location = DialAddress::parse(location).map_err(ResolveError::Location);
-    let location = location.map_err(PullProblem::Schema)?;
-    let reflected = Catalog::reflect(&location, &grant).await;
-    reflected.map_err(PullProblem::Schema)
-}
-
 /// The source's location, and its schema when it holds one.
-fn parts(data: Option<JsonValue>) -> Result<(String, Option<JsonValue>), PullProblem> {
+fn parts(data: Option<JsonValue>) -> Result<(DialAddress, Option<JsonValue>), PullProblem> {
     let wrong = |why: &str| PullProblem::SourceData(why.to_owned());
     let data = data.ok_or_else(|| wrong("the source has no data; gRPC needs a location"))?;
     let (mut location, mut content) = (None, None);
@@ -186,7 +183,7 @@ fn parts(data: Option<JsonValue>) -> Result<(String, Option<JsonValue>), PullPro
     }
     let location = location
         .ok_or_else(|| wrong("source data needs a location, such as \"grpc://127.0.0.1:50051\""))?;
-    DialAddress::parse(&location)
+    let location = DialAddress::parse(&location)
         .map_err(|error| PullProblem::Schema(ResolveError::Location(error)))?;
     Ok((location, content))
 }

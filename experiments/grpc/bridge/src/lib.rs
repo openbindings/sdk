@@ -4,9 +4,10 @@
 //! The bridge only translates. The adapter interprets the binding and owns the RPC. The
 //! SDK owns admission, selection, cancellation and framing. For each attempt the bridge
 //! builds one grant from the [`Host`]'s limits and that attempt's context, and drops it
-//! with the attempt. What is missing is reported to the caller as `CONTEXT_REQUIRED`:
-//! a bare address needs a transport election, and a source without a schema needs
-//! consent to Server Reflection. Nothing is assumed, retried, validated or aggregated.
+//! with the attempt. A bare address that nothing says TLS or plaintext for is reported to
+//! the caller as `CONTEXT_REQUIRED`. Whether a server may be asked for its schema is the
+//! host's to say, and never the caller's. Nothing is assumed, retried, validated or
+//! aggregated.
 //!
 //! Server-first bidirectional startup: once the call is authorized, input the SDK
 //! already holds when the provider first runs is the adapter's first value, decided
@@ -28,8 +29,8 @@ use std::{
     task::Poll,
 };
 
-pub use context::{Host, Reach, Reflection};
-use context::{Needs, Problem, Supplied};
+pub use context::{Answer, Host, Reach, Reflection};
+use context::{Problem, Supplied, Target};
 use grpc_kind_trial::{
     Event, Failure, Grant, GrpcBinding, Inputs, Interaction, LocalFailure, Outputs, PROTOTYPE_KIND,
     Refusal, ResolveError,
@@ -49,7 +50,7 @@ pub const STATUS: &str = "openbindings.grpc.status";
 pub const RESPONSE: &str = "openbindings.grpc.response";
 
 /// A binding invoker for exactly [`PROTOTYPE_KIND`], under one host's limits.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Bridge {
     host: Host,
 }
@@ -60,7 +61,7 @@ impl Bridge {
         Self { host }
     }
 
-    /// Everything that is decided before anything is dialed.
+    /// Everything that is decided before anything is dialed or anybody is asked.
     async fn decide(&self, binding: &Binding, context: Option<&Context>) -> Result<Decided, Stop> {
         let supplied = Supplied::read(context)?;
         let Some(location) = context::location(binding) else {
@@ -68,33 +69,24 @@ impl Bridge {
             let refused = GrpcBinding::resolve(binding).expect_err("a call needs a location");
             return Err(Stop::Outcome(AdapterOutcome::Unresolved(refused)));
         };
-        let grant = self.host.grant(&location, &supplied)?;
+        let (grant, target) = self.host.grant(&location, &supplied)?;
         // This grant holds no consent to reflection, so the adapter dials nothing here:
         // it resolves an embedded schema, or says that it would have to reflect.
         let resolved = match GrpcBinding::resolve_reflecting(binding, &grant).await {
             Ok(resolved) => Some(resolved),
-            Err(ResolveError::ReflectionNotAuthorized(_)) if supplied.reflection != Some(false) => {
-                None
-            }
+            Err(ResolveError::ReflectionNotAuthorized(_)) => None,
             Err(error) => return Err(Stop::Outcome(AdapterOutcome::Unresolved(error))),
         };
-        let needs = Needs {
-            transport: !location.contains("://") && !supplied.settles_transport(),
-            // Reflection goes where the call goes (GRPC-P-18), so it is the same server.
-            reflection: resolved.is_none()
-                && supplied.reflection.is_none()
-                && !self.host.reflects_unasked(),
-        };
-        if let Some(challenge) = needs.challenge(&location) {
-            return Err(Stop::Needs(challenge));
+        if target.unsettled {
+            return Err(Stop::Needs(context::challenge(&location)));
         }
-        let grant = match resolved {
-            Some(_) => grant,
-            None => grant.authorize_reflection(),
-        };
+        if resolved.is_none() && !self.host.could_reflect(&target) {
+            return Err(not_agreed().into());
+        }
         Ok(Decided {
             resolved,
             grant,
+            target,
             timed: supplied.timeout.is_some(),
         })
     }
@@ -108,20 +100,36 @@ impl Bridge {
         let Decided {
             resolved,
             grant,
+            target,
             timed,
         } = self.decide(binding, context).await?;
         // The caller's own time covers the whole invocation, reflection and waiting for
         // input included (GRPC-P-58). The host's deadline alone is for each RPC, so that a
         // caller who is slow to give input is not cut off.
         let until = timed.then(|| begun + grant.deadline());
-        let resolved = match (resolved, until) {
-            (Some(resolved), _) => Ok(resolved),
-            (None, Some(until)) => {
-                GrpcBinding::resolve_reflecting_until(binding, &grant, until).await
+        let (resolved, grant) = match resolved {
+            Some(resolved) => (resolved, grant),
+            None => {
+                let agreed = self.host.lets_reflect(&target);
+                let agreed = match until {
+                    Some(until) => timeout_at(until, agreed)
+                        .await
+                        .map_err(|_| AdapterOutcome::Refused(Refusal::DeadlineElapsed))?,
+                    None => agreed.await,
+                };
+                if !agreed {
+                    return Err(not_agreed().into());
+                }
+                let grant = grant.authorize_reflection();
+                let resolved = match until {
+                    Some(until) => {
+                        GrpcBinding::resolve_reflecting_until(binding, &grant, until).await
+                    }
+                    None => GrpcBinding::resolve_reflecting(binding, &grant).await,
+                };
+                (resolved.map_err(AdapterOutcome::Unresolved)?, grant)
             }
-            (None, None) => GrpcBinding::resolve_reflecting(binding, &grant).await,
         };
-        let resolved = resolved.map_err(AdapterOutcome::Unresolved)?;
         let interaction = match until {
             Some(until) => resolved.authorize_until(&grant, until),
             None => resolved.authorize(&grant),
@@ -130,11 +138,20 @@ impl Bridge {
     }
 }
 
-/// An attempt that lacks nothing.
+/// The source holds no schema, and the host does not let the server be asked for it.
+fn not_agreed() -> AdapterOutcome {
+    AdapterOutcome::Unresolved(ResolveError::ReflectionNotAuthorized(NOT_AGREED))
+}
+const NOT_AGREED: &str =
+    "the source holds no schema, and this host does not let the server be asked for one";
+
+/// An attempt that lacks nothing its caller could give.
 struct Decided {
-    /// `None` if the server has to be asked for the schema, which `grant` then allows.
+    /// `None` if the server has to be asked for the schema.
     resolved: Option<GrpcBinding>,
+    /// Without consent to that.
     grant: Grant,
+    target: Target,
     /// Whether the caller said how long the invocation may take.
     timed: bool,
 }
@@ -270,8 +287,9 @@ impl BindingInvoker for Bridge {
         })
     }
 
-    /// The needs an attempt with the same context would report. Nothing is dialed, so
-    /// with consent to reflection it cannot say whether the server knows the method.
+    /// The need an attempt with the same context would report. Nothing is dialed and the
+    /// host is not asked, so without a schema it cannot say whether the server knows the
+    /// method.
     fn handle_preflight<'a>(
         &'a self,
         request: BindingRequest,

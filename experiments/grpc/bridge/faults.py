@@ -12,40 +12,64 @@ sys.path.insert(0, str(HERE.parent / "adapter"))
 import faults  # noqa: E402
 
 REFLECTION = ["--test", "reflection"]
-CONSENT = """                && supplied.reflection.is_none()
-                && !self.host.reflects_unasked(),
-"""
+ELSEWHERE = "another_server_is_asked_about_and_gets_no_credential_of_the_first"
 SERVED = "a_refusal_no_connection_and_no_answer_are_told_apart"
 
 faults.ADAPTER = HERE
 faults.FAULTS = [
     faults.Fault(name, target, test, file, text, faulty)
     for name, target, test, file, text, faulty in [
-        # a server is asked for its schema although nobody agreed
+        # a server is asked for its schema although the host said no
         (
             "without-consent",
             REFLECTION,
-            "a_missing_schema_is_a_need_the_call_reports_before_it_dials",
+            "a_server_is_not_asked_for_its_schema_unless_the_host_agrees",
             "src/lib.rs",
-            CONSENT,
-            "                && false,\n",
+            "if !agreed {",
+            "if false {",
         ),
-        # the host's rule is not read
+        # the rule for the call's own server is not read
         (
             "rule-ignored",
             REFLECTION,
             "a_host_can_allow_the_calls_own_server_to_be_asked",
-            "src/lib.rs",
-            CONSENT,
-            "                && supplied.reflection.is_none(),\n",
+            "src/context.rs",
+            "self.reflection == Reflection::SameServer && !target.elsewhere",
+            "false && !target.elsewhere",
+        ),
+        # the rule covers a server that context puts in place of the source's
+        (
+            "elsewhere-unasked",
+            REFLECTION,
+            ELSEWHERE,
+            "src/context.rs",
+            "self.reflection == Reflection::SameServer && !target.elsewhere",
+            "self.reflection == Reflection::SameServer",
+        ),
+        (
+            "credential-elsewhere",
+            REFLECTION,
+            ELSEWHERE,
+            "src/context.rs",
+            "!target.unsettled && key.eq_ignore_ascii_case(&target.server)",
+            "!target.unsettled && key.starts_with(\"grpc\")",
+        ),
+        # a client certificate held for one server is presented to another
+        (
+            "certificate-elsewhere",
+            REFLECTION,
+            "tls_material_of_the_host_is_used_for_reflection_and_the_call",
+            "src/context.rs",
+            "held.server == *target.address.destination()",
+            "held.server.port() != 0",
         ),
         (
             "metadata-lost",
             REFLECTION,
             "metadata_goes_out_as_supplied_or_not_at_all",
             "src/context.rs",
-            "for (key, value) in &supplied.metadata {",
-            "for (key, value) in supplied.metadata.iter().skip(1) {",
+            "in supplied.placed(&target)? {",
+            "in supplied.placed(&target)?.into_iter().skip(1) {",
         ),
         # the server's status is reported as an outcome nobody knows
         (

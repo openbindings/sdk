@@ -7,29 +7,36 @@ roles at `aa7bffa2`: `Bridge` is a `BindingInvoker`, `Puller` is a `SourcePuller
 
 ## Host and context
 
-`Host::new(reach, deadline)` holds the host's limits and rules: where calls may go
-(`Reach::Only(address)` or `Reach::AnyLoopback`), how long one may take, and optionally the size
-of a message. It holds no credential. Those belong to one attempt, arrive as its
-context and go with it, so the context of one caller or registration cannot reach another.
+`Host::new(reach, deadline)` holds the host's limits and rules, and what the kind leaves to the
+host. It holds no metadata. That belongs to one attempt, arrives as its context and goes with it,
+so the context of one caller or registration cannot reach another.
+
+| Host setting | Meaning |
+| --- | --- |
+| `Reach::Only(address)`, `Reach::AnyLoopback` | Where calls may go, also when context names another address |
+| `deadline`, `with_max_message_bytes` | The longest time of one RPC, and the largest message |
+| `with_reflection(rule)` | `Reflection::SameServer` lets the server that the source names be asked for its schema with no question. The default, `Reflection::Ask`, lets none |
+| `asking(f)` | Whom to ask about a server the rule does not cover, by its address. Without it the answer is no |
+| `with_trust(pem)` | Whose certificates are trusted, instead of the computer's own authorities |
+| `with_client_certificate(server, chain, key)` | A client certificate for one server, presented when context asks for it |
+
+Context has the form that the kind's section 9.6 gives it:
 
 | Context member | Meaning |
 | --- | --- |
-| `transport` | `"plaintext"` or `"tls"`, for a source whose address does not say which |
-| `tls` | Any of `ca`, `clientCertificate` with `clientKey`, and `serverName`, as text. A client certificate and a server name elect TLS |
-| `metadata` | An object of strings, or of arrays of strings for a repeated key. Values of `-bin` keys are base64 |
-| `timeoutMillis` | How long the whole invocation may take, reflection and waiting for input included. Never more than the host's deadline |
-| `reflection` | `true` lets the call ask the server for its schema, `false` refuses that |
+| `server` | `{"baseUrl"}`, the address to call instead of the source's `location` |
+| `transport` | `{"tls"?, "serverName"?, "clientCertificate"?}`, at least one |
+| `credentials` | Metadata by destination. Only the entry for the server that is called is read |
+| `metadata` | An object of strings, or of arrays of strings for a repeated name. Values of `-bin` names are base64 |
+| `timeout` | How long the whole invocation may take, such as `"2.5s"`, reflection and waiting for input included. Never more than the host's deadline |
 
-Any other member is refused, and so is a value of another form. The candidate text gives context no
-JSON form yet, so this one is the trial's own.
+A value of another form is refused, and other members have no meaning.
 
-What a call lacks is reported as one `CONTEXT_REQUIRED` with a message and a schema, before
-anything is dialed. It asks for `transport` when the source names a bare `host:port`, and for
-`reflection` when the source holds no schema. `handle_preflight` gives the same answer.
+A source that names a bare `host:port` needs `transport` or `server`. Without either, the call
+reports `CONTEXT_REQUIRED` with a message and a schema, before anything is dialed and before the
+host is asked. `handle_preflight` gives the same answer.
 
-The question about reflection is the host's rule and no part of the kind.
-`Host::with_reflection(Reflection::SameServer)` lets the server that the calls go to be asked
-without it. The default, `Reflection::Ask`, always asks.
+A caller cannot agree to reflection. A call that needs it where the host does not agree is refused.
 
 Reflection asks `grpc.reflection.v1`, and `v1alpha` only if the server ends `v1` with
 `UNIMPLEMENTED`. It carries the attempt's own metadata. A source with a schema is never reflected.
@@ -38,9 +45,9 @@ Reflection asks `grpc.reflection.v1`, and `v1alpha` only if the server ends `v1`
 
 `Puller` offers every method of a source as an operation named `package.Service.Method`, with
 input and output schemas for ProtoJSON's form of the messages. A source with a schema is read as it
-is written, without dialing. A source with only an address is read by reflection once the caller
-agrees. A source with a schema and `"reflection": true` is compared with its server. The recorded
-schema stays what bindings mean, and differences are notices.
+is written, without dialing. A source with only an address is read by reflection if the host agrees.
+`Puller::comparing` also compares a recorded schema with its server. The recorded schema stays
+what bindings mean, and differences are notices.
 
 - One named schema for each message and enum, under its full protobuf name. What a schema cannot
   state is a `lossy` row naming the fields, such as that only one field of a `oneof` can be set.
