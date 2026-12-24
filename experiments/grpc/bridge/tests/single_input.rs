@@ -408,8 +408,12 @@ async fn second_value_is_refused_before_any_connection() {
             r#"{"code":"ERR_REFUSED"}"#,
             "{operation}"
         );
-        // The adapter was not consulted, so it has no account to report.
-        assert!(control.diagnostic().is_none(), "{operation}: diagnostic");
+        let diagnostic = control.diagnostic().expect("a reported diagnostic");
+        assert_eq!(
+            diagnostic.downcast_ref::<AdapterOutcome>(),
+            Some(&AdapterOutcome::TooManyInputs),
+            "{operation}"
+        );
         // Both values were returned to the bridge by a receive.
         assert_eq!(control.undelivered_inputs(), Some(0), "{operation}");
         assert!(
@@ -442,7 +446,12 @@ async fn values_after_the_second_stay_undelivered() {
             r#"{"code":"ERR_REFUSED"}"#,
             "{operation}"
         );
-        assert!(control.diagnostic().is_none(), "{operation}: diagnostic");
+        let diagnostic = control.diagnostic().expect("a reported diagnostic");
+        assert_eq!(
+            diagnostic.downcast_ref::<AdapterOutcome>(),
+            Some(&AdapterOutcome::TooManyInputs),
+            "{operation}"
+        );
         // Two returned by a receive; the third was released unread at the terminal.
         assert_eq!(control.undelivered_inputs(), Some(1), "{operation}");
     }
