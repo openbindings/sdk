@@ -20,6 +20,13 @@ export interface BindingRecord {
   readonly kind: string;
   /** The binding's data as invocation Json, or undefined when it declares none. Read by providers only. */
   readonly data: Json | undefined;
+  /**
+   * The source's data as invocation Json, or undefined when it declares none.
+   * `interfaceView` gives it. A view made by hand must give it too where the
+   * source has data, since a provider reads undefined as none. Read by
+   * providers only.
+   */
+  readonly sourceData?: Json | undefined;
 }
 
 /**

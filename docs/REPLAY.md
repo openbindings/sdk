@@ -61,8 +61,20 @@ benchmarks. Its REPLAY.md describes these qualification commands and source pins
 The repository CI is a maintainable regression baseline, not a claim that every
 migration campaign runs on every push or that unexecuted OS jobs passed.
 
-For local npm packaging, build Wasm then JS and run `npm pack --ignore-scripts` in
-`packages/typescript`. A stale generated Wasm identity makes `npm run build` fail.
+### Build the npm archive
+
+With the tools named at the top of this page, build Wasm, then JS, then the archive:
+
+```sh
+cd packages/typescript
+npm ci --ignore-scripts
+npm run build:wasm
+npm run build
+npm pack --ignore-scripts
+```
+
+`npm pack` writes `openbindings-sdk-0.2.0-alpha.1.tgz` in `packages/typescript`.
+A stale generated Wasm identity makes `npm run build` fail.
 Install the tarball in a fresh Node project; initialize using the documented
 included `.wasm` export. No Rust compiler is required for package consumption.
 

@@ -15,6 +15,11 @@
   despite a schema mismatch. Outputs arrive without a validation marker.
   See [migration](docs/migration.md) before updating callers.
 
+- TypeScript: `BindingRecord` of `./invocation` has `sourceData`, which
+  `interfaceView` already gave at run time. A provider can now read its source's
+  data without a cast. The member is optional, so a view made by hand still
+  compiles. The README's invocation example is TypeScript and is compiled by a test.
+
 - `serveOperationInvoker` no longer takes the end of the inbound stream for the
   end of a peer's input. When `FrameServerEnd.read` gives undefined while input
   is still open, the attempt now settles `ERR_TRANSPORT_CLOSED`. Before, the
