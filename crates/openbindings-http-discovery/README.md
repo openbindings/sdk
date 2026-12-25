@@ -20,13 +20,13 @@ For native discovery, add these dependencies to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-openbindings-http-discovery = { version = "=0.2.0-alpha.1", features = ["native"] }
+openbindings-http-discovery = { path = "/path/to/crates/openbindings-http-discovery", features = ["native"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
 tokio = { version = "1.54.1", features = ["rt", "macros", "time"] }
 ```
 
-This SDK version is unpublished. Use a local path or Cargo patch for the SDK
-crate until it is released. The builder must come from reqwest 0.13, the same
+This crate is not published. Add it by path, as above: a version alone would
+take whatever crate the registry holds under that name. The builder must come from reqwest 0.13, the same
 Cargo compatibility line as this crate. A reqwest 0.12 builder has a different
 type. Tokio needs a runtime and timers; `macros` enables the entry point below.
 Replace the example origin with your server's origin.
