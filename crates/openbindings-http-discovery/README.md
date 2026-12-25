@@ -6,7 +6,7 @@ retrieval URI after redirects. OpenBindings 0.2 resolves references independentl
 of that URI. A caller reading a 0.1 document can use it to resolve relative references.
 
 The applied HTTP discovery companion is version 0.1.0 at specification revision
-[`fb14d9f6`](https://github.com/openbindings/spec/blob/fb14d9f6d3464ad6b910a1fa493f456f8f3298ad/http-discovery.md).
+[`424df1ab`](https://github.com/openbindings/spec/blob/424df1ab89a2092d27be92c62ec532baa7e278ae/http-discovery.md).
 Its version and conformance classes remain separate from OpenBindings document
 conformance and the SDK package version.
 

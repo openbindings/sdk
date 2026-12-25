@@ -134,11 +134,11 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: openbindings/spec
-          ref: fb14d9f6d3464ad6b910a1fa493f456f8f3298ad
+          ref: 424df1ab89a2092d27be92c62ec532baa7e278ae
           path: .ci-spec
           fetch-depth: 0
           persist-credentials: false
-      - run: node tools/verify-spec.mjs . .ci-spec fb14d9f6d3464ad6b910a1fa493f456f8f3298ad --self-test
+      - run: node tools/verify-spec.mjs . .ci-spec 424df1ab89a2092d27be92c62ec532baa7e278ae --self-test
       - name: Keep the verified specification for full corpus replay
         run: mv .ci-spec target/native-spec
       - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked

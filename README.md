@@ -104,7 +104,7 @@ resource leaves a lookup unresolved. State confirmed absence explicitly.
 Keep native resources separate from JSON Schema resources. Supplying either
 performs no network access.
 
-Applied specification revision: `fb14d9f6d3464ad6b910a1fa493f456f8f3298ad`.
+Applied specification revision: `424df1ab89a2092d27be92c62ec532baa7e278ae`.
 Package and specification versions are independent.
 
 Repository build and verification instructions are in
