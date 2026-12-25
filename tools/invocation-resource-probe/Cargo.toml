@@ -12,7 +12,7 @@ publish = false
 openbindings = { path = "../../crates/openbindings" }
 openbindings-invocation = { path = "../../crates/openbindings-invocation" }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = { version = "1.0.151", features = ["raw_value"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 
 [profile.release]
 lto = "thin"

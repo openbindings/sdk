@@ -27,7 +27,7 @@ invocation = ["sdk", "dep:openbindings-invocation"]
 
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.151"
+serde_json = "1.0.157"
 openbindings = { path = "../../crates/openbindings", optional = true, default-features = false }
 openbindings-json-schema-evaluator = { path = "../../crates/openbindings-json-schema-evaluator", optional = true }
 openbindings-http-discovery = { path = "../../crates/openbindings-http-discovery", optional = true, default-features = false }

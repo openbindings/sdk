@@ -19,7 +19,7 @@ libfuzzer-sys = "=0.4.10"
 openbindings = { path = "../crates/openbindings" }
 openbindings-internal-json = { path = "../crates/openbindings-internal-json" }
 openbindings-json-schema-evaluator = { path = "../crates/openbindings-json-schema-evaluator" }
-serde_json = "1.0.151"
+serde_json = "1.0.157"
 
 [[bin]]
 name = "document"

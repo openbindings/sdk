@@ -13,7 +13,7 @@ publish = false
 [workspace.dependencies]
 itoa = "1.0.18"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+serde_json = { version = "1.0.157", features = ["raw_value", "unbounded_depth"] }
 fluent-uri = "0.4.1"
 jsonschema = { version = "=0.58.6", default-features = false }
 jsonschema-value = { version = "=0.58.6", default-features = false, features = ["serde_json"] }
