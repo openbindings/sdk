@@ -1,7 +1,12 @@
 //! Descriptor machinery with no OpenBindings types beyond the JSON it reads: build a
 //! pool from object `content` or from a reflected set, resolve a selector, and check
 //! the bound closure.
-use std::{collections::HashSet, sync::LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    panic::resume_unwind,
+    sync::LazyLock,
+    thread,
+};
 
 use openbindings::{JsonKind, JsonRef};
 use prost::Message as _;
@@ -51,8 +56,19 @@ pub(crate) fn pool(content: JsonRef<'_>) -> Result<DescriptorPool, ResolveError>
     pool_of_text(&text)
 }
 
+/// Of the thread that reads text. The libraries call themselves for each level of an option's
+/// value, and 99 levels end a process whose thread has 2 MiB, as those of tokio do.
+const TEXT_STACK: usize = 16 << 20;
+const NO_THREAD: &str = "`.proto` text while the system gives no thread to read it in";
+
 pub(crate) fn pool_of_text(text: &str) -> Result<DescriptorPool, ResolveError> {
-    let file = proto_text::read(text).and_then(|file| proto_text::as_file(&file));
+    let read = || proto_text::read(text).and_then(|file| proto_text::as_file(&file));
+    let file = thread::scope(|scope| {
+        let reader = thread::Builder::new().stack_size(TEXT_STACK);
+        let reader = reader.spawn_scoped(scope, read);
+        let reader = reader.map_err(|_| ResolveError::NotCovered(NO_THREAD))?;
+        reader.join().unwrap_or_else(|panic| resume_unwind(panic))
+    });
     build_files(vec![file?])
 }
 
@@ -201,36 +217,87 @@ pub(crate) fn method(
         .ok_or_else(|| ResolveError::UnknownSelector(selector.to_owned()))
 }
 
-/// GRPC-P-16, evaluated over the bound method's closure only: every message and enum the
-/// schema language has is accepted. What remains is what this adapter does not cover yet.
+/// GRPC-P-16, for the bound method alone.
 pub(crate) fn check_range(method: &MethodDescriptor) -> Result<(), ResolveError> {
-    let refuse = |name: &str, why: Option<(Class, &str)>| match why {
-        None => Ok(()),
-        Some((class, why)) => Err(ResolveError::SchemaRange(class, format!("{name} {why}"))),
-    };
-    refuse(
-        method.full_name(),
-        editions::withheld(&method.parent_service().parent_file()),
-    )?;
-    let mut seen = HashSet::new();
-    let mut pending = vec![method.input(), method.output()];
-    while let Some(message) = pending.pop() {
-        if !seen.insert(message.full_name().to_owned()) {
-            continue;
-        }
-        refuse(message.full_name(), editions::uncovered(&message))?;
-        for field in message.fields() {
-            match field.kind() {
-                Kind::Message(nested) => pending.push(nested),
-                Kind::Enum(declared) => {
-                    refuse(
-                        declared.full_name(),
-                        editions::withheld(&declared.parent_file()),
-                    )?;
+    Closures::of([method]).check(method)
+}
+
+/// GRPC-P-16, evaluated over the closure of each method: every message and enum the schema
+/// language has is accepted. What remains is what this adapter does not cover yet. A type is
+/// looked at once, however many methods reach it.
+pub(crate) struct Closures {
+    places: HashMap<String, usize>,
+    /// For each message, the refusal it leads to.
+    leads: Vec<Option<usize>>,
+    refusals: Vec<(Class, String)>,
+}
+
+impl Closures {
+    pub(crate) fn of<'m>(methods: impl IntoIterator<Item = &'m MethodDescriptor>) -> Self {
+        let mut places = HashMap::new();
+        // Who holds a field of each message, and where each refusal was found.
+        let mut users: Vec<Vec<usize>> = Vec::new();
+        let (mut refusals, mut found_at) = (Vec::new(), Vec::new());
+        let mut pending: Vec<(Option<usize>, MessageDescriptor)> = (methods.into_iter())
+            .flat_map(|method| [(None, method.output()), (None, method.input())])
+            .collect();
+        while let Some((user, message)) = pending.pop() {
+            if let Some(&place) = places.get(message.full_name()) {
+                let users: &mut Vec<usize> = &mut users[place];
+                users.extend(user);
+                continue;
+            }
+            let place = users.len();
+            places.insert(message.full_name().to_owned(), place);
+            users.push(user.into_iter().collect());
+            let mut refuse = |name: &str, why: Option<(Class, &str)>| {
+                if let Some((class, why)) = why {
+                    refusals.push((class, format!("{name} {why}")));
+                    found_at.push(place);
                 }
-                _ => {}
+            };
+            refuse(message.full_name(), editions::uncovered(&message));
+            // GRPC-P-11: the extensions the schema declares for a message belong to it.
+            let extensions = message.extensions().map(|extension| extension.kind());
+            for kind in message.fields().map(|field| field.kind()).chain(extensions) {
+                match kind {
+                    Kind::Message(held) => pending.push((Some(place), held)),
+                    Kind::Enum(held) => {
+                        refuse(held.full_name(), editions::withheld(&held.parent_file()));
+                    }
+                    _ => {}
+                }
             }
         }
+        let mut leads = vec![None; users.len()];
+        for (refusal, place) in found_at.into_iter().enumerate() {
+            let mut pending = vec![place];
+            while let Some(place) = pending.pop() {
+                if leads[place].is_none() {
+                    leads[place] = Some(refusal);
+                    pending.extend(&users[place]);
+                }
+            }
+        }
+        Self {
+            places,
+            leads,
+            refusals,
+        }
     }
-    Ok(())
+
+    /// Of a method that [`Self::of`] was given.
+    pub(crate) fn check(&self, method: &MethodDescriptor) -> Result<(), ResolveError> {
+        if let Some((class, why)) = editions::withheld(&method.parent_service().parent_file()) {
+            let why = format!("{} {why}", method.full_name());
+            return Err(ResolveError::SchemaRange(class, why));
+        }
+        let lead = [method.input(), method.output()]
+            .iter()
+            .find_map(|message| self.leads[self.places[message.full_name()]]);
+        lead.map_or(Ok(()), |refusal| {
+            let (class, why) = self.refusals[refusal].clone();
+            Err(ResolveError::SchemaRange(class, why))
+        })
+    }
 }

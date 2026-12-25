@@ -19,7 +19,8 @@ use tokio::time::Instant;
 
 use crate::{
     address::DialAddress,
-    descriptor, editions,
+    descriptor::{self, Closures},
+    editions,
     error::ResolveError,
     host::Grant,
     reflect::{Access, Listing},
@@ -400,17 +401,31 @@ impl Catalog {
     /// Every declared method, ordered by selector. Nothing is excluded: which
     /// services are infrastructure is the author's call, not this listing's.
     pub fn methods(&self) -> Vec<Discovered> {
+        (self.described().into_iter())
+            .map(|(method, _)| method)
+            .collect()
+    }
+
+    /// [`Self::methods`], each with its descriptor.
+    pub fn described(&self) -> Vec<(Discovered, MethodDescriptor)> {
         let mut methods = Vec::new();
         for service in self.pool.services() {
-            methods.extend(service.methods().map(|method| discovered(&method)));
+            methods.extend(service.methods());
         }
-        methods.sort_by(|a, b| a.selector.cmp(&b.selector));
+        let closures = Closures::of(&methods);
+        let mut methods: Vec<_> = (methods.into_iter())
+            .map(|method| (discovered(&method, closures.check(&method)), method))
+            .collect();
+        methods.sort_by(|(a, _), (b, _)| a.selector.cmp(&b.selector));
         methods
     }
 
     /// The method `selector` names, matched as the resolver matches it.
     pub fn select(&self, selector: &str) -> Result<Discovered, ResolveError> {
-        descriptor::method(&self.pool, selector).map(|method| discovered(&method))
+        descriptor::method(&self.pool, selector).map(|method| {
+            let range = descriptor::check_range(&method);
+            discovered(&method, range)
+        })
     }
 
     /// The declared methods that no binding in `pinned` selects.
@@ -470,13 +485,13 @@ fn selector_of(method: &MethodDescriptor) -> String {
     format!("{}/{}", method.parent_service().full_name(), method.name())
 }
 
-fn discovered(method: &MethodDescriptor) -> Discovered {
+fn discovered(method: &MethodDescriptor, range: Result<(), ResolveError>) -> Discovered {
     Discovered {
         selector: selector_of(method),
         shape: Shape::of(method),
         request: method.input().full_name().to_owned(),
         response: method.output().full_name().to_owned(),
-        range: descriptor::check_range(method),
+        range,
     }
 }
 

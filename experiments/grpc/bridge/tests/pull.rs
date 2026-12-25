@@ -455,3 +455,129 @@ async fn source_data_that_is_not_grpcs_is_refused_in_words() {
     problem(json!({"location": "http://127.0.0.1:1"})).await;
     problem(json!({"location": LOCATION, "content": null})).await;
 }
+
+/// A message for each of `count` numbers that holds the next one, so that each reaches all.
+/// Every one has a field whose schema says less than its type.
+fn ring(count: usize) -> Value {
+    let messages: Vec<Value> = (0..count)
+        .map(|at| {
+            let next = format!(".w.M{}", (at + 1) % count);
+            json!({"name": format!("M{at}"), "field": [
+                field("next", 1, &next), field("big", 2, "TYPE_INT64"),
+            ]})
+        })
+        .collect();
+    let methods: Vec<Value> = (0..count)
+        .map(|at| {
+            let of = format!(".w.M{at}");
+            json!({"name": format!("Call{at}"), "inputType": of, "outputType": of})
+        })
+        .collect();
+    json!({"file": [{
+        "name": "w.proto", "package": "w", "syntax": "proto3",
+        "messageType": messages, "service": [{"name": "Ring", "method": methods}],
+    }]})
+}
+
+/// What a method loses is named for the messages nearest to it, not for all it reaches.
+#[tokio::test]
+async fn many_methods_that_share_many_types_are_pulled_in_a_small_answer() {
+    let count = 1000;
+    let pulled = pull(&bare(&ring(count))).await;
+    let added = pulled.report["added"].as_array().expect("rows");
+    assert_eq!(added.len(), count);
+    let schemas = pulled.additions["schemas"].as_object().expect("schemas");
+    assert_eq!(schemas.len(), count);
+    let row = added.iter().find(|row| row["operation"] == "w.Ring.Call7");
+    let lossy = &row.expect("the row")["lossy"];
+    assert_eq!(lossy.as_array().map(Vec::len), Some(1), "{lossy}");
+    assert_eq!(lossy[0]["reasonCode"], "integer-text");
+    let said = lossy[0]["message"].as_str().expect("words");
+    assert!(said.contains(": w.M7.big, w.M8.big, "), "{said}");
+    assert!(said.ends_with("w.M26.big and others."), "{said}");
+    let size = pulled.report.to_string().len();
+    assert!(size < 2 << 20, "{size} bytes");
+}
+
+/// The one thing a method loses is further away than the pull looks for names.
+#[tokio::test]
+async fn a_loss_far_from_the_method_is_still_reported() {
+    let count = 400;
+    let mut set = ring(count);
+    let messages = set["file"][0]["messageType"]
+        .as_array_mut()
+        .expect("a list");
+    for (at, message) in messages.iter_mut().enumerate() {
+        if at != 300 {
+            message["field"].as_array_mut().expect("a list").pop();
+        }
+    }
+    let pulled = pull(&bare(&set)).await;
+    for row in pulled.report["added"].as_array().expect("rows") {
+        let said = row["lossy"][0]["message"].as_str().expect("words");
+        assert!(said.contains(": w.M300.big"), "{row}");
+    }
+}
+
+/// Every row would name a very long field again.
+#[tokio::test]
+async fn an_answer_that_would_be_too_large_is_refused_with_a_way_out() {
+    let mut set = ring(400);
+    let mut long = field(&"x".repeat(100_000), 3, "TYPE_BOOL");
+    long["jsonName"] = json!("x".repeat(100_000));
+    let answer = json!({"name": "Answer", "field": [long]});
+    let file = &mut set["file"][0];
+    file["messageType"]
+        .as_array_mut()
+        .expect("a list")
+        .push(answer);
+    for method in file["service"][0]["method"].as_array_mut().expect("a list") {
+        method["outputType"] = json!(".w.Answer");
+    }
+    let Err(PullError::Provider(PullFailure::Operational(problem))) =
+        attempt(&bare(&set), "").await
+    else {
+        panic!("a problem of this pull");
+    };
+    assert!(matches!(problem, PullProblem::TooLarge(_)), "{problem:?}");
+    let said = problem.to_string();
+    assert!(said.contains("only the services you need"), "{said}");
+    assert!(
+        said.contains("the report would pass"),
+        "not in time: {said}"
+    );
+}
+
+/// Of a method that leads to a schema the document has otherwise, and one that does not.
+#[tokio::test]
+async fn only_methods_that_lead_to_a_differing_schema_are_left_out() {
+    let mut set = ring(3);
+    let file = &mut set["file"][0];
+    let alone = json!({"name": "Alone", "field": [field("big", 1, "TYPE_INT64")]});
+    file["messageType"]
+        .as_array_mut()
+        .expect("a list")
+        .push(alone);
+    file["service"][0]["method"]
+        .as_array_mut()
+        .expect("a list")
+        .push(json!(
+            {"name": "Free", "inputType": ".w.Alone", "outputType": ".w.Alone"}
+        ));
+    let mut document = bare(&set);
+    document["schemas"] = json!({"w.M2": {"type": "string"}});
+    let pulled = pull(&document).await;
+    let added = pulled.report["added"].as_array().expect("rows");
+    assert_eq!(added.len(), 1, "{added:?}");
+    assert_eq!(added[0]["operation"], "w.Ring.Free");
+    let omitted = pulled.report["omitted"].as_array().expect("rows");
+    let omitted: Vec<_> = omitted
+        .iter()
+        .map(|row| (row["reasonCode"].as_str(), row["existing"].as_str()))
+        .collect();
+    assert_eq!(omitted, [(Some("schema-differs"), Some("schemas/w.M2")); 3]);
+    // The proposal for it refers to the messages after it.
+    let schemas = pulled.additions["schemas"].as_object().expect("schemas");
+    let schemas: Vec<_> = schemas.keys().collect();
+    assert_eq!(schemas, ["w.Alone", "w.M0", "w.M1"]);
+}

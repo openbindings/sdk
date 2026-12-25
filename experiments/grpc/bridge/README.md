@@ -58,6 +58,11 @@ what bindings mean, and differences are notices.
 - Author edits are kept. A row says that an entry reads otherwise, with a proposal.
 - A method whose schema cannot be stated, or that needs a key the document uses otherwise, is
   omitted with the reason. The reflection and health services are left out.
+- A `lossy` row names up to 20 fields, those nearest to the method first, and says when there are
+  more.
+- An answer larger than a JSON document may be here (32 MiB) is refused as `TooLarge`. The interface
+  has no way to ask for some of the methods, so the error says to give a schema with only the
+  services that are needed, or to bind those methods by hand.
 - A service that the server lists without a schema is named, and the pull is not called complete.
 - Streaming methods carry a notice, since an operation has nowhere to say how many values it takes.
 

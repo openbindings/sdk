@@ -8,13 +8,18 @@
 //!
 //! Author edits are kept. An operation or schema that reads otherwise than this puller
 //! would write it is reported with a proposal, and nothing but new entries is added.
-use std::{collections::BTreeSet, fmt, future::Future, pin::Pin};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    fmt,
+    future::Future,
+    pin::Pin,
+};
 
 use grpc_kind_trial::{
     Catalog, Change, DialAddress, Discovered, FieldChange, GrpcBinding, Names, PROTOTYPE_KIND,
     Reflected, Refusal, ResolveError, Shape, Side, Verdict,
 };
-use openbindings::{Binding, ConformantDocument, JsonValue, Operation};
+use openbindings::{Binding, ConformantDocument, JsonLimits, JsonValue, Operation};
 use openbindings_schema_comparison::{
     ComparisonContext, ComparisonFailure, ComparisonLimits, SchemaInput, identical_with_references,
 };
@@ -22,12 +27,15 @@ use openbindings_source_pull::{
     CancellationToken, ContextChallenge, ContextChallengeResult, PullFailure, PullOutcome,
     PullRequest, PullResult, SourcePuller,
 };
+use prost_reflect::MethodDescriptor;
 use serde_json::{Map, Value, json};
 
 use crate::{
     NOT_AGREED,
     context::{self, Host, Problem, Supplied},
-    schema::{Projection, Schemas, Unstated, absent, comment, deprecated, reference},
+    schema::{
+        Few, Leads, Projection, Reach, Schemas, Unstated, absent, comment, deprecated, reference,
+    },
 };
 
 /// What a server has for its tools and operators, and not something the service offers.
@@ -74,6 +82,8 @@ pub enum PullProblem {
     Refused(Refusal),
     /// The recorded schema cannot be read, or reflection gave none.
     Schema(ResolveError),
+    /// The answer would be larger than a JSON value may be here.
+    TooLarge(String),
 }
 impl fmt::Display for PullProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -83,6 +93,10 @@ impl fmt::Display for PullProblem {
             Self::KeyPrefix => f.write_str("the key prefix is not text"),
             Self::Refused(refusal) => write!(f, "{refusal}"),
             Self::Schema(error) => write!(f, "{error}"),
+            Self::TooLarge(why) => write!(
+                f,
+                "the source has too many methods and types for one pull ({why}). Give it a schema with only the services you need, or bind those methods by hand"
+            ),
         }
     }
 }
@@ -111,7 +125,8 @@ impl SourcePuller for Puller {
                 ),
                 Read::Schema { recorded, server } => {
                     let report = Report::new(&request, recorded.as_ref(), server.as_ref());
-                    PullOutcome::Pulled(report.map_err(PullFailure::Operational)?.write())
+                    let result = report.and_then(Report::write);
+                    PullOutcome::Pulled(result.map_err(PullFailure::Operational)?)
                 }
             })
         })
@@ -194,8 +209,7 @@ struct Offer {
     key: String,
     description: Option<String>,
     deprecated: bool,
-    /// Members a response lacks when they hold their default.
-    absent: Vec<String>,
+    descriptor: MethodDescriptor,
     schemas: Result<Projection, Unstated>,
 }
 
@@ -214,6 +228,12 @@ enum Judged {
     Unknown,
 }
 
+/// For each offered schema, the first one it leads to that keeps a method from being added.
+struct Blocked {
+    unfinished: Leads,
+    differing: Leads,
+}
+
 struct Report<'a> {
     document: &'a ConformantDocument,
     source: &'a str,
@@ -222,21 +242,27 @@ struct Report<'a> {
     /// The server's schema, where it is the only one.
     only: Option<&'a Reflected>,
     offers: Vec<Offer>,
-    /// The offered root: every schema any offered method needs.
-    root: Value,
-    /// Offered schemas that the document already has under the same key.
-    held: Map<String, Value>,
-    unfinished: BTreeSet<String>,
-    differing: BTreeSet<String>,
+    /// Every schema any offered method needs, and what refers to what.
+    schemas: Schemas<'a>,
+    reach: Reach,
+    /// The same as a document, for comparisons.
+    offered: ComparisonContext,
+    whole: ComparisonContext,
+    /// Offered schemas that the document already has under the same key, as places.
+    held: Vec<usize>,
+    /// References to those.
+    accounted: HashSet<String>,
     additions: Additions,
+    /// Bytes of the rows so far.
+    size: usize,
 }
 
 #[derive(Default)]
 struct Additions {
     operations: Map<String, Value>,
     bindings: Map<String, Value>,
-    /// Keys of schemas an addition or a proposal needs.
-    needed: BTreeSet<String>,
+    /// The schemas an addition or a proposal needs, as places.
+    needed: BTreeSet<usize>,
     added: Vec<Value>,
     existing: Vec<Value>,
     omitted: Vec<Value>,
@@ -258,14 +284,12 @@ impl<'a> Report<'a> {
             Some(prefix) => prefix.as_str().ok_or(PullProblem::KeyPrefix)?,
             None => "".into(),
         };
-        let mut schemas = Schemas::new(&prefix);
+        let mut schemas = Schemas::new(prefix.clone());
         let mut offers = Vec::new();
-        for method in schema.methods() {
+        for (method, descriptor) in schema.described() {
             let key = format!("{prefix}{}", method.selector.replace('/', "."));
-            let descriptor = schema.descriptor(&method.selector);
-            let descriptor = descriptor.map_err(PullProblem::Schema)?;
             let projection = match &method.range {
-                Ok(()) => schemas.project(&descriptor),
+                Ok(()) => Ok(schemas.project(&descriptor)),
                 Err(error) => Err(Unstated {
                     code: "schema-not-covered",
                     message: error.to_string(),
@@ -276,49 +300,57 @@ impl<'a> Report<'a> {
                 key,
                 description: comment(&descriptor),
                 deprecated: deprecated(&descriptor),
-                absent: absent(&descriptor),
+                descriptor,
                 schemas: projection,
             });
         }
-        // Only what some offered method needs: a method refused half way may have
-        // written schemas nobody uses.
-        let mut offered = schemas.all();
-        let used: BTreeSet<&String> = offers
-            .iter()
-            .filter_map(|offer| offer.schemas.as_ref().ok())
-            .flat_map(|schemas| &schemas.needs)
-            .collect();
-        offered.retain(|key, _| used.contains(key));
         let document = request.interface();
         let has = |key: &str| {
             let schemas = document.value().get("schemas");
             schemas.is_some_and(|schemas| schemas.get(key).is_some())
         };
-        let held = offered.iter().filter(|(key, _)| has(key));
-        let held = held.map(|(k, v)| (k.clone(), v.clone())).collect();
+        let written = schemas.written.iter().enumerate();
+        let mut held: Vec<usize> = written
+            .filter(|(_, named)| has(&named.key))
+            .map(|(place, _)| place)
+            .collect();
+        held.sort_by(|&a, &b| schemas.written[a].key.cmp(&schemas.written[b].key));
+        // Written as an OBI: only there is an entry of `schemas` a schema that a
+        // reference can reach. A comparison with any other root never finishes.
+        let every: Map<String, Value> = (schemas.written.iter())
+            .map(|named| (named.key.clone(), named.schema.clone()))
+            .collect();
+        let root = json!({"openbindings": "0.2.0", "operations": {}, "schemas": every});
         Ok(Self {
             document,
             source: request.source(),
             live,
             only,
             offers,
-            // Written as an OBI: only there is an entry of `schemas` a schema that a
-            // reference can reach. A comparison with any other root never finishes.
-            root: json!({"openbindings": "0.2.0", "operations": {}, "schemas": offered}),
+            reach: schemas.reach(),
+            offered: ComparisonContext::new(exact(&root)?),
+            whole: ComparisonContext::new(document.value().to_owned()),
+            accounted: (held.iter())
+                .map(|&place| reference(&schemas.written[place].key))
+                .collect(),
             held,
-            unfinished: BTreeSet::new(),
-            differing: BTreeSet::new(),
+            schemas,
             additions: Additions::default(),
+            size: 0,
         })
     }
 
-    fn write(mut self) -> PullResult {
-        self.schemas();
+    fn write(mut self) -> Result<PullResult, PullProblem> {
+        let blocked = self.compare_schemas();
+        let by_selector: HashMap<String, usize> = (self.offers.iter().enumerate())
+            .map(|(at, offer)| (offer.method.selector.clone(), at))
+            .collect();
         let mut bound = BTreeSet::new();
         for binding in self.document.bindings().unwrap_or_default() {
             if binding.source_key() == self.source {
                 bound.extend(selector(&binding));
-                let row = self.existing(&binding);
+                let row = self.existing(&binding, &by_selector);
+                self.weigh(&row)?;
                 self.additions.existing.push(row);
             }
         }
@@ -328,7 +360,16 @@ impl<'a> Report<'a> {
                 .only
                 .is_none_or(|server| server.described.iter().any(|s| s == offer.service()));
             if served && !bound.contains(&offer.method.selector) {
-                self.offer(&offer);
+                match self.offer(&offer, &blocked) {
+                    Ok(row) => {
+                        self.weigh(&row)?;
+                        self.additions.added.push(row);
+                    }
+                    Err(row) => {
+                        self.weigh(&row)?;
+                        self.additions.omitted.push(row);
+                    }
+                }
             }
             self.offers.push(offer);
         }
@@ -346,50 +387,68 @@ impl<'a> Report<'a> {
         self.finish()
     }
 
+    /// Stops before the rows pass what the answer may hold, not after.
+    fn weigh(&mut self, row: &Value) -> Result<(), PullProblem> {
+        self.size += row.to_string().len();
+        let most = JsonLimits::default().max_bytes;
+        if self.size > most {
+            let why = format!("the report would pass {} MiB", most >> 20);
+            return Err(PullProblem::TooLarge(why));
+        }
+        Ok(())
+    }
+
     fn undescribed(&self) -> &'a [String] {
         self.only.map_or(&[], |server| &server.undescribed)
     }
 
     /// A row for each offered schema the document already has.
-    fn schemas(&mut self) {
-        for (key, offered) in &self.held.clone() {
+    fn compare_schemas(&mut self) -> Blocked {
+        let (mut unfinished, mut differing) = (Vec::new(), Vec::new());
+        for place in self.held.clone() {
+            let named = &self.schemas.written[place];
             let existing = self.document.value().get("schemas");
-            let existing = existing.and_then(|schemas| schemas.get(key));
+            let existing = existing.and_then(|schemas| schemas.get(&named.key));
             let existing = existing.expect("held by the document").to_owned();
-            let whole = ComparisonContext::new(self.document.value().to_owned());
-            let judged = self.judge(Some(offered), Some(&whole.schema(existing)));
-            let mut row = json!({"schema": key});
+            let judged = self.judge(&named.schema, Some(&self.whole.schema(existing)));
+            let mut row = json!({"schema": named.key});
             match judged {
                 Judged::Same => row["status"] = json!("current"),
                 Judged::Different => {
-                    self.differing.insert(key.clone());
-                    self.need_reached_by(offered);
+                    differing.push(place);
                     row["status"] = json!("stale");
                     row["change"] = json!("dangerous");
                     row["reasonCode"] = json!("schema-differs");
                     row["message"] =
                         json!("The document's schema is not the one this message type gives.");
-                    row["proposal"] = json!({"schema": offered});
+                    row["proposal"] = json!({"schema": named.schema});
+                    let uses = named.uses.clone();
+                    self.need(&uses);
                 }
                 Judged::Unknown => {
-                    self.unfinished.insert(key.clone());
+                    unfinished.push(place);
                     unassessed(&mut row, "comparison-unfinished", UNFINISHED);
                 }
             }
             self.additions.existing.push(row);
         }
+        Blocked {
+            unfinished: self.schemas.to(&self.reach, unfinished),
+            differing: self.schemas.to(&self.reach, differing),
+        }
     }
 
-    fn judge(&self, offered: Option<&Value>, existing: Option<&SchemaInput>) -> Judged {
-        let root = ComparisonContext::new(exact(&self.root));
-        let offered = offered.map(|schema| root.schema(exact(schema)));
-        let accounted: BTreeSet<String> = self.held.keys().map(|key| reference(key)).collect();
+    fn judge(&self, offered: &Value, existing: Option<&SchemaInput>) -> Judged {
+        let Ok(offered) = exact(offered) else {
+            return Judged::Unknown;
+        };
+        let offered = self.offered.schema(offered);
         let limits = ComparisonLimits::default();
         let compare = |followed: bool| -> Result<bool, ComparisonFailure> {
             identical_with_references(
-                offered.as_ref(),
+                Some(&offered),
                 existing,
-                &|at| !followed || at.base().is_none() && accounted.contains(at.spelling()),
+                &|at| !followed || at.base().is_none() && self.accounted.contains(at.spelling()),
                 &limits,
             )
         };
@@ -408,13 +467,13 @@ impl<'a> Report<'a> {
         let input = operation.input().as_ref().map(SchemaInput::from);
         let output = operation.output().as_ref().map(SchemaInput::from);
         [
-            self.judge(Some(&offered.input), input.as_ref()),
-            self.judge(Some(&offered.output), output.as_ref()),
+            self.judge(&offered.input, input.as_ref()),
+            self.judge(&offered.output, output.as_ref()),
         ]
     }
 
     /// One binding the document already has for this source.
-    fn existing(&mut self, binding: &Binding) -> Value {
+    fn existing(&mut self, binding: &Binding, by_selector: &HashMap<String, usize>) -> Value {
         let mut row = json!({"binding": binding.key()});
         let Some(selector) = selector(binding) else {
             unassessed(
@@ -424,11 +483,7 @@ impl<'a> Report<'a> {
             );
             return row;
         };
-        let Some(at) = self
-            .offers
-            .iter()
-            .position(|o| o.method.selector == selector)
-        else {
+        let Some(&at) = by_selector.get(&selector) else {
             let service = service(&selector);
             if self.undescribed().iter().any(|name| name == service) {
                 let why = format!("The server lists {service} and has no schema for it.");
@@ -447,19 +502,22 @@ impl<'a> Report<'a> {
             Ok(offered) => {
                 let operation = binding.operation();
                 let data = binding.data().is_some_and(|data| {
-                    data.semantic_eq(&exact(&json!({"selector": selector}))) == Some(true)
+                    let ours = exact(&json!({"selector": selector}));
+                    ours.is_ok_and(|ours| data.semantic_eq(&ours) == Some(true))
                 });
                 let slots = self.slots(&operation, &offered);
                 let mut proposal = Map::new();
                 if !data {
                     proposal.insert("data".into(), json!({"selector": selector}));
                 }
+                if slots.contains(&Judged::Different) {
+                    self.need(&offered.uses);
+                }
                 for (name, judged, schema) in [
                     ("input", slots[0], &offered.input),
                     ("output", slots[1], &offered.output),
                 ] {
                     if judged == Judged::Different {
-                        self.need_reached_by(schema);
                         proposal.insert(name.into(), schema.clone());
                     }
                 }
@@ -489,8 +547,9 @@ impl<'a> Report<'a> {
         row
     }
 
-    /// One method that no binding of this source names.
-    fn offer(&mut self, offer: &Offer) {
+    /// One method that no binding of this source names: its row if it is added, else the row
+    /// that says why it is not.
+    fn offer(&mut self, offer: &Offer, blocked: &Blocked) -> Result<Value, Value> {
         let selector = &offer.method.selector;
         let taken = self.document.operation_identified_by(&offer.key);
         let mut row = json!({
@@ -513,7 +572,7 @@ impl<'a> Report<'a> {
                 "This service is for tools and operators. Bind it by hand if you need it.",
             );
             row["rule"] = json!("openbindings.grpc section 12, Pull");
-            return self.additions.omitted.push(row);
+            return Err(row);
         }
         let offered = match &offer.schemas {
             Ok(offered) => offered,
@@ -523,36 +582,30 @@ impl<'a> Report<'a> {
                     unstated.code,
                     &unstated.message,
                 );
-                return self.additions.omitted.push(row);
+                return Err(row);
             }
         };
-        if let Some(key) = offered
-            .needs
-            .iter()
-            .find(|key| self.unfinished.contains(*key))
-        {
+        if let Some(place) = self.schemas.first(&blocked.unfinished, offered) {
+            let key = &self.schemas.written[place].key;
             let why = format!("The document's schema {key} could not be compared.");
             let row = omit("implementation-unsupported", "comparison-unfinished", &why);
-            return self.additions.omitted.push(row);
+            return Err(row);
         }
-        if let Some(key) = offered
-            .needs
-            .iter()
-            .find(|key| self.differing.contains(*key))
-        {
+        if let Some(place) = self.schemas.first(&blocked.differing, offered) {
+            let named = &self.schemas.written[place];
             row["status"] = json!("conflict");
             row["reasonCode"] = json!("schema-differs");
             row["message"] =
                 json!("The document has another schema under a key this method needs.");
-            row["existing"] = json!(format!("schemas/{}", token(key)));
-            row["offered"] = self.held[key].clone();
-            return self.additions.omitted.push(row);
+            row["existing"] = json!(format!("schemas/{}", token(&named.key)));
+            row["offered"] = named.schema.clone();
+            return Err(row);
         }
         let binding = format!("{}.{}", offer.key, self.source);
         if self.document.binding(&binding).is_some() {
             let why = format!("The document already has a binding {binding}.");
             let row = omit("implementation-unsupported", "binding-key-taken", &why);
-            return self.additions.omitted.push(row);
+            return Err(row);
         }
         let mut added = json!({"binding": binding});
         let operation = match &taken {
@@ -564,8 +617,7 @@ impl<'a> Report<'a> {
                 self.additions
                     .operations
                     .insert(offer.key.clone(), operation);
-                self.need_reached_by(&offered.input);
-                self.need_reached_by(&offered.output);
+                self.need(&offered.uses);
                 offer.key.clone()
             }
             Some(taken) => match self.slots(taken, offered) {
@@ -579,7 +631,7 @@ impl<'a> Report<'a> {
                         "comparison-unfinished",
                         UNFINISHED,
                     );
-                    return self.additions.omitted.push(row);
+                    return Err(row);
                 }
                 _ => {
                     let mut row = omit(
@@ -588,33 +640,35 @@ impl<'a> Report<'a> {
                         "An operation of this name has another input or output.",
                     );
                     row["offered"] = json!({"input": offered.input, "output": offered.output});
-                    return self.additions.omitted.push(row);
+                    return Err(row);
                 }
             },
         };
         added["operation"] = json!(operation);
-        if !offered.losses.is_empty() {
-            added["lossy"] = losses(offered);
+        let lost = self.schemas.losses(&self.reach, offered);
+        if !lost.is_empty() {
+            added["lossy"] = lossy(&lost);
         }
         let mut notices = Vec::new();
         notices.extend(interaction(offer.method.shape));
         if offer.deprecated {
             notices.push(deprecation());
         }
-        if !offer.absent.is_empty() {
+        // Members a response lacks when they hold their default.
+        let absent = absent(&offer.descriptor);
+        if !absent.is_empty() {
             notices.push(json!({
                 "code": "grpc.absent-at-default",
                 "message": format!(
                     "A response leaves these out when they are zero, empty or false: {}.",
-                    offer.absent.join(", ")
+                    Few::of(&absent)
                 ),
-                "details": {"members": offer.absent},
+                "details": {"members": absent},
             }));
         }
         if !notices.is_empty() {
             added["notices"] = json!(notices);
         }
-        self.additions.added.push(added);
         self.additions.bindings.insert(
             binding,
             json!({
@@ -623,6 +677,7 @@ impl<'a> Report<'a> {
                 "data": {"selector": selector},
             }),
         );
+        Ok(added)
     }
 
     /// Methods the server lists and the recorded schema does not.
@@ -654,32 +709,21 @@ impl<'a> Report<'a> {
         })
     }
 
-    /// Marks the new schemas that `schema` reaches as needed.
-    fn need_reached_by(&mut self, schema: &Value) {
-        let mut pending = vec![schema.clone()];
-        while let Some(value) = pending.pop() {
-            match value {
-                Value::Object(members) => {
-                    if let Some(Value::String(target)) = members.get("$ref") {
-                        let offered = self.root["schemas"].as_object().expect("built here");
-                        let named = offered.iter().find(|(key, _)| reference(key) == *target);
-                        if let Some((key, schema)) = named
-                            && !self.held.contains_key(key)
-                            && self.additions.needed.insert(key.clone())
-                        {
-                            pending.push(schema.clone());
-                        }
-                    }
-                    pending.extend(members.into_iter().map(|(_, value)| value));
-                }
-                Value::Array(values) => pending.extend(values),
-                _ => {}
+    /// Marks the new schemas that `uses` lead to as needed.
+    fn need(&mut self, uses: &[usize]) {
+        let mut pending = uses.to_vec();
+        while let Some(place) = pending.pop() {
+            let named = &self.schemas.written[place];
+            if !self.accounted.contains(&reference(&named.key))
+                && self.additions.needed.insert(place)
+            {
+                pending.extend(&named.uses);
             }
         }
     }
 
     /// An empty section is left out: adding one would edit the document.
-    fn finish(self) -> PullResult {
+    fn finish(self) -> Result<PullResult, PullProblem> {
         let undescribed = self.undescribed();
         let Additions {
             operations,
@@ -689,10 +733,9 @@ impl<'a> Report<'a> {
             existing,
             omitted,
         } = self.additions;
-        let offered = self.root["schemas"].as_object().expect("built here");
+        let needed = needed.iter().map(|&place| &self.schemas.written[place]);
         let schemas: Map<String, Value> = needed
-            .iter()
-            .map(|key| (key.clone(), offered[key].clone()))
+            .map(|named| (named.key.clone(), named.schema.clone()))
             .collect();
         let mut additions = Map::new();
         for (section, entries) in [
@@ -721,7 +764,7 @@ impl<'a> Report<'a> {
             });
         }
         let result = json!({"additions": additions, "report": report});
-        PullResult::from_json(exact(&result)).expect("a report in the interface's shape")
+        Ok(PullResult::from_json(exact(&result)?).expect("a report in the interface's shape"))
     }
 }
 
@@ -747,16 +790,14 @@ fn token(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
-fn exact(value: &Value) -> JsonValue {
-    JsonValue::parse(value.to_string()).expect("serde_json writes JSON")
+/// Only a limit on size can refuse what serde_json writes.
+fn exact(value: &Value) -> Result<JsonValue, PullProblem> {
+    JsonValue::parse(value.to_string()).map_err(|error| PullProblem::TooLarge(error.to_string()))
 }
 
-/// One row for each kind of loss, naming the fields.
-fn losses(offered: &Projection) -> Value {
-    let codes: BTreeSet<&str> = offered.losses.iter().map(|loss| loss.code).collect();
-    let rows = codes.into_iter().map(|code| {
-        let subjects = offered.losses.iter().filter(|loss| loss.code == code);
-        let subjects: Vec<&str> = subjects.map(|loss| loss.subject.as_str()).collect();
+/// One row for each kind of loss, naming fields.
+fn lossy(lost: &[(&'static str, Few)]) -> Value {
+    let rows = lost.iter().map(|&(code, ref few)| {
         let what = match code {
             "any-payload" => "The schema does not say which messages an Any can hold",
             "base64-text" => "The schema does not require bytes to be base64",
@@ -774,7 +815,7 @@ fn losses(offered: &Projection) -> Value {
         };
         json!({
             "reasonCode": code,
-            "message": format!("{what}: {}.", subjects.join(", ")),
+            "message": format!("{what}: {few}."),
         })
     });
     rows.collect()

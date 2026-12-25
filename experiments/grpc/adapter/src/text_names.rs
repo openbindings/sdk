@@ -3,8 +3,9 @@
 //! prost-reflect 0.16.5 looks for names too, and differs: it passes over what is no type where
 //! protoc stops at it, and in option values it takes extensions by full name only and wants a
 //! colon before every list. So each name is looked up here and handed on in full.
-use std::{collections::HashMap, iter::Peekable};
+use std::{cell::Cell, collections::HashMap, iter::Peekable};
 
+use prost::Message as _;
 use prost_types::{
     DescriptorProto, EnumDescriptorProto, FieldDescriptorProto, FileDescriptorProto,
     UninterpretedOption, field_descriptor_proto::Type,
@@ -12,16 +13,30 @@ use prost_types::{
 
 use crate::{
     descriptor::BUNDLED_POOL,
+    editions::File,
     editions_text::{Token, Tokens},
+    limits::{MAX_NAMES, OVER_NAMES, check_names},
     text_check::Fault,
 };
 
 /// The hosts protoc knows for the `[host/type] { … }` form of an `Any`.
 const ANY_HOSTS: [&str; 2] = ["type.googleapis.com", "type.googleprod.com"];
 
+/// Implementation bound on the bytes of all names that are tried while looking for what the
+/// names in a text mean. A name inside long ones is tried with each of them, and the one found is
+/// written out.
+const MAX_TRIED: usize = 2 * MAX_NAMES;
+const OVER_TRIED: &str = "`.proto` text whose names can mean too much";
+
 /// Writes every name of a type or an extension in full, with a dot before it.
 pub(crate) fn resolve(file: &mut FileDescriptorProto) -> Result<(), Fault> {
     let own = file.clone();
+    // A field or a method finds a type in what it stands in, so its type's full name is no
+    // longer than its own and what the text says. Those in options are counted as they are tried.
+    let counted = File::decode(own.encode_to_vec().as_slice());
+    if !counted.is_ok_and(|file| check_names(&[file]).is_ok()) {
+        return Err(Fault::over(OVER_NAMES));
+    }
     let bundled: Vec<_> = BUNDLED_POOL.files().collect();
     let mut names = Names::default();
     names.learn(&own);
@@ -38,7 +53,11 @@ pub(crate) fn resolve(file: &mut FileDescriptorProto) -> Result<(), Fault> {
             }
         }
     }
-    names.file(file)
+    let done = names.file(file);
+    if names.tried.get() > MAX_TRIED {
+        return Err(Fault::over(OVER_TRIED));
+    }
+    done
 }
 
 #[derive(Clone, Copy)]
@@ -72,6 +91,8 @@ struct Names<'a> {
     hidden: bool,
     /// What the file says of the encoding of all its messages, if it does.
     delimited: Option<bool>,
+    /// The bytes of the names tried so far.
+    tried: Cell<usize>,
 }
 
 struct Known<'a> {
@@ -91,6 +112,13 @@ impl<'a> Names<'a> {
     fn add(&mut self, scope: &str, name: &str, symbol: Symbol<'a>) {
         let hidden = self.hidden;
         (self.known.entry(join(scope, name))).or_insert(Known { symbol, hidden });
+    }
+
+    /// `name` in `scope`, or none once too much was tried. Nothing is found from there on.
+    fn joined(&self, scope: &str, name: &str) -> Option<String> {
+        let tried = self.tried.get() + scope.len() + 1 + name.len();
+        self.tried.set(tried);
+        (tried <= MAX_TRIED).then(|| join(scope, name))
     }
 
     fn get(&self, name: &str) -> Option<Symbol<'a>> {
@@ -160,7 +188,7 @@ impl<'a> Names<'a> {
         let mut scope = user;
         loop {
             scope = scope.rsplit_once('.').map_or("", |(outer, _)| outer);
-            let candidate = join(scope, first);
+            let candidate = self.joined(scope, first)?;
             match self.get(&candidate) {
                 Some(symbol) if rest.is_empty() && (symbol.is_type() || !types_only) => {
                     return Some((candidate, symbol));
@@ -404,7 +432,7 @@ impl<'a> Names<'a> {
     fn member(&self, message: &str, name: &str) -> Option<(&'a FieldDescriptorProto, String)> {
         let fields = &self.declaration(message)?.field;
         let found = fields.iter().find(|field| field.name() == name)?;
-        Some((found, join(message, name)))
+        Some((found, self.joined(message, name)?))
     }
 
     /// The full name of the message a field or an extension holds.

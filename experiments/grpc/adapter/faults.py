@@ -1338,6 +1338,114 @@ FAULTS = [
         '    add_bundled(&mut file);\n',
         '    let _ = add_bundled;\n',
     ),
+    # what an Any holds in `value` is not read as it is outside one
+    Fault(
+        'any-unchecked',
+        ['--lib'],
+        'a_form_of_its_own_is_read_alike_in_an_any',
+        'src/protojson.rs',
+        'Some(inner) if has_own_form(inner.full_name()) => {',
+        'Some(inner) if inner.full_name() == ANY => {',
+    ),
+    # an Any with an Empty needs a `value`
+    Fault(
+        'empty-any-in',
+        ['--lib'],
+        'the_adapter_answers_as_protobuf_does',
+        'src/protojson.rs',
+        'let absent = empty.then(',
+        'let absent = false.then(',
+    ),
+    # an Any with an Empty is given a `value`
+    Fault(
+        'empty-any-out',
+        ['--lib'],
+        'the_adapter_answers_as_protobuf_does',
+        'src/protojson.rs',
+        '            ANY | VALUE\n',
+        '            ANY | VALUE | EMPTY\n',
+    ),
+    # a refused input does not say in which member
+    Fault(
+        'place-in',
+        ['--lib'],
+        'a_refused_input_says_where',
+        'src/protojson.rs',
+        '\n        .map_err(|why| why.under(&name.as_str().unwrap_or_default()))',
+        '',
+    ),
+    # a refused input does not say in which item
+    Fault(
+        'place-of-item',
+        ['--lib'],
+        'a_refused_input_says_where',
+        'src/protojson.rs',
+        '                .map_err(|why| why.at(index))\n',
+        '',
+    ),
+    # the library reads an Any whose type comes last, and loses the place
+    Fault(
+        'type-first',
+        ['--lib'],
+        'a_refused_input_says_where',
+        'src/protojson.rs',
+        '            members: (members().filter(is_type))\n                .chain(members().filter(|member| !is_type(member)))\n',
+        '            members: members()\n',
+    ),
+    # a response without a JSON value does not say why
+    Fault(
+        'reason-out',
+        ['--lib'],
+        'a_message_without_a_json_value_says_why_and_where',
+        'src/protojson.rs',
+        '        if noted.why.is_empty() {',
+        '        if noted.why.is_empty() || true {',
+    ),
+    # a response without a JSON value does not say where
+    Fault(
+        'place-out',
+        ['--lib'],
+        'a_message_without_a_json_value_says_why_and_where',
+        'src/protojson.rs',
+        '            self.0.borrow_mut().place.push(step());\n',
+        '            drop(step);\n',
+    ),
+    # what an extension needs is not part of the closure
+    Fault(
+        'extension-outside',
+        ['--lib'],
+        'the_kinds_own_value_rows_pass',
+        'src/descriptor.rs',
+        '.chain(extensions)',
+        '.chain(extensions.take(0))',
+    ),
+    # an extension of an undeclared type is left out in silence
+    Fault(
+        'extension-dropped',
+        ['--lib'],
+        'the_kinds_own_value_rows_pass',
+        'src/undeclared.rs',
+        '                self.lacking.extend(extension.extendee.take());\n',
+        '',
+    ),
+    # the full names of a text are written out before anybody adds them up
+    Fault(
+        'text-names',
+        ['--test', 'schema_limits'],
+        'a_text_that_asks_for_much_is_read_or_refused_in_little_memory_and_time',
+        'src/text_names.rs',
+        '    if !counted.is_ok_and(',
+        '    if false && !counted.is_ok_and(',
+    ),
+    # names are tried without end
+    Fault(
+        'text-names-tried',
+        ['--lib'],
+        'a_text_whose_names_can_mean_too_much_is_not_covered',
+        'src/text_names.rs',
+        '        self.tried.set(tried);\n',
+        '',
+    ),
     # a custom option in JSON content is an unknown member
     Fault(
         'custom-option',
@@ -1371,7 +1479,7 @@ FAULTS = [
         ['--lib'],
         'the_kinds_own_value_rows_pass',
         'src/protojson.rs',
-        '                        && (value.kind() != JsonKind::Null || takes_null(&field))\n',
+        '                    && (value.kind() != JsonKind::Null || takes_null(&field))\n',
         '',
     ),
     # a message without its required field is sent and shown

@@ -23,6 +23,9 @@ use tonic_reflection::pb::v1::{
     server_reflection_server::{ServerReflection, ServerReflectionServer},
 };
 
+#[path = "text/hostile.rs"]
+mod hostile;
+
 struct Counting;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
@@ -231,5 +234,35 @@ async fn a_name_from_a_server_is_escaped_and_cut_in_an_error() {
         assert!(!said.contains(['\u{1b}', '\u{202e}']), "acts on a terminal");
         assert!(said.contains(r"\u{1b}[31mred"), "{}", &said[..200]);
         assert!(said.len() < 1500, "{} bytes", said.len());
+    }
+}
+
+/// `.proto` text that asks for much, a tenth as long as it may be. Two of them are nothing but
+/// names that are formed again and again.
+#[tokio::test]
+async fn a_text_that_asks_for_much_is_read_or_refused_in_little_memory_and_time() {
+    let _alone = ALONE.lock().await;
+    for (name, text) in hostile::texts(100_000) {
+        // ASCII, so Rust's quoted form is JSON's.
+        let document = LOCATION_ONLY.replace(":PORT\"", &format!(":1\", \"content\": {text:?}"));
+        let document = validate_document(document.as_bytes())
+            .expect("supported version")
+            .conformant()
+            .expect("a conformant OBI");
+        let binding = document.binding("lookup.rpc").expect("the binding");
+        let live = LIVE.load(Ordering::Relaxed);
+        PEAK.store(live, Ordering::Relaxed);
+        let begun = Instant::now();
+        let error = GrpcBinding::resolve(&binding).expect_err("no such method");
+        let took = begun.elapsed();
+        let peak = PEAK.load(Ordering::Relaxed).saturating_sub(live) / MIB;
+        let said = error.to_string();
+        assert!(said.len() < 1500, "{name}: {} bytes", said.len());
+        println!("MEASURED {name}: {took:?}, {peak} MiB of heap, {said:.100}");
+        assert!(peak < 128, "{name}: {peak} MiB of heap");
+        assert!(took < Duration::from_secs(10), "{name}: {took:?}");
+        if name.starts_with("long") {
+            assert_ne!(error.class(), Some(Class::Unusable), "{name}: {error}");
+        }
     }
 }

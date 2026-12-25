@@ -434,6 +434,10 @@ fn is_enum(path: &[i32]) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../tests/text/hostile.rs"]
+mod hostile;
+
+#[cfg(test)]
 mod tests {
     use openbindings::JsonValue;
 
@@ -624,6 +628,27 @@ mod tests {
         assert_eq!(class(""), Some(Class::NotValid));
     }
 
+    /// Each use of the short option tries the long message's name first, and finds nothing there.
+    #[test]
+    fn a_text_whose_names_can_mean_too_much_is_not_covered() {
+        let text = |uses: usize| {
+            format!(
+                "import \"google/protobuf/descriptor.proto\"; extend google.protobuf.FieldOptions \
+                 {{ repeated int32 o = 5000; }} message {} {{ optional bool a = 1 [{}]; }}",
+                "x".repeat(300_000),
+                vec!["(o) = 1"; uses].join(",")
+            )
+        };
+        read(&text(10)).expect("few");
+        let refused = read(&text(1000)).expect_err("many");
+        assert_eq!(refused.class(), Some(Class::NotSupported));
+        assert!(
+            refused.to_string().contains("can mean too much"),
+            "{:.200}",
+            refused.to_string()
+        );
+    }
+
     #[test]
     fn a_text_beyond_the_bound_is_not_read() {
         let text = " ".repeat(MAX_BYTES);
@@ -631,186 +656,12 @@ mod tests {
         read(&format!("{text} ")).expect_err("one byte more");
     }
 
-    /// Texts made to cost much, each about as large as the bound lets it be.
+    /// Texts made to cost much, each about as large as the bound lets it be. Smaller ones are
+    /// in every run, with limits (`tests/schema_limits.rs`).
     #[test]
     #[ignore = "a measurement"]
     fn hostile_texts_are_bounded_in_time() {
-        let fill = |head: &str, piece: &dyn Fn(usize) -> String, tail: &str| {
-            let mut text = head.to_owned();
-            for index in 0.. {
-                let piece = piece(index);
-                if text.len() + piece.len() + tail.len() > MAX_BYTES {
-                    break;
-                }
-                text += &piece;
-            }
-            text + tail
-        };
-        // Leaves out the numbers that protobuf keeps.
-        let number = |i: usize| if i < 18_999 { i + 1 } else { i + 1_001 };
-        let deep = |open: &str, close: &str, depth: usize| {
-            format!(
-                "option (o) = {}{{ }}{};",
-                open.repeat(depth),
-                close.repeat(depth)
-            )
-        };
-        let open = "import \"google/protobuf/descriptor.proto\"; message O { repeated O o = 1; \
-                    repeated int32 i = 2; } extend google.protobuf.FileOptions { repeated O o = 5000; } ";
-        for (name, text) in [
-            (
-                "messages",
-                fill("", &|i| format!("message M{i} {{}}\n"), ""),
-            ),
-            (
-                "fields",
-                fill(
-                    "message M {",
-                    &|i| format!("optional M a{i} = {};\n", number(i)),
-                    "}",
-                ),
-            ),
-            (
-                "one name",
-                fill("message M {", &|_| "optional M a = 1;".into(), "}"),
-            ),
-            (
-                "ranges",
-                fill(
-                    "message M {",
-                    &|i| format!("reserved {};", 2 * number(i)),
-                    "}",
-                ),
-            ),
-            (
-                "fields and ranges",
-                fill(
-                    "message M {",
-                    &|i| format!("optional M a{i} = {}; reserved {};", 2 * i + 1, 2 * i + 2),
-                    "}",
-                ),
-            ),
-            (
-                "enum values",
-                fill("enum E {", &|i| format!("A{i} = {i};"), "}"),
-            ),
-            (
-                "aliases",
-                fill(
-                    "enum E { option allow_alias = true;",
-                    &|i| format!("A{i} = 0;"),
-                    "}",
-                ),
-            ),
-            (
-                "options",
-                fill(
-                    "message M {",
-                    &|i| format!("optional M a{i} = {} [deprecated = true];", number(i)),
-                    "}",
-                ),
-            ),
-            (
-                "editions",
-                fill(
-                    "edition = \"2024\"; message M {",
-                    &|i| format!("M a{i}b = {}; reserved r{i}b;", number(i)),
-                    "}",
-                ),
-            ),
-            (
-                "features",
-                fill(
-                    "edition = \"2023\"; message M {",
-                    &|i| {
-                        format!(
-                            "map<string, string> a{i} = {} [features.utf8_validation = NONE];",
-                            number(i)
-                        )
-                    },
-                    "}",
-                ),
-            ),
-            (
-                "extensions",
-                fill(
-                    "message M { extensions 1 to max; } extend M {",
-                    &|i| format!("optional M a{i} = {};", number(i)),
-                    "}",
-                ),
-            ),
-            (
-                "nested",
-                fill(
-                    "",
-                    &|i| {
-                        format!(
-                            "message M{i} {{ {} {} }}",
-                            "message N {".repeat(30),
-                            "}".repeat(30)
-                        )
-                    },
-                    "",
-                ),
-            ),
-            (
-                "option values",
-                fill(
-                    open,
-                    &|_| "option (o) = { i: [1, 2, 3] o { o { i: 1 } } };".into(),
-                    "",
-                ),
-            ),
-            (
-                "one option value",
-                fill(
-                    &format!("{open} option (o) = {{"),
-                    &|_| "o { i: 1 }".into(),
-                    "};",
-                ),
-            ),
-            ("option depth", format!("{open} {}", deep("{ o ", "}", 99))),
-            ("depth", fill("", &|_| "{".into(), "")),
-            ("brackets", fill("", &|_| "[ ] ".into(), "")),
-            (
-                "comments",
-                fill("", &|_| "/* */ // \n".into(), "message M {}"),
-            ),
-            ("errors", fill("", &|_| "message ".into(), "")),
-            ("no tokens", fill("", &|_| "$".into(), "")),
-            (
-                "strings",
-                fill("option java_package = ", &|_| "\"a\" ".into(), ";"),
-            ),
-            (
-                "escapes",
-                fill("option java_package = \"", &|_| "\\q".into(), "\";"),
-            ),
-            (
-                "methods",
-                fill(
-                    "message M {} service S {",
-                    &|i| format!("rpc A{i}(M) returns (M);"),
-                    "}",
-                ),
-            ),
-            (
-                "scopes",
-                fill(
-                    "package a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a; message M {",
-                    &|i| format!("optional a.a.a.M b{i} = {};", number(i)),
-                    "}",
-                ),
-            ),
-            (
-                "oneofs",
-                fill(
-                    "message M {",
-                    &|i| format!("oneof o{i} {{ int32 a{i} = {}; }}", number(i)),
-                    "}",
-                ),
-            ),
-        ] {
+        for (name, text) in hostile::texts(MAX_BYTES) {
             let start = std::time::Instant::now();
             let read = read(&text);
             let took = start.elapsed();
@@ -833,10 +684,9 @@ mod tests {
     /// Changes the cases at random for `PROTO_TEXT_SECONDS` and reads what comes out. Whatever
     /// it is, reading ends without a panic, and in time.
     #[test]
-    #[ignore = "runs for as long as it is told"]
     fn changed_texts_do_no_harm() {
         let seconds =
-            std::env::var("PROTO_TEXT_SECONDS").map_or(10, |text| text.parse().expect("a number"));
+            std::env::var("PROTO_TEXT_SECONDS").map_or(2, |text| text.parse().expect("a number"));
         let cases = std::fs::read_to_string(CASES).expect("the cases");
         let texts: Vec<String> = (cases.lines())
             .map(|line| {

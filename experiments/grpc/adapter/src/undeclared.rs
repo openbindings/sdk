@@ -63,7 +63,7 @@ pub(crate) fn set_aside(files: &mut [File]) -> Result<Vec<BTreeSet<usize>>, Reso
         drop_imports(file, &places);
     }
     let sight = Sight::new(files, &places);
-    let mut walked = 0;
+    let (mut walked, mut lacking) = (0, HashSet::new());
     let mut used = Vec::with_capacity(files.len());
     for (place, file) in files.iter_mut().enumerate() {
         let mut references = References {
@@ -73,15 +73,32 @@ pub(crate) fn set_aside(files: &mut [File]) -> Result<Vec<BTreeSet<usize>>, Reso
             seen: None,
             walked,
             used: BTreeSet::new(),
+            lacking,
         };
         references.check_file(file);
-        walked = references.walked;
+        (walked, lacking) = (references.walked, references.lacking);
         if walked > MAX_WALKED {
             return Err(ResolveError::NotCovered(OVER_WALKED));
         }
         used.push(references.used);
     }
+    if !lacking.is_empty() {
+        for file in files {
+            let scope = scope(file);
+            mark_named(&mut file.message_type, &scope, &lacking);
+        }
+    }
     Ok(used)
+}
+
+fn mark_named(messages: &mut [Message], scope: &str, names: &HashSet<String>) {
+    for message in messages {
+        let name = format!("{scope}.{}", message.name());
+        mark_named(&mut message.nested_type, &name, names);
+        if names.contains(&name) {
+            mark(message, INCOMPLETE);
+        }
+    }
 }
 
 /// What each file imports, and which of that it passes on.
@@ -182,6 +199,8 @@ struct References<'a> {
     walked: usize,
     /// The places of the files that declare what a name found.
     used: BTreeSet<usize>,
+    /// The messages of the set with an extension of an undeclared type.
+    lacking: HashSet<String>,
 }
 
 impl References<'_> {
@@ -242,11 +261,15 @@ impl References<'_> {
         marked
     }
 
-    /// No method needs an extension until a value names it, and then the schema lacks it.
+    /// Takes out what no pool can hold. The message it extends still needs its type (GRPC-P-11).
     fn check_extensions(&mut self, extensions: &mut Vec<Field>, scope: &str) {
         extensions.retain_mut(|extension| {
-            self.finds(&mut extension.type_name, scope)
-                && self.finds(&mut extension.extendee, scope)
+            let extends = self.finds(&mut extension.extendee, scope);
+            let typed = self.finds(&mut extension.type_name, scope);
+            if extends && !typed {
+                self.lacking.extend(extension.extendee.take());
+            }
+            extends && typed
         });
     }
 

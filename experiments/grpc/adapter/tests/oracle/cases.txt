@@ -392,6 +392,29 @@ vals.p3.Free	wire	522b0a25747970652e676f6f676c65617069732e636f6d2f76616c732e6532
 vals.p3.Free	wire	52370a2e747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e466c6f617456616c756512050d0000807f
 vals.p3.Free	wire	52330a2d747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e54696d657374616d7012020801
 vals.p3.Free	wire	522b0a29747970652e676f6f676c65617069732e636f6d2f676f6f676c652e70726f746f6275662e456d707479
+# Empty has no JSON form of its own
+vals.p3.Free	json	{"empty":{}}
+vals.p3.Free	wire	6200
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Empty"}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Empty","value":{}}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Empty","value":null}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Empty","other":1}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Any","value":{"@type":"type.googleapis.com/google.protobuf.Empty"}}}
+# a form of its own is read alike in an Any and outside one
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Timestamp","value":"1972-06-30T23:59:59Z"}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Timestamp","value":"1972-06-30T23:59:60Z"}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Timestamp","value":"2000-01-01T00:00:00.123456789Z"}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Timestamp","value":"2000-01-01T00:00:00.1234567899Z"}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Duration","value":"1.123456789s"}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Duration","value":"1.1234567899s"}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.FieldMask","value":""}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.FieldMask","value":"fooBar,a.b"}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.FieldMask","value":"a,,b"}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.FieldMask","value":"a b"}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.FieldMask","value":","}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.FieldMask","value":"foo_bar"}}
+vals.p3.Free	json	{"any":{"value":"a,,b","@type":"type.googleapis.com/google.protobuf.FieldMask"}}
+vals.p3.Free	json	{"any":{"@type":"type.googleapis.com/google.protobuf.Any","value":{"@type":"type.googleapis.com/google.protobuf.FieldMask","value":"a,,b"}}}
 # Timestamp, Duration, FieldMask
 vals.p3.Times	json	{"at":"1970-01-01T00:00:00Z"}
 vals.p3.Times	json	{"at":"1970-01-01T00:00:00.5Z"}

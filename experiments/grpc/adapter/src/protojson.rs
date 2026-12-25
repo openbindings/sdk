@@ -16,7 +16,11 @@
 //! comes from the descriptor ([`Slot`]). Float and double fields (and their wrappers)
 //! are the other exception: a number, quoted or not, is read once at the field's own
 //! width, never through binary64 first.
-use std::{borrow::Cow, collections::HashSet, fmt, ops::RangeInclusive};
+//!
+//! A refusal says where: `child.lines[2].amount` ([`Misfit`]).
+use std::{
+    borrow::Cow, cell::RefCell, collections::HashSet, fmt, ops::RangeInclusive, sync::LazyLock,
+};
 
 use openbindings::{JsonKind, JsonLimits, JsonMember, JsonRef, JsonValue};
 use prost::{Message as _, bytes::Bytes};
@@ -28,7 +32,7 @@ use serde::{
     Serialize, Serializer,
     de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor},
     forward_to_deserialize_any,
-    ser::{Error as _, SerializeMap as _},
+    ser::{self, SerializeMap as _, SerializeSeq as _},
 };
 
 use crate::{
@@ -46,7 +50,7 @@ pub(crate) fn message_from_json(
     value: JsonRef<'_>,
 ) -> Result<DynamicMessage, ValueError> {
     let slot = Slot::single(Kind::Message(descriptor.clone()));
-    check_members(slot.clone(), value).map_err(ValueError::new)?;
+    check_members(&slot, value, 0).map_err(|why| ValueError::new(why.to_string()))?;
     let mut message = DynamicMessage::deserialize_with_options(
         descriptor,
         ValueDe {
@@ -56,7 +60,7 @@ pub(crate) fn message_from_json(
         },
         &DeserializeOptions::new(),
     )
-    .map_err(|error| ValueError::new(error.0))?;
+    .map_err(|why| ValueError::new(why.to_string()))?;
     settle(&mut message, Settle::Sent).map_err(ValueError::new)?;
     Ok(message)
 }
@@ -96,8 +100,104 @@ pub(crate) fn json_from_message(
         ))
     })?;
     settle(&mut message, Settle::Received).map_err(ValueError::new)?;
-    JsonValue::from_native_with_limits(&Printed(&message), JsonLimits::default())
-        .map_err(|error| ValueError::new(format!("response has no JSON value: {error}")))
+    let trouble = Trouble::default();
+    let printed = Printed(&message, &trouble);
+    JsonValue::from_native_with_limits(&printed, JsonLimits::default()).map_err(|error| {
+        let why = trouble.explain(&error);
+        ValueError::new(format!("response has no JSON value: {why}"))
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Where a value is refused
+
+/// Why a value does not cross, and where in it. The place is written while the refusal goes
+/// back up, so a value that crosses costs nothing.
+#[derive(Debug, Default, PartialEq)]
+struct Misfit {
+    why: String,
+    /// Innermost first.
+    place: Vec<String>,
+}
+
+impl Misfit {
+    fn unpaired() -> Self {
+        Self::from("a string contains an unpaired UTF-16 surrogate".to_owned())
+    }
+
+    fn under(mut self, name: &str) -> Self {
+        self.place.push(step(name));
+        self
+    }
+
+    fn at(mut self, index: usize) -> Self {
+        self.place.push(format!("[{index}]"));
+        self
+    }
+}
+
+/// A member name as a step of a place: `.name`, or `["a name"]` where that would be unclear.
+fn step(name: &str) -> String {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"_-$@/".contains(&byte);
+    if !name.is_empty() && name.bytes().all(plain) {
+        format!(".{name}")
+    } else {
+        format!("[{name:?}]")
+    }
+}
+
+impl From<String> for Misfit {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            place: Vec::new(),
+        }
+    }
+}
+impl fmt::Display for Misfit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.why)?;
+        let place: String = self.place.iter().rev().map(String::as_str).collect();
+        match place.strip_prefix('.').unwrap_or(&place) {
+            "" => Ok(()),
+            place => write!(f, ", at {place}"),
+        }
+    }
+}
+impl std::error::Error for Misfit {}
+impl de::Error for Misfit {
+    fn custom<T: fmt::Display>(message: T) -> Self {
+        Self::from(message.to_string())
+    }
+}
+
+/// Why a message has no JSON value, and where, noted here because the SDK's conversion keeps
+/// neither.
+#[derive(Default)]
+struct Trouble(RefCell<Misfit>);
+
+impl Trouble {
+    fn say<E: ser::Error>(&self, why: impl fmt::Display) -> E {
+        self.0.borrow_mut().why = why.to_string();
+        E::custom("noted")
+    }
+
+    /// Notes that what `printed` refuses is under `step`.
+    fn within<T, E>(&self, printed: Result<T, E>, step: impl FnOnce() -> String) -> Result<T, E> {
+        if printed.is_err() {
+            self.0.borrow_mut().place.push(step());
+        }
+        printed
+    }
+
+    /// What was noted. Only a limit of the conversion itself is refused without a note.
+    fn explain(&self, error: &impl fmt::Display) -> Misfit {
+        let mut noted = self.0.take();
+        if noted.why.is_empty() {
+            noted.why = error.to_string();
+        }
+        noted
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -237,27 +337,41 @@ fn is_zero(value: &Value) -> bool {
 const ANY: &str = "google.protobuf.Any";
 const VALUE: &str = "google.protobuf.Value";
 const NULL_VALUE: &str = "google.protobuf.NullValue";
+const EMPTY: &str = "google.protobuf.Empty";
+static EMPTY_VALUE: LazyLock<JsonValue> =
+    LazyLock::new(|| JsonValue::parse(r#"{"value":{}}"#).expect("JSON"));
 
 /// A settled message in its JSON form. The library's own printer is used for the types it
 /// has a text form for. It is not used for the rest because it hands the SDK a wrapper's NaN
 /// as a number, and prints a `Value` with nothing set as null.
-struct Printed<'m>(&'m DynamicMessage);
+struct Printed<'m>(&'m DynamicMessage, &'m Trouble);
 
 impl Serialize for Printed<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let message = self.0;
+        let Self(message, trouble) = *self;
         match message.descriptor().full_name() {
             name @ ("google.protobuf.Timestamp" | "google.protobuf.Duration") => {
-                // The library checks the seconds, and prints other nanoseconds as another time.
                 let raw: prost_types::Duration =
-                    message.transcode_to().map_err(S::Error::custom)?;
+                    message.transcode_to().map_err(|error| trouble.say(error))?;
+                // The range `timestamp.proto` and `duration.proto` give.
+                let range = match name {
+                    "google.protobuf.Timestamp" => -62_135_596_800..=253_402_300_799,
+                    _ => -315_576_000_000..=315_576_000_000,
+                };
+                if !range.contains(&raw.seconds) {
+                    return Err(trouble.say(format_args!(
+                        "a {name} of {} seconds is outside its range",
+                        raw.seconds
+                    )));
+                }
+                // The library prints other nanoseconds as another time.
                 let fits = match (name, raw.seconds.signum()) {
                     ("google.protobuf.Duration", 0) => -999_999_999..=999_999_999,
                     ("google.protobuf.Duration", -1) => -999_999_999..=0,
                     _ => 0..=999_999_999,
                 };
                 if !fits.contains(&raw.nanos) {
-                    return Err(S::Error::custom(format_args!(
+                    return Err(trouble.say(format_args!(
                         "a {name} has {} seconds and {} nanoseconds",
                         raw.seconds, raw.nanos
                     )));
@@ -266,34 +380,36 @@ impl Serialize for Printed<'_> {
             }
             "google.protobuf.FieldMask" => {
                 let mask: prost_types::FieldMask =
-                    message.transcode_to().map_err(S::Error::custom)?;
+                    message.transcode_to().map_err(|error| trouble.say(error))?;
                 if let Some(path) = mask.paths.iter().find(|path| !comes_back(path)) {
-                    return Err(S::Error::custom(format_args!(
-                        "the FieldMask path {path:?} has no JSON form"
-                    )));
+                    return Err(
+                        trouble.say(format_args!("the FieldMask path {path:?} has no JSON form"))
+                    );
                 }
                 message.serialize_with_options(serializer, &SerializeOptions::new())
             }
-            ANY => print_any(message, serializer),
+            ANY => print_any(message, trouble, serializer),
             VALUE => match message.fields().next() {
-                None => Err(S::Error::custom("a google.protobuf.Value has no kind set")),
+                None => Err(trouble.say("a google.protobuf.Value has no kind set")),
                 Some((_, Value::F64(number))) if !number.is_finite() => {
-                    Err(S::Error::custom(format_args!(
+                    Err(trouble.say(format_args!(
                         "a google.protobuf.Value is {number}, which JSON has no number for"
                     )))
                 }
-                Some((field, value)) => PrintedValue(value, &field.kind()).serialize(serializer),
+                Some((field, value)) => {
+                    PrintedValue(value, &field.kind(), trouble).serialize(serializer)
+                }
             },
             name if is_bare(name) => {
                 let descriptor = message.descriptor();
                 let (field, value) = (descriptor.get_field(1))
                     .and_then(|field| Some((field.kind(), message.get_field_by_number(1)?)))
-                    .ok_or_else(|| S::Error::custom(format_args!("{name} has no field 1")))?;
-                PrintedValue(&value, &field).serialize(serializer)
+                    .ok_or_else(|| trouble.say(format_args!("{name} has no field 1")))?;
+                PrintedValue(&value, &field, trouble).serialize(serializer)
             }
             _ => {
                 let mut members = serializer.serialize_map(None)?;
-                print_fields(message, &mut members)?;
+                print_fields(message, trouble, &mut members)?;
                 members.end()
             }
         }
@@ -309,13 +425,17 @@ fn is_path(path: &str) -> bool {
         })
 }
 
-/// GRPC-P-64: whether a path has a JSON form. The library refuses the others whose change of
-/// case does not come back, and loses an underscore at the end of a name.
+/// GRPC-P-64: whether a path has a JSON form, so that its change of case comes back: an
+/// underscore goes only before a small letter, and nothing is a capital.
 fn comes_back(path: &str) -> bool {
-    is_path(path) && !path.split('.').any(|name| name.ends_with('_'))
+    let mut after = path.split('_').skip(1);
+    is_path(path)
+        && !path.bytes().any(|byte| byte.is_ascii_uppercase())
+        && after.all(|rest| rest.starts_with(|first: char| first.is_ascii_lowercase()))
 }
 
-/// The types with a JSON form of their own, which an `Any` carries in a `value` member.
+/// The types with a JSON form of their own, which an `Any` carries in a `value` member. The
+/// JSON guide counts `Empty` as one without.
 fn has_own_form(name: &str) -> bool {
     is_bare(name)
         || matches!(
@@ -324,7 +444,6 @@ fn has_own_form(name: &str) -> bool {
                 | "google.protobuf.Timestamp"
                 | "google.protobuf.Duration"
                 | "google.protobuf.FieldMask"
-                | "google.protobuf.Empty"
         )
 }
 
@@ -350,6 +469,7 @@ fn is_bare(name: &str) -> bool {
 
 fn print_fields<M: serde::ser::SerializeMap>(
     message: &DynamicMessage,
+    trouble: &Trouble,
     members: &mut M,
 ) -> Result<(), M::Error> {
     for (field, value) in message.fields() {
@@ -357,12 +477,13 @@ fn print_fields<M: serde::ser::SerializeMap>(
         let namesakes =
             || (message.fields()).filter(|(other, _)| editions::json_name(other).0 == name);
         if shared && namesakes().count() > 1 {
-            return Err(M::Error::custom(format_args!(
+            return Err(trouble.say(format_args!(
                 "two fields of {} have the JSON name {name:?}",
                 message.descriptor().full_name()
             )));
         }
-        members.serialize_entry(name, &PrintedValue(value, &field.kind()))?;
+        let printed = members.serialize_entry(name, &PrintedValue(value, &field.kind(), trouble));
+        trouble.within(printed, || step(name))?;
     }
     // The library takes negative zero for the default. On the wire it is not (GRPC-P-45).
     for field in message.descriptor().fields() {
@@ -379,39 +500,44 @@ fn print_fields<M: serde::ser::SerializeMap>(
         }
     }
     for (extension, value) in message.extensions() {
-        members.serialize_entry(
-            extension.json_name(),
-            &PrintedValue(value, &extension.kind()),
-        )?;
+        let name = extension.json_name();
+        let printed =
+            members.serialize_entry(name, &PrintedValue(value, &extension.kind(), trouble));
+        trouble.within(printed, || step(name))?;
     }
     Ok(())
 }
 
 /// The SDK's own limit on nested values bounds an `Any` within an `Any`.
-fn print_any<S: Serializer>(any: &DynamicMessage, serializer: S) -> Result<S::Ok, S::Error> {
-    let raw: prost_types::Any = any.transcode_to().map_err(S::Error::custom)?;
+fn print_any<S: Serializer>(
+    any: &DynamicMessage,
+    trouble: &Trouble,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let raw: prost_types::Any = any.transcode_to().map_err(|error| trouble.say(error))?;
     if raw.type_url.is_empty() && raw.value.is_empty() {
         return serializer.serialize_map(Some(0))?.end();
     }
-    let mut payload = payload(any, &raw).map_err(S::Error::custom)?;
-    settle(&mut payload, Settle::Unpacked).map_err(S::Error::custom)?;
+    let mut payload = payload(any, &raw).map_err(|why| trouble.say(why))?;
+    settle(&mut payload, Settle::Unpacked).map_err(|why| trouble.say(why))?;
     let mut members = serializer.serialize_map(None)?;
     members.serialize_entry("@type", &raw.type_url)?;
     let descriptor = payload.descriptor();
     if has_own_form(descriptor.full_name()) {
-        members.serialize_entry("value", &Printed(&payload))?;
+        let printed = members.serialize_entry("value", &Printed(&payload, trouble));
+        trouble.within(printed, || step("value"))?;
     } else {
-        print_fields(&payload, &mut members)?;
+        print_fields(&payload, trouble, &mut members)?;
     }
     members.end()
 }
 
 /// One value of a field, an element or a map entry, with the kind that says how it reads.
-struct PrintedValue<'v>(&'v Value, &'v Kind);
+struct PrintedValue<'v>(&'v Value, &'v Kind, &'v Trouble);
 
 impl Serialize for PrintedValue<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let Self(value, kind) = *self;
+        let Self(value, kind, trouble) = *self;
         match value {
             Value::Bool(value) => serializer.serialize_bool(*value),
             Value::I32(value) => serializer.serialize_i32(*value),
@@ -436,18 +562,28 @@ impl Serialize for PrintedValue<'_> {
                 },
                 _ => serializer.serialize_i32(*number),
             },
-            Value::Message(message) => Printed(message).serialize(serializer),
+            Value::Message(message) => Printed(message, trouble).serialize(serializer),
             Value::List(list) => {
-                serializer.collect_seq(list.iter().map(|value| PrintedValue(value, kind)))
+                let mut elements = serializer.serialize_seq(Some(list.len()))?;
+                for (index, value) in list.iter().enumerate() {
+                    let printed = elements.serialize_element(&PrintedValue(value, kind, trouble));
+                    trouble.within(printed, || format!("[{index}]"))?;
+                }
+                elements.end()
             }
             Value::Map(map) => {
                 let Kind::Message(entry) = kind else {
-                    return Err(S::Error::custom("a map field without an entry type"));
+                    return Err(trouble.say("a map field without an entry type"));
                 };
                 let kind = entry.map_entry_value_field().kind();
-                serializer.collect_map(
-                    (map.iter()).map(|(key, value)| (map_key(key), PrintedValue(value, &kind))),
-                )
+                let mut members = serializer.serialize_map(Some(map.len()))?;
+                for (key, value) in map {
+                    let key = map_key(key);
+                    let printed =
+                        members.serialize_entry(&key, &PrintedValue(value, &kind, trouble));
+                    trouble.within(printed, || step(&key))?;
+                }
+                members.end()
             }
         }
     }
@@ -565,8 +701,8 @@ enum Slot {
     List(Box<Slot>),
     /// An integral key type, if any, and the value slot.
     Map(Option<Integral>, Box<Slot>),
-    /// An object whose `value` member is read in the boxed slot (an `Any` carrying an
-    /// `Any`); its other members claim nothing.
+    /// An object whose `value` member is read in the boxed slot: an `Any` carrying a type with
+    /// a JSON form of its own. Its other members claim nothing.
     Carrier(Box<Slot>),
 }
 
@@ -608,8 +744,8 @@ impl Slot {
 
     /// The slot the members of `object`, an object read in this slot, resolve in. An
     /// `Any` resolves in the message its `@type` names in the descriptor's own pool,
-    /// whatever the members' order: its fields inline, or a wrapper's `value`; an
-    /// embedded `Any` is carried in `value`. Unresolved, the parser refuses it.
+    /// whatever the members' order: its fields inline, or what `value`
+    /// carries, read as it is outside an `Any`. Unresolved, the parser refuses it.
     fn object(&self, object: JsonRef<'_>) -> Self {
         let Self::Message(message) = self else {
             return self.clone();
@@ -623,11 +759,11 @@ impl Slot {
                 .get_message_by_name(url.rsplit_once('/')?.1)
         });
         match embedded {
-            Some(inner) if inner.full_name() == ANY => {
-                Self::Carrier(Box::new(Self::Message(inner)))
+            Some(inner) if has_own_form(inner.full_name()) => {
+                Self::Carrier(Box::new(Self::single(Kind::Message(inner))))
             }
             // `@type` is no field name.
-            Some(inner) => Self::single(Kind::Message(inner)),
+            Some(inner) => Self::Message(inner),
             None => Self::Opaque,
         }
     }
@@ -836,76 +972,81 @@ fn exact_numeral(text: &str) -> Result<i128, Inexact> {
 /// name the same integer twice are refused as well, since one would silently replace
 /// the other. For the same reason a field given under both its names is refused; a null
 /// that leaves it unset does not count (GRPC-P-35). So is a number a closed enum does not
-/// declare (GRPC-P-36). Iterative: input depth costs no stack.
-fn check_members(root: Slot, value: JsonRef<'_>) -> Result<(), String> {
-    let mut pending = vec![(root, value)];
-    while let Some((slot, value)) = pending.pop() {
-        if let Some(integral) = slot.scalar()
-            && let Some(Err(why)) = exact_in(integral, value)
+/// declare (GRPC-P-36). `depth` counts the containers around `value`: one too deep is refused
+/// when it is read, and not looked into here.
+fn check_members(slot: &Slot, value: JsonRef<'_>, depth: usize) -> Result<(), Misfit> {
+    if let Some(integral) = slot.scalar()
+        && let Some(Err(why)) = exact_in(integral, value)
+    {
+        return Err(refusal(format_args!("{} field", integral.name()), why).into());
+    }
+    match (slot, value.kind()) {
+        (Slot::Enum(declaring), JsonKind::Number) => match exact_in(Integral::I32, value) {
+            Some(Err(why)) => return Err(refusal("enum field", why).into()),
+            Some(Ok(number)) => {
+                let declared =
+                    i32::try_from(number).is_ok_and(|number| declaring.get_value(number).is_some());
+                if !declared && editions::closed(declaring) {
+                    return Err(format!(
+                        "{} is closed and does not declare {number}",
+                        declaring.full_name()
+                    )
+                    .into());
+                }
+            }
+            None => {}
+        },
+        (Slot::Message(_) | Slot::Map(..), JsonKind::Object) if depth < MAX_NESTING => {
+            let object = slot.object(value);
+            let mut keys = HashSet::new();
+            let mut fields = HashSet::new();
+            for JsonMember { name, value } in value.members().expect("object members") {
+                let Some(name) = name.as_str() else { continue };
+                if let Some(integral) = object.key() {
+                    let key = map_key_number(integral, &name).map_err(|why| {
+                        let what = format_args!("{} map key", integral.name());
+                        Misfit::from(refusal(what, why)).under(&name)
+                    })?;
+                    if !keys.insert(key) {
+                        return Err(format!("two {} map keys name {key}", integral.name()).into());
+                    }
+                }
+                if let Slot::Message(message) = &object
+                    && editions::ambiguous(message, &name)
+                {
+                    return Err(
+                        format!("{name:?} names no one field of {}", message.full_name()).into(),
+                    );
+                }
+                if let Slot::Message(message) = &object
+                    && let Some(field) = declared_field(message, &name)
+                    && (value.kind() != JsonKind::Null || takes_null(&field))
+                    && !fields.insert(field.number())
+                {
+                    return Err(format!("{} is given twice", field.full_name()).into());
+                }
+                match object.member(&name) {
+                    Slot::Opaque => {}
+                    member => {
+                        check_members(&member, value, depth + 1).map_err(|why| why.under(&name))?
+                    }
+                }
+            }
+        }
+        (Slot::Message(message), JsonKind::String) => {
+            if let Some(text) = value.as_str() {
+                check_text(message.full_name(), &text)?;
+            }
+        }
+        (Slot::List(element), JsonKind::Array)
+            if depth < MAX_NESTING && !matches!(**element, Slot::Opaque) =>
         {
-            return Err(refusal(format_args!("{} field", integral.name()), why));
+            let elements = value.elements().expect("array elements");
+            for (index, value) in elements.enumerate() {
+                check_members(element, value, depth + 1).map_err(|why| why.at(index))?;
+            }
         }
-        match (&slot, value.kind()) {
-            (Slot::Enum(declaring), JsonKind::Number) => match exact_in(Integral::I32, value) {
-                Some(Err(why)) => return Err(refusal("enum field", why)),
-                Some(Ok(number)) => {
-                    let declared = i32::try_from(number)
-                        .is_ok_and(|number| declaring.get_value(number).is_some());
-                    if !declared && editions::closed(declaring) {
-                        return Err(format!(
-                            "{} is closed and does not declare {number}",
-                            declaring.full_name()
-                        ));
-                    }
-                }
-                None => {}
-            },
-            (Slot::Message(_) | Slot::Map(..), JsonKind::Object) => {
-                let object = slot.object(value);
-                let mut keys = HashSet::new();
-                let mut fields = HashSet::new();
-                for JsonMember { name, value } in value.members().expect("object members") {
-                    let Some(name) = name.as_str() else { continue };
-                    if let Some(integral) = object.key() {
-                        let key = map_key_number(integral, &name).map_err(|why| {
-                            refusal(format_args!("{} map key", integral.name()), why)
-                        })?;
-                        if !keys.insert(key) {
-                            return Err(format!("two {} map keys name {key}", integral.name()));
-                        }
-                    }
-                    if let Slot::Message(message) = &object
-                        && editions::ambiguous(message, &name)
-                    {
-                        return Err(format!(
-                            "{name:?} names no one field of {}",
-                            message.full_name()
-                        ));
-                    }
-                    if let Slot::Message(message) = &object
-                        && let Some(field) = declared_field(message, &name)
-                        && (value.kind() != JsonKind::Null || takes_null(&field))
-                        && !fields.insert(field.number())
-                    {
-                        return Err(format!("{} is given twice", field.full_name()));
-                    }
-                    match object.member(&name) {
-                        Slot::Opaque => {}
-                        member => pending.push((member, value)),
-                    }
-                }
-            }
-            (Slot::Message(message), JsonKind::String) => {
-                if let Some(text) = value.as_str() {
-                    check_text(message.full_name(), &text)?;
-                }
-            }
-            (Slot::List(element), JsonKind::Array) if !matches!(**element, Slot::Opaque) => {
-                let elements = value.elements().expect("array elements");
-                pending.extend(elements.map(|value| ((**element).clone(), value)));
-            }
-            _ => {}
-        }
+        _ => {}
     }
     Ok(())
 }
@@ -936,26 +1077,6 @@ fn check_text(name: &str, text: &str) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 // The deserializer
 
-#[derive(Debug)]
-struct DeError(String);
-
-impl DeError {
-    fn unpaired() -> Self {
-        Self("a string contains an unpaired UTF-16 surrogate".into())
-    }
-}
-impl fmt::Display for DeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-impl std::error::Error for DeError {}
-impl de::Error for DeError {
-    fn custom<T: fmt::Display>(message: T) -> Self {
-        Self(message.to_string())
-    }
-}
-
 #[derive(Clone)]
 struct ValueDe<'a> {
     value: JsonRef<'a>,
@@ -970,10 +1091,31 @@ impl ValueDe<'_> {
             && (self.value.members()).is_some_and(|mut members| members.next().is_none())
     }
 
-    fn nested(&self) -> Result<usize, DeError> {
+    /// An `Any` with `@type` first, since the library sets aside what comes before it, and with
+    /// it the place of a refusal in it. The library wants a `value` for `Empty`, which has none.
+    fn any<'de, V: Visitor<'de>>(self, slot: Slot, visitor: V) -> Result<V::Value, Misfit> {
+        let members = || self.value.members().expect("object members");
+        let is_type =
+            |member: &JsonMember<'_>| member.name.as_str().is_some_and(|name| name == "@type");
+        let empty = matches!(&slot, Slot::Message(of) if of.full_name() == EMPTY);
+        if empty && let Some(other) = members().find(|member| !is_type(member)) {
+            return Err(format!("{EMPTY} has no field {}", other.name.text()).into());
+        }
+        let absent = empty.then(|| EMPTY_VALUE.view().members().expect("an object"));
+        visitor.visit_map(Members {
+            members: (members().filter(is_type))
+                .chain(members().filter(|member| !is_type(member)))
+                .chain(absent.into_iter().flatten()),
+            value: None,
+            depth: self.nested()?,
+            slot,
+        })
+    }
+
+    fn nested(&self) -> Result<usize, Misfit> {
         let depth = self.depth + 1;
         if depth > MAX_NESTING {
-            return Err(DeError(format!(
+            return Err(Misfit::from(format!(
                 "value nests more than {MAX_NESTING} containers"
             )));
         }
@@ -982,9 +1124,9 @@ impl ValueDe<'_> {
 }
 
 impl<'de> de::Deserializer<'de> for ValueDe<'_> {
-    type Error = DeError;
+    type Error = Misfit;
 
-    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> {
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Misfit> {
         let value = self.value;
         // In an integral position a number or quoted numeral crosses as its exact
         // integer, never as binary64 or as text the parser would read again. So does
@@ -1002,7 +1144,7 @@ impl<'de> de::Deserializer<'de> for ValueDe<'_> {
                 }
                 Some(Ok(n)) => return visit_exact(n, visitor),
                 Some(Err(why)) => {
-                    return Err(DeError(refusal(
+                    return Err(Misfit::from(refusal(
                         format_args!("{} field", integral.name()),
                         why,
                     )));
@@ -1019,11 +1161,11 @@ impl<'de> de::Deserializer<'de> for ValueDe<'_> {
                 return visit_width(width, if zero { "0" } else { token }, visitor);
             }
             if value.kind() == JsonKind::String {
-                let text = value.as_str().ok_or_else(DeError::unpaired)?;
+                let text = value.as_str().ok_or_else(Misfit::unpaired)?;
                 return match &*text {
                     "NaN" | "Infinity" | "-Infinity" => visitor.visit_str(&text),
                     _ => match exact_numeral(&text) {
-                        Err(Inexact::Malformed) => Err(DeError(format!(
+                        Err(Inexact::Malformed) => Err(Misfit::from(format!(
                             "{text:?} is no JSON number, nor NaN, Infinity or -Infinity"
                         ))),
                         Ok(0) => visit_width(width, "0", visitor),
@@ -1037,27 +1179,32 @@ impl<'de> de::Deserializer<'de> for ValueDe<'_> {
             JsonKind::Boolean => visitor.visit_bool(value.as_bool().expect("boolean token")),
             JsonKind::Number => visit_number(value, visitor),
             JsonKind::String => {
-                let text = value.as_str().ok_or_else(DeError::unpaired)?;
+                let text = value.as_str().ok_or_else(Misfit::unpaired)?;
                 visitor.visit_str(&text)
             }
             JsonKind::Array => visitor.visit_seq(Elements {
-                elements: value.elements().expect("array elements"),
+                elements: value.elements().expect("array elements").enumerate(),
                 depth: self.nested()?,
                 slot: self.slot.element(),
             }),
             JsonKind::Object if self.is_empty_any() => visitor.visit_map(
                 de::value::MapDeserializer::new(std::iter::once(("@type", NOTHING))),
             ),
-            JsonKind::Object => visitor.visit_map(Members {
-                members: value.members().expect("object members"),
-                value: None,
-                depth: self.nested()?,
-                slot: self.slot.object(value),
-            }),
+            JsonKind::Object => match (self.slot.object(value), &self.slot) {
+                (slot, Slot::Message(message)) if message.full_name() == ANY => {
+                    self.any(slot, visitor)
+                }
+                (slot, _) => visitor.visit_map(Members {
+                    members: value.members().expect("object members"),
+                    value: None,
+                    depth: self.nested()?,
+                    slot,
+                }),
+            },
         }
     }
 
-    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> {
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Misfit> {
         if self.value.kind() == JsonKind::Null {
             visitor.visit_none()
         } else {
@@ -1069,7 +1216,7 @@ impl<'de> de::Deserializer<'de> for ValueDe<'_> {
         self,
         _name: &'static str,
         visitor: V,
-    ) -> Result<V::Value, DeError> {
+    ) -> Result<V::Value, Misfit> {
         visitor.visit_newtype_struct(self)
     }
 
@@ -1080,12 +1227,12 @@ impl<'de> de::Deserializer<'de> for ValueDe<'_> {
     }
 }
 
-fn visit_exact<'de, V: Visitor<'de>>(n: i128, visitor: V) -> Result<V::Value, DeError> {
+fn visit_exact<'de, V: Visitor<'de>>(n: i128, visitor: V) -> Result<V::Value, Misfit> {
     match u64::try_from(n) {
         Ok(n) => visitor.visit_u64(n),
         Err(_) => visitor.visit_i64(
             i64::try_from(n)
-                .map_err(|_| DeError(format!("{n} is outside every integral range")))?,
+                .map_err(|_| Misfit::from(format!("{n} is outside every integral range")))?,
         ),
     }
 }
@@ -1099,8 +1246,8 @@ fn visit_width<'de, V: Visitor<'de>>(
     width: Width,
     token: &str,
     visitor: V,
-) -> Result<V::Value, DeError> {
-    let outside = |name: &str| DeError(format!("{token} is outside the {name} range"));
+) -> Result<V::Value, Misfit> {
+    let outside = |name: &str| Misfit::from(format!("{token} is outside the {name} range"));
     match width {
         Width::F32 => match token.parse::<f32>() {
             Ok(x) if x.is_finite() => visitor.visit_f32(x),
@@ -1118,7 +1265,7 @@ fn visit_width<'de, V: Visitor<'de>>(
 /// through the SDK's decimal accessors, however spelled (`7`, `7.0`, `7e0`, and `-0` as 0).
 /// Anything else is the token read as binary64, which is how the mapping reads a free-form
 /// JSON number; a token beyond binary64 is refused.
-fn visit_number<'de, V: Visitor<'de>>(value: JsonRef<'_>, visitor: V) -> Result<V::Value, DeError> {
+fn visit_number<'de, V: Visitor<'de>>(value: JsonRef<'_>, visitor: V) -> Result<V::Value, Misfit> {
     let number = value.as_number().expect("number token");
     let token = value.number_text().expect("number token");
     if number.is_integer() {
@@ -1131,9 +1278,11 @@ fn visit_number<'de, V: Visitor<'de>>(value: JsonRef<'_>, visitor: V) -> Result<
     }
     let float: f64 = token
         .parse()
-        .map_err(|_| DeError(format!("{token} is not a binary64 literal")))?;
+        .map_err(|_| Misfit::from(format!("{token} is not a binary64 literal")))?;
     if !float.is_finite() {
-        return Err(DeError(format!("{token} is outside the binary64 range")));
+        return Err(Misfit::from(format!(
+            "{token} is outside the binary64 range"
+        )));
     }
     visitor.visit_f64(float)
 }
@@ -1144,22 +1293,23 @@ struct Elements<I> {
     slot: Slot,
 }
 
-impl<'de, 'a, I: ExactSizeIterator<Item = JsonRef<'a>>> SeqAccess<'de> for Elements<I> {
-    type Error = DeError;
+impl<'de, 'a, I: ExactSizeIterator<Item = (usize, JsonRef<'a>)>> SeqAccess<'de> for Elements<I> {
+    type Error = Misfit;
 
     fn next_element_seed<T: DeserializeSeed<'de>>(
         &mut self,
         seed: T,
-    ) -> Result<Option<T::Value>, DeError> {
+    ) -> Result<Option<T::Value>, Misfit> {
         let depth = self.depth;
         self.elements
             .next()
-            .map(|value| {
+            .map(|(index, value)| {
                 seed.deserialize(ValueDe {
                     value,
                     depth,
                     slot: self.slot.clone(),
                 })
+                .map_err(|why| why.at(index))
             })
             .transpose()
     }
@@ -1171,24 +1321,26 @@ impl<'de, 'a, I: ExactSizeIterator<Item = JsonRef<'a>>> SeqAccess<'de> for Eleme
 
 struct Members<'a, I> {
     members: I,
-    value: Option<(JsonRef<'a>, Slot)>,
+    /// The member whose name was read last.
+    value: Option<(JsonMember<'a>, Slot)>,
     depth: usize,
     /// The slot members resolve in ([`Slot::object`]).
     slot: Slot,
 }
 
 impl<'de, 'a, I: Iterator<Item = JsonMember<'a>>> MapAccess<'de> for Members<'a, I> {
-    type Error = DeError;
+    type Error = Misfit;
 
     fn next_key_seed<K: DeserializeSeed<'de>>(
         &mut self,
         seed: K,
-    ) -> Result<Option<K::Value>, DeError> {
-        let (name, value) = loop {
-            let Some(JsonMember { name, value }) = self.members.next() else {
+    ) -> Result<Option<K::Value>, Misfit> {
+        let (name, member) = loop {
+            let Some(member) = self.members.next() else {
                 return Ok(None);
             };
-            let name = name.as_str().ok_or_else(DeError::unpaired)?;
+            let JsonMember { name, value } = member;
+            let name = name.as_str().ok_or_else(Misfit::unpaired)?;
             if let Slot::Message(message) = &self.slot
                 && descriptor::is_custom_option(message, &name)
             {
@@ -1198,34 +1350,35 @@ impl<'de, 'a, I: Iterator<Item = JsonMember<'a>>> MapAccess<'de> for Members<'a,
             if value.kind() == JsonKind::Null && matches!(self.slot.member(&name), Slot::List(_)) {
                 continue;
             }
-            break (name, value);
+            break (name, member);
         };
-        self.value = Some((value, self.slot.member(&name)));
+        self.value = Some((member, self.slot.member(&name)));
         // An integral map key crosses as its plain numeral (`01` as `1`).
         let name = match self.slot.key() {
             Some(integral) => Cow::Owned(
                 map_key_number(integral, &name)
                     .map_err(|why| {
-                        DeError(refusal(format_args!("{} map key", integral.name()), why))
+                        let what = format_args!("{} map key", integral.name());
+                        Misfit::from(refusal(what, why)).under(&name)
                     })?
                     .to_string(),
             ),
             None => name,
         };
-        seed.deserialize(de::value::CowStrDeserializer::<DeError>::new(name))
+        seed.deserialize(de::value::CowStrDeserializer::<Misfit>::new(name))
             .map(Some)
     }
 
-    fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, DeError> {
-        let (value, slot) = self
-            .value
-            .take()
-            .ok_or_else(|| DeError("a member value was requested before its name".into()))?;
+    fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, Misfit> {
+        let (JsonMember { name, value }, slot) = (self.value.take()).ok_or_else(|| {
+            Misfit::from("a member value was requested before its name".to_owned())
+        })?;
         seed.deserialize(ValueDe {
             value,
             depth: self.depth,
             slot,
         })
+        .map_err(|why| why.under(&name.as_str().unwrap_or_default()))
     }
 }
 
@@ -1308,9 +1461,9 @@ mod tests {
     fn decode(input: &str) -> Result<DynamicMessage, ValueError> {
         input_message(&numbers(), &JsonValue::parse(input).expect("test JSON"))
     }
-    fn checked(input: &str) -> Result<(), String> {
+    fn checked(input: &str) -> Result<(), Misfit> {
         let input = JsonValue::parse(input).expect("test JSON");
-        check_members(Slot::single(Kind::Message(numbers())), input.view())
+        check_members(&Slot::single(Kind::Message(numbers())), input.view(), 0)
     }
     fn field(message: &DynamicMessage, name: &str) -> Value {
         message
