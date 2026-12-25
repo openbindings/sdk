@@ -33,7 +33,7 @@ export interface ProvenBindingRecord extends BindingRecord {
  */
 export interface NativeReferences {
   /**
-   * The proof retains selection paths (as its own `retainsNativeChains` says), so `chain` can trace its
+   * The proof retains native reference chains (as its own `retainsNativeChains` says), so `chain` can trace its
    * entries. An explicit assessment always does; ordinary validation
    * may too, for example when it followed local references. It says nothing of
    * supplied resources: `resources` and `selfContained` report those.
@@ -41,7 +41,7 @@ export interface NativeReferences {
   readonly retainsNativeChains: boolean;
   /** Some entry was reached through a native reference, local or external (`usesNativeReferences`). */
   readonly used: boolean;
-  /** Each supplied URI a selection chain reached, once. The order carries no meaning. */
+  /** Each supplied URI a native reference chain reached, once. The order carries no meaning. */
   readonly resources: readonly string[];
   /**
    * True only when every effective entry was found within `text`: no hop left the

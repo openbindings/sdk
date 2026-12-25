@@ -1,4 +1,4 @@
-//! Document assessment (OpenBindings §10) with supplied native resources (§9).
+//! Document assessment (OpenBindings §10) with supplied native resources (§7.6).
 //!
 //! [`Document::validate`] applies the same rules without supplied resources. No
 //! lookup performs I/O. Each run owns independent evidence and typed indexes.
@@ -270,7 +270,7 @@ impl Assessment {
     }
 }
 impl ConformantDocument {
-    /// True for proofs retaining selection paths, including explicit assessments.
+    /// True for proofs retaining native reference chains, including explicit assessments.
     pub fn retains_native_chains(&self) -> bool {
         self.effective.is_some()
     }
@@ -279,7 +279,7 @@ impl ConformantDocument {
     pub fn uses_native_references(&self) -> bool {
         self.effective.as_ref().is_some_and(|model| model.used)
     }
-    /// Inspect the retained selection path. Compact by-value proofs have no paths.
+    /// Inspect the retained native reference chain. Compact by-value proofs have none.
     pub fn native_chain(&self, entry: Entry<'_>) -> Option<Chain<'_>> {
         self.effective.as_ref()?.chain(entry)
     }

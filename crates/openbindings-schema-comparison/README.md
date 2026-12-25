@@ -4,11 +4,11 @@
 unknown issue as a refusal or propagate it rather than infer compatibility.
 
 An interface check uses one schema environment per side. It returns
-`UnsupportedCapability` before callbacks if either proof uses a draft operation
-reference. For individual schemas, use `SchemaInput::from(&schema)`. It keeps
-consumer positions usable and refuses schemas outside the consumer environment
-during comparison. Manually detaching JSON and supplying a new context loses
-that protection.
+`UnsupportedCapability` before callbacks if either proof supplies an operation
+by native reference. For individual schemas, use `SchemaInput::from(&schema)`.
+It keeps consumer positions usable and refuses schemas outside the consumer
+environment during comparison. Manually detaching JSON and supplying a new
+context loses that protection.
 
 Compare schemas by normalized identity or directional compatibility under profile
 `OB-2020-12` version `0.1`, pinned at interfaces revision

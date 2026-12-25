@@ -212,7 +212,7 @@ impl Document {
         if limits != ValidationLimits::default() {
             return effective::validate(self, limits);
         }
-        // Only detached reports may live on their consumer. Selection paths
+        // Only detached reports may live on their consumer. Reference chains
         // retaining that consumer live on the assessment and its proofs.
         let cache = &self.inner.validation;
         if let Some(cached) = cache.get() {

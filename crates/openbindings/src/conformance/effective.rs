@@ -215,7 +215,7 @@ pub(crate) fn validate(
         }
     }
     // A direct proof can use the document's lazy indexes and shared schema
-    // environment. Only actual hops require ownership of the selection paths.
+    // environment. Only actual hops require ownership of the reference chains.
     let effective = (result.model.used && conclusion == Conformance::Conformant)
         .then(|| Arc::new(result.model));
     Ok(DocumentValidation {
