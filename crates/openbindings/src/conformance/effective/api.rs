@@ -43,7 +43,7 @@ impl NativeResource {
     }
 }
 
-/// Whole-set preflight. A vector of [`Resource`] converts directly.
+/// Whole-set preflight. A vector of [`NativeResource`] converts directly.
 pub enum NativeResources {
     /// Supplied resources in order. Repeated keys are configuration errors.
     Supplied(Vec<NativeResource>),
