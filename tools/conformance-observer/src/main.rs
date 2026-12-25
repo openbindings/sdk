@@ -90,6 +90,32 @@ fn observe(request: &Value) -> String {
                 out["refusal"] = json!(error);
             }
         },
+        "compare-bindings" => {
+            let proof = proof();
+            let pair = [0, 1].map(|i| {
+                let key = given["bindings"][i].as_str().unwrap();
+                proof.binding(key).expect("fixture binding must exist")
+            });
+            let [a, b] = &pair;
+            let stronger = match (a.preference(), b.preference()) {
+                _ if a.operation_key() != b.operation_key() => None,
+                (Some(x), Some(y)) if x > y => Some(a),
+                (Some(x), Some(y)) if x < y => Some(b),
+                _ => None,
+            };
+            if let Some(binding) = stronger {
+                out["outcome"] = json!("stronger");
+                out["bindingKey"] = json!(binding.key());
+            } else {
+                out["outcome"] = json!("no-order");
+            }
+            out["deprecatedKeys"] = json!(
+                pair.iter()
+                    .filter(|binding| binding.deprecated() == Some(true))
+                    .map(Binding::key)
+                    .collect::<Vec<_>>()
+            );
+        }
         // Supplemental §5.3 observation. No binding selection or execution.
         "compare-binding-preference" => {
             let proof = proof();

@@ -66,6 +66,21 @@ export function observeWithProof(sdk, request, evaluator, proof) {
       const dependency = conformant.dependency(given.dependency);
       return { ...output, outcome: sdk.acceptsKind(dependency, source.kind) ? "meets" : "does-not-meet" };
     }
+    if (request.action === "compare-bindings") {
+      const pair = given.bindings.map((key) => conformant.binding(key));
+      const [a, b] = pair;
+      const ordered =
+        a.operationKey === b.operationKey &&
+        a.preference !== undefined &&
+        b.preference !== undefined &&
+        a.preference !== b.preference;
+      return {
+        ...output,
+        outcome: ordered ? "stronger" : "no-order",
+        ...(ordered && { bindingKey: (a.preference > b.preference ? a : b).key }),
+        deprecatedKeys: pair.filter((binding) => binding.deprecated === true).map((binding) => binding.key),
+      };
+    }
     let resources = own(new sdk.ExternalSchemas());
     for (const r of given.resources ?? []) {
       const value = parsed(sdk.parseJson(r.documentJson));

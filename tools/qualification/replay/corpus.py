@@ -79,7 +79,7 @@ def load():
 
 def request(case):
     given=case['given']; data={'documentBase64':base64.b64encode(carriage(given)).decode()}
-    for field in ('name','operation','side','dependency','kind','binding'):
+    for field in ('name','operation','side','dependency','kind','binding','bindings'):
         if field in given: data[field]=given[field]
     if 'values' in given: data['valuesJson']=[exact_text(v) for v in given['values']]
     if 'resources' in given: data['resources']=[{'uri':r['uri'],'documentJson':exact_text(r['document'])} for r in given['resources']]
@@ -122,6 +122,9 @@ def judge(case,actual,profile=PROFILE):
     if action=='identify-operation':
         return actual['outcome']==want['outcome'] and (want['outcome']=='not-found' or actual['operationKey']==want['operationKey'] and sorted(actual['bindingKeys'])==sorted(want.get('bindingKeys',[])))
     if action=='check-dependency-kind': return actual['outcome']==want['outcome']
+    if action=='compare-bindings':
+        return (actual['outcome']==want['outcome'] and actual.get('bindingKey')==want.get('bindingKey')
+                and sorted(actual['deprecatedKeys'])==sorted(want['deprecatedKeys']))
     if action=='validate-operation-values':
         return len(actual['values'])==len(want['results']) and all(judge_value(e,a,want.get('dependsOn',[]),profile) for e,a in zip(want['results'],actual['values']))
     if action=='check-examples':

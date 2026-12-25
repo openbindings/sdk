@@ -30,7 +30,7 @@
   by default and preserve explicit transport refusals for proofs using them.
   Discovery adds `unsupported-native-references`.
 - Report completeness, joint contradictions and observations without an
-  individual rule. Keep diagnostic budgets shared. Replay all 650 current
+  individual rule. Keep diagnostic budgets shared. Replay all 662 current
   cases and preserve the 513 historical inputs with 20 revised expectations.
 - Align source pull locations and interface declarations with
   `13168988d9f8289c8ce4af4d0856b0beefd705c5`.
