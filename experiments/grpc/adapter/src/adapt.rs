@@ -297,6 +297,7 @@ impl Adaptation {
 
 /// The adaptation of one call.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Adapter {
     stated: Adaptation,
     evaluator: Option<Arc<dyn Evaluator>>,

@@ -1197,7 +1197,10 @@ impl Decoder for WireDecoder {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+    use crate::descriptor;
 
     /// What [`Sent`] says once the call is given up has to stay so, whatever the driver was
     /// about to do.
@@ -1210,6 +1213,36 @@ mod tests {
             }
             assert_eq!(shared.sends(&sent), !given_up);
             assert_eq!(sent.may_have_been_sent(), !given_up);
+        }
+    }
+
+    /// Once the call is over a value is not taken any more, though what had arrived still waits
+    /// for the caller and the library still holds the request.
+    #[tokio::test]
+    async fn a_call_that_is_over_takes_no_value_before_its_terminal() {
+        let pool = descriptor::pool_of_text("syntax = \"proto3\"; message M {}").expect("a file");
+        let empty = JsonValue::parse(b"{}").expect("JSON");
+        for over in [false, true] {
+            let (messages, _held) = mpsc::channel(1);
+            let shared = Shared::new(None);
+            let mut inputs = Inputs {
+                request: pool.get_message_by_name("M").expect("declared"),
+                lookup: None,
+                adapter: Adapter::default(),
+                budget: Budget::FromDispatch(Duration::from_secs(60)),
+                max_message_bytes: 1024,
+                state: InputState::Open {
+                    messages,
+                    closed: Arc::default(),
+                },
+                shared: shared.clone(),
+            };
+            if over {
+                shared.close();
+            }
+            assert!(shared.lock().terminal.is_none());
+            let sent = inputs.send(&empty).await;
+            assert_eq!(sent, if over { Err(SendError::Ended) } else { Ok(()) });
         }
     }
 

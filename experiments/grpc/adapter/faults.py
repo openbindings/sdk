@@ -279,6 +279,19 @@ FAULTS = [
         '        let goes_on = state.terminal.is_none();',
         '        let goes_on = state.terminal.is_none() || !sent.may_have_been_sent();',
     ),
+    # a value is taken for a call that is over
+    Fault(
+        'over-only-with-its-terminal',
+        ['--lib'],
+        'a_call_that_is_over_takes_no_value_before_its_terminal',
+        'src/call.rs',
+        '''    fn close(&self) {
+        self.over.send_replace(true);
+''',
+        '''    fn close(&self) {
+        self.over.send_replace(self.lock().terminal.is_some());
+''',
+    ),
     # the request alone ends, which only the frames show
     Fault(
         'open-input-is-finished',
