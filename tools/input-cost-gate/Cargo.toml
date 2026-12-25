@@ -16,4 +16,4 @@ openbindings-source-pull = { path = "../../crates/openbindings-source-pull" }
 openbindings-kind-description = { path = "../../crates/openbindings-kind-description" }
 openbindings-invocation = { path = "../../crates/openbindings-invocation" }
 openbindings-http-discovery = { path = "../../crates/openbindings-http-discovery" }
-serde_json = "1.0.151"
+serde_json = "1.0.157"

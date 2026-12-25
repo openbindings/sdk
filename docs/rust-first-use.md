@@ -15,7 +15,7 @@ Packages are unpublished. In an application beside an exact SDK checkout named
 openbindings = { path = "../sdk/crates/openbindings" }
 openbindings-json-schema-evaluator = { path = "../sdk/crates/openbindings-json-schema-evaluator" }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.151"
+serde_json = "1.0.157"
 ```
 
 For packaged unpublished siblings, the archive provider must also supply local

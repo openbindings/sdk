@@ -26,6 +26,8 @@ jobs:
       FUZZ_NIGHTLY: nightly-2026-11-01
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Read Rust toolchain
         id: rust-version
         shell: bash

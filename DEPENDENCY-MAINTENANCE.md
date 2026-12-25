@@ -191,10 +191,11 @@ platform's sources first with `cargo fetch --locked`.
 ## Advisory policy
 
 The required `advisories` job in [CI](.github/workflows/ci.yml) runs
-`cargo deny --workspace --all-features --locked check advisories` on pull requests
+`cargo deny --workspace --all-features --locked check advisories licenses sources` on pull requests
 and pushes to `main`. It checks the workspace lockfile, including optional native
 TLS dependencies. Vulnerabilities fail cargo-deny's advisory check; [deny.toml](deny.toml)
-also denies yanked versions. The aggregate `ci` check requires this job to pass.
+also denies yanked versions, licenses it does not list, and code from anywhere but
+crates.io. The aggregate `ci` check requires this job to pass.
 
 There are no ignored advisories. Any exception must identify a RustSec advisory
 and include a written justification in an `{ id = "...", reason = "..." } entry.
@@ -241,7 +242,7 @@ explicitly enable it on the same identity; Number protocol admission remains
 checked and preserves only the spelling/value the consumer actually emits.
 Ordinary Serde flatten/untagged behavior is covered by the external consumer tests.
 
-Shared runtime version floors remain Serde 1.0.230 (1.0.229 was yanked), serde_json 1.0.151,
+Shared runtime version floors remain Serde 1.0.230 (1.0.229 was yanked), serde_json 1.0.157,
 itoa 1.0.18, fluent-uri 0.4.1, url 2.5.9, reqwest 0.13.5, Tokio 1.54.1 and
 bytes 1.12.1. The relocated arithmetic uses num-bigint 0.4.8 and num-traits
 0.2.19; both floors are included in consumer resolution checks. SDK packages, jsonschema, jsonschema-value and wasm-bindgen
