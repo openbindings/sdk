@@ -19,10 +19,18 @@ settings.
 
 ## First useful result
 
-This `0.2.0-alpha.1` package is unpublished. Install a locally built archive;
-registry releases use the legacy API. Build the archive from a checkout of this
-repository with Rust 1.99.0 and its `wasm32-unknown-unknown` target,
-wasm-bindgen-cli 0.2.129 and Node `^22.23.0 || ^24.17.0 || >=26.2.0`.
+This `0.2.0-alpha.1` package is unpublished, and registry releases use the legacy
+API. If you have the finished archive, `openbindings-sdk-0.2.0-alpha.1.tgz`, install
+it in your project and run the packaged Node example:
+
+```sh
+npm install path/to/openbindings-sdk-0.2.0-alpha.1.tgz
+node node_modules/@openbindings/sdk/examples/first-use-node.mjs
+```
+
+It needs Node `^22.23.0 || ^24.17.0 || >=26.2.0`. To build the archive yourself, use
+a checkout of this repository with Rust 1.99.0 and its `wasm32-unknown-unknown`
+target, and wasm-bindgen-cli 0.2.129.
 The `./http-discovery` client sets this range for the whole package. It needs
 Node's bundled undici to reject truncated chunked responses. Outside HTTP
 discovery, only the shared Wasm initializer calls `fetch`. Node reads the default
@@ -37,13 +45,7 @@ npm pack --ignore-scripts
 ```
 
 `npm pack` writes `openbindings-sdk-0.2.0-alpha.1.tgz` in `packages/typescript`.
-In your project, install the archive by its path in the SDK checkout, here
-`path/to/sdk`, and run the packaged Node example:
-
-```sh
-npm install path/to/sdk/packages/typescript/openbindings-sdk-0.2.0-alpha.1.tgz
-node node_modules/@openbindings/sdk/examples/first-use-node.mjs
-```
+Install it as above.
 
 The same workflow in TypeScript initializes the engine, validates a document,
 resolves an alias and checks two values:
