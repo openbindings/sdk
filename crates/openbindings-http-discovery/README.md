@@ -6,7 +6,7 @@ retrieval URI after redirects. OpenBindings 0.2 resolves references independentl
 of that URI. A caller reading a 0.1 document can use it to resolve relative references.
 
 The applied HTTP discovery companion is version 0.1.0 at specification revision
-[`fb14d9f6`](https://github.com/openbindings/spec/blob/fb14d9f6d3464ad6b910a1fa493f456f8f3298ad/http-discovery.md).
+[`424df1ab`](https://github.com/openbindings/spec/blob/424df1ab89a2092d27be92c62ec532baa7e278ae/http-discovery.md).
 Its version and conformance classes remain separate from OpenBindings document
 conformance and the SDK package version.
 
@@ -20,13 +20,13 @@ For native discovery, add these dependencies to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-openbindings-http-discovery = { version = "=0.2.0-alpha.1", features = ["native"] }
+openbindings-http-discovery = { path = "/path/to/crates/openbindings-http-discovery", features = ["native"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
 tokio = { version = "1.54.1", features = ["rt", "macros", "time"] }
 ```
 
-This SDK version is unpublished. Use a local path or Cargo patch for the SDK
-crate until it is released. The builder must come from reqwest 0.13, the same
+This crate is not published. Add it by path, as above: a version alone would
+take whatever crate the registry holds under that name. The builder must come from reqwest 0.13, the same
 Cargo compatibility line as this crate. A reqwest 0.12 builder has a different
 type. Tokio needs a runtime and timers; `macros` enables the entry point below.
 Replace the example origin with your server's origin.

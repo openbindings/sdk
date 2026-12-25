@@ -2,7 +2,7 @@ use crate::*;
 use openbindings_internal_json::backend::{pointer_bytes, push_pointer};
 use std::{collections::BTreeMap, fmt, sync::Arc};
 /// A closed JSON Schema projection with an original-source map. Names are private
-/// to this program; consumers must not rely on their spelling or numbering.
+/// to this program; callers must not rely on their spelling or numbering.
 #[derive(Clone)]
 pub struct Program {
     /// Private absolute URI selecting the projected entry; never expose it as an original diagnostic location.

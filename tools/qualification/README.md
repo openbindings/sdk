@@ -3,7 +3,7 @@
 Both readers apply the revision in [native-revision.txt](native-revision.txt).
 The authority check ties it to the applied specification and companion pins.
 The package job checks out that revision with history, checks its derived schema and corpus
-digest, and replays all 650 cases through Rust and Node. It also checks that
+digest, and replays all 662 cases through Rust and Node. It also checks that
 the original 513 inputs are preserved and only the expected verdicts change.
 
 The package job also runs `replay/native-faults.py` on a temporary copy.

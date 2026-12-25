@@ -38,15 +38,15 @@ fn states_do_not_confuse_empty_findings_with_conformance() {
     let checked = parsed.validate().unwrap();
     assert_eq!(checked.report().conclusion, Conformance::NonConformant);
     assert!(checked.conformant().is_none());
-    assert_eq!(checked.report().evidence.len(), 16);
+    assert_eq!(checked.report().rules.len(), 16);
     let invalid = validate_document(b"{broken").unwrap();
     assert!(invalid.document().is_none());
-    assert_eq!(invalid.report().evidence["OBI-01"], Evidence::Violated);
+    assert_eq!(invalid.report().rules["OBI-01"], RuleStatus::Violated);
     for number in 2..=16 {
         let rule = format!("OBI-{number:02}");
         assert_eq!(
-            invalid.report().evidence[rule.as_str()],
-            Evidence::NotApplicable
+            invalid.report().rules[rule.as_str()],
+            RuleStatus::NotApplicable
         );
     }
 }
@@ -108,17 +108,17 @@ fn lone_surrogates_remain_exact_but_violate_document_conformance() {
     let text = r#"{"openbindings":"0.2.0","operations":{},"x-data":"\ud800"}"#;
     let checked = validation(text);
     assert_eq!(checked.report().conclusion, Conformance::NonConformant);
-    assert_eq!(checked.report().evidence["OBI-01"], Evidence::Violated);
+    assert_eq!(checked.report().rules["OBI-01"], RuleStatus::Violated);
     assert_eq!(checked.document().unwrap().as_bytes(), text.as_bytes());
     let duplicate = validation(r#"{"openbindings":"0.2.0","operations":{},"\ud800":1,"\ud800":2}"#);
-    assert_eq!(duplicate.report().evidence["OBI-01"], Evidence::Violated);
+    assert_eq!(duplicate.report().rules["OBI-01"], RuleStatus::Violated);
 }
 #[test]
 fn opaque_data_is_not_a_schema_but_document_pointers_cross_resource_boundaries() {
     let text = r##"{"openbindings":"0.2.0","operations":{"op":{"input":{"$ref":"#/schemas/root/properties/x"}}},"schemas":{"root":{"$id":7,"properties":{"x":true}}},"x-data":{"$ref":"relative"}}"##;
     let r = validation(text);
-    assert_eq!(r.report().evidence["OBI-11"], Evidence::Violated);
-    assert_eq!(r.report().evidence["OBI-12"], Evidence::Met);
+    assert_eq!(r.report().rules["OBI-11"], RuleStatus::Violated);
+    assert_eq!(r.report().rules["OBI-12"], RuleStatus::Met);
     let text = r##"{"openbindings":"0.2.0","operations":{},"schemas":{"s":{"properties":{"$dynamicRef":{"type":"string"}},"x-opaque":{"$schema":"unknown","$id":"relative"}}}}"##;
     assert_eq!(
         validation(text).report().conclusion,
@@ -133,10 +133,10 @@ fn meta_checks_find_local_errors_before_a_depth_limit() {
     }
     let text = format!(r#"{{"openbindings":"0.2.0","operations":{{"op":{{"input":{schema}}}}}}}"#);
     let r = validation(&text);
-    assert_eq!(r.report().evidence["OBI-10"], Evidence::Violated);
+    assert_eq!(r.report().rules["OBI-10"], RuleStatus::Violated);
     let text = text.replacen("\"input\":{", "\"input\":{\"type\":7,", 1);
     let r = validation(&text);
-    assert_eq!(r.report().evidence["OBI-10"], Evidence::Violated);
+    assert_eq!(r.report().rules["OBI-10"], RuleStatus::Violated);
 }
 #[test]
 fn immutable_snapshot_is_independent_of_authoring_mutation() {
@@ -212,7 +212,7 @@ fn indexed_reference_checks_keep_primary_key_and_diagnostic_semantics() {
             ("OBI-08", "unknown-operation", "/dependencies/dep/operation"),
         ]
     );
-    assert_eq!(checked.report().evidence["OBI-02"], Evidence::Violated);
+    assert_eq!(checked.report().rules["OBI-02"], RuleStatus::Violated);
     // An existing key counts even if the schema separately rejects its value;
     // aliases never count as a key. Finding order/location is unchanged.
 }

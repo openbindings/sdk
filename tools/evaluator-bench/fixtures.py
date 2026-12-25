@@ -121,8 +121,8 @@ def fixtures():
     for name, row in rows.items():
         if name.startswith(('document-', 'read-')):
             row['expected']['report'] = dict(
-                release='0.2.0', revision='fb14d9f6d3464ad6b910a1fa493f456f8f3298ad',
-                conclusion='conformant', evidence={f'OBI-{n:02d}': 'met' for n in range(1, 17)},
+                release='0.2.0', revision='424df1ab89a2092d27be92c62ec532baa7e278ae',
+                conclusion='conformant', rules={f'OBI-{n:02d}': 'met' for n in range(1, 17)},
                 complete=True, contradiction=False, observations=[], findings=[], findings_truncated=False)
     rows['document-invalid'] = dict(document=compact(dict(openbindings='0.2.0', operations={
         'bad name': {'input': None, 'tags': 42},
@@ -135,9 +135,9 @@ def fixtures():
                     location=dict(pointer=pointer, byte_offset=offset, line=1, byte_column=offset + 1))
     fixed = 'value violates the fixed normative schema'
     rows['document-invalid']['expected']['report'] = dict(
-        release='0.2.0', revision='fb14d9f6d3464ad6b910a1fa493f456f8f3298ad',
+        release='0.2.0', revision='424df1ab89a2092d27be92c62ec532baa7e278ae',
         conclusion='non-conformant', complete=True, contradiction=False, observations=[],
-        evidence={f'OBI-{rule:02d}': 'violated' if rule in (2, 5, 10) else 'met' for rule in range(1, 17)},
+        rules={f'OBI-{rule:02d}': 'violated' if rule in (2, 5, 10) else 'met' for rule in range(1, 17)},
         findings=[
             finding('OBI-10', 'schema-mismatch', '/operations/bad name/input', 58,
                     'a schema must be a JSON object or boolean'),

@@ -1,10 +1,10 @@
-//! Local draft bridge. TypeScript supplies exact data and a host preflight
-//! signal. Registration, model selection and all evidence belong to Rust.
+//! Assessment bridge. TypeScript supplies exact data and a host preflight
+//! signal. Resource supply, model selection and all evidence belong to Rust.
 use super::*;
-use openbindings::native_draft as nd;
+use openbindings::native_references as nd;
 
-#[wasm_bindgen(js_name = nativeDraftLimits)]
-pub fn native_draft_limits() -> Result<Vec<u32>, JsValue> {
+#[wasm_bindgen(js_name = assessmentLimits)]
+pub fn assessment_limits() -> Result<Vec<u32>, JsValue> {
     let l = nd::Limits::default();
     [
         l.max_resources,
@@ -46,7 +46,7 @@ fn limits(values: Vec<u32>) -> Result<nd::Limits, JsValue> {
 /// Over-budget sets never cross the host boundary.
 #[wasm_bindgen]
 pub struct WasmNativeInput {
-    resources: Vec<nd::Resource>,
+    resources: Vec<nd::NativeResource>,
     limited: bool,
     limits: nd::Limits,
 }
@@ -58,9 +58,9 @@ impl std::fmt::Debug for WasmNativeInput {
 }
 
 impl WasmNativeInput {
-    fn take(&mut self) -> nd::Resources {
+    fn take(&mut self) -> nd::NativeResources {
         if self.limited {
-            nd::Resources::Limited
+            nd::NativeResources::Limited
         } else {
             std::mem::take(&mut self.resources).into()
         }
@@ -79,11 +79,12 @@ impl WasmNativeInput {
     }
 
     pub fn present(&mut self, uri: String, bytes: Vec<u8>) {
-        self.resources.push(nd::Resource::Present { uri, bytes });
+        self.resources
+            .push(nd::NativeResource::Present { uri, bytes });
     }
 
     pub fn absent(&mut self, uri: String) {
-        self.resources.push(nd::Resource::Absent { uri });
+        self.resources.push(nd::NativeResource::Absent { uri });
     }
 
     pub fn assess(&mut self, bytes: Vec<u8>) -> Result<WasmNativeAssessment, JsValue> {
@@ -95,12 +96,7 @@ impl WasmNativeInput {
         &mut self,
         document: &WasmDocument,
     ) -> Result<WasmNativeAssessment, JsValue> {
-        assessment(
-            document
-                .handle
-                .document()
-                .assess_native_draft(self.take(), self.limits),
-        )
+        assessment(document.handle.document().assess(self.take(), self.limits))
     }
 }
 
@@ -135,7 +131,7 @@ impl WasmNativeAssessment {
     fn assessed(&self) -> Result<&nd::Assessment, JsValue> {
         self.result
             .as_ref()
-            .map_err(|_| error("version-refused", "No draft assessment."))
+            .map_err(|_| error("version-refused", "No assessment."))
     }
 }
 
@@ -191,9 +187,12 @@ impl WasmConformantDocument {
         chain(proof.native_chain(entry(kind, key, operation)?), index)
     }
 
-    #[wasm_bindgen(js_name = isNativeDraft)]
-    pub fn is_native_draft(&self) -> Result<bool, JsValue> {
-        Ok(self.handle.proof("document-conformance")?.is_native_draft())
+    #[wasm_bindgen(js_name = retainsNativeChains)]
+    pub fn retains_native_chains(&self) -> Result<bool, JsValue> {
+        Ok(self
+            .handle
+            .proof("document-conformance")?
+            .retains_native_chains())
     }
 
     #[wasm_bindgen(js_name = usesNativeReferences)]
@@ -291,7 +290,7 @@ mod tests {
     #[test]
     fn exact_limit_slots_and_whole_set_signal() {
         assert_eq!(
-            limits(native_draft_limits().unwrap()).unwrap(),
+            limits(assessment_limits().unwrap()).unwrap(),
             nd::Limits::default()
         );
         let l = limits(vec![1, 2, 3, 4, 5, 6, u32::MAX]).unwrap();
@@ -307,7 +306,7 @@ mod tests {
             ],
             [1, 2, 3, 4, 5, 6, 4_294_967_295]
         );
-        let mut input = WasmNativeInput::new(native_draft_limits().unwrap(), true).unwrap();
+        let mut input = WasmNativeInput::new(assessment_limits().unwrap(), true).unwrap();
         let raw = br#"{"openbindings":"0.2.0","operations":{"run":{"$ref":"urn:op"}}}"#;
         let result = input.assess(raw.to_vec()).unwrap();
         assert_eq!(result.to_bytes().unwrap(), raw);
@@ -318,8 +317,8 @@ mod tests {
     }
 
     #[test]
-    fn exact_draft_finding_retains_unpaired_pointer() {
-        let mut input = WasmNativeInput::new(native_draft_limits().unwrap(), false).unwrap();
+    fn exact_finding_retains_unpaired_pointer() {
+        let mut input = WasmNativeInput::new(assessment_limits().unwrap(), false).unwrap();
         input.present("urn:op".into(), br#"{"\udc00":true}"#.to_vec());
         let raw = br#"{"openbindings":"0.2.0","operations":{"run":{"$ref":"urn:op"}}}"#;
         let result = input.assess(raw.to_vec()).unwrap();

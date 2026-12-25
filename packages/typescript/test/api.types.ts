@@ -587,24 +587,24 @@ if (registrationError.details) {
 }
 
 import {
-  assessNativeDraft,
-  nativeDraftLimits,
-  type NativeDraftResource,
+  assessDocument,
+  assessmentLimits,
+  type NativeResource,
 } from "../dist/index.js";
-function nativeDraftCaller(document: Document, bytes: Uint8Array) {
-  const resources: readonly NativeDraftResource[] = [
+function assessmentCaller(document: Document, bytes: Uint8Array) {
+  const resources: readonly NativeResource[] = [
     { uri: "urn:op", document: bytes },
     { uri: "urn:absent", absent: true },
   ];
   for (const result of [
-    assessNativeDraft(bytes, { resources }),
-    document.assessNativeDraft({ resources, limits: nativeDraftLimits() }),
+    assessDocument(bytes, { resources }),
+    document.assess({ resources, limits: assessmentLimits() }),
   ]) {
     if (result.status === "version-refused") continue;
     using assessment = result.assessment;
     assessment.report.complete satisfies boolean;
     // @ts-expect-error evidence cannot be overwritten
-    assessment.report.evidence["OBI-16"] = "met";
+    assessment.report.rules["OBI-16"] = "met";
     using proof = assessment.conformant();
     proof?.chain({ kind: "example", key: "e", operation: "op" })?.site(0)
       ?.uri satisfies string | null | undefined;
@@ -613,11 +613,11 @@ function nativeDraftCaller(document: Document, bytes: Uint8Array) {
     // @ts-expect-error no proof without established conformance
     assessment.operation("op");
   }
-  assessNativeDraft(bytes, {
+  assessDocument(bytes, {
     // @ts-expect-error absence and document cannot coexist
     resources: [{ uri: "urn:x", absent: true, document: "" }],
   });
   // @ts-expect-error absence is an explicit positive statement
-  assessNativeDraft(bytes, { resources: [{ uri: "urn:x" }] });
+  assessDocument(bytes, { resources: [{ uri: "urn:x" }] });
 }
-void nativeDraftCaller;
+void assessmentCaller;

@@ -13,7 +13,7 @@ pub use version::*;
 
 mod conformance;
 mod document;
-pub use conformance::effective::api as native_draft;
+pub use conformance::effective::api as native_references;
 pub use conformance::*;
 mod fixed_schema;
 pub use document::*;

@@ -29,20 +29,20 @@ fn kind_data_is_exact_opaque_and_presence_sensitive() {
             r#"{{"openbindings":"0.2.0","operations":{{}},"sources":{{"s":{{"kind":"k","{old_field}":null}}}}}}"#
         );
         assert_eq!(
-            validate_document(text).unwrap().report().evidence["OBI-02"],
-            Evidence::Violated
+            validate_document(text).unwrap().report().rules["OBI-02"],
+            RuleStatus::Violated
         );
     }
 }
 
 #[test]
 fn document_pointers_reach_contained_schemas_but_not_primitive_schema_slots() {
-    for (target, expected) in [("true", Evidence::Met), ("3", Evidence::Violated)] {
+    for (target, expected) in [("true", RuleStatus::Met), ("3", RuleStatus::Violated)] {
         let text = format!(
             r##"{{"openbindings":"0.2.0","operations":{{}},"schemas":{{"Target":{target},"Use":{{"$ref":"#/schemas/Target"}}}}}}"##
         );
         assert_eq!(
-            validate_document(text).unwrap().report().evidence["OBI-12"],
+            validate_document(text).unwrap().report().rules["OBI-12"],
             expected
         );
     }
@@ -87,8 +87,8 @@ fn invalid_documents_report_expected_rules_and_never_acquire_proof() {
         );
         for rule in case["violates"].as_array().unwrap() {
             assert_eq!(
-                checked.report().evidence[rule.as_str().unwrap()],
-                Evidence::Violated,
+                checked.report().rules[rule.as_str().unwrap()],
+                RuleStatus::Violated,
                 "{} {rule}",
                 case["id"]
             );
@@ -106,13 +106,13 @@ fn duplicate_resource_and_anchor_names_never_choose_a_winner() {
         );
         let checked = validate_document(text).unwrap();
         for rule in ["OBI-12", "OBI-13"] {
-            assert_eq!(checked.report().evidence[rule], Evidence::Violated);
+            assert_eq!(checked.report().rules[rule], RuleStatus::Violated);
         }
     }
     let text = r##"{"openbindings":"0.2.0","operations":{},"schemas":{"A":{"$anchor":"n"},"B":{"$anchor":"n"},"Use":{"$ref":"#n"}}}"##;
     let checked = validate_document(text).unwrap();
     for rule in ["OBI-12", "OBI-13"] {
-        assert_eq!(checked.report().evidence[rule], Evidence::Violated);
+        assert_eq!(checked.report().rules[rule], RuleStatus::Violated);
     }
 }
 
@@ -129,11 +129,11 @@ fn document_resource_references_accept_only_valid_absolute_or_local_uris() {
             let text = serde_json::json!({"openbindings":"0.2.0", "operations":{}, "schemas":{"entry":{keyword:reference}, "target":true}}).to_string();
             let validation = Document::parse(text).unwrap().validate().unwrap();
             assert_eq!(
-                validation.report().evidence["OBI-11"],
+                validation.report().rules["OBI-11"],
                 if valid {
-                    Evidence::Met
+                    RuleStatus::Met
                 } else {
-                    Evidence::Violated
+                    RuleStatus::Violated
                 }
             );
             if !valid {

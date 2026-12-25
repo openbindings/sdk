@@ -1,4 +1,4 @@
-use openbindings::{Conformance, Document, Evidence};
+use openbindings::{Conformance, Document, RuleStatus};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -26,8 +26,8 @@ fn invalid_fixture_documents_report_required_admission_rules() {
         assert!(validation.conformant().is_none(), "{}", case.id);
         for rule in case.violates {
             assert_eq!(
-                validation.report().evidence[rule.as_str()],
-                Evidence::Violated,
+                validation.report().rules[rule.as_str()],
+                RuleStatus::Violated,
                 "{}: {rule}",
                 case.id
             );
@@ -66,8 +66,8 @@ fn supplied_schema_reexpressions_keep_original_dialect_admission_negatives() {
             .validate()
             .unwrap();
         assert_eq!(
-            original.report().evidence["OBI-09"],
-            Evidence::Violated,
+            original.report().rules["OBI-09"],
+            RuleStatus::Violated,
             "{}",
             change.group
         );

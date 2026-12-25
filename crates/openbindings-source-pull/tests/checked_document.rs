@@ -123,7 +123,7 @@ fn empty_pulls_return_the_original_proof_and_keep_its_exact_document() {
 
 #[test]
 fn native_ownership_is_refused_before_provider_work_and_result_validation() {
-    use openbindings::native_draft as nd;
+    use openbindings::native_references as nd;
     use openbindings_source_pull::{PullError, PullValidationError};
 
     struct Never;
@@ -141,7 +141,7 @@ fn native_ownership_is_refused_before_provider_work_and_result_validation() {
     let assess = |bytes: &[u8]| {
         nd::assess(
             bytes,
-            vec![nd::Resource::Present {
+            vec![nd::NativeResource::Present {
                 uri: "urn:source".into(),
                 bytes: br#"{"kind":"fixture"}"#.to_vec(),
             }],
@@ -189,7 +189,7 @@ fn checked_additions_cannot_introduce_a_local_native_hop() {
     for proof in [
         input.validate().unwrap().conformant().unwrap(),
         input
-            .assess_native_draft(vec![], Default::default())
+            .assess(vec![], Default::default())
             .unwrap()
             .conformant()
             .unwrap(),

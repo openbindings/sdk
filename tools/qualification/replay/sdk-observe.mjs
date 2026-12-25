@@ -39,7 +39,7 @@ export function observeWithProof(sdk, request, evaluator, proof) {
       return {
         ...output,
         outcome: assessment.report.conclusion,
-        rules: Object.fromEntries(Object.entries(assessment.report.evidence).map(([rule, evidence]) => [rule, evidence === "met" ? "satisfied" : evidence])),
+        rules: Object.fromEntries(Object.entries(assessment.report.rules).map(([rule, evidence]) => [rule, evidence === "met" ? "satisfied" : evidence])),
         findings: assessment.report.findings.map(finding => ({ ...finding, status: finding.status === "met" ? "satisfied" : finding.status, code: ((["OBI-06", "OBI-08"].includes(finding.rule) && finding.code === "unknown-operation") || (finding.rule === "OBI-07" && finding.code === "unknown-source")) ? "missing-target" : finding.code })),
       };
     }
@@ -65,6 +65,21 @@ export function observeWithProof(sdk, request, evaluator, proof) {
       const source = conformant.source(binding.sourceKey);
       const dependency = conformant.dependency(given.dependency);
       return { ...output, outcome: sdk.acceptsKind(dependency, source.kind) ? "meets" : "does-not-meet" };
+    }
+    if (request.action === "compare-bindings") {
+      const pair = given.bindings.map((key) => conformant.binding(key));
+      const [a, b] = pair;
+      const ordered =
+        a.operationKey === b.operationKey &&
+        a.preference !== undefined &&
+        b.preference !== undefined &&
+        a.preference !== b.preference;
+      return {
+        ...output,
+        outcome: ordered ? "stronger" : "no-order",
+        ...(ordered && { bindingKey: (a.preference > b.preference ? a : b).key }),
+        deprecatedKeys: pair.filter((binding) => binding.deprecated === true).map((binding) => binding.key),
+      };
     }
     let resources = own(new sdk.ExternalSchemas());
     for (const r of given.resources ?? []) {

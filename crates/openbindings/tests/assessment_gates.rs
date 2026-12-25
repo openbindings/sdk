@@ -23,10 +23,10 @@ fn later_rules_require_scalar_document_strings_but_allow_deep_opaque_data() {
         }).unwrap();
         assert_eq!(validation.report().conclusion, Conformance::NonConformant, "{rules:?}");
         if text.contains(r"\ud") {
-            assert_eq!(validation.report().evidence["OBI-01"], Evidence::Violated);
+            assert_eq!(validation.report().rules["OBI-01"], RuleStatus::Violated);
             for number in 2..=16 {
                 let rule = format!("OBI-{number:02}");
-                assert_eq!(validation.report().evidence[rule.as_str()], Evidence::NotApplicable);
+                assert_eq!(validation.report().rules[rule.as_str()], RuleStatus::NotApplicable);
             }
         }
         // A permitted pair restores the prerequisite, exposing every original
@@ -37,7 +37,7 @@ fn later_rules_require_scalar_document_strings_but_allow_deep_opaque_data() {
             limits.max_depth = 10_002;
             limits
         }).unwrap();
-        for rule in rules { assert_eq!(validation.report().evidence[rule], Evidence::Violated, "{rule}"); }
+        for rule in rules { assert_eq!(validation.report().rules[rule], RuleStatus::Violated, "{rule}"); }
     }
 }
 
@@ -76,15 +76,15 @@ fn unpaired_document_strings_are_lossless_drafts_without_conformance() {
     ] {
         let text = format!(r#"{{"openbindings":"0.2.0","operations":{{"op":{{}}}},{field}}}"#);
         let validation = checked(&text);
-        assert_eq!(validation.report().evidence["OBI-01"], Evidence::Violated);
-        assert_eq!(validation.report().evidence[rule], Evidence::NotApplicable);
+        assert_eq!(validation.report().rules["OBI-01"], RuleStatus::Violated);
+        assert_eq!(validation.report().rules[rule], RuleStatus::NotApplicable);
         let repaired = text
             .replace(r"\ud800", r"\ud83d\ude00")
             .replace(r"\uD800", r"\uD83D\uDE00");
         let validation = checked(&repaired);
         assert_eq!(
-            validation.report().evidence[rule],
-            Evidence::Violated,
+            validation.report().rules[rule],
+            RuleStatus::Violated,
             "{field}"
         );
     }
@@ -96,11 +96,11 @@ fn native_names_compare_decoded_pairs_and_allow_same_owner_aliases() {
     let validation = checked(
         r#"{"openbindings":"0.2.0","operations":{"\ud83d\ude00":{"aliases":["\uD83D\uDE00"]}},"sources":{"\uffff":{"kind":"k"}},"bindings":{"b":{"operation":"\uD83D\uDE00","source":"\uFFFF"}},"dependencies":{"d":{"operation":"\ud83d\ude00"}}}"#,
     );
-    let evidence = &validation.report().evidence;
-    assert_eq!(evidence["OBI-04"], Evidence::Met);
-    assert_eq!(evidence["OBI-05"], Evidence::Met);
+    let evidence = &validation.report().rules;
+    assert_eq!(evidence["OBI-04"], RuleStatus::Met);
+    assert_eq!(evidence["OBI-05"], RuleStatus::Met);
     for rule in ["OBI-06", "OBI-07", "OBI-08"] {
-        assert_eq!(evidence[rule], Evidence::Met);
+        assert_eq!(evidence[rule], RuleStatus::Met);
     }
 }
 
@@ -152,9 +152,9 @@ fn assessment_admission_is_caller_selected_and_precedes_version() {
         assert!(
             validation
                 .report()
-                .evidence
+                .rules
                 .values()
-                .all(|v| *v == Evidence::Inconclusive)
+                .all(|v| *v == RuleStatus::Inconclusive)
         );
         assert!(validation.report().findings.iter().all(|f| f.code == code));
     }
@@ -418,7 +418,7 @@ fn the_whole_document_check_reaches_a_verdict_at_every_admitted_size() {
         "1".repeat(60_000)
     );
     let validation = checked(&version);
-    assert_eq!(validation.report().evidence["OBI-02"], Evidence::Violated);
+    assert_eq!(validation.report().rules["OBI-02"], RuleStatus::Violated);
     assert!(
         validation
             .report()
@@ -443,7 +443,7 @@ fn every_embedded_schema_reaches_a_meta_schema_verdict_at_every_admitted_size() 
         format!(r#"{{"$id":"https://e.example/{long}##"}}"#),
     ] {
         let validation = checked(&schema(&body));
-        assert_eq!(validation.report().evidence["OBI-10"], Evidence::Violated);
+        assert_eq!(validation.report().rules["OBI-10"], RuleStatus::Violated);
     }
     let vocabulary = (0..450_000)
         .map(|i| format!(r#""https://e.example/{i}":true"#))
@@ -557,9 +557,9 @@ fn version_declarations_follow_the_specification_examples() {
                 let validation = result.unwrap();
                 let violated: Vec<_> = validation
                     .report()
-                    .evidence
+                    .rules
                     .iter()
-                    .filter(|(_, evidence)| **evidence == Evidence::Violated)
+                    .filter(|(_, evidence)| **evidence == RuleStatus::Violated)
                     .map(|(rule, _)| *rule)
                     .collect();
                 assert_eq!(violated, rules, "{shown}");
@@ -620,12 +620,12 @@ fn x_prefixed_operation_keys_enter_the_identifier_namespace() {
         let report = validation.report();
         if collides {
             assert_eq!(report.conclusion, Conformance::NonConformant, "{text}");
-            assert_eq!(report.evidence["OBI-05"], Evidence::Violated, "{text}");
+            assert_eq!(report.rules["OBI-05"], RuleStatus::Violated, "{text}");
             assert!(
                 report
-                    .evidence
+                    .rules
                     .iter()
-                    .all(|(rule, e)| *rule == "OBI-05" || *e == Evidence::Met),
+                    .all(|(rule, e)| *rule == "OBI-05" || *e == RuleStatus::Met),
                 "{text}"
             );
         } else {

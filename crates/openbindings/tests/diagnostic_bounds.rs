@@ -1,4 +1,4 @@
-use openbindings::{Conformance, Evidence, validate_document};
+use openbindings::{Conformance, RuleStatus, validate_document};
 
 #[test]
 fn duplicate_cap_preserves_order_coordinates_and_truthful_truncation() {
@@ -16,8 +16,8 @@ fn duplicate_cap_preserves_order_coordinates_and_truthful_truncation() {
             let report = validate_document(&source).unwrap();
             let report = report.report();
             assert_eq!(report.conclusion, Conformance::NonConformant);
-            assert_eq!(report.evidence["OBI-01"], Evidence::Violated);
-            assert_eq!(report.evidence["OBI-02"], Evidence::NotApplicable);
+            assert_eq!(report.rules["OBI-01"], RuleStatus::Violated);
+            assert_eq!(report.rules["OBI-02"], RuleStatus::NotApplicable);
             assert_eq!(report.findings.len(), count.min(4096));
             assert_eq!(report.findings_truncated, count > 4096);
             let offsets = source
@@ -63,8 +63,8 @@ fn nonfixed_findings_keep_coordinates_and_evidence_after_the_cap() {
     let report = validation.report();
     assert_eq!(report.findings.len(), 4096);
     assert!(report.findings_truncated);
-    assert_eq!(report.evidence["OBI-05"], Evidence::Violated);
-    assert_eq!(report.evidence["OBI-08"], Evidence::Violated);
+    assert_eq!(report.rules["OBI-05"], RuleStatus::Violated);
+    assert_eq!(report.rules["OBI-08"], RuleStatus::Violated);
     for (index, finding) in report.findings.iter().enumerate() {
         assert_eq!(finding.code, "duplicate-operation-name");
         let at = finding.location.as_ref().unwrap();
@@ -90,7 +90,7 @@ fn aggregate_pointer_budget_applies_to_duplicates_and_keeps_rule_evidence() {
     let validation = validate_document(&source).unwrap();
     let report = validation.report();
     assert!(report.findings_truncated);
-    assert_eq!(report.evidence["OBI-01"], Evidence::Violated);
+    assert_eq!(report.rules["OBI-01"], RuleStatus::Violated);
     let bytes: usize = report
         .findings
         .iter()
@@ -225,7 +225,7 @@ fn report_serialization_keeps_specification_evidence_without_application_policy(
             "contradiction",
             "revision",
             "conclusion",
-            "evidence",
+            "rules",
             "findings",
             "findings_truncated",
         ])

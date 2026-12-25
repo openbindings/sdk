@@ -101,8 +101,8 @@ fn draft_metadata_and_semantic_setup_partitions_remain_distinct() {
     );
     assert!(doc.validate().unwrap().conformant().is_none());
     assert_eq!(
-        doc.validate().unwrap().report().evidence["OBI-05"],
-        Evidence::Violated
+        doc.validate().unwrap().report().rules["OBI-05"],
+        RuleStatus::Violated
     );
     let doc = Document::parse(
         r#"{"openbindings":"0.2.0","operations":{"op":{"input":false},"other":{}}}"#,
@@ -280,7 +280,7 @@ fn reference_and_resource_messages_do_not_echo_source_identifiers() {
         );
         if reference.contains('\n') {
             let validation = doc.validate().unwrap();
-            assert_eq!(validation.report().evidence["OBI-11"], Evidence::Violated);
+            assert_eq!(validation.report().rules["OBI-11"], RuleStatus::Violated);
             assert!(validation.conformant().is_none());
             continue;
         }

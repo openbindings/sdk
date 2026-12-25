@@ -192,7 +192,7 @@ impl Document {
     /// A supported version can still be non-conformant or undetermined; only
     /// [`DocumentValidation::conformant`] yields a conformance proof. An unsupported
     /// declared version is a separate refusal. Explanatory finding messages are
-    /// human-readable guidance; use rule/code/evidence fields for program logic.
+    /// human-readable guidance; use the rule, code and status fields for program logic.
     ///
     /// # Errors
     /// Returns a version refusal only for a well-formed declaration outside the supported line. Malformed input and other rule violations are returned as validation evidence, not as this error.

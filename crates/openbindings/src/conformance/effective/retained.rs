@@ -99,7 +99,7 @@ impl Effective {
     }
 }
 impl ConformantDocument {
-    /// Estimate currently retained snapshot storage, including native registrations,
+    /// Estimate currently retained snapshot storage, including supplied native resources,
     /// parsed representations, physical schema environments, chains and typed
     /// indexes. Clones and entries share the snapshot. Count it once. As with
     /// [`Document::retained_bytes`], excludes separately owned evaluator resources

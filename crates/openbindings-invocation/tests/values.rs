@@ -277,8 +277,8 @@ fn request_decoding_rejects_duplicate_and_unpaired_document_data() {
             .validate()
             .unwrap();
         assert_eq!(
-            proof.report().evidence["OBI-01"],
-            openbindings::Evidence::Violated
+            proof.report().rules["OBI-01"],
+            openbindings::RuleStatus::Violated
         );
     }
 }

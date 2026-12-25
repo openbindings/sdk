@@ -23,7 +23,7 @@ fn one_consumer_several_independent_snapshots() {
     assert!(missing.conformant().is_none());
     let absent = assess(&doc, Some(Resource::Absent));
     assert_eq!(absent.conclusion(), Conformance::NonConformant);
-    assert_eq!(absent.findings.evidence["OBI-16"], Evidence::Violated);
+    assert_eq!(absent.findings.evidence["OBI-16"], RuleStatus::Violated);
     let published = " {\n \"entry\":{\"kind\":\"first\",\"data\":1.00}} ";
     let proof = assess(&doc, Some(given(published))).conformant().unwrap();
     let first = proof.source("s").unwrap();
@@ -36,7 +36,7 @@ fn one_consumer_several_independent_snapshots() {
     ] {
         let bad = assess(&doc, Some(given(changed)));
         assert!(bad.conformant().is_none());
-        assert_eq!(bad.findings.evidence[rule], Evidence::Violated);
+        assert_eq!(bad.findings.evidence[rule], RuleStatus::Violated);
     }
     let other = assess(&doc, Some(given(r#"{"entry":{"kind":"second"}}"#)))
         .conformant()
@@ -70,10 +70,10 @@ fn unavailable_does_not_create_defaults_or_hide_known_failures() {
     );
     assert_eq!(result.conclusion(), Conformance::NonConformant);
     assert!(result.conformant().is_none());
-    assert_eq!(result.findings.evidence["OBI-06"], Evidence::Violated);
-    assert_eq!(result.findings.evidence["OBI-07"], Evidence::Met);
-    assert_eq!(result.findings.evidence["OBI-08"], Evidence::Inconclusive);
-    assert_eq!(result.findings.evidence["OBI-16"], Evidence::Inconclusive);
+    assert_eq!(result.findings.evidence["OBI-06"], RuleStatus::Violated);
+    assert_eq!(result.findings.evidence["OBI-07"], RuleStatus::Met);
+    assert_eq!(result.findings.evidence["OBI-08"], RuleStatus::Inconclusive);
+    assert_eq!(result.findings.evidence["OBI-16"], RuleStatus::Inconclusive);
     assert_eq!(
         result.model.dependencies["need"].stop,
         Some(Stop::Incomplete(native::Gap::Unavailable))
@@ -101,7 +101,7 @@ fn impossible_completions_are_invalid_without_guessing_a_rule() {
             .findings
             .evidence
             .values()
-            .any(|s| *s == Evidence::Violated)
+            .any(|s| *s == RuleStatus::Violated)
     );
     assert!(
         result
@@ -126,7 +126,7 @@ fn impossible_completions_are_invalid_without_guessing_a_rule() {
             .findings
             .evidence
             .values()
-            .any(|s| *s == Evidence::Violated)
+            .any(|s| *s == RuleStatus::Violated)
     );
     assert!(
         conflict
@@ -219,7 +219,7 @@ fn adoption_preserves_nested_origins_claims_and_consumer_keys() {
     );
     let bad = assess(&doc, Some(given(&catalog.replace("\"local\"", "\"old\""))));
     for rule in ["OBI-06", "OBI-08"] {
-        assert_eq!(bad.findings.evidence[rule], Evidence::Violated);
+        assert_eq!(bad.findings.evidence[rule], RuleStatus::Violated);
     }
 }
 
@@ -229,8 +229,8 @@ fn aliases_count_per_use_even_with_an_unavailable_sibling() {
     for name in ["shared", "three"] {
         let result = assess(&doc, Some(given(&format!(r#"{{"aliases":["{name}"]}}"#))));
         assert_eq!(result.conclusion(), Conformance::NonConformant);
-        assert_eq!(result.findings.evidence["OBI-05"], Evidence::Violated);
-        assert_eq!(result.findings.evidence["OBI-16"], Evidence::Inconclusive);
+        assert_eq!(result.findings.evidence["OBI-05"], RuleStatus::Violated);
+        assert_eq!(result.findings.evidence["OBI-16"], RuleStatus::Inconclusive);
     }
 }
 
@@ -279,7 +279,7 @@ fn schema_environments_and_names_never_cross_snapshots() {
     }
     for version in ["0.3.0", "0.2.0-rc.1"] {
         let invalid = assess(&doc, Some(given(&catalog.replace("0.2.7+build", version))));
-        assert_eq!(invalid.findings.evidence["OBI-12"], Evidence::Violated);
+        assert_eq!(invalid.findings.evidence["OBI-12"], RuleStatus::Violated);
         assert!(
             invalid
                 .findings
@@ -333,8 +333,8 @@ fn limits_configuration_and_version_are_separate_from_violations() {
         Document::parse(r##"{"openbindings":"0.2.0","operations":{"op":{"$ref":"urn:src#bad"}}}"##)
             .unwrap();
     let invalid = Snapshot::new(bad, []).unwrap().assess(none()).unwrap();
-    assert_eq!(invalid.findings.evidence["OBI-15"], Evidence::Violated);
-    assert_eq!(invalid.findings.evidence["OBI-02"], Evidence::Met);
+    assert_eq!(invalid.findings.evidence["OBI-15"], RuleStatus::Violated);
+    assert_eq!(invalid.findings.evidence["OBI-02"], RuleStatus::Met);
 }
 
 #[test]
@@ -364,11 +364,11 @@ fn sharing_keeps_use_paths_and_reuses_only_the_same_embedding() {
     );
     assert_eq!(
         missing_version.findings.evidence["OBI-03"],
-        Evidence::Violated
+        RuleStatus::Violated
     );
     assert_eq!(
         missing_version.findings.evidence["OBI-12"],
-        Evidence::Violated
+        RuleStatus::Violated
     );
 }
 
@@ -397,7 +397,7 @@ fn separate_catalog_environments_cannot_pool_anchors_or_schema_addresses() {
     }
     let broken = catalog.replace("#n", "#/a/output");
     let invalid = assess(&doc, Some(given(&broken)));
-    assert_eq!(invalid.findings.evidence["OBI-12"], Evidence::Violated);
+    assert_eq!(invalid.findings.evidence["OBI-12"], RuleStatus::Violated);
 }
 
 #[cfg(feature = "native-qualification")]
@@ -464,8 +464,8 @@ fn repeated_owner_cannot_hide_a_different_owner() {
         ))
         .unwrap();
         let result = assess(&doc, None);
-        assert_eq!(result.findings.evidence["OBI-05"], Evidence::Violated);
-        assert_eq!(result.findings.evidence["OBI-16"], Evidence::Inconclusive);
+        assert_eq!(result.findings.evidence["OBI-05"], RuleStatus::Violated);
+        assert_eq!(result.findings.evidence["OBI-16"], RuleStatus::Inconclusive);
     }
 }
 
@@ -504,32 +504,32 @@ fn byte_backed_aliases_are_unique_by_their_base64_text() {
     for (aliases, expected) in [
         (
             [("one", Ok(&octets[..])), ("two", Err(&text[..]))],
-            Evidence::Violated,
+            RuleStatus::Violated,
         ),
         (
             [("one", Err(&text[..])), ("two", Ok(&octets[..]))],
-            Evidence::Violated,
+            RuleStatus::Violated,
         ),
         (
             [("one", Ok(&octets[..])), ("two", Ok(&octets[..]))],
-            Evidence::Violated,
+            RuleStatus::Violated,
         ),
         (
             [("aGk=", Err("x")), ("two", Ok(&b"hi"[..]))],
-            Evidence::Violated,
+            RuleStatus::Violated,
         ),
         (
             [("one", Ok(&octets[..])), ("two", Ok(&octets[..49]))],
-            Evidence::Met,
+            RuleStatus::Met,
         ),
         // The Base64 of the first 48 octets ends exactly at a chunk.
         (
             [("one", Ok(&octets[..])), ("two", Err(&text[..64]))],
-            Evidence::Met,
+            RuleStatus::Met,
         ),
         (
             [("one", Ok(&octets[..48])), ("two", Err(&text[..64]))],
-            Evidence::Violated,
+            RuleStatus::Violated,
         ),
     ] {
         let result = byte_backed(aliases);
@@ -553,7 +553,7 @@ fn consumer_shape_covers_only_direct_entries() {
                 ..Default::default()
             })
             .unwrap();
-        assert_eq!(result.findings.evidence["OBI-02"], Evidence::Violated);
+        assert_eq!(result.findings.evidence["OBI-02"], RuleStatus::Violated);
         assert!(result.conformant().is_none());
         if max_findings == 0 {
             assert!(result.findings.diagnostics.is_empty());
@@ -579,9 +579,13 @@ fn consumer_shape_does_not_replace_semantic_or_adopted_example_checks() {
           "b":{"aliases":["same"]},"c":{"$ref":"#/x-op"}},
           "x-op":{},"bindings":{"b":{"operation":"a","source":"missing"}}}"##,
     );
-    assert_eq!(mixed.findings.evidence["OBI-02"], Evidence::Met);
+    assert_eq!(mixed.findings.evidence["OBI-02"], RuleStatus::Met);
     for rule in ["OBI-05", "OBI-07", "OBI-10"] {
-        assert_eq!(mixed.findings.evidence[rule], Evidence::Violated, "{rule}");
+        assert_eq!(
+            mixed.findings.evidence[rule],
+            RuleStatus::Violated,
+            "{rule}"
+        );
     }
     let example = local(
         r##"{"openbindings":"0.2.0","operations":{"a":{},"b":{"$ref":"#/x-op"}},

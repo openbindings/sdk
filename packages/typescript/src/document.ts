@@ -36,14 +36,14 @@ import type {
   JsonInput,
   JsonLimits,
 } from "./json.js";
-import { assessWith, nativeChain } from "./native-draft.js";
+import { assessWith, nativeChain } from "./assessment.js";
 import type {
-  NativeDraftFinding,
-  NativeDraftOptions,
-  NativeDraftResult,
-  NativeDraftChain,
-  NativeDraftEntry,
-} from "./native-draft.js";
+  AssessmentFinding,
+  AssessmentOptions,
+  AssessmentResult,
+  NativeChain,
+  NativeEntry,
+} from "./assessment.js";
 import { requireReady } from "./runtime.js";
 import { reportLimits } from "./report-limits.js";
 import {
@@ -61,14 +61,14 @@ import type {
 } from "./schema.js";
 
 /** Closed per-rule evidence partition: met establishes the rule; violated establishes a counterexample; inconclusive lacks proof; not-applicable records a failed prerequisite. Findings explain evidence but do not replace it. */
-export type Evidence = "met" | "violated" | "inconclusive" | "not-applicable";
+export type RuleStatus = "met" | "violated" | "inconclusive" | "not-applicable";
 
 /** One explanatory normative-rule finding. Use rule/code/status for logic and render message/pointer as text. Retained coordinates refer to original source; bounded findings do not replace the report evidence map. */
 export interface Finding {
   /** Normative rule identifier such as OBI-01. */
   rule: string;
   /** Evidence expressed by this finding; consult the report map for aggregate rule evidence. */
-  status: Evidence;
+  status: RuleStatus;
   /** Stable detailed diagnostic identifier. Admission limits use byte-limit, depth-limit or node-limit. */
   code: string;
   /** Original source coordinate, null only when no position is available. Admission limits carry the parser offset with a null pointer. */
@@ -154,9 +154,9 @@ export interface ValidationReport {
   /** Combined requirements can establish invalidity without a particular violated rule. */
   contradiction: boolean;
   /** Explanations without a particular rule, sharing the finding limits. */
-  observations: readonly NativeDraftFinding[];
+  observations: readonly AssessmentFinding[];
   /** Entry for every OBI rule, including inconclusive and not-applicable. */
-  evidence: Readonly<Record<string, Evidence>>;
+  rules: Readonly<Record<string, RuleStatus>>;
   /** Retained explanatory findings, bounded independently of rule evidence. */
   findings: readonly Finding[];
   /** True when the selected finding-count or aggregate generated-pointer byte allowance omitted findings. Omission never changes evidence or substitutes a shortened pointer. */
@@ -449,7 +449,7 @@ export class Document extends DocumentSnapshot {
     );
   }
   /** Assess this parsed consumer using the unreleased native-reference draft. The returned assessment owns its snapshot independently. */
-  assessNativeDraft(options: NativeDraftOptions = {}): NativeDraftResult {
+  assess(options: AssessmentOptions = {}): AssessmentResult {
     editableRaw(this);
     return assessWith(options, (raw) => raw.assessDocument(editableRaw(this)));
   }
@@ -636,8 +636,8 @@ export class ConformantDocument extends DocumentSnapshot {
     };
   }
   /** True when this proof retains selection paths, including direct entries for explicit assessments. */
-  get isNativeDraft(): boolean {
-    return sdkCall(() => conformantRaw(this).isNativeDraft());
+  get retainsNativeChains(): boolean {
+    return sdkCall(() => conformantRaw(this).retainsNativeChains());
   }
   /** Whether any native hop was used, including local fragments and nested examples. */
   get usesNativeReferences(): boolean {
@@ -648,7 +648,7 @@ export class ConformantDocument extends DocumentSnapshot {
     return sdkCall(() => conformantRaw(this).retainedBytes());
   }
   /** Borrow a draft selection chain by consumer key. Undefined for an unknown entry or a compact by-value proof. */
-  chain(entry: NativeDraftEntry): NativeDraftChain | undefined {
+  chain(entry: NativeEntry): NativeChain | undefined {
     return nativeChain(() => conformantRaw(this), entry);
   }
   /** Retain an independent Rust proof for this same immutable snapshot. */

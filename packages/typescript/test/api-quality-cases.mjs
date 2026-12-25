@@ -84,7 +84,7 @@ export async function apiQualityCases(sdk, http) {
           report.findings.length === (conforms ? 0 : 1),
           "surrogate findings count",
         );
-        for (const [rule, evidence] of Object.entries(report.evidence))
+        for (const [rule, evidence] of Object.entries(report.rules))
           check(
             evidence ===
               (conforms
@@ -150,7 +150,7 @@ export async function apiQualityCases(sdk, http) {
       '{"openbindings":"0.2.0","operations":{"z":{"aliases":["x"]},"a":{"aliases":["x"]}}}',
     );
     check(
-      ambiguous.validate().report.evidence["OBI-05"] === "violated",
+      ambiguous.validate().report.rules["OBI-05"] === "violated",
       "alias collision excludes proof",
     );
     const duplicate = parsed(

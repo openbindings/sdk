@@ -234,7 +234,7 @@ fn document_resource_dynamic_anchor_is_an_obi14_admission_violation() {
     let document=Document::parse(r##"{"openbindings":"0.2.0","operations":{"op":{"input":{"$ref":"https://review.invalid/list"}}},"schemas":{"List":{"$id":"https://review.invalid/list","type":"array","items":{"$dynamicRef":"#element"},"$defs":{"element":{"$dynamicAnchor":"element","type":"string"}}},"Override":{"$dynamicAnchor":"element","type":"integer"}}}"##).unwrap();
     let assessment = document.validate().unwrap();
     assert!(assessment.conformant().is_none());
-    assert_eq!(assessment.report().evidence["OBI-14"], Evidence::Violated);
+    assert_eq!(assessment.report().rules["OBI-14"], RuleStatus::Violated);
 }
 
 #[test]
@@ -609,7 +609,7 @@ fn preparation_separates_setup_from_value_and_keeps_ready_healthy() {
     let d=Document::parse(r#"{"openbindings":"0.2.0","operations":{"absent":{},"yes":{"input":true,"aliases":["shared"]},"no":{"input":false,"aliases":["shared"]},"null":{"input":null}}}"#).unwrap();
     let validation = d.validate().unwrap();
     assert!(validation.conformant().is_none());
-    assert_eq!(validation.report().evidence["OBI-05"], Evidence::Violated);
+    assert_eq!(validation.report().rules["OBI-05"], RuleStatus::Violated);
     assert_eq!(
         d.value()
             .at("/operations/yes/aliases/0")

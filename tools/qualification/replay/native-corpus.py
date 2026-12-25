@@ -1,4 +1,4 @@
-"""Native draft qualification. Use the existing exact carriage and strict value judge."""
+"""Native reference qualification. Use the existing exact carriage and strict value judge."""
 import argparse
 import base64
 import hashlib

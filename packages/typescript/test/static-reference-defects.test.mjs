@@ -51,13 +51,13 @@ test("static reference matrix and concrete completions through Wasm", async () =
         assert.equal(assessed.status, "report", c.id);
         assert.equal(assessed.report.conclusion, "non-conformant", c.id);
         for (const rule of negative.required_violated_rules)
-          assert.equal(assessed.report.evidence[rule], "violated", c.id);
+          assert.equal(assessed.report.rules[rule], "violated", c.id);
         receipt.push({
           id: c.id,
           actual: {
             stage: "admission",
             outcome: "non-conformant",
-            evidence: assessed.report.evidence,
+            evidence: assessed.report.rules,
           },
         });
       } finally {

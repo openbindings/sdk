@@ -93,17 +93,18 @@ The Rust interface APIs are provisional. TypeScript does not expose these APIs.
   [performance measurements](docs/performance-boundaries.md)
 - [Evaluator integration](docs/schema-evaluators.md)
 
-Default validation and explicit assessment apply the same 16 document rules.
+Validation and explicit assessment are both the assessment of OpenBindings §10.
+Both apply the same 16 document rules; only the supplied resources differ.
 Entry names and aliases must be nonempty. An operation may repeat an alias
 or use its own key as an alias. Different operations cannot share a name.
 
 Default validation resolves local native references. For a supplied snapshot,
-use Rust `assess_native_draft` or TypeScript `assessNativeDraft`. An omitted
-resource leaves a lookup unresolved. Register confirmed absence explicitly.
-Keep native resources separate from JSON Schema resources. Neither registration
-performs network access.
+use Rust `assess` or TypeScript `assessDocument`. An omitted
+resource leaves a lookup unresolved. State confirmed absence explicitly.
+Keep native resources separate from JSON Schema resources. Supplying either
+performs no network access.
 
-Applied specification revision: `fb14d9f6d3464ad6b910a1fa493f456f8f3298ad`.
+Applied specification revision: `424df1ab89a2092d27be92c62ec532baa7e278ae`.
 Package and specification versions are independent.
 
 Repository build and verification instructions are in

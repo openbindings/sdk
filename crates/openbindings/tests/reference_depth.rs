@@ -2,7 +2,7 @@ use openbindings::ReferenceReport;
 #[path = "common/reference_report.rs"]
 mod reference_report;
 use openbindings::{
-    Document, Evidence, ReferenceResolution, ResolutionFailureKind, validate_document,
+    Document, ReferenceResolution, ResolutionFailureKind, RuleStatus, validate_document,
 };
 use reference_report::{complete, incomplete};
 
@@ -28,8 +28,8 @@ fn deep_references_agree_with_validation_on_a_small_stack() {
                         );
                         let validation = validate_document(&text).unwrap();
                         assert_eq!(
-                            validation.report().evidence["OBI-12"],
-                            if present { Evidence::Met } else { Evidence::Violated }
+                            validation.report().rules["OBI-12"],
+                            if present { RuleStatus::Met } else { RuleStatus::Violated }
                         );
                         let report = Document::parse(&text).unwrap().references();
                         assert!(matches!(report, ReferenceReport::Complete { .. }));
@@ -76,7 +76,7 @@ fn deep_relative_identifiers_stop_at_the_identity_budget_on_a_small_stack() {
                     "}".repeat(depth)
                 );
                 let validation = validate_document(&text).unwrap();
-                assert_eq!(validation.report().evidence["OBI-12"], Evidence::Met);
+                assert_eq!(validation.report().rules["OBI-12"], RuleStatus::Met);
                 let report = Document::parse(&text).unwrap().references();
                 if depth == 2_360 {
                     assert!(matches!(report, ReferenceReport::Incomplete { .. }));

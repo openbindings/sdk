@@ -57,7 +57,7 @@ not a proof, so it says nothing about conformance. Real proofs are covered
 beside it, outside this directory:
 
 - `test/invocation-proven.test.mjs`: `interfaceView` over real core proofs
-  (pinned and native-draft, local and registered references), delegation to a
+  (ordinary and explicit assessment, local and supplied references), delegation to a
   host that proves the text itself, and owner release.
 - `test/invocation-example.test.mjs`: the README example, run through the
   package's own entries (prove, `interfaceView`, local routing, delegation,

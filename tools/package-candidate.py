@@ -224,7 +224,7 @@ def specification_provenance():
         "specification": {**current, "cases": pin["cases"], "corpusSha256": pin["corpusSha256"]},
         "compatibilityCorpus": {"commit": history["spec_commit"], "cases": history["count"],
                                 "inventorySha256": digest(inventory)},
-        "nativeDraft": current,
+        "nativeReferences": current,
     }
 
 
@@ -238,7 +238,7 @@ def main():
     if args.self_test:
         self_test()
         authorities = specification_provenance()
-        require(authorities["specification"]["cases"] == 650 and
+        require(authorities["specification"]["cases"] == 662 and
                 authorities["compatibilityCorpus"]["cases"] == 513 and
                 authorities["specification"]["commit"] != authorities["compatibilityCorpus"]["commit"],
                 "Applied and historical corpus provenance must remain distinct.")

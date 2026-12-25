@@ -64,8 +64,8 @@ impl Rule {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-/// Evidence for one normative document rule. This closed partition may be exhaustively matched; it is separate from explanatory findings.
-pub enum Evidence {
+/// Status of one normative document rule after an assessment. This closed partition may be exhaustively matched; it is separate from explanatory findings.
+pub enum RuleStatus {
     /// The rule was established for this snapshot.
     Met,
     /// A rule violation was established, even if other work is inconclusive.
@@ -98,7 +98,7 @@ pub enum Conformance {
 /// name and match with `..`.
 /// ```compile_fail,E0639
 /// use openbindings::*;
-/// let _ = Finding { rule: "OBI-01", status: Evidence::Violated, code: "value",
+/// let _ = Finding { rule: "OBI-01", status: RuleStatus::Violated, code: "value",
 ///     location: None, message: String::new() };
 /// ```
 /// ```compile_fail,E0638
@@ -117,8 +117,8 @@ pub enum Conformance {
 pub struct Finding {
     /// Normative rule identifier, such as `OBI-01`.
     pub rule: &'static str,
-    /// Evidence expressed by this finding, not necessarily the final aggregate for its rule.
-    pub status: Evidence,
+    /// Status that this finding gives its rule, not necessarily the final aggregate for its rule.
+    pub status: RuleStatus,
     /// Stable machine-readable diagnostic identifier; prefer it over message matching.
     pub code: &'static str,
     /// Original-source coordinates, absent only for a finding about no particular position, without a parser offset. Admission limits carry the parser offset and no pointer. Pointers are exact, are data and must be escaped for display; byte columns are not UTF-16 editor columns.
@@ -247,13 +247,13 @@ pub struct ValidationReport {
     /// Document conclusion or SDK decline derived from all rule evidence.
     pub conclusion: Conformance,
     /// One entry for each rule from OBI-01 through OBI-16, including inconclusive and not-applicable rules.
-    pub evidence: BTreeMap<&'static str, Evidence>,
+    pub rules: BTreeMap<&'static str, RuleStatus>,
     /// All the evidence required for assessment was available.
     pub complete: bool,
     /// A joint contradiction proves nonconformance independently of any single rule.
     pub contradiction: bool,
     /// Findings without a particular rule, sharing the same retention budget.
-    pub observations: Vec<native_draft::Finding>,
+    pub observations: Vec<native_references::Finding>,
     /// Retained explanatory findings; an empty or truncated list alone does not prove conformance.
     pub findings: Vec<Finding>,
     /// True when findings exceed the selected count or aggregate generated-pointer byte allowance. Omission never changes rule evidence or fabricates a shortened source pointer.
@@ -420,7 +420,7 @@ fn refused(error: &InputError, limits: JsonLimits) -> DocumentValidation {
         for rule in Rule::ALL {
             checks.mark(
                 rule,
-                Evidence::Inconclusive,
+                RuleStatus::Inconclusive,
                 error.code(),
                 Some(location.clone()),
                 message.as_str(),
@@ -429,7 +429,7 @@ fn refused(error: &InputError, limits: JsonLimits) -> DocumentValidation {
     } else {
         checks.mark(
             Rule::Obi01,
-            Evidence::Violated,
+            RuleStatus::Violated,
             error.code(),
             Some(location),
             parse_error_message(error.code()),
@@ -535,7 +535,7 @@ const MAX_FINDINGS: usize = 4096;
 const MAX_FINDING_POINTER_BYTES: usize = backend::MAX_REPORT_POINTER_BYTES;
 struct Checks<'a> {
     limits: ValidationLimits,
-    evidence: [Evidence; 16],
+    evidence: [RuleStatus; 16],
     findings: Vec<Finding>,
     pending_locations: Vec<(usize, JsonRef<'a>)>,
     retained_at: HashMap<(usize, usize), Vec<usize>>,
@@ -554,7 +554,7 @@ impl<'a> Checks<'a> {
     fn with_limits(limits: ValidationLimits) -> Self {
         Self {
             limits,
-            evidence: [Evidence::Met; 16],
+            evidence: [RuleStatus::Met; 16],
             findings: Vec::new(),
             pending_locations: Vec::new(),
             retained_at: HashMap::new(),
@@ -564,9 +564,9 @@ impl<'a> Checks<'a> {
             truncated: false,
         }
     }
-    fn update_evidence(&mut self, rule: Rule, status: Evidence) {
+    fn update_evidence(&mut self, rule: Rule, status: RuleStatus) {
         let rule = rule as usize;
-        if status == Evidence::Violated || self.evidence[rule] != Evidence::Violated {
+        if status == RuleStatus::Violated || self.evidence[rule] != RuleStatus::Violated {
             self.evidence[rule] = status;
         }
     }
@@ -574,7 +574,7 @@ impl<'a> Checks<'a> {
         &self,
         index: usize,
         rule: Rule,
-        status: Evidence,
+        status: RuleStatus,
         code: &str,
         message: &str,
     ) -> bool {
@@ -587,7 +587,7 @@ impl<'a> Checks<'a> {
     fn contains_at(
         &self,
         rule: Rule,
-        status: Evidence,
+        status: RuleStatus,
         at: JsonRef<'_>,
         code: &str,
         message: &str,
@@ -603,7 +603,7 @@ impl<'a> Checks<'a> {
     fn mark(
         &mut self,
         rule: Rule,
-        status: Evidence,
+        status: RuleStatus,
         code: &'static str,
         location: Option<SourceLocation>,
         message: impl Into<String>,
@@ -636,7 +636,7 @@ impl<'a> Checks<'a> {
     fn mark_at<M: AsRef<str> + Into<String>>(
         &mut self,
         rule: Rule,
-        status: Evidence,
+        status: RuleStatus,
         at: JsonRef<'a>,
         code: &'static str,
         message: M,
@@ -647,7 +647,7 @@ impl<'a> Checks<'a> {
     fn mark_at_fact<M: AsRef<str> + Into<String>>(
         &mut self,
         rule: Rule,
-        status: Evidence,
+        status: RuleStatus,
         at: JsonRef<'a>,
         code: &'static str,
         message: M,
@@ -660,7 +660,7 @@ impl<'a> Checks<'a> {
     fn mark_at_prepared_fact<M: AsRef<str> + Into<String>>(
         &mut self,
         rule: Rule,
-        status: Evidence,
+        status: RuleStatus,
         at: JsonRef<'a>,
         code: &'static str,
         message: M,
@@ -742,10 +742,10 @@ impl<'a> Checks<'a> {
         code: &'static str,
         message: M,
     ) {
-        self.mark_at(rule, Evidence::Violated, at, code, message);
+        self.mark_at(rule, RuleStatus::Violated, at, code, message);
     }
     fn not_applicable_after_json(&mut self) {
-        self.evidence[Rule::Obi02 as usize..].fill(Evidence::NotApplicable);
+        self.evidence[Rule::Obi02 as usize..].fill(RuleStatus::NotApplicable);
     }
     fn locate_findings(&mut self) {
         let nodes: Vec<_> = self.pending_locations.iter().map(|(_, at)| *at).collect();
@@ -759,9 +759,9 @@ impl<'a> Checks<'a> {
     }
     fn finish(mut self) -> ValidationReport {
         self.locate_findings();
-        let conclusion = if self.evidence.contains(&Evidence::Violated) {
+        let conclusion = if self.evidence.contains(&RuleStatus::Violated) {
             Conformance::NonConformant
-        } else if self.evidence.contains(&Evidence::Inconclusive) {
+        } else if self.evidence.contains(&RuleStatus::Inconclusive) {
             Conformance::Undetermined
         } else {
             Conformance::Conformant
@@ -770,8 +770,8 @@ impl<'a> Checks<'a> {
             release: APPLIED_SPEC_RELEASE,
             revision: APPLIED_SPEC_REVISION,
             conclusion,
-            evidence: DOCUMENT_RULES.into_iter().zip(self.evidence).collect(),
-            complete: !self.evidence.contains(&Evidence::Inconclusive),
+            rules: DOCUMENT_RULES.into_iter().zip(self.evidence).collect(),
+            complete: !self.evidence.contains(&RuleStatus::Inconclusive),
             contradiction: false,
             observations: vec![],
             findings: self.findings,
@@ -785,7 +785,7 @@ impl<'a> Checks<'a> {
             is_meta,
             self.limits.max_findings.saturating_sub(self.findings.len()),
             |at, message| {
-                self.contains_at(rule, Evidence::Violated, at, "schema-mismatch", message)
+                self.contains_at(rule, RuleStatus::Violated, at, "schema-mismatch", message)
             },
         );
         self.fixed_checked(value, rule, checked);
@@ -797,7 +797,7 @@ impl<'a> Checks<'a> {
         let (value, checked) = meta.check_next(
             self.limits.max_findings.saturating_sub(self.findings.len()),
             |at, message| {
-                self.contains_at(rule, Evidence::Violated, at, "schema-mismatch", message)
+                self.contains_at(rule, RuleStatus::Violated, at, "schema-mismatch", message)
             },
         );
         self.fixed_checked(value, rule, checked);
@@ -812,12 +812,12 @@ impl<'a> Checks<'a> {
             Ok(problems) => {
                 self.truncated |= problems.truncated;
                 if problems.violated {
-                    self.evidence[rule as usize] = Evidence::Violated;
+                    self.evidence[rule as usize] = RuleStatus::Violated;
                 }
                 for problem in problems.entries {
                     self.mark_at_prepared_fact(
                         rule,
-                        Evidence::Violated,
+                        RuleStatus::Violated,
                         problem.at,
                         "schema-mismatch",
                         problem.message,
@@ -827,7 +827,7 @@ impl<'a> Checks<'a> {
             }
             Err(reason) => self.mark_at(
                 rule,
-                Evidence::Inconclusive,
+                RuleStatus::Inconclusive,
                 value,
                 "schema-check-inconclusive",
                 reason,
@@ -875,13 +875,13 @@ impl<'a> Checks<'a> {
         }
         let duplicates = backend::duplicate_member_names(value);
         if duplicates.len() != 0 {
-            self.update_evidence(Rule::Obi01, Evidence::Violated);
+            self.update_evidence(Rule::Obi01, RuleStatus::Violated);
             self.truncated |=
                 duplicates.len() > self.limits.max_findings.saturating_sub(self.findings.len());
             for at in duplicates.take(self.limits.max_findings) {
                 self.mark_at(
                     Rule::Obi01,
-                    Evidence::Violated,
+                    RuleStatus::Violated,
                     at,
                     "duplicate-member",
                     "object repeats a decoded member name",
@@ -1057,7 +1057,7 @@ mod finding_identity_tests {
             let mut checks = Checks::new();
             checks.mark_at_fact(
                 Rule::Obi02,
-                Evidence::Violated,
+                RuleStatus::Violated,
                 value.view(),
                 "schema-mismatch",
                 "value violates the fixed normative schema",
@@ -1065,7 +1065,7 @@ mod finding_identity_tests {
             );
             let report = checks.finish();
             assert!(!report.findings_truncated);
-            assert_eq!(report.evidence["OBI-02"], Evidence::Violated);
+            assert_eq!(report.rules["OBI-02"], RuleStatus::Violated);
             assert_eq!(report.conclusion, Conformance::NonConformant);
             let [finding] = report.findings.as_slice() else {
                 panic!("every schema fact must retain one complete finding");
@@ -1104,7 +1104,7 @@ mod finding_identity_tests {
         checks.violation(Rule::Obi02, b, "test", "distinct");
         assert!(checks.truncated);
         assert_eq!(checks.retained_at.len(), 1);
-        assert_eq!(checks.finish().evidence["OBI-02"], Evidence::Violated);
+        assert_eq!(checks.finish().rules["OBI-02"], RuleStatus::Violated);
 
         let mut checks = Checks::new();
         for i in 0..MAX_FINDINGS {
@@ -1118,7 +1118,7 @@ mod finding_identity_tests {
         );
         checks.violation(Rule::Obi02, a, "test", "message 0");
         assert!(checks.truncated);
-        assert_eq!(checks.evidence[Rule::Obi02 as usize], Evidence::Violated);
+        assert_eq!(checks.evidence[Rule::Obi02 as usize], RuleStatus::Violated);
     }
 
     #[test]
@@ -1132,7 +1132,7 @@ mod finding_identity_tests {
         checks.violation(Rule::Obi02, nodes[0], "test", "same");
         checks.mark_at(
             Rule::Obi01,
-            Evidence::Inconclusive,
+            RuleStatus::Inconclusive,
             nodes[0],
             "test",
             "same",
@@ -1150,7 +1150,7 @@ mod finding_identity_tests {
             report.findings[0].location.as_ref().unwrap().byte_offset,
             report.findings[1].location.as_ref().unwrap().byte_offset
         );
-        assert_eq!(report.evidence["OBI-01"], Evidence::Violated);
+        assert_eq!(report.rules["OBI-01"], RuleStatus::Violated);
         assert!(!report.findings_truncated);
     }
 
@@ -1189,10 +1189,16 @@ mod finding_identity_tests {
         let a = value.get("a").unwrap();
         let mut checks = Checks::new();
         checks.violation(Rule::Obi01, a, "test", "violated");
-        checks.mark_at(Rule::Obi01, Evidence::Inconclusive, a, "test", "undecided");
+        checks.mark_at(
+            Rule::Obi01,
+            RuleStatus::Inconclusive,
+            a,
+            "test",
+            "undecided",
+        );
         checks.mark(
             Rule::Obi01,
-            Evidence::Inconclusive,
+            RuleStatus::Inconclusive,
             "test",
             None,
             "undecided",
@@ -1200,15 +1206,15 @@ mod finding_identity_tests {
         // An inconclusive result before a violation does not hide it either.
         checks.mark(
             Rule::Obi02,
-            Evidence::Inconclusive,
+            RuleStatus::Inconclusive,
             "test",
             None,
             "undecided",
         );
         checks.violation(Rule::Obi02, a, "test", "violated");
         let report = checks.finish();
-        assert_eq!(report.evidence["OBI-01"], Evidence::Violated);
-        assert_eq!(report.evidence["OBI-02"], Evidence::Violated);
+        assert_eq!(report.rules["OBI-01"], RuleStatus::Violated);
+        assert_eq!(report.rules["OBI-02"], RuleStatus::Violated);
         assert_eq!(report.conclusion, Conformance::NonConformant);
         assert_eq!(report.findings.len(), 5);
     }
@@ -1222,14 +1228,14 @@ mod finding_identity_tests {
         for location in [&first, &second, &first, &second] {
             checks.mark(
                 Rule::Obi01,
-                Evidence::Violated,
+                RuleStatus::Violated,
                 "value",
                 Some(location.clone()),
                 "same",
             );
         }
-        checks.mark(Rule::Obi01, Evidence::Violated, "value", None, "same");
-        checks.mark(Rule::Obi01, Evidence::Violated, "value", None, "same");
+        checks.mark(Rule::Obi01, RuleStatus::Violated, "value", None, "same");
+        checks.mark(Rule::Obi01, RuleStatus::Violated, "value", None, "same");
         let report = checks.finish();
         let locations: Vec<_> = report.findings.iter().map(|f| f.location.clone()).collect();
         assert_eq!(locations, [Some(first), Some(second), None]);
@@ -1241,7 +1247,7 @@ mod finding_identity_tests {
         for i in 0..MAX_FINDINGS {
             checks.mark(
                 Rule::Obi01,
-                Evidence::Violated,
+                RuleStatus::Violated,
                 "test",
                 None,
                 format!("distinct {i}"),
@@ -1250,7 +1256,7 @@ mod finding_identity_tests {
         assert!(!checks.truncated);
         checks.mark(
             Rule::Obi02,
-            Evidence::Inconclusive,
+            RuleStatus::Inconclusive,
             "test",
             None,
             "one more",
@@ -1260,7 +1266,7 @@ mod finding_identity_tests {
         assert_eq!(report.findings.len(), MAX_FINDINGS);
         assert!(report.findings_truncated);
         // The omitted finding's evidence still counts.
-        assert_eq!(report.evidence["OBI-02"], Evidence::Inconclusive);
+        assert_eq!(report.rules["OBI-02"], RuleStatus::Inconclusive);
     }
 
     #[test]
@@ -1272,7 +1278,7 @@ mod finding_identity_tests {
         for i in fixed_count..MAX_FINDINGS {
             checks.mark(
                 Rule::Obi01,
-                Evidence::Violated,
+                RuleStatus::Violated,
                 "padding",
                 None,
                 format!("distinct {i}"),
@@ -1281,6 +1287,6 @@ mod finding_identity_tests {
         checks.fixed(value.view(), Rule::Obi03, true);
         assert_eq!(checks.findings.len(), MAX_FINDINGS);
         assert!(!checks.truncated);
-        assert_eq!(checks.evidence[Rule::Obi03 as usize], Evidence::Violated);
+        assert_eq!(checks.evidence[Rule::Obi03 as usize], RuleStatus::Violated);
     }
 }

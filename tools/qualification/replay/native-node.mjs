@@ -61,7 +61,7 @@ function observe(request) {
         ? { uri: r.uri, absent: true }
         : { uri: r.uri, document: Buffer.from(r.documentBase64, "base64") },
     );
-  const result = sdk.assessNativeDraft(bytes, { resources });
+  const result = sdk.assessDocument(bytes, { resources });
   if (result.status === "version-refused")
     return {
       id,
@@ -71,7 +71,7 @@ function observe(request) {
     };
 
   const { assessment } = result;
-  const { conclusion, evidence, complete, contradiction } = assessment.report;
+  const { conclusion, rules, complete, contradiction } = assessment.report;
   let proof;
   try {
     assert.deepEqual(Buffer.from(assessment.toBytes()), bytes, id);
@@ -82,7 +82,7 @@ function observe(request) {
   }
   try {
     if (proof) {
-      assert.ok(proof.isNativeDraft, id);
+      assert.ok(proof.retainsNativeChains, id);
       assert.deepEqual(Buffer.from(proof.toBytes()), bytes, id);
     }
     const draft = {
@@ -94,7 +94,7 @@ function observe(request) {
         id,
         executed: true,
         outcome: conclusion,
-        rules: evidence,
+        rules,
         complete,
         contradiction,
         draft,

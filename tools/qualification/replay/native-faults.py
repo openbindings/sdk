@@ -81,7 +81,7 @@ def build(root):
 def check(spec, binary, receipt):
     cases, digest = GATE['load'](spec)
     docs = [case for case in cases if case['action'] == 'validate-document']
-    if digest != 'f8bdc9322f1abc17be77522dfc4cfdc11ecc1f7b34a33c13464ba8fbdd55e047' or len(docs) != 500:
+    if digest != 'feea3d43312204155c906d174429fe1cf5086bffe1abfc6c184fe9d1412b5d80' or len(docs) != 500:
         raise ValueError('Unexpected native corpus')
     results = {}
     with tempfile.TemporaryDirectory() as folder:

@@ -217,7 +217,7 @@ impl From<Cancelled> for PreparationFailure {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-/// Extensible cause of an unavailable schema verdict. Refusal is neither satisfaction nor failure; consumers should retain an unknown-cause fallback.
+/// Extensible cause of an unavailable schema verdict. Refusal is neither satisfaction nor failure; callers should retain an unknown-cause fallback.
 #[non_exhaustive]
 pub enum NoVerdictReason {
     /// The evaluator does not implement a required capability.

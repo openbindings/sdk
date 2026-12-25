@@ -1,7 +1,7 @@
 //! Report observer for draft replay. Compare the full public draft report
 //! independently of the qualification observer's smaller result vocabulary.
 use base64::{Engine, engine::general_purpose::STANDARD};
-use openbindings::native_draft as nd;
+use openbindings::native_references as nd;
 use serde_json::{Value, json};
 use std::io::{self, BufRead};
 
@@ -60,9 +60,9 @@ fn observe(request: &Value) -> Value {
         .map(|r| {
             let uri = r["uri"].as_str().unwrap().to_owned();
             if r["absent"] == true {
-                nd::Resource::Absent { uri }
+                nd::NativeResource::Absent { uri }
             } else {
-                nd::Resource::Present {
+                nd::NativeResource::Present {
                     uri,
                     bytes: bytes(r),
                 }
@@ -89,7 +89,7 @@ fn observe(request: &Value) -> Value {
         }
     }
     let proof = assessment.conformant().map(|p| {
-        assert!(p.is_native_draft());
+        assert!(p.retains_native_chains());
         assert_eq!(p.as_bytes(), input);
         inspect(&p)
     });

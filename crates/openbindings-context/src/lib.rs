@@ -1,4 +1,4 @@
-//! Exact context carriage shared by invocation, pulling and kind checking.
+//! Exact carriage of binding context (OpenBindings §3), shared by invocation, pulling and kind checking.
 #![doc = include_str!("../README.md")]
 #![warn(missing_docs)]
 use openbindings::{JsonObject, JsonStringRef, JsonValue};

@@ -443,7 +443,7 @@ A document finding's `status` describes its evidence, not an error severity.
 failure or necessarily the final aggregate status of its rule. `"violated"` records a violation and
 `"inconclusive"` records a check that could not be settled; `"not-applicable"`
 means an earlier prerequisite prevents the rule from applying. Use the report's
-`conclusion` and per-rule `evidence` for conformance, rather than treating every
+`conclusion` and `rules` for conformance, rather than treating every
 entry in `findings` as an error.
 
 Document findings use exact JSON Pointers and UTF-8 byte coordinates in the assessed revision.
@@ -581,13 +581,13 @@ preference.
 
 `references` reports what the proof needed besides `text`:
 
-- `draft`: the proof's `isNativeDraft`, true when it retains selection paths.
-  An explicit native-draft assessment always does; ordinary validation may
-  too, for example after local references. It does not mean registered
+- `retainsNativeChains`: the proof's own answer, true when it retains selection
+  paths. An explicit assessment always does; ordinary validation may
+  too, for example after local references. It does not mean supplied
   resources were used.
 - `used`: `usesNativeReferences`, some entry was reached through a native
   reference, local or external.
-- `resources`: each registered URI a selection chain reached, once, in no
+- `resources`: each supplied URI a selection chain reached, once, in no
   meaningful order.
 - `selfContained`: true only when every entry was found within `text` and
   every chain could be traced. It says nothing of JSON Schema references.

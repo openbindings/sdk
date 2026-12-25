@@ -12,7 +12,7 @@
  */
 import type { ConformantDocument } from "../document.js";
 import type { ExactJson } from "../json.js";
-import type { NativeDraftEntry } from "../native-draft.js";
+import type { NativeEntry } from "../assessment.js";
 import type { BindingRecord, InterfaceView } from "./document.js";
 import { checkJson } from "./exact-json.js";
 import { scannedJson, type Json } from "./json.js";
@@ -33,15 +33,15 @@ export interface ProvenBindingRecord extends BindingRecord {
  */
 export interface NativeReferences {
   /**
-   * The proof retains selection paths (`isNativeDraft`), so `chain` can trace its
-   * entries. An explicit native-draft assessment always does; ordinary validation
+   * The proof retains selection paths (as its own `retainsNativeChains` says), so `chain` can trace its
+   * entries. An explicit assessment always does; ordinary validation
    * may too, for example when it followed local references. It says nothing of
-   * registered resources: `resources` and `selfContained` report those.
+   * supplied resources: `resources` and `selfContained` report those.
    */
-  readonly draft: boolean;
+  readonly retainsNativeChains: boolean;
   /** Some entry was reached through a native reference, local or external (`usesNativeReferences`). */
   readonly used: boolean;
-  /** Each registered URI a selection chain reached, once. The order carries no meaning. */
+  /** Each supplied URI a selection chain reached, once. The order carries no meaning. */
   readonly resources: readonly string[];
   /**
    * True only when every effective entry was found within `text`: no hop left the
@@ -145,8 +145,8 @@ function namespace(proof: ConformantDocument): Map<string, string> {
 function entries(
   proof: ConformantDocument,
   operations: readonly string[],
-): NativeDraftEntry[] {
-  const all: NativeDraftEntry[] = [];
+): NativeEntry[] {
+  const all: NativeEntry[] = [];
   for (const key of operations) {
     all.push({ kind: "operation", key });
     for (const example of proof.examples(key) ?? [])
@@ -165,9 +165,9 @@ function nativeReferences(
   proof: ConformantDocument,
   operations: readonly string[],
 ): NativeReferences {
-  const draft = proof.isNativeDraft;
+  const retainsNativeChains = proof.retainsNativeChains;
   const used = proof.usesNativeReferences;
-  if (typeof draft !== "boolean" || typeof used !== "boolean")
+  if (typeof retainsNativeChains !== "boolean" || typeof used !== "boolean")
     invariant("reference flags are not booleans");
   const resources = new Set<string>();
   let traced = true;
@@ -176,8 +176,8 @@ function nativeReferences(
       // A chain borrows the proof; its sites are detached copies and nothing is acquired.
       const chain = proof.chain(entry);
       if (chain === undefined) {
-        // A compact by-value proof (isNativeDraft false) keeps no chains; ordinary validation has no registrations to reach.
-        if (draft) traced = false;
+        // A compact by-value proof (retainsNativeChains false) keeps no chains; ordinary validation has no supplied resources to reach.
+        if (retainsNativeChains) traced = false;
         continue;
       }
       if (chain.stop !== null) traced = false;
@@ -189,7 +189,7 @@ function nativeReferences(
     }
   }
   return Object.freeze({
-    draft,
+    retainsNativeChains,
     used,
     resources: Object.freeze([...resources]),
     selfContained: traced && resources.size === 0,

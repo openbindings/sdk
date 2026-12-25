@@ -114,7 +114,7 @@ export function diagnosticPolicyCases(sdk) {
       "nonconformant metadata cannot construct contracts",
     );
     check(
-      input.validate().report.evidence["OBI-05"] === "violated",
+      input.validate().report.rules["OBI-05"] === "violated",
       "alias ambiguity remains conformance evidence",
     );
     const validated = document({
@@ -271,7 +271,7 @@ export function diagnosticPolicyCases(sdk) {
         const validation = doc.validate();
         check(
           validation.status === "report" &&
-            validation.report.evidence["OBI-11"] === "violated",
+            validation.report.rules["OBI-11"] === "violated",
           "malformed reference rejects document before setup",
         );
         continue;

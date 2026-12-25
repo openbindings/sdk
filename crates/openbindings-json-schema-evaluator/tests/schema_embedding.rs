@@ -39,7 +39,7 @@ fn fixture(schema: &str, reference: &str, supplied: bool) -> (Document, External
     let doc = Document::parse(format!(r#"{{"openbindings":"0.2.0","schemas":{schemas},"operations":{{"op":{{"input":{{"$ref":{reference}}}}}}}}}"#)).unwrap();
     let validation = doc.validate().unwrap();
     if !supplied && schema.contains(r"\ud800") {
-        assert_eq!(validation.report().evidence["OBI-01"], Evidence::Violated);
+        assert_eq!(validation.report().rules["OBI-01"], RuleStatus::Violated);
         assert!(validation.conformant().is_none());
     } else {
         assert!(validation.conformant().is_some());

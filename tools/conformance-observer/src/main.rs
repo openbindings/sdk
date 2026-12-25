@@ -32,7 +32,7 @@ fn observe(request: &Value) -> String {
         match draft {
             Ok(observed) => {
                 out["outcome"] = json!(observed.conclusion);
-                out["rules"] = json!(observed.evidence);
+                out["rules"] = json!(observed.rules);
                 out["complete"] = json!(observed.complete());
                 out["contradiction"] = json!(observed.contradiction);
                 assert_eq!(
@@ -69,15 +69,15 @@ fn observe(request: &Value) -> String {
                 // Translate SDK vocabulary to the frozen conformance-observation protocol.
                 out["rules"] = json!(
                     report
-                        .evidence
+                        .rules
                         .iter()
-                        .map(|(rule, evidence)| {
+                        .map(|(rule, status)| {
                             (
                                 *rule,
-                                if *evidence == Evidence::Met {
+                                if *status == RuleStatus::Met {
                                     json!("satisfied")
                                 } else {
-                                    json!(evidence)
+                                    json!(status)
                                 },
                             )
                         })
@@ -90,6 +90,32 @@ fn observe(request: &Value) -> String {
                 out["refusal"] = json!(error);
             }
         },
+        "compare-bindings" => {
+            let proof = proof();
+            let pair = [0, 1].map(|i| {
+                let key = given["bindings"][i].as_str().unwrap();
+                proof.binding(key).expect("fixture binding must exist")
+            });
+            let [a, b] = &pair;
+            let stronger = match (a.preference(), b.preference()) {
+                _ if a.operation_key() != b.operation_key() => None,
+                (Some(x), Some(y)) if x > y => Some(a),
+                (Some(x), Some(y)) if x < y => Some(b),
+                _ => None,
+            };
+            if let Some(binding) = stronger {
+                out["outcome"] = json!("stronger");
+                out["bindingKey"] = json!(binding.key());
+            } else {
+                out["outcome"] = json!("no-order");
+            }
+            out["deprecatedKeys"] = json!(
+                pair.iter()
+                    .filter(|binding| binding.deprecated() == Some(true))
+                    .map(Binding::key)
+                    .collect::<Vec<_>>()
+            );
+        }
         // Supplemental §5.3 observation. No binding selection or execution.
         "compare-binding-preference" => {
             let proof = proof();
@@ -212,7 +238,7 @@ fn with_findings(out: Value, findings: &[Finding]) -> String {
     let rows: Vec<String> = findings
         .iter()
         .map(|finding| {
-            let status = if finding.status == Evidence::Met {
+            let status = if finding.status == RuleStatus::Met {
                 json!("satisfied")
             } else {
                 json!(finding.status)

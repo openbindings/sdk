@@ -4,7 +4,7 @@ use super::*;
 use native::Gap;
 
 pub(super) struct Findings {
-    pub(super) evidence: BTreeMap<&'static str, Evidence>,
+    pub(super) evidence: BTreeMap<&'static str, RuleStatus>,
     pub(super) contradiction: bool,
     pub(super) incomplete: bool,
     remaining: ValidationLimits,
@@ -24,7 +24,7 @@ impl Findings {
         Self {
             evidence: DOCUMENT_RULES
                 .into_iter()
-                .map(|id| (id, Evidence::Met))
+                .map(|id| (id, RuleStatus::Met))
                 .collect(),
             contradiction: false,
             incomplete: false,
@@ -49,10 +49,12 @@ impl Findings {
         }
         self
     }
-    pub(super) fn update(&mut self, rule: &'static str, status: Evidence) {
-        self.incomplete |= status == Evidence::Inconclusive;
+    pub(super) fn update(&mut self, rule: &'static str, status: RuleStatus) {
+        self.incomplete |= status == RuleStatus::Inconclusive;
         let current = self.evidence.get_mut(rule).expect("draft rule");
-        if status == Evidence::Violated || (*current == Evidence::Met && status != Evidence::Met) {
+        if status == RuleStatus::Violated
+            || (*current == RuleStatus::Met && status != RuleStatus::Met)
+        {
             *current = status;
         }
     }
@@ -90,7 +92,7 @@ impl Findings {
     fn at(
         &mut self,
         rule: Option<&'static str>,
-        status: Evidence,
+        status: RuleStatus,
         code: &'static str,
         message: &'static str,
         site: Origin<'_>,
@@ -128,7 +130,7 @@ impl Findings {
             "OBI-07" => ("unknown-source", "Expected a source key in the consumer."),
             _ => unreachable!("entry rules"),
         };
-        self.at(Some(rule), Evidence::Violated, code, message, site);
+        self.at(Some(rule), RuleStatus::Violated, code, message, site);
     }
     pub(super) fn impossible(
         &mut self,
@@ -137,7 +139,7 @@ impl Findings {
         site: Origin<'_>,
     ) {
         self.contradiction = true;
-        self.at(None, Evidence::Violated, code, message, site);
+        self.at(None, RuleStatus::Violated, code, message, site);
     }
     pub(super) fn checks<'a>(&mut self, uri: Option<&Arc<str>>) -> Checks<'a> {
         let mut checks = Checks::with_limits(self.remaining);
@@ -201,9 +203,9 @@ impl Findings {
     pub(super) fn input(&mut self, uri: Option<&str>, error: &InputError) {
         let limit = error.kind() == InputErrorKind::Limit;
         let status = if limit {
-            Evidence::Inconclusive
+            RuleStatus::Inconclusive
         } else {
-            Evidence::Violated
+            RuleStatus::Violated
         };
         self.update("OBI-01", status);
         if self.reserve(uri, None) {
@@ -266,7 +268,7 @@ impl Findings {
                 };
                 return self.at(
                     Some("OBI-01"),
-                    Evidence::Violated,
+                    RuleStatus::Violated,
                     code,
                     message,
                     Origin {
@@ -280,7 +282,7 @@ impl Findings {
                 // Selection already proved the violation, even when the caller
                 // keeps no diagnostics. Use the role's fixed schema for the
                 // exact keyword and operand, retaining the native stop code.
-                self.update("OBI-02", Evidence::Violated);
+                self.update("OBI-02", RuleStatus::Violated);
                 let shape = entry_shape(role);
                 let key = (at.uri.cloned(), backend::ref_id(at.value), shape as usize);
                 if self.reported.contains(&key) {
@@ -293,7 +295,7 @@ impl Findings {
                         self.pending.push((before, at.value.to_owned()));
                         self.diagnostics.push(api::Finding {
                             rule: Some("OBI-02"),
-                            status: Evidence::Violated,
+                            status: RuleStatus::Violated,
                             code: "expected-object",
                             message: message.into(),
                             uri: at.address().map(str::to_owned),
@@ -369,9 +371,9 @@ impl Findings {
                         );
                     }
                 };
-                return self.at(None, Evidence::Inconclusive, code, message, site);
+                return self.at(None, RuleStatus::Inconclusive, code, message, site);
             }
         };
-        self.at(Some(rule), Evidence::Violated, code, message, site);
+        self.at(Some(rule), RuleStatus::Violated, code, message, site);
     }
 }

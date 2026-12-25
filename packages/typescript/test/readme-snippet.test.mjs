@@ -76,10 +76,11 @@ test("browser bootstrap remains a single verbatim executable README block", () =
 });
 
 test("README guard rejects an example swallowed by the preceding shell fence", () => {
-  const changed = readme.replace(
-    "examples/first-use-node.mjs\n```",
-    "examples/first-use-node.mjs",
-  );
+  // Whatever that block holds: its closing fence is the last one before the example.
+  const example = readme.indexOf("```ts\n");
+  const fence = readme.lastIndexOf("\n```\n", example);
+  assert(fence > 0 && example > fence);
+  const changed = readme.slice(0, fence) + readme.slice(fence + "\n```".length);
   assert.notEqual(changed, readme);
   assert.throws(() => firstUseSnippet(changed));
 });

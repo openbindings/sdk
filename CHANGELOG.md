@@ -25,17 +25,44 @@
 
 - Use the same 16 rules for ordinary validation and explicit native reference
   assessment in Rust and TypeScript at
-  `fb14d9f6d3464ad6b910a1fa493f456f8f3298ad`. Names may contain any nonempty
+  `424df1ab89a2092d27be92c62ec532baa7e278ae`. Names may contain any nonempty
   text and aliases may repeat within one operation. Validate local references
   by default and preserve explicit transport refusals for proofs using them.
   Discovery adds `unsupported-native-references`.
 - Report completeness, joint contradictions and observations without an
-  individual rule. Keep diagnostic budgets shared. Replay all 650 current
+  individual rule. Keep diagnostic budgets shared. Replay all 662 current
   cases and preserve the 513 historical inputs with 20 revised expectations.
 - Align source pull locations and interface declarations with
   `13168988d9f8289c8ce4af4d0856b0beefd705c5`.
 
 ### Changed
+
+- Breaking: names follow the specification's words, in Rust and TypeScript
+  alike. No behavior and no error code changes.
+
+  | Rust, before | Rust, now |
+  | --- | --- |
+  | module `native_draft` | `native_references` |
+  | `Document::assess_native_draft` | `Document::assess` |
+  | `Resource`, `Resources` in that module | `NativeResource`, `NativeResources` |
+  | `ConformantDocument::is_native_draft` | `retains_native_chains` |
+  | `Evidence` | `RuleStatus` |
+  | `evidence` on reports | `rules` |
+  | `native_draft::SPEC_REVISION` | `APPLIED_SPEC_REVISION` |
+
+  | TypeScript, before | TypeScript, now |
+  | --- | --- |
+  | `assessNativeDraft` | `assessDocument` |
+  | `Document.assessNativeDraft` | `Document.assess` |
+  | `nativeDraftLimits` | `assessmentLimits` |
+  | `NativeDraftAssessment` | `Assessment` |
+  | `NativeDraftOptions`, `Limits`, `Result`, `Report`, `Finding` | `AssessmentOptions` and so on |
+  | `NativeDraftResource`, `Entry`, `Site`, `Chain` | `NativeResource` and so on |
+  | `ConformantDocument.isNativeDraft` | `retainsNativeChains` |
+  | `references.draft` of an interface view | `references.retainsNativeChains` |
+  | `Evidence` | `RuleStatus` |
+  | `evidence` on reports | `rules` |
+  | `NATIVE_DRAFT_REVISION` | `versionPolicy().appliedSpecRevision` |
 
 - Breaking: in Rust, only `InvocationInput::close` finishes a caller's input.
   Dropping the handle while input is still open now cancels the call: output

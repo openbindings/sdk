@@ -17,7 +17,7 @@ use std::{
 pub struct Header {
     /// Header name; lookup uses ASCII case-insensitive comparison.
     pub name: String,
-    /// Raw field value bytes; consumers choose an appropriate text-decoding/display policy.
+    /// Raw field value bytes; callers choose an appropriate text-decoding/display policy.
     pub value: Vec<u8>,
 }
 impl Header {
