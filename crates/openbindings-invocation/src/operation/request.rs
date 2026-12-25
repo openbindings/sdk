@@ -33,7 +33,7 @@ pub struct OperationRequest {
     pub context: Option<Context>,
 }
 impl OperationRequest {
-    /// Address an operation name or alias without choosing among its bindings.
+    /// Address an operation key or alias without choosing among its bindings.
     pub fn operation(interface: ConformantDocument, name: impl Into<String>) -> Self {
         Self {
             interface,

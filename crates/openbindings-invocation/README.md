@@ -23,7 +23,7 @@ declarations. The kind of the binding's source governs its meaning. A request ca
 leave it out. Some bindings cannot proceed without it, and others use none. The SDK chooses no
 async runtime, registry, transport, credential store or retry policy.
 
-In-process requests retain the complete proof, including any draft native
+In-process requests retain the complete proof, including any native
 references. The current opening payload carries only the authored interface.
 Call `to_json` before starting a transport. Both request encoders and binding
 Serde serialization refuse native hops, including local fragments, before

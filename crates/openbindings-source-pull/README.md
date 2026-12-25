@@ -15,7 +15,7 @@ A report is a producer claim, not proof of live availability or fidelity.
 
 Checked pulls and `PullResult::validate_for` return
 `PullValidationError::UnsupportedNativeReferences` for a proof that uses
-draft native references. The checked caller stops before provider work.
+native references. The checked caller stops before provider work.
 A report addresses entries in one authored document and cannot assign edits
 to shared targets or other owners. Keep the original proof and its resources.
 

@@ -437,7 +437,7 @@ test("the view, its records and lists are frozen, detached and hold no SDK owner
 });
 
 test("effective references: local hops stay self-contained, registered ones are listed, never flattened", () => {
-  // retainsNativeChains reports retained selection paths, which the pinned rules keep for local hops.
+  // retainsNativeChains reports retained native reference chains, which the pinned rules keep for local hops.
   const localProof = pinned(LOCAL);
   assert.equal(localProof.retainsNativeChains, true);
   assert.equal(localProof.usesNativeReferences, true);

@@ -99,9 +99,10 @@ The role crates export the pinned operation keys for authoring aliases and
 | `openbindings-source-pull` | `PULL_SOURCE` |
 | `openbindings-invocation` | `INVOKE_BINDING`, `PREFLIGHT_BINDING` |
 
-Each string is the full `openbindings.<interface>.<operation>` key. An operation
-that carries a published name as its key or alias claims correspondence with
-the operation that name identifies (§5.1). The claim does not verify behavior.
+Each string is the full `openbindings.<interface>.<operation>` key. A match
+alone makes no claim. When parties agree that using such a name adopts the
+operation it identifies, carrying the name as a key or alias claims
+correspondence with that operation (§5.1). The claim does not verify behavior.
 
 ## Exact documents and conformance
 

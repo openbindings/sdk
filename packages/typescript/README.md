@@ -611,7 +611,7 @@ schemas, never evaluates a challenge's schema and does not interpret binding
 data. Your binding invoker does that.
 
 `view.references` reports what the proof needed besides `text`. `retainsNativeChains` is the
-proof's own answer: it retains selection paths. An explicit
+proof's own answer: it retains native reference chains. An explicit
 assessment always does, and ordinary validation may too, for example after
 local references. `resources` lists the supplied URIs a selection reached,
 and `selfContained` is true only when every entry was found within the text. A

@@ -448,7 +448,7 @@ export class Document extends DocumentSnapshot {
       options === undefined ? undefined : validationOptions(options),
     );
   }
-  /** Assess this parsed consumer using the unreleased native-reference draft. The returned assessment owns its snapshot independently. */
+  /** Assess this parsed consumer against supplied native resources. The returned assessment owns its snapshot independently. */
   assess(options: AssessmentOptions = {}): AssessmentResult {
     editableRaw(this);
     return assessWith(options, (raw) => raw.assessDocument(editableRaw(this)));
@@ -581,7 +581,7 @@ let assessDocument: (
   limits?: ValidationLimits,
 ) => DocumentValidationResult;
 
-/** Retained proof for one immutable snapshot whose normative OBI rules were established. Obtain via validateDocument(), Document.validate() or an explicit draft assessment. Preparation remains evaluator-dependent. It shares read-only inspection and deterministic disposal, without inheriting Document or its setters. */
+/** Retained proof for one immutable snapshot whose normative OBI rules were established. Obtain via validateDocument(), Document.validate() or an explicit assessment. Preparation remains evaluator-dependent. It shares read-only inspection and deterministic disposal, without inheriting Document or its setters. */
 export class ConformantDocument extends DocumentSnapshot {
   declare private readonly conformantDocumentBrand: void;
   private constructor(raw: wasm.WasmConformantDocument, token: symbol) {
@@ -635,7 +635,7 @@ export class ConformantDocument extends DocumentSnapshot {
       }
     };
   }
-  /** True when this proof retains selection paths, including direct entries for explicit assessments. */
+  /** True when this proof retains native reference chains, including direct entries for explicit assessments. */
   get retainsNativeChains(): boolean {
     return sdkCall(() => conformantRaw(this).retainsNativeChains());
   }
@@ -647,7 +647,7 @@ export class ConformantDocument extends DocumentSnapshot {
   retainedBytes(): number {
     return sdkCall(() => conformantRaw(this).retainedBytes());
   }
-  /** Borrow a draft selection chain by consumer key. Undefined for an unknown entry or a compact by-value proof. */
+  /** Borrow a native reference chain by consumer key. Undefined for an unknown entry or a compact by-value proof. */
   chain(entry: NativeEntry): NativeChain | undefined {
     return nativeChain(() => conformantRaw(this), entry);
   }

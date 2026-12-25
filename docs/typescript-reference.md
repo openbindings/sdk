@@ -581,14 +581,14 @@ preference.
 
 `references` reports what the proof needed besides `text`:
 
-- `retainsNativeChains`: the proof's own answer, true when it retains selection
-  paths. An explicit assessment always does; ordinary validation may
+- `retainsNativeChains`: the proof's own answer, true when it retains native
+  reference chains. An explicit assessment always does; ordinary validation may
   too, for example after local references. It does not mean supplied
   resources were used.
 - `used`: `usesNativeReferences`, some entry was reached through a native
   reference, local or external.
-- `resources`: each supplied URI a selection chain reached, once, in no
-  meaningful order.
+- `resources`: each supplied URI a native reference chain reached, once, in
+  no meaningful order.
 - `selfContained`: true only when every entry was found within `text` and
   every chain could be traced. It says nothing of JSON Schema references.
 
