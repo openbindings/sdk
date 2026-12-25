@@ -4,3 +4,27 @@ yanked = "deny"
 # Exceptions must use { id = "RUSTSEC-YYYY-NNNN", reason = "..." } with a
 # written justification. Bare IDs and crate/version ignores are not permitted.
 ignore = []
+
+# The licenses our dependencies really have. Another one needs a decision first.
+# Of a choice, one allowed license is enough. Our own unpublished crates are left out.
+[licenses]
+version = 2
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Zlib",
+]
+private = { ignore = true }
+
+# Code comes from crates.io only.
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+required-git-spec = "rev"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

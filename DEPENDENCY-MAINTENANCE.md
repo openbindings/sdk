@@ -191,10 +191,11 @@ platform's sources first with `cargo fetch --locked`.
 ## Advisory policy
 
 The required `advisories` job in [CI](.github/workflows/ci.yml) runs
-`cargo deny --workspace --all-features --locked check advisories` on pull requests
+`cargo deny --workspace --all-features --locked check advisories licenses sources` on pull requests
 and pushes to `main`. It checks the workspace lockfile, including optional native
 TLS dependencies. Vulnerabilities fail cargo-deny's advisory check; [deny.toml](deny.toml)
-also denies yanked versions. The aggregate `ci` check requires this job to pass.
+also denies yanked versions, licenses it does not list, and code from anywhere but
+crates.io. The aggregate `ci` check requires this job to pass.
 
 There are no ignored advisories. Any exception must identify a RustSec advisory
 and include a written justification in an `{ id = "...", reason = "..." } entry.
