@@ -559,7 +559,7 @@ package; nothing here describes a released API. Its values are `Invocation`,
 `preflightBinding`, `RemoteOperationInvoker`, `serveOperationInvoker` and
 `servePreflight`. The [TypeScript guide](../packages/typescript/README.md#invocation-candidate)
 walks through real use with a tested example, which is
-[invocation-example.test.mjs](../packages/typescript/test/invocation-example.test.mjs).
+[invocation-example.mts](../packages/typescript/test/invocation-example.mts).
 
 ### Proof and view
 

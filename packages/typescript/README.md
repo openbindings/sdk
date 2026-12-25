@@ -20,32 +20,21 @@ settings.
 ## First useful result
 
 This `0.2.0-alpha.1` package is unpublished, and registry releases use the legacy
-API. If you have the finished archive, `openbindings-sdk-0.2.0-alpha.1.tgz`, install
-it in your project and run the packaged Node example:
+API. Install the archive, `openbindings-sdk-0.2.0-alpha.1.tgz`, in your project and
+run the packaged Node example:
 
 ```sh
 npm install path/to/openbindings-sdk-0.2.0-alpha.1.tgz
 node node_modules/@openbindings/sdk/examples/first-use-node.mjs
 ```
 
-It needs Node `^22.23.0 || ^24.17.0 || >=26.2.0`. To build the archive yourself, use
-a checkout of this repository with Rust 1.99.0 and its `wasm32-unknown-unknown`
-target, and wasm-bindgen-cli 0.2.129.
-The `./http-discovery` client sets this range for the whole package. It needs
+It needs Node `^22.23.0 || ^24.17.0 || >=26.2.0` and no Rust toolchain. The
+`./http-discovery` client sets this range for the whole package. It needs
 Node's bundled undici to reject truncated chunked responses. Outside HTTP
 discovery, only the shared Wasm initializer calls `fetch`. Node reads the default
-asset from disk. [Source replay](https://github.com/openbindings/sdk/blob/main/docs/REPLAY.md)
-
-```sh
-cd packages/typescript
-npm ci --ignore-scripts
-npm run build:wasm
-npm run build
-npm pack --ignore-scripts
-```
-
-`npm pack` writes `openbindings-sdk-0.2.0-alpha.1.tgz` in `packages/typescript`.
-Install it as above.
+asset from disk. If you have no archive,
+[Build the npm archive](https://github.com/openbindings/sdk/blob/main/docs/REPLAY.md#build-the-npm-archive)
+shows how to make one from the SDK's source.
 
 The same workflow in TypeScript initializes the engine, validates a document,
 resolves an alias and checks two values:
@@ -407,12 +396,12 @@ to proceed, and others use none.
 
 This example proves a document, routes an alias locally, delegates the same
 call to a serving host, cancels a third attempt explicitly and keeps every
-value exact. It is `packages/typescript/test/invocation-example.test.mjs` in
-the SDK checkout, which runs it through the package entries and checks that
-this block matches it byte for byte. Its `pipe` is a synthetic in-memory
+value exact. It is `packages/typescript/test/invocation-example.mts` in the
+SDK checkout, whose tests compile it with `strict`, run it through the package
+entries and check that this block matches it byte for byte. Its `pipe` is a synthetic in-memory
 carrier standing in for a transport adapter; it is not a transport.
 
-```js
+```ts
 import { initialize, validateDocument } from "@openbindings/sdk";
 import {
   COMPLETE,
@@ -421,6 +410,12 @@ import {
   RemoteOperationInvoker,
   interfaceView,
   serveOperationInvoker,
+  type BindingInvoker,
+  type CanActOnKind,
+  type Connect,
+  type InterfaceView,
+  type OperationAddress,
+  type OperationInvoker,
 } from "@openbindings/sdk/invocation";
 
 const KIND = "example.echo@1";
@@ -438,7 +433,7 @@ const DOCUMENT = `{
 }`;
 
 /** Prove `text` under admission limits and adapt the proof. The view is detached, so the proof is released at once. */
-function viewOf(text) {
+function viewOf(text: string) {
   const checked = validateDocument(text, {
     limits: { maxBytes: 1 << 20, maxNodes: 100_000 },
   });
@@ -451,13 +446,13 @@ function viewOf(text) {
 }
 
 /** Binding invoker for KIND: sends the binding's and its source's exact data, then echoes each input. */
-const echo = {
+const echo: BindingInvoker & CanActOnKind = {
   canActOn: (kind) => kind === KIND,
   handlePreflight: async () => ({ kind: "answer", challenge: null }),
   async handleInvoke(request, io) {
     const record = request.interface.binding(request.binding);
-    await io.send(record.data);
-    await io.send(record.sourceData);
+    if (record?.data) await io.send(record.data);
+    if (record?.sourceData) await io.send(record.sourceData);
     for (let value; (value = await io.receive()) !== undefined; )
       await io.send(value);
     return COMPLETE;
@@ -466,18 +461,18 @@ const echo = {
 
 /** One direction of a synthetic in-memory exchange. A test double, not a transport. */
 function pipe() {
-  const items = [];
-  const waiters = [];
+  const items: string[] = [];
+  const waiters: ((item: string | undefined) => void)[] = [];
   let closed = false;
   return {
-    write: async (item) => {
+    write: async (item: string): Promise<"accepted" | "closed"> => {
       if (closed) return "closed";
       const waiter = waiters.shift();
       if (waiter) waiter(item);
       else items.push(item);
       return "accepted";
     },
-    read: async () =>
+    read: async (): Promise<string | undefined> =>
       items.length > 0
         ? items.shift()
         : closed
@@ -491,7 +486,10 @@ function pipe() {
 }
 
 /** Each attempt gets its own serving host over two pipes; a real Connect adapts a WebSocket, stream or port. */
-function connectTo(invoker, exchanges) {
+function connectTo(
+  invoker: OperationInvoker,
+  exchanges: Promise<unknown>[],
+): Connect {
   return () => {
     const inbound = pipe();
     const outbound = pipe();
@@ -523,7 +521,12 @@ function connectTo(invoker, exchanges) {
 }
 
 /** Run one attempt to its terminal. Reading output drives the provider. */
-async function call(invoker, view, address, value) {
+async function call(
+  invoker: OperationInvoker,
+  view: InterfaceView,
+  address: OperationAddress,
+  value: Json,
+) {
   const admission = invoker.invoke({
     interface: view,
     address,
@@ -535,8 +538,8 @@ async function call(invoker, view, address, value) {
     // "accepted" is local acceptance, not delivery. One value fits the default inputCapacity before any read.
     await input.send(value);
     input.close();
-    let binding;
-    const values = [];
+    let binding: string | undefined;
+    const values: string[] = [];
     for (let frame; (frame = await output.next()) !== undefined; ) {
       binding ??= frame.binding;
       if (frame.event.kind === "output") values.push(frame.event.value.text);
@@ -545,7 +548,7 @@ async function call(invoker, view, address, value) {
     return {
       binding,
       values,
-      status: outcome.kind === "complete" ? "complete" : outcome.error.code,
+      status: outcome?.kind === "error" ? outcome.error.code : outcome?.kind,
       evidence: control.diagnostic(),
     };
   } finally {
@@ -558,14 +561,14 @@ async function example() {
   const view = viewOf(DOCUMENT);
   if (view === undefined) throw new Error("not conformant");
   // An alias, routed by kind: "echo.mine" is the only binding `echo` can act on.
-  const address = { kind: "operation", name: "repeat" };
+  const address: OperationAddress = { kind: "operation", name: "repeat" };
   const value = Json.of("[9007199254740993, -0, 1.00]");
   const echoes = new DefaultOperationInvoker(echo);
   const local = await call(echoes, view, address, value);
 
   // A delegate sends `view.text` only: delegate when the text alone yields the same entries.
   if (!view.references.selfContained) throw new Error("not self-contained");
-  const exchanges = [];
+  const exchanges: Promise<unknown>[] = [];
   const remote = new RemoteOperationInvoker({
     connect: connectTo(echoes, exchanges),
   });
@@ -583,7 +586,7 @@ async function example() {
   control.cancel();
   const last = await output.next();
   const cancelled = {
-    status: last.event.error.code,
+    status: last?.event.kind === "error" ? last.event.error.code : undefined,
     undelivered: control.undeliveredInputs(),
   };
 

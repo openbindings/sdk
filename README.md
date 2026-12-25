@@ -7,8 +7,8 @@ same Rust engine through WebAssembly.
 
 The packages are an unpublished `0.2.0-alpha.1` working draft. Depend on a
 checkout of this repository as [first use in Rust](docs/rust-first-use.md) shows,
-or build the TypeScript archive as its [guide](packages/typescript/README.md)
-shows. Registry releases of `@openbindings/sdk` belong to the legacy
+or [build the TypeScript archive](docs/REPLAY.md#build-the-npm-archive) and
+install it as its [guide](packages/typescript/README.md) shows. Registry releases of `@openbindings/sdk` belong to the legacy
 implementation; see [current integration boundaries](docs/migration.md) when
 selecting a dependency.
 

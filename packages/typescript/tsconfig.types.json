@@ -6,5 +6,9 @@
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true
   },
-  "include": ["test/api.types.ts", "test/reference.types.ts"]
+  "include": [
+    "test/api.types.ts",
+    "test/reference.types.ts",
+    "test/invocation-example.mts"
+  ]
 }

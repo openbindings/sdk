@@ -17,7 +17,7 @@ import type { BindingRecord, InterfaceView } from "./document.js";
 import { checkJson } from "./exact-json.js";
 import { scannedJson, type Json } from "./json.js";
 
-/** A `BindingRecord` that also carries its source's exact data. */
+/** A `BindingRecord` that always says what data its source has. */
 export interface ProvenBindingRecord extends BindingRecord {
   /** Exact data of the binding's source, absent when the source has none. JSON null is a value. */
   readonly sourceData: Json | undefined;
