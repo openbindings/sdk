@@ -639,6 +639,24 @@ async fn a_response_this_side_cannot_read_is_its_own_failure() {
             );
         }
     }
+    // In a stream nothing counts the messages, so half of one would look like success.
+    for half in [
+        &[0, 0, 0, 0, 0, 0, 0][..],
+        &[0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 8],
+    ] {
+        let (addr, _) = peer(grpc(Then::Trailers(half, ok))).await;
+        let events = all(watch(addr, WAIT)).await;
+        assert!(
+            matches!(
+                events.as_slice(),
+                [
+                    Event::Output(_),
+                    Event::Failed(Failure::Local(LocalFailure::ResponseMalformed))
+                ]
+            ),
+            "{half:?} in a stream: {events:?}"
+        );
+    }
     // Bytes that are no `StockLevel`.
     let unread = &[0, 0, 0, 0, 1, 0xff];
     let (addr, _) = peer(grpc(Then::Trailers(unread, ok))).await;
@@ -755,16 +773,21 @@ fn elapsed(events: &[Event]) -> bool {
     )
 }
 
-/// The events of one server-streaming call that nobody reads until its deadline is over.
-async fn read_late(addr: SocketAddr) -> Vec<Event> {
+/// One server-streaming call.
+fn watch(addr: SocketAddr, deadline: Duration) -> Outputs {
     let document = document(EMBEDDED, addr);
     let binding =
         GrpcBinding::resolve(&document.binding("watch.rpc").expect("binding")).expect("resolves");
-    let grant = Grant::new(addr, SHORT).expect("grant");
+    let grant = Grant::new(addr, deadline).expect("grant");
     let Interaction::ServerStreaming(call) = binding.authorize(&grant).expect("authorized") else {
         panic!("Watch is server-streaming");
     };
-    let outputs = call.start(None).expect("dispatched");
+    call.start(None).expect("dispatched")
+}
+
+/// The events of one that nobody reads until its deadline is over.
+async fn read_late(addr: SocketAddr) -> Vec<Event> {
+    let outputs = watch(addr, SHORT);
     tokio::time::sleep(2 * SHORT).await;
     all(outputs).await
 }

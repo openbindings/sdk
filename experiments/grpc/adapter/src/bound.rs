@@ -94,7 +94,7 @@ struct Seen {
     status: Option<(Code, Option<ServerText>)>,
     /// Why there is none.
     missing: Option<NoStatus>,
-    /// The body does not follow gRPC's framing, or ended inside a message.
+    /// The body does not follow gRPC's framing.
     broken: bool,
 }
 
@@ -127,7 +127,8 @@ impl Observed {
         }
     }
 
-    /// As [`Self::end`], when tonic reported an error, so the end is not a success.
+    /// As [`Self::end`], when tonic reported an error, so the end is not a success. Only tonic
+    /// says that a body ended inside a message, and only since 0.14.10 also before trailers.
     pub(crate) fn failure(&self, yielded: usize) -> End {
         match self.end(yielded) {
             End::Completed => End::Malformed,
@@ -316,11 +317,10 @@ where
                         cx.waker().wake_by_ref();
                         return Poll::Pending;
                     }
-                } else if let Some(trailers) = frame.trailers_mut() {
-                    if !this.prefixes.observed.read(trailers, true) {
-                        this.missing(NoStatus::Missing);
-                    }
-                    this.prefixes.ended();
+                } else if let Some(trailers) = frame.trailers_mut()
+                    && !this.prefixes.observed.read(trailers, true)
+                {
+                    this.missing(NoStatus::Missing);
                 }
                 Some(Ok(frame))
             }
@@ -331,7 +331,6 @@ where
             }
             None => {
                 this.missing(NoStatus::Missing);
-                this.prefixes.ended();
                 None
             }
         })
@@ -440,13 +439,6 @@ impl Prefixes {
             index: self.accepted,
         });
         self.done = true;
-    }
-
-    /// The body is over. Bytes of an unfinished message make it a broken one.
-    fn ended(&self) {
-        if self.filled > 0 || self.remaining > 0 {
-            self.observed.lock().broken = true;
-        }
     }
 }
 

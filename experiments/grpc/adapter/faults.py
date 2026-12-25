@@ -199,8 +199,8 @@ FAULTS = [
         ['--test', 'outcomes'],
         'a_response_this_side_cannot_read_is_its_own_failure',
         'src/bound.rs',
-        '            self.observed.lock().broken = true;\n        }\n    }',
-        '        }\n    }',
+        '            End::Completed => End::Malformed,\n            end => end,\n',
+        '            end => end,\n',
     ),
     # a limit of this side's library is blamed on the server
     Fault(
@@ -1286,7 +1286,8 @@ FAULTS = [
         'names_that_are_too_long_together_are_not_covered',
         'src/limits.rs',
         'const MAX_NAMES: usize = 64 * 1024 * 1024;',
-        'const MAX_NAMES: usize = usize::MAX;',
+        # Half of it, since a constant beside it is twice this one.
+        'const MAX_NAMES: usize = usize::MAX / 2;',
     ),
     # a text the parser has no numbers for reads like a fault of the text
     Fault(
