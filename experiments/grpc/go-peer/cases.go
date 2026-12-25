@@ -52,8 +52,9 @@ import (
 //	{"same": {"path": P, "a": HEX, "b": HEX}}   two requests of the method with this path
 //
 // Stdout: ready, then conn, open, message, halfClose, reset, goaway, connEnd, reflection,
-// asked, received, same and bye, as they come from the client, and resets where the server
-// resets a stream itself. Stdin's end stops the server.
+// asked, received, same and bye, as they come from the client, resets where the server
+// resets a stream itself, and cut with the system's number for each RPC whose connection
+// ended in an error. Stdin's end stops the server.
 
 // plan is the first line of stdin.
 type plan struct {
@@ -359,6 +360,7 @@ func (c *caseConn) serve() {
 	for {
 		frame, err := c.framer.ReadFrame()
 		if err != nil {
+			c.cut(errno(err))
 			return
 		}
 		switch frame := frame.(type) {
@@ -392,6 +394,17 @@ func (c *caseConn) serve() {
 			}
 		case *http2.GoAwayFrame:
 			tell("goaway", map[string]any{"code": frame.ErrCode.String()})
+		}
+	}
+}
+
+func (c *caseConn) cut(number int) {
+	if number == 0 {
+		return
+	}
+	for _, stream := range c.streams {
+		if stream.version == "" {
+			tell("cut", map[string]any{"stream": stream.id, "errno": number})
 		}
 	}
 }

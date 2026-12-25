@@ -5,7 +5,8 @@
 // Stdout carries one event per line, as tab-separated key=value fields:
 //
 //	ready     addr, go, grpc, descriptors (the FileDescriptorSet as ProtoJSON)
-//	conn      a connection was accepted; connend: it ended
+//	conn      a connection was accepted
+//	connend   error, errno: reading from it ended, with the system's number or 0
 //	call      id, method, authority, keys, trial, bin, script, left_ms
 //	in, out   id, n, seq, size, text: one message received, or handed to grpc-go
 //	eof       id, n: the client's half-close was read
@@ -51,6 +52,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -574,6 +576,15 @@ func (l *countedListener) Accept() (net.Conn, error) {
 	return counted, nil
 }
 
+// errno is the system's number for why reading from a connection ended, and 0 for a plain end.
+func errno(err error) int {
+	var number syscall.Errno
+	if errors.As(err, &number) {
+		return int(number)
+	}
+	return 0
+}
+
 type countedConn struct {
 	net.Conn
 	ended sync.Once
@@ -583,7 +594,7 @@ func (c *countedConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	read.Add(int64(n))
 	if err != nil {
-		c.ended.Do(func() { line("event=connend", kv("error", err)) })
+		c.ended.Do(func() { line("event=connend", kv("error", err), kv("errno", errno(err))) })
 	}
 	return n, err
 }

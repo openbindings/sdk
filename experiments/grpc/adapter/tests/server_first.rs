@@ -284,10 +284,15 @@ impl Peer {
         bounded(self.ends.recv()).await.expect("peer running")
     }
     /// Demands output until the peer holds the RPC open with its greeting unsent.
+    /// The headers of [`Script::HoldGreeting`] have arrived then, so the peer is silent.
     async fn demand_until_held(&self, outputs: &mut Outputs) {
+        let held = async {
+            bounded(self.records.held.notified()).await;
+            settle().await;
+        };
         tokio::select! {
             event = outputs.next() => panic!("nothing is sent while held, got {event:?}"),
-            () = bounded(self.records.held.notified()) => {}
+            () = held => {}
         }
     }
     /// Lets the held exchange greet.

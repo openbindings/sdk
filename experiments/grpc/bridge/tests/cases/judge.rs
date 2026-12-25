@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::{
     case::{Case, Message, Rpc},
+    peer::cut_off,
     server::Server,
 };
 
@@ -18,6 +19,9 @@ pub struct Seen<'a> {
     /// The outcome with which the case lets the call end before its last steps.
     pub early: Option<&'a str>,
 }
+
+/// Cases in which the server sends on after the message that ends the call.
+const STILL_SENDING: [&str; 1] = ["G-321"];
 
 /// The names the protocol itself puts among a request's headers.
 const PROTOCOL: [&str; 5] = [
@@ -72,6 +76,7 @@ pub async fn judge(case: &Case, seen: &Seen<'_>, server: &mut Server) -> Vec<Str
             }
             if let Some(cancelled) = rpc.cancelled
                 && (last.reset == Some("CANCEL")) != cancelled
+                && !(cancelled && last.reset.is_none() && dropped(case, last.cut))
             {
                 wrong.push(format!("cancelled: {:?}", last.reset));
             }
@@ -104,6 +109,14 @@ fn declined(seen: &Seen<'_>, server: &Server) -> Vec<String> {
         wrong.push("a connection was made".into());
     }
     wrong
+}
+
+/// The server was still sending when the call was given up, and Windows may have dropped the
+/// reset with the connection (`cut_off`). Only one case has such a server.
+fn dropped(case: &Case, cut: i64) -> bool {
+    let cut = cut_off::kind(i32::try_from(cut).expect("an error number"));
+    STILL_SENDING.contains(&case.id.as_str())
+        && cut_off::dropped(&format!("the reset of {}", case.id), cut)
 }
 
 fn outcome(case: &Case, seen: &Seen<'_>, wrong: &mut Vec<String>) {

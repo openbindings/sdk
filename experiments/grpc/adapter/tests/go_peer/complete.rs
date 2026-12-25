@@ -210,17 +210,40 @@ async fn too_many_tiny_messages_end_the_call_of_a_slow_caller_and_say_why() {
     sleep(Duration::from_millis(1500)).await;
     let (values, ended) = rest(&mut outputs).await;
     let log = peer.finish().await;
-    let goaway: Vec<_> = log.events("goaway").map(|record| &record["code"]).collect();
-    println!(
-        "caller: {} more values, {ended:?}; its GOAWAY: {goaway:?}",
-        values.len()
-    );
+    println!("caller: {} more values, {ended:?}", values.len());
     assert_eq!(ended, no_status(NoStatus::OwnLimit));
-    assert_eq!(goaway, ["ENHANCE_YOUR_CALM"]);
+    log.assert_last_word("goaway", "ENHANCE_YOUR_CALM");
     let last = u32::try_from(values.len()).expect("few") + 1;
     assert!((10_000..12_000).contains(&last), "{last}");
     assert!(values.into_iter().eq(2..=last));
     assert_eq!(log.calls(), [MANY]);
+}
+
+/// What the test above lets pass: no GOAWAY, only on Windows and only with a connection that
+/// was cut off. 10053 and 10054 are WSAECONNABORTED and WSAECONNRESET, 10060 is a timeout.
+#[test]
+fn only_windows_may_drop_a_last_word_and_only_with_the_connection() {
+    const CALM: &str = "ENHANCE_YOUR_CALM";
+    let record = |event: &str, key: &str, value: &str| {
+        let fields = [("event", event), (key, value)];
+        (fields.map(|(key, value)| (key.to_owned(), value.to_owned()))).into()
+    };
+    for (codes, errno, elsewhere, on_windows) in [
+        (&[CALM][..], "0", true, true),
+        (&[CALM], "10053", true, true),
+        (&[], "10053", false, true),
+        (&[], "10054", false, true),
+        (&[], "10060", false, false),
+        (&[], "0", false, false),
+        (&["NO_ERROR"], "10053", false, false),
+        (&["NO_ERROR", CALM], "10053", false, false),
+        (&[CALM, CALM], "0", false, false),
+    ] {
+        let goaways = codes.iter().map(|code| record("goaway", "code", code));
+        let log = Log(goaways.chain([record("connend", "errno", errno)]).collect());
+        let passes = [false, true].map(|windows| log.last_word(windows, "goaway", CALM));
+        assert_eq!(passes, [elsewhere, on_windows], "{codes:?}, {errno}");
+    }
 }
 
 /// The same when this side ends the call over an input it cannot send.

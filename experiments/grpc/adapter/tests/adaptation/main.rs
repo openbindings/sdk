@@ -4,6 +4,8 @@
 //! limits, streams nobody reads, and how a host supplies the evaluator.
 //! The server listens on 127.0.0.1 and records what really arrived.
 mod beyond;
+#[path = "../cut_off/mod.rs"]
+mod cut_off;
 mod peer;
 
 use std::{

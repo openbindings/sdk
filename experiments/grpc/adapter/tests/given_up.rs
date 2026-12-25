@@ -25,6 +25,9 @@ use tokio::{
 };
 use tonic::codegen::http::{HeaderMap, HeaderValue, Response};
 
+#[path = "cut_off/mod.rs"]
+mod cut_off;
+
 const EMBEDDED: &str = include_str!("fixtures/stock.obi.json");
 /// The bound on every wait here, far below the long deadline.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -165,22 +168,36 @@ struct Peer {
     addr: SocketAddr,
     /// Fires when the answer is sent.
     answered: oneshot::Receiver<()>,
-    /// Every end of either side, once the connection is closed.
-    ends: oneshot::Receiver<Vec<(Side, End)>>,
+    /// What was seen, once the connection is closed.
+    seen: oneshot::Receiver<Seen>,
+}
+
+struct Seen {
+    /// Every end of either side.
+    ends: Vec<(Side, End)>,
+    /// How reading from the client ended, `None` for a plain end.
+    cut: Option<io::ErrorKind>,
+}
+
+impl Seen {
+    /// Every end of the input side.
+    fn input(&self) -> Vec<End> {
+        let input = self.ends.iter().filter(|(side, _)| *side == Side::Client);
+        input.map(|(_, end)| *end).collect()
+    }
+    /// The input side ended with one reset, or nothing of it was seen because the client gave
+    /// up while the answer was on its way ([`cut_off`]).
+    fn given_up(&self) -> bool {
+        let input = self.input();
+        input == [CANCEL] || input.is_empty() && cut_off::dropped("a reset", self.cut)
+    }
 }
 
 impl Peer {
-    /// Every end of the stream, and whose it is.
-    async fn both(self) -> Vec<(Side, End)> {
-        (timeout(PATIENCE, self.ends).await)
+    async fn seen(self) -> Seen {
+        (timeout(PATIENCE, self.seen).await)
             .expect("the connection is given up")
             .expect("the peer runs")
-    }
-    /// Every end of the input side.
-    async fn ends(self) -> Vec<End> {
-        let both = self.both().await.into_iter();
-        both.filter_map(|(side, end)| (side == Side::Client).then_some(end))
-            .collect()
     }
 }
 
@@ -189,7 +206,7 @@ async fn peer(answer: Answer) -> Peer {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
     let addr = listener.local_addr().expect("address");
     let (sent, answered) = oneshot::channel();
-    let (gone, ends) = oneshot::channel();
+    let (gone, seen) = oneshot::channel();
     tokio::spawn(async move {
         let (socket, _) = listener.accept().await.expect("a connection");
         let wire = Arc::new(Mutex::new(Wire::default()));
@@ -231,16 +248,22 @@ async fn peer(answer: Answer) -> Peer {
             drop((request, respond, stream));
         });
         // Runs the connection, until the client closes it.
-        while let Some(Ok(_)) = connection.accept().await {}
+        let cut = loop {
+            match connection.accept().await {
+                Some(Ok(_)) => {}
+                Some(Err(end)) => break end.get_io().map(io::Error::kind),
+                None => break None,
+            }
+        };
         drop(over);
         rpc.await.expect("no panic");
         let ends = std::mem::take(&mut wire.lock().expect("no panic").ends);
-        let _ = gone.send(ends);
+        let _ = gone.send(Seen { ends, cut });
     });
     Peer {
         addr,
         answered,
-        ends,
+        seen,
     }
 }
 
@@ -290,8 +313,8 @@ async fn last(outputs: &mut Outputs) -> Event {
     }
 }
 
-/// The ends of the input side of a call that is given up when the peer has answered so far.
-async fn given_up(answer: Answer, way: Way) -> Vec<End> {
+/// What the peer sees of a call that is given up when it has answered so far.
+async fn given_up(answer: Answer, way: Way) -> Seen {
     let mut peer = peer(answer).await;
     let deadline = if way == Way::Deadline { SHORT } else { LONG };
     let (mut inputs, mut outputs) = start(peer.addr, deadline);
@@ -331,16 +354,22 @@ async fn given_up(answer: Answer, way: Way) -> Vec<End> {
         assert!(right, "{answer:?}, {way:?}: {end:?}");
     }
     drop(outputs);
-    let ends = peer.ends().await;
+    let seen = peer.seen().await;
     drop(held);
-    ends
+    seen
 }
 
 async fn every_way(ways: &[Way]) {
     for answer in [Answer::Nothing, Answer::Headers, Answer::Note] {
         for &way in ways {
-            let ends = given_up(answer, way).await;
-            assert_eq!(ends, [CANCEL], "{answer:?}, {way:?}");
+            let seen = given_up(answer, way).await;
+            let (input, cut) = (seen.input(), seen.cut);
+            // The caller has the note, so the peer is silent by then.
+            let right = match answer {
+                Answer::Note => input == [CANCEL],
+                _ => seen.given_up(),
+            };
+            assert!(right, "{answer:?}, {way:?}: {input:?}, {cut:?}");
         }
     }
 }
@@ -371,8 +400,7 @@ async fn an_answer_does_not_finish_an_input_that_is_still_open() {
     inputs.send(&first).await.expect("sent");
     let end = last(&mut outputs).await;
     assert!(matches!(end, Event::Completed), "{end:?}");
-    let ends = peer.ends().await;
-    assert_eq!(ends, [CANCEL]);
+    assert_eq!(peer.seen().await.input(), [CANCEL]);
 }
 
 /// A stream the server has reset takes no more frames, no reset either (RFC 9113, 5.1). So a
@@ -399,8 +427,7 @@ async fn a_call_the_server_refused_first_gets_no_reset_of_ours() {
             );
         }
         drop(outputs);
-        let ends = peer.ends().await;
-        assert_eq!(ends, [], "dropped: {dropped}");
+        assert_eq!(peer.seen().await.input(), [], "dropped: {dropped}");
     }
 }
 
@@ -428,7 +455,7 @@ async fn both_at_once(rounds: u32, runtime: &str) {
             "{end:?}"
         );
         drop(outputs);
-        let both = peer.both().await;
+        let both = peer.seen().await.ends;
         let refused = (Side::Server, End::Reset(h2::Reason::REFUSED_STREAM.into()));
         let ours = (Side::Client, CANCEL);
         match both.as_slice() {
@@ -471,6 +498,6 @@ async fn an_input_the_caller_closed_is_finished_on_the_wire() {
     let quiet = timeout(SHORT, outputs.next()).await;
     assert!(quiet.is_err(), "{quiet:?}");
     drop(outputs);
-    let ends = peer.ends().await;
+    let ends = peer.seen().await.input();
     assert_eq!(ends.first(), Some(&End::Finished), "{ends:?}");
 }

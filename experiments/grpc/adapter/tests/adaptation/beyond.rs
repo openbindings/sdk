@@ -16,7 +16,7 @@ use tokio::{net::TcpListener, time::timeout};
 
 use crate::{
     Jsonata, LONG, PATIENCE, content, document, evaluating, json,
-    peer::{Peer, Step},
+    peer::{Peer, Seen, Step},
 };
 
 /// `t.v1.S` over `M { string s = 1; }`: `U` unary, `W` server-streaming, `B` bidirectional.
@@ -136,7 +136,7 @@ async fn an_evaluation_without_end_is_stopped_and_fails() {
             !said.contains("again") && !said.contains("secret"),
             "{said}"
         );
-        peer.until("the reset", |seen| seen.reset.is_some()).await;
+        peer.until("the reset", Seen::given_up).await;
     }
 }
 
@@ -236,7 +236,7 @@ async fn an_endless_stream_without_a_value_ends_at_the_deadline_or_when_cancelle
             "{end:?}"
         );
         assert!(evaluator.evaluations() > 1, "each message by itself");
-        peer.until("the reset", |seen| seen.reset.is_some()).await;
+        peer.until("the reset", Seen::given_up).await;
     }
 }
 

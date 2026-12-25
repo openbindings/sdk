@@ -1,5 +1,5 @@
 //! The server: it does what it is told and records what really arrived.
-use std::{future::poll_fn, net::SocketAddr};
+use std::{future::poll_fn, io, net::SocketAddr};
 
 use h2::{Reason, SendStream};
 use prost::bytes::Bytes;
@@ -10,7 +10,7 @@ use tokio::{
 };
 use tonic::codegen::http::{HeaderMap, HeaderValue, Request, Response};
 
-use crate::PATIENCE;
+use crate::{PATIENCE, cut_off::dropped};
 
 /// What the server does next on the RPC.
 pub enum Step {
@@ -28,8 +28,24 @@ pub struct Seen {
     pub messages: Vec<Vec<u8>>,
     pub half_closed: bool,
     pub reset: Option<Reason>,
+    /// The connection ended so that a reset may have been dropped (`cut_off`).
+    dropped: bool,
     /// Response messages handed to HTTP/2.
     pub sent: usize,
+}
+
+impl Seen {
+    fn ended(&mut self, reset: Result<Reason, h2::Error>) {
+        match reset {
+            Ok(reason) => self.reset = Some(reason),
+            Err(end) => self.dropped = dropped("a reset", end.get_io().map(io::Error::kind)),
+        }
+    }
+
+    /// The client gave the call up while this server was still sending.
+    pub fn given_up(&self) -> bool {
+        self.reset.is_some() || self.dropped
+    }
 }
 
 pub struct Peer {
@@ -114,7 +130,7 @@ async fn answer(
                 Some(stream) => stream.poll_reset(cx),
                 None => respond.poll_reset(cx),
             }) => {
-                log.send_modify(|seen| seen.reset = reset.ok());
+                log.send_modify(|seen| seen.ended(reset));
                 return;
             }
         };
@@ -139,7 +155,7 @@ async fn answer(
                         let more = poll_fn(|cx| stream.poll_capacity(cx)).await;
                         if !matches!(more, Some(Ok(_))) {
                             let reset = poll_fn(|cx| stream.poll_reset(cx)).await;
-                            log.send_modify(|seen| seen.reset = reset.ok());
+                            log.send_modify(|seen| seen.ended(reset));
                             return;
                         }
                     }

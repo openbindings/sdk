@@ -155,6 +155,7 @@ impl Server {
                     messages: Vec::new(),
                     half_closed: false,
                     reset: None,
+                    cut: 0,
                     rest: 0,
                 });
             } else if let Some(open) = all.last_mut()
@@ -167,6 +168,7 @@ impl Server {
                         open.rest = event["rest"].as_u64().expect("a number");
                     }
                     Some("reset") => open.reset = event["code"].as_str(),
+                    Some("cut") => open.cut = event["errno"].as_i64().expect("a number"),
                     _ => {}
                 }
             }
@@ -204,6 +206,8 @@ pub struct Opened<'a> {
     pub messages: Vec<&'a Value>,
     pub half_closed: bool,
     pub reset: Option<&'a str>,
+    /// The system's number for the error in which its connection ended, or 0.
+    pub cut: i64,
     /// Octets after the last whole message.
     pub rest: u64,
 }

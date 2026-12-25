@@ -10,13 +10,16 @@
 #![allow(dead_code)]
 use std::{
     collections::HashMap,
-    io::{BufRead as _, BufReader, Write as _},
+    io::{BufRead as _, BufReader, ErrorKind, Write as _},
     net::SocketAddr,
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::OnceLock,
     time::Duration,
 };
+
+#[path = "../cut_off/mod.rs"]
+pub mod cut_off;
 
 use grpc_kind_trial::{
     Bidirectional, ClientStreaming, Event, Failure, Grant, GrpcBinding, Inputs, Interaction,
@@ -459,6 +462,35 @@ impl Log {
         self.events("call")
             .map(|record| record["method"].as_str())
             .collect()
+    }
+
+    /// Our side's last word to the peer was `event` (`goaway` or `rst`) with `code`, and it
+    /// closed while the peer was still sending ([`cut_off`]).
+    #[track_caller]
+    pub fn assert_last_word(&self, event: &str, code: &str) {
+        let codes: Vec<_> = self.events(event).map(|record| &record["code"]).collect();
+        let end = self.end_of_only_connection();
+        assert!(
+            self.last_word(cfg!(windows), event, code),
+            "{event}: {codes:?}, then {end:?}"
+        );
+        if codes.is_empty() {
+            cut_off::say(code);
+        }
+    }
+
+    pub fn last_word(&self, windows: bool, event: &str, code: &str) -> bool {
+        let codes: Vec<_> = self.events(event).map(|record| &record["code"]).collect();
+        codes == [code]
+            || codes.is_empty() && cut_off::dropped_on(windows, self.end_of_only_connection())
+    }
+
+    /// How the peer's reading from its only connection ended, `None` for a plain end.
+    pub fn end_of_only_connection(&self) -> Option<ErrorKind> {
+        let mut ends = self.events("connend");
+        let end = ends.next().expect("the connection ended");
+        assert!(ends.next().is_none(), "more than one connection ended");
+        cut_off::kind(end["errno"].parse().expect("a number"))
     }
 
     /// The numbers of the messages the handler received (`in`) or sent (`out`).
