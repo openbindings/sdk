@@ -43,27 +43,31 @@ archive and source-identity checks and [API reference](api-reference.md) for ren
 On pull requests and pushes to `main`, the [CI workflow](../.github/workflows/ci.yml)
 also runs the workspace advisory check with all features and the locked graph.
 Vulnerabilities and yanked versions fail the `advisories` job, which is required
-by the aggregate `ci` check alongside the `native`, `package`, `browser`,
-`node-floors`, `wasm-reproducibility` and `msrv` jobs.
+by the aggregate `ci` check alongside the `native`, `package`,
+`wasm-reproducibility` and `msrv` jobs.
 See [advisory policy](../DEPENDENCY-MAINTENANCE.md#advisory-policy) for the local
 command and the required advisory ID and reason for every exception. This check
 needs network access; `tools/verify-advisory-policy.py --self-test` checks only
 the repository policy offline.
 
-The `package` job builds the Wasm and TypeScript package, runs its archive and
-Wasm qualification and the TypeScript tests on Node 22.23.0, and hands
-`packages/typescript/dist` to the `browser` and `node-floors` jobs. The
-`node-floors` job runs the TypeScript tests on that build at the other
-supported lines' floors, Node 24.17.0 and 26.2.0.
-The `browser` job runs the Chromium and WebKit replay and judges inside Microsoft's
-Playwright image, which already contains the browsers and their system packages,
-so CI installs no browser dependencies. The image is pinned by its
-multi-architecture index digest at the `playwright-core` version in
-`packages/typescript/package-lock.json`. The job's first check fails when the
-Playwright release the image records, or the tag the workflow declares, differs
-from the lock. When the lock changes `playwright-core`, update the tag and digest
-together; `docker buildx imagetools inspect mcr.microsoft.com/playwright:v<version>-noble`
+The `package` job builds the Wasm and TypeScript package and runs its archive and
+Wasm qualification and the TypeScript tests on Node 22.23.0. It then puts that
+build into clean copies of the sources and, on the same machine, tests it in
+Chromium and WebKit and at the other supported lines' floors, Node 24.17.0 and
+26.2.0. The browsers run inside Microsoft's Playwright image, which already
+contains them and their system packages, so CI installs no browser dependencies.
+The image is pinned by its multi-architecture index digest at the
+`playwright-core` version in `packages/typescript/package-lock.json`. A check
+fails when the Playwright release the image records, or the tag the workflow
+declares, differs from the lock. When the lock changes `playwright-core`, update
+the tag and digest together;
+`docker buildx imagetools inspect mcr.microsoft.com/playwright:v<version>-noble`
 prints the index digest.
+
+Workflows upload only test results, logs, measurements and the inputs that made a
+fuzz target fail. They never upload a built package, program, archive or website:
+artifacts of a public repository are downloads. A job that needs a build makes it
+or runs where it was made.
 
 Hash tables must never use input-chosen content as keys, including content hashes
 and tuples containing text or bytes. Use ordered maps, ordered sets or sorted
