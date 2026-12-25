@@ -1104,7 +1104,7 @@ mod finding_identity_tests {
         checks.violation(Rule::Obi02, b, "test", "distinct");
         assert!(checks.truncated);
         assert_eq!(checks.retained_at.len(), 1);
-        assert_eq!(checks.finish().evidence["OBI-02"], RuleStatus::Violated);
+        assert_eq!(checks.finish().rules["OBI-02"], RuleStatus::Violated);
 
         let mut checks = Checks::new();
         for i in 0..MAX_FINDINGS {

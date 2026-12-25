@@ -443,7 +443,7 @@ A document finding's `status` describes its evidence, not an error severity.
 failure or necessarily the final aggregate status of its rule. `"violated"` records a violation and
 `"inconclusive"` records a check that could not be settled; `"not-applicable"`
 means an earlier prerequisite prevents the rule from applying. Use the report's
-`conclusion` and per-rule `evidence` for conformance, rather than treating every
+`conclusion` and `rules` for conformance, rather than treating every
 entry in `findings` as an error.
 
 Document findings use exact JSON Pointers and UTF-8 byte coordinates in the assessed revision.

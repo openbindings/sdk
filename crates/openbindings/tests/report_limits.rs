@@ -150,7 +150,7 @@ fn validation_count_can_be_raised_or_zero_without_changing_any_rule_evidence() {
             limits.max_findings = count;
             limits
         });
-        assert_eq!(actual.evidence, baseline.evidence);
+        assert_eq!(actual.rules, baseline.rules);
         assert_eq!(actual.conclusion, Conformance::NonConformant);
         assert_eq!(actual.findings.len(), count);
         assert_eq!(actual.findings_truncated, count < 4200);
@@ -184,7 +184,7 @@ fn validation_pointer_allowance_keeps_exact_locations_and_independent_evidence()
         let mut limits = ValidationLimits::default();
         limits.max_pointer_bytes = max_pointer_bytes;
         let actual = report(&document, limits);
-        assert_eq!(actual.evidence, baseline.evidence);
+        assert_eq!(actual.rules, baseline.rules);
         assert_eq!(actual.conclusion, baseline.conclusion);
         assert_eq!(actual.findings_truncated, max_pointer_bytes < bytes);
         assert_eq!(
