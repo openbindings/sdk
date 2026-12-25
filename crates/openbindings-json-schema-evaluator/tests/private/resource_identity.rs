@@ -384,8 +384,8 @@ fn duplicate_contained_resource_owners_refuse_document_admission() {
     );
     let supplied = resources(&[(U, json!(true))]);
     assert_eq!(
-        doc.validate().unwrap().report().evidence["OBI-13"],
-        Evidence::Violated
+        doc.validate().unwrap().report().rules["OBI-13"],
+        RuleStatus::Violated
     );
     assert!(doc.validate().unwrap().conformant().is_none());
     unresolved_identity(&doc, &supplied, "/operations/lookup/input/$ref");
@@ -669,7 +669,7 @@ fn obi13_exact_contained_host_spelling_selects_the_matching_schema() {
         json!({"$ref":"https://case.example.invalid/schema"}),
     );
     let validation = doc.validate().unwrap();
-    assert_eq!(validation.report().evidence["OBI-13"], Evidence::Met);
+    assert_eq!(validation.report().rules["OBI-13"], RuleStatus::Met);
     verdicts(
         &ready(&conformant(&doc), &ExternalSchemas::default(), "op"),
         &[("2", "satisfies"), (r#""x""#, "fails")],
@@ -771,7 +771,7 @@ fn missing_fragments_in_the_selected_owner_do_not_use_shadowed_content() {
     ] {
         let doc = one(owner(), json!({keyword:format!("{U}#{fragment}")}));
         let validation = doc.validate().unwrap();
-        assert_eq!(validation.report().evidence["OBI-12"], Evidence::Violated);
+        assert_eq!(validation.report().rules["OBI-12"], RuleStatus::Violated);
         assert!(validation.conformant().is_none());
         assert!(matches!(
             reference(&doc, &supplied, &format!("/operations/op/input/{keyword}")),
@@ -953,7 +953,7 @@ fn user_claims_to_standard_schema_names_cannot_replace_trusted_assessment() {
         );
         let supplied = resources(&[(uri, json!(true))]);
         let validation = doc.validate().unwrap();
-        assert_eq!(validation.report().evidence["OBI-10"], Evidence::Violated);
+        assert_eq!(validation.report().rules["OBI-10"], RuleStatus::Violated);
         assert!(validation.conformant().is_none());
         let valid = one(
             json!({"E":{"$id":uri,"type":"integer"}}),
@@ -965,13 +965,13 @@ fn user_claims_to_standard_schema_names_cannot_replace_trusted_assessment() {
         );
         helpers_ready(&valid, &supplied, "op");
         assert_eq!(
-            doc.validate().unwrap().report().evidence["OBI-10"],
-            Evidence::Violated
+            doc.validate().unwrap().report().rules["OBI-10"],
+            RuleStatus::Violated
         );
         let malformed=Document::parse(json!({"openbindings":"0.2.0","operations":{},"unexpected":true,"schemas":{"E":{"$id":uri}}}).to_string()).unwrap();
         assert_eq!(
-            malformed.validate().unwrap().report().evidence["OBI-02"],
-            Evidence::Violated
+            malformed.validate().unwrap().report().rules["OBI-02"],
+            RuleStatus::Violated
         );
     }
     // Without a contained owner, supplied claims on a packaged identity conflict.
@@ -1201,7 +1201,7 @@ fn invalid_or_unsupported_selected_owners_do_not_use_shadowed_content() {
         let doc = one(json!({"E":schema}), json!({"$ref":U}));
         let supplied = resources(&[(U, json!(true))]);
         let validation = doc.validate().unwrap();
-        assert_eq!(validation.report().evidence[rule], Evidence::Violated);
+        assert_eq!(validation.report().rules[rule], RuleStatus::Violated);
         assert!(validation.conformant().is_none());
         located(
             &doc,
@@ -1265,7 +1265,7 @@ fn unused_resource_peer_conflicts_do_not_contaminate_other_selections() {
         );
         if contained_conflict {
             let validation = doc.validate().unwrap();
-            assert_eq!(validation.report().evidence["OBI-13"], Evidence::Violated);
+            assert_eq!(validation.report().rules["OBI-13"], RuleStatus::Violated);
             assert!(validation.conformant().is_none());
             unresolved_identity(&doc, &supplied, "/operations/conflict/input/$ref");
             continue;
@@ -1359,7 +1359,7 @@ fn collision_policy_matrix_used_and_unused() {
             );
             if origins == [Contained, Contained] {
                 let validation = doc.validate().unwrap();
-                assert_eq!(validation.report().evidence["OBI-13"], Evidence::Violated);
+                assert_eq!(validation.report().rules["OBI-13"], RuleStatus::Violated);
                 assert!(validation.conformant().is_none());
                 unresolved_identity(&doc, &supplied, "/operations/used/input/$ref");
                 continue;

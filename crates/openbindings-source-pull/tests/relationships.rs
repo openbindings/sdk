@@ -606,7 +606,7 @@ fn omitted_labels_name_input_entries_by_primary_key() {
 fn draft_locations_distinguish_entries_slots_and_literal_escapes() {
     let document = Document::parse(r#"{"openbindings":"0.2.0","operations":{"a":{},"a/input":{"input":true},"a~1input":{},"a%2Finput":{}},"sources":{"s":{"kind":"k"}}}"#).unwrap();
     let doc = document
-        .assess_native_draft(Vec::new(), Default::default())
+        .assess(Vec::new(), Default::default())
         .unwrap()
         .conformant()
         .unwrap();

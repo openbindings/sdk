@@ -33,7 +33,7 @@ fn dynamic_references_follow_each_paths_scope_through_reference_cycles() {
         let original = Document::parse(&case.document).unwrap();
         let document = if case.id == "OBP-02" {
             let report = original.validate().unwrap();
-            assert_eq!(report.report().evidence["OBI-14"], Evidence::Violated);
+            assert_eq!(report.report().rules["OBI-14"], RuleStatus::Violated);
             assert!(report.conformant().is_none());
             original
                 .edit(&[Edit::set(

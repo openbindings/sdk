@@ -12,7 +12,7 @@ fn observe(case: &Value) -> Value {
     let parsed = Document::parse(document.to_string()).unwrap();
     let validation = parsed.validate().unwrap();
     let Some(proof) = validation.conformant() else {
-        return json!({"stage":"admission","outcome":validation.report().conclusion,"evidence":validation.report().evidence});
+        return json!({"stage":"admission","outcome":validation.report().conclusion,"evidence":validation.report().rules});
     };
     let supplied =
         ExternalSchemas::new(case["resources"].as_array().into_iter().flatten().map(|r| {
@@ -146,7 +146,7 @@ fn defective_contained_references_are_admission_negatives_before_preparation() {
         );
         let document = Document::parse(source).unwrap();
         let checked = document.validate().unwrap();
-        assert_eq!(checked.report().evidence["OBI-12"], Evidence::Violated);
+        assert_eq!(checked.report().rules["OBI-12"], RuleStatus::Violated);
         assert!(checked.conformant().is_none());
     }
 }

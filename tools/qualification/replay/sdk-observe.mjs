@@ -39,7 +39,7 @@ export function observeWithProof(sdk, request, evaluator, proof) {
       return {
         ...output,
         outcome: assessment.report.conclusion,
-        rules: Object.fromEntries(Object.entries(assessment.report.evidence).map(([rule, evidence]) => [rule, evidence === "met" ? "satisfied" : evidence])),
+        rules: Object.fromEntries(Object.entries(assessment.report.rules).map(([rule, evidence]) => [rule, evidence === "met" ? "satisfied" : evidence])),
         findings: assessment.report.findings.map(finding => ({ ...finding, status: finding.status === "met" ? "satisfied" : finding.status, code: ((["OBI-06", "OBI-08"].includes(finding.rule) && finding.code === "unknown-operation") || (finding.rule === "OBI-07" && finding.code === "unknown-source")) ? "missing-target" : finding.code })),
       };
     }

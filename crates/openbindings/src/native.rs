@@ -17,7 +17,7 @@ use std::{
 mod tests;
 
 /// Evidence for a specific external URI in this snapshot. A failed fetch,
-/// missing registration or access refusal does not establish absence.
+/// resource that was not supplied or an access refusal does not establish absence.
 pub(crate) enum Resource {
     // A bounded registration keeps the exact bytes, including malformed
     // text. Never parse an unused representation just to register it.
@@ -46,11 +46,11 @@ pub(crate) struct Snapshot {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-/// An invalid set of native resource registrations.
+/// An invalid set of supplied native resources.
 pub enum RegistrationError {
     /// The key must be absolute and have no fragment.
     InvalidKey,
-    /// One exact key has more than one registration.
+    /// One exact key was supplied more than once.
     RepeatedKey,
 }
 
@@ -299,7 +299,7 @@ pub enum Violation {
 #[derive(Debug, PartialEq, Eq)]
 /// Missing evidence or a processing limit.
 pub enum Gap {
-    /// The resource has no registration.
+    /// The resource was not supplied.
     Unavailable,
     /// A JSON admission limit prevented parsing.
     AdmissionLimit,
@@ -307,7 +307,7 @@ pub enum Gap {
     HopLimit,
     /// The reference string exceeds the remaining byte allowance.
     ByteLimit,
-    /// The whole registration set was declined for size.
+    /// The whole supplied set was declined for size.
     ResourceLimit,
     /// The selected physical subtree exceeds the remaining work allowance.
     WorkLimit,

@@ -32,7 +32,7 @@ fn observe(request: &Value) -> String {
         match draft {
             Ok(observed) => {
                 out["outcome"] = json!(observed.conclusion);
-                out["rules"] = json!(observed.evidence);
+                out["rules"] = json!(observed.rules);
                 out["complete"] = json!(observed.complete());
                 out["contradiction"] = json!(observed.contradiction);
                 assert_eq!(
@@ -69,15 +69,15 @@ fn observe(request: &Value) -> String {
                 // Translate SDK vocabulary to the frozen conformance-observation protocol.
                 out["rules"] = json!(
                     report
-                        .evidence
+                        .rules
                         .iter()
-                        .map(|(rule, evidence)| {
+                        .map(|(rule, status)| {
                             (
                                 *rule,
-                                if *evidence == Evidence::Met {
+                                if *status == RuleStatus::Met {
                                     json!("satisfied")
                                 } else {
-                                    json!(evidence)
+                                    json!(status)
                                 },
                             )
                         })
@@ -212,7 +212,7 @@ fn with_findings(out: Value, findings: &[Finding]) -> String {
     let rows: Vec<String> = findings
         .iter()
         .map(|finding| {
-            let status = if finding.status == Evidence::Met {
+            let status = if finding.status == RuleStatus::Met {
                 json!("satisfied")
             } else {
                 json!(finding.status)

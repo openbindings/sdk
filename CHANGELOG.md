@@ -37,6 +37,33 @@
 
 ### Changed
 
+- Breaking: names follow the specification's words, in Rust and TypeScript
+  alike. No behavior and no error code changes.
+
+  | Rust, before | Rust, now |
+  | --- | --- |
+  | module `native_draft` | `native_references` |
+  | `Document::assess_native_draft` | `Document::assess` |
+  | `Resource`, `Resources` in that module | `NativeResource`, `NativeResources` |
+  | `ConformantDocument::is_native_draft` | `retains_native_chains` |
+  | `Evidence` | `RuleStatus` |
+  | `evidence` on reports | `rules` |
+  | `native_draft::SPEC_REVISION` | `APPLIED_SPEC_REVISION` |
+
+  | TypeScript, before | TypeScript, now |
+  | --- | --- |
+  | `assessNativeDraft` | `assessDocument` |
+  | `Document.assessNativeDraft` | `Document.assess` |
+  | `nativeDraftLimits` | `assessmentLimits` |
+  | `NativeDraftAssessment` | `Assessment` |
+  | `NativeDraftOptions`, `Limits`, `Result`, `Report`, `Finding` | `AssessmentOptions` and so on |
+  | `NativeDraftResource`, `Entry`, `Site`, `Chain` | `NativeResource` and so on |
+  | `ConformantDocument.isNativeDraft` | `retainsNativeChains` |
+  | `references.draft` of an interface view | `references.retainsNativeChains` |
+  | `Evidence` | `RuleStatus` |
+  | `evidence` on reports | `rules` |
+  | `NATIVE_DRAFT_REVISION` | `versionPolicy().appliedSpecRevision` |
+
 - Breaking: in Rust, only `InvocationInput::close` finishes a caller's input.
   Dropping the handle while input is still open now cancels the call: output
   ends with `ERR_CANCELLED`, the provider's cancellation token fires, and

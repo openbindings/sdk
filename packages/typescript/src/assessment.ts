@@ -1,4 +1,4 @@
-/** Explicit registration and chain inspection under the same document rules. */
+/** Document assessment (OpenBindings §10) with supplied native resources, and chain inspection. */
 import type * as wasm from "./wasm/core/openbindings_wasm.js";
 import { wasm as bridge, requireReady } from "./runtime.js";
 import { SdkError, decode, sdkCall, wasmCall } from "./diagnostics.js";
@@ -12,15 +12,12 @@ import { adoptConformant } from "./document.js";
 import type {
   Conformance,
   ConformantDocument,
-  Evidence,
+  RuleStatus,
   VersionRefusal,
 } from "./document.js";
 
-/** Exact specification revision applied by assessNativeDraft. */
-export const NATIVE_DRAFT_REVISION = "fb14d9f6d3464ad6b910a1fa493f456f8f3298ad";
-
-/** A fixed native registration. Omit unavailable URIs. These are separate from ExternalSchemas. */
-export type NativeDraftResource = {
+/** One supplied native resource. Omit unavailable URIs. These are separate from ExternalSchemas. */
+export type NativeResource = {
   /** Exact absolute URI with no fragment. */
   readonly uri: string;
 } & (
@@ -38,9 +35,9 @@ export type NativeDraftResource = {
     }
 );
 
-/** Nonnegative 32-bit draft allowances. Limits on findings affect presentation only. */
-export interface NativeDraftLimits {
-  /** Maximum number of registrations including confirmed absences. */
+/** Nonnegative 32-bit assessment allowances. Limits on findings affect presentation only. */
+export interface AssessmentLimits {
+  /** Maximum number of supplied resources including confirmed absences. */
   maxResources: number;
   /** Aggregate UTF-8 URI and representation bytes excluding the consumer. */
   maxResourceBytes: number;
@@ -57,19 +54,19 @@ export interface NativeDraftLimits {
 }
 
 /** Explicitly supplied local representations and assessment budgets. No fetching. */
-export interface NativeDraftOptions {
-  /** Ordered registrations. Duplicate or malformed admitted URIs throw SdkError. */
-  resources?: readonly NativeDraftResource[];
-  /** Omitted entries use nativeDraftLimits(). A set above either registration limit is unavailable as a whole. */
-  limits?: Partial<NativeDraftLimits>;
+export interface AssessmentOptions {
+  /** Supplied resources in order. Duplicate or malformed admitted URIs throw SdkError. */
+  resources?: readonly NativeResource[];
+  /** Omitted entries use assessmentLimits(). A set above either supply limit is unavailable as a whole. */
+  limits?: Partial<AssessmentLimits>;
 }
 
-/** A retained explanation. The evidence map and contradiction flag remain authoritative. */
-export interface NativeDraftFinding {
+/** A retained explanation. The `rules` map and contradiction flag remain authoritative. */
+export interface AssessmentFinding {
   /** Rule ID or null when no single rule is identified. */
   readonly rule: string | null;
-  /** Evidence at this occurrence. */
-  readonly status: Evidence;
+  /** The rule's status at this occurrence. */
+  readonly status: RuleStatus;
   /** Diagnostic category. */
   readonly code: string;
   /** Human-readable explanation. */
@@ -86,24 +83,24 @@ export interface NativeDraftFinding {
   readonly location: Readonly<SourceLocation> | null;
 }
 
-/** Detached immutable assessment for the local draft. No pinned release identity is implied. */
-export interface NativeDraftReport {
+/** Detached immutable assessment report. No pinned release identity is implied. */
+export interface AssessmentReport {
   /** Only conformant allows proof acquisition. */
   readonly conclusion: Conformance;
-  /** Per-rule evidence including OBI-15 and OBI-16. */
-  readonly evidence: Readonly<Record<string, Evidence>>;
+  /** Per-rule status including OBI-15 and OBI-16. */
+  readonly rules: Readonly<Record<string, RuleStatus>>;
   /** False if evidence is missing, even when known facts prove invalidity. */
   readonly complete: boolean;
   /** Whether combined requirements establish an impossibility. */
   readonly contradiction: boolean;
   /** Retained explanations, independent of per-rule evidence. */
-  readonly findings: readonly NativeDraftFinding[];
+  readonly findings: readonly AssessmentFinding[];
   /** Whether retention budgets omitted explanations. */
   readonly findingsTruncated: boolean;
 }
 
 /** Consumer keys, never aliases. Example chains start in the selected operation. */
-export type NativeDraftEntry =
+export type NativeEntry =
   | {
       /** Consumer map containing the entry. */
       readonly kind: "operation" | "source" | "binding" | "dependency";
@@ -120,15 +117,15 @@ export type NativeDraftEntry =
     };
 
 /** One detached occurrence in the original physical document. */
-export interface NativeDraftSite {
-  /** Exact registered URI or null for the consumer. */
+export interface NativeSite {
+  /** Exact supplied URI or null for the consumer. */
   readonly uri: string | null;
   /** Physical pointer and UTF-8 coordinates. */
   readonly location: Readonly<SourceLocation>;
 }
 
 /** Per-use chain. Site lookup borrows the assessment or proof that returned it. */
-export interface NativeDraftChain {
+export interface NativeChain {
   /** Number of physical sites including the original occurrence. */
   readonly length: number;
   /** Why selection stopped, or null on successful selection. */
@@ -139,26 +136,26 @@ export interface NativeDraftChain {
     readonly code: string;
   } | null;
   /** Resolve one zero-based index while the owner is live. Returns frozen metadata or undefined past the end. */
-  site(index: number): NativeDraftSite | undefined;
+  site(index: number): NativeSite | undefined;
 }
 
 /** Version applicability precedes model assessment. Dispose the assessed branch's owner. */
-export type NativeDraftResult =
+export type AssessmentResult =
   | {
       /** An assessment including partial or negative evidence. */
       status: "assessed";
       /** Independent owner for the snapshot. */
-      assessment: NativeDraftAssessment;
+      assessment: Assessment;
     }
   | {
-      /** This declaration is outside the draft's line. */
+      /** This declaration is outside the supported line. */
       status: "version-refused";
       /** Declared and supported version information. */
       refusal: Readonly<VersionRefusal>;
     };
 
 /** Fresh frozen defaults from the loaded Rust implementation. */
-export function nativeDraftLimits(): Readonly<NativeDraftLimits> {
+export function assessmentLimits(): Readonly<AssessmentLimits> {
   requireReady();
   const [
     maxResources,
@@ -168,7 +165,7 @@ export function nativeDraftLimits(): Readonly<NativeDraftLimits> {
     maxWorkBytes,
     maxFindings,
     maxPointerBytes,
-  ] = sdkCall(() => bridge.nativeDraftLimits());
+  ] = sdkCall(() => bridge.assessmentLimits());
   return Object.freeze({
     maxResources,
     maxResourceBytes,
@@ -193,60 +190,60 @@ type ChainOwner = wasm.WasmNativeAssessment | wasm.WasmConformantDocument;
 /** @internal */
 export function nativeChain(
   raw: () => ChainOwner,
-  entry: NativeDraftEntry,
-): NativeDraftChain | undefined {
+  entry: NativeEntry,
+): NativeChain | undefined {
   const { kind, key } = entry;
   const op = kind === "example" ? scalar(entry.operation) : "";
   scalar(kind);
   scalar(key);
   const read = (index?: number) =>
     sdkCall(() => raw().nativeChain(kind, key, op, index));
-  const info = decode<Omit<NativeDraftChain, "site"> | null>(read());
+  const info = decode<Omit<NativeChain, "site"> | null>(read());
   if (!info) return undefined;
   return frozen({
     ...info,
     site(index: number) {
       if (!Number.isSafeInteger(index) || index < 0 || index > 0xffffffff)
         throw new RangeError("Expected an unsigned 32-bit chain index.");
-      return frozen(decode<NativeDraftSite | null>(read(index))) ?? undefined;
+      return frozen(decode<NativeSite | null>(read(index))) ?? undefined;
     },
   });
 }
 
-function assessed(owner: NativeDraftAssessment): wasm.WasmNativeAssessment {
+function assessed(owner: Assessment): wasm.WasmNativeAssessment {
   const raw = handle<wasm.WasmNativeAssessment>(owner);
   if (!(raw instanceof bridge.WasmNativeAssessment))
-    throw new TypeError("Expected a draft assessment.");
+    throw new TypeError("Expected an assessment.");
   return raw;
 }
 
-const token = Symbol("native draft assessment");
+const token = Symbol("assessment");
 
-/** One immutable draft snapshot. Dispose independently of documents, proofs and schema owners. */
-export class NativeDraftAssessment extends Managed {
+/** One immutable assessment snapshot. Dispose independently of documents, proofs and schema owners. */
+export class Assessment extends Managed {
   private constructor(
     raw: wasm.WasmNativeAssessment,
     key: symbol,
     /** Detached, deeply frozen evidence. Remains readable after disposal. */
-    readonly report: NativeDraftReport,
+    readonly report: AssessmentReport,
   ) {
-    if (key !== token) throw new TypeError("Use assessNativeDraft().");
+    if (key !== token) throw new TypeError("Use assessDocument().");
     super(raw);
     Object.freeze(this);
   }
 
   /** @internal */
-  static fromRaw(raw: wasm.WasmNativeAssessment): NativeDraftResult {
+  static fromRaw(raw: wasm.WasmNativeAssessment): AssessmentResult {
     let transferred = false;
     try {
       const result = frozen(
         decode<
-          | Extract<NativeDraftResult, { status: "version-refused" }>
-          | { status: "assessed"; report: NativeDraftReport }
+          | Extract<AssessmentResult, { status: "version-refused" }>
+          | { status: "assessed"; report: AssessmentReport }
         >(wasmCall(() => raw.report())),
       );
       if (result.status === "version-refused") return result;
-      const assessment = new NativeDraftAssessment(raw, token, result.report);
+      const assessment = new Assessment(raw, token, result.report);
       transferred = true;
       return { status: "assessed", assessment };
     } finally {
@@ -265,7 +262,7 @@ export class NativeDraftAssessment extends Managed {
   }
 
   /** Borrow a chain for a known entry, even on a partial assessment. */
-  chain(entry: NativeDraftEntry): NativeDraftChain | undefined {
+  chain(entry: NativeEntry): NativeChain | undefined {
     return nativeChain(() => assessed(this), entry);
   }
 
@@ -323,11 +320,11 @@ function bytes(data: ExactInput): Uint8Array {
   return typeof data === "string" ? new TextEncoder().encode(data) : data;
 }
 
-function preflight(resources: unknown, limits: NativeDraftLimits) {
+function preflight(resources: unknown, limits: AssessmentLimits) {
   if (!Array.isArray(resources)) invalid();
   const count = resources.length;
   if (count > limits.maxResources) return undefined;
-  const set: NativeDraftResource[] = [];
+  const set: NativeResource[] = [];
   let remaining = limits.maxResourceBytes;
   for (let i = 0; i < count; i++) {
     const item = Object.getOwnPropertyDescriptor(resources, i);
@@ -366,15 +363,15 @@ function preflight(resources: unknown, limits: NativeDraftLimits) {
 
 /** @internal */
 export function assessWith(
-  options: NativeDraftOptions,
+  options: AssessmentOptions,
   run: (raw: wasm.WasmNativeInput) => wasm.WasmNativeAssessment,
-): NativeDraftResult {
+): AssessmentResult {
   requireReady();
   let resources: unknown = [],
     overrides: unknown;
   for (const [key, value] of optionEntries(
     options,
-    "Native draft options",
+    "Assessment options",
     "invalid-native-options",
   )) {
     if (key === "resources") resources = value === undefined ? [] : value;
@@ -382,11 +379,11 @@ export function assessWith(
     else
       throw new SdkError(
         "invalid-native-options",
-        "Unknown native draft option.",
+        "Unknown assessment option.",
       );
   }
   const limits = reportLimits(
-    nativeDraftLimits(),
+    assessmentLimits(),
     overrides,
     "invalid-native-limits",
   );
@@ -406,17 +403,17 @@ export function assessWith(
       if (r.absent) sdkCall(() => raw.absent(r.uri));
       else sdkCall(() => raw.present(r.uri, bytes(r.document)));
     }
-    return NativeDraftAssessment.fromRaw(sdkCall(() => run(raw)));
+    return Assessment.fromRaw(sdkCall(() => run(raw)));
   } finally {
     freeRaw(raw);
   }
 }
 
-/** Assess exact consumer bytes or scalar text against a fixed local native-reference snapshot. This explicitly selects the unreleased draft. Configuration errors throw SdkError. Bound consumer size before calling because even rejected input remains available. */
-export function assessNativeDraft(
+/** Assess exact consumer bytes or scalar text against a fixed local native-reference snapshot. Configuration errors throw SdkError. Bound consumer size before calling because even rejected input remains available. */
+export function assessDocument(
   consumer: ExactInput,
-  options: NativeDraftOptions = {},
-): NativeDraftResult {
+  options: AssessmentOptions = {},
+): AssessmentResult {
   requireReady();
   const data = input(consumer);
   return assessWith(options, (raw) => raw.assess(bytes(data)));

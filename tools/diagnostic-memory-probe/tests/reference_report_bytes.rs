@@ -221,7 +221,7 @@ fn unresolved_refusal_pointers_share_the_allowance() {
     assert!(
         validation.conformant().is_some(),
         "{:?}",
-        validation.report().evidence
+        validation.report().rules
     );
     let proof = validation.conformant().unwrap();
     for report in [document.references(), proof.document().references()] {

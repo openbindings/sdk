@@ -82,7 +82,7 @@ test("validation retention can exceed the default or be zero without changing ev
       const actual = document.validate({ limits: { maxFindings } });
       assert.equal(actual.status, "report");
       assert.equal(actual.report.conclusion, "non-conformant");
-      assert.deepEqual(actual.report.evidence, baseline.report.evidence);
+      assert.deepEqual(actual.report.rules, baseline.report.rules);
       assert.equal(actual.report.findings.length, maxFindings);
       assert.equal(actual.report.findingsTruncated, maxFindings < 4200);
     }
@@ -106,7 +106,7 @@ test("validation pointer retention charges exact UTF-8 bytes", () => {
     );
     for (const maxPointerBytes of [0, bytes - 1, bytes, 0xffffffff]) {
       const actual = document.validate({ limits: { maxPointerBytes } });
-      assert.deepEqual(actual.report.evidence, baseline.report.evidence);
+      assert.deepEqual(actual.report.rules, baseline.report.rules);
       assert.equal(actual.report.conclusion, baseline.report.conclusion);
       assert.equal(actual.report.findingsTruncated, maxPointerBytes < bytes);
       assert.equal(
@@ -137,7 +137,7 @@ test("zero finding retention preserves JSON failures and real conformance proofs
       });
       assert.equal(actual.status, expected.status);
       if (actual.status !== "version-refused") {
-        assert.deepEqual(actual.report.evidence, expected.report.evidence);
+        assert.deepEqual(actual.report.rules, expected.report.rules);
         assert.equal(actual.report.conclusion, expected.report.conclusion);
         assert.deepEqual(actual.report.findings, []);
         assert.equal(
@@ -198,7 +198,7 @@ test("validation pointer allowance can exceed the default", () => {
     const raised = document.validate({
       limits: { maxPointerBytes: 16 * 1024 * 1024 },
     });
-    assert.deepEqual(raised.report.evidence, baseline.report.evidence);
+    assert.deepEqual(raised.report.rules, baseline.report.rules);
     assert.equal(raised.report.conclusion, baseline.report.conclusion);
     assert.equal(raised.report.findings.length, 40);
     assert.equal(raised.report.findingsTruncated, false);
@@ -283,7 +283,7 @@ test("omitted validation limits keep the cached default bridge route", async () 
     const omitted = document.validate({
       limits: { maxFindings: 0, maxPointerBytes: 0 },
     });
-    assert.deepEqual(omitted.report.evidence, baseline.report.evidence);
+    assert.deepEqual(omitted.report.rules, baseline.report.rules);
     assert.deepEqual(omitted.report.findings, []);
     assert.equal(limited, 2);
     assert.deepEqual(document.validate({}), baseline);

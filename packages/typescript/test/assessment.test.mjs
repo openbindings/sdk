@@ -15,7 +15,7 @@ const encode = (text) => new TextEncoder().encode(text);
 const resources = (document) => [{ uri, document }];
 const disposed = { code: "disposed-handle" };
 function assess(bytes, resources = [], limits) {
-  const result = sdk.assessNativeDraft(bytes, { resources, limits });
+  const result = sdk.assessDocument(bytes, { resources, limits });
   assert.equal(result.status, "assessed");
   return result.assessment;
 }
@@ -27,12 +27,12 @@ test("identical bytes against distinct snapshots preserve literals, typed entrie
   const bytes = runInNewContext("new Uint8Array(data)", {
     data: encode("  " + valid + "\n"),
   });
-  const first = doc.assessNativeDraft({
+  const first = doc.assess({
     resources: resources(bytes),
   }).assessment;
   const retained = first.conformant();
   const proof = first.conformant();
-  assert.ok(proof.isNativeDraft && proof.usesNativeReferences);
+  assert.ok(proof.retainsNativeChains && proof.usesNativeReferences);
   const chain = proof.chain(source);
   assert.equal(chain.length, 2);
   assert.equal(chain.stop, null);
@@ -51,7 +51,7 @@ test("identical bytes against distinct snapshots preserve literals, typed entrie
   }, TypeError);
   const data = proof.sourceData("s");
   const literal = proof.value();
-  const later = doc.assessNativeDraft({
+  const later = doc.assess({
     resources: resources('{"kind":"second"}'),
   }).assessment;
   doc.dispose();
@@ -102,7 +102,7 @@ test("unknown, absent, null, malformed, missing, cyclic and inadmissible targets
     assert.equal(a.report.conclusion, rule ? "non-conformant" : "undetermined");
     assert.equal(a.report.complete, !!rule);
     assert.equal(
-      a.report.evidence[rule ?? "OBI-16"],
+      a.report.rules[rule ?? "OBI-16"],
       rule ? "violated" : "inconclusive",
     );
     const chain = a.chain(source);
@@ -117,7 +117,7 @@ test("unknown, absent, null, malformed, missing, cyclic and inadmissible targets
     }
     assert.ok(Object.isFrozen(a.report.findings));
     assert.throws(() => {
-      a.report.evidence["OBI-16"] = "met";
+      a.report.rules["OBI-16"] = "met";
     }, TypeError);
     assert.throws(() => {
       a.report = {};
@@ -132,18 +132,18 @@ test("consumer parse failures retain bytes, and refusal is outside assessment", 
   const a = assess(input);
   input.fill(0);
   assert.deepEqual(a.toBytes(), Uint8Array.of(9, 0xff, 10));
-  assert.equal(a.report.evidence["OBI-01"], "violated");
+  assert.equal(a.report.rules["OBI-01"], "violated");
   assert.equal(a.chain(source), undefined);
   a.dispose();
   const version = '{"openbindings":"0.3.0","operations":{}}';
   const doc = sdk.Document.parse(version).value;
-  const refusal = sdk.assessNativeDraft(version);
+  const refusal = sdk.assessDocument(version);
   assert.equal(refusal.status, "version-refused");
   assert.equal(refusal.refusal.declared, "0.3.0");
   assert.ok(Object.isFrozen(refusal.refusal));
-  assert.deepEqual(doc.assessNativeDraft(), refusal);
+  assert.deepEqual(doc.assess(), refusal);
   doc.dispose();
-  assert.throws(() => doc.assessNativeDraft(), disposed);
+  assert.throws(() => doc.assess(), disposed);
 });
 
 test("partial contradiction proves invalidity without inventing a violated rule", () => {
@@ -153,7 +153,7 @@ test("partial contradiction proves invalidity without inventing a violated rule"
   assert.equal(a.report.conclusion, "non-conformant");
   assert.equal(a.report.complete, false);
   assert.equal(a.report.contradiction, true);
-  assert.equal(Object.values(a.report.evidence).includes("violated"), false);
+  assert.equal(Object.values(a.report.rules).includes("violated"), false);
   assert.ok(
     a.report.findings.some((f) => f.rule === null && f.status === "violated"),
   );
@@ -170,12 +170,12 @@ test("by-value draft, pinned proof and fragment use are distinguishable", () => 
   const pinned = sdk.validateDocument(byValue).document;
   const draft = a.conformant();
   a.dispose();
-  assert.equal(pinned.isNativeDraft, false);
-  assert.equal(draft.isNativeDraft, true);
+  assert.equal(pinned.retainsNativeChains, false);
+  assert.equal(draft.retainsNativeChains, true);
   for (const proof of [pinned, draft]) {
     assert.equal(proof.usesNativeReferences, false);
     const chain = proof.chain({ kind: "operation", key: "go" });
-    assert.equal(chain?.length, proof.isNativeDraft ? 1 : undefined);
+    assert.equal(chain?.length, proof.retainsNativeChains ? 1 : undefined);
     proof.dispose();
   }
   const local = assess(
@@ -249,7 +249,7 @@ test("admission preflight is whole-set, byte exact and separate from evidence re
   const full = assess(sourceText, absent);
   for (const limits of [{ maxFindings: 0 }, { maxPointerBytes: 0 }]) {
     const a = assess(sourceText, absent, limits);
-    assert.deepEqual(a.report.evidence, full.report.evidence);
+    assert.deepEqual(a.report.rules, full.report.rules);
     assert.equal(a.report.conclusion, full.report.conclusion);
     assert.equal(a.report.findingsTruncated, true);
     assert.deepEqual(a.report.findings, []);
@@ -292,10 +292,10 @@ test("configuration checks never coerce registration states, invalid UTF-16 or l
     () => assess(byValue, [{ uri: "urn:\ud800", absent: true }]),
   ])
     assert.throws(call, { code: "unpaired-surrogate" });
-  assert.throws(() => sdk.assessNativeDraft(byValue, { nativeResources: [] }), {
+  assert.throws(() => sdk.assessDocument(byValue, { nativeResources: [] }), {
     code: "invalid-native-options",
   });
-  const defaults = sdk.nativeDraftLimits();
+  const defaults = sdk.assessmentLimits();
   assert.ok(Object.isFrozen(defaults));
   assert.equal(Object.keys(defaults).length, 7);
   for (const key of Object.keys(defaults)) {
@@ -383,7 +383,7 @@ test("all success, refusal and failure paths release storage after warming", () 
       assess(sourceText, [...resources(valid), { uri, absent: true }]),
     );
     assert.equal(
-      sdk.assessNativeDraft('{"openbindings":"1.0.0"}', {
+      sdk.assessDocument('{"openbindings":"1.0.0"}', {
         resources: resources(valid),
       }).status,
       "version-refused",
@@ -402,7 +402,7 @@ test("syntax precedes lookup budgets and resource JSON admission remains inconcl
   ]) {
     const a = assess(sourceText.replace("urn:src", ref), [], { maxHops: 0 });
     assert.equal(a.chain(source).stop.code, code);
-    assert.equal(a.report.evidence["OBI-15"], "violated");
+    assert.equal(a.report.rules["OBI-15"], "violated");
     a.dispose();
   }
   const deep = "[".repeat(10001) + "0" + "]".repeat(10001);

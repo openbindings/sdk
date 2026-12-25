@@ -98,7 +98,7 @@ fn a_reference_to_an_absent_marker_name_identifies_no_schema() {
     ))
     .unwrap();
     let validation = document.validate().unwrap();
-    assert_eq!(validation.report().evidence["OBI-12"], Evidence::Violated);
+    assert_eq!(validation.report().rules["OBI-12"], RuleStatus::Violated);
     assert!(validation.conformant().is_none());
 }
 

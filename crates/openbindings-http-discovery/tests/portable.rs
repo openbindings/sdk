@@ -773,10 +773,10 @@ fn publication_refuses_every_unestablished_conformance_state() {
         panic!("expected OBI-01 rejection")
     };
     let report = validation.report();
-    assert_eq!(report.evidence["OBI-01"], openbindings::Evidence::Violated);
+    assert_eq!(report.rules["OBI-01"], openbindings::RuleStatus::Violated);
     assert_eq!(
-        report.evidence["OBI-02"],
-        openbindings::Evidence::NotApplicable
+        report.rules["OBI-02"],
+        openbindings::RuleStatus::NotApplicable
     );
     assert_eq!(report.findings[0].rule, "OBI-01");
     assert_eq!(
@@ -1567,11 +1567,11 @@ fn encoded_route_byte_must_decode_to_the_literal_route_character() {
 
 #[test]
 fn publication_requires_a_proof_the_discovery_reader_can_reconstruct() {
-    use openbindings::native_draft as nd;
+    use openbindings::native_references as nd;
     let assess = |bytes: &[u8]| {
         nd::assess(
             bytes,
-            vec![nd::Resource::Present {
+            vec![nd::NativeResource::Present {
                 uri: "urn:private".into(),
                 bytes: b"{}".to_vec(),
             }],

@@ -93,8 +93,8 @@ fn missing_or_malformed_versions_inspect_under_0_2_without_a_limitation() {
         let text = format!("{{{member}{body}}}");
         let draft = Document::parse(&text).unwrap();
         let validation = draft.validate().unwrap();
-        assert_eq!(validation.report().evidence["OBI-03"], Evidence::Violated);
-        assert_eq!(validation.report().evidence["OBI-12"], Evidence::Violated);
+        assert_eq!(validation.report().rules["OBI-03"], RuleStatus::Violated);
+        assert_eq!(validation.report().rules["OBI-12"], RuleStatus::Violated);
         assert_eq!(draft.references(), expected);
         assert_eq!(
             draft.references_with_resources(resources.clone(), &control),

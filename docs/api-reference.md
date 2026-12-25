@@ -164,14 +164,14 @@ with `retained` and `limitation`. An incomplete inventory has no `references` fi
 `references_with_limits` or `references_with_resources_and_limits`; TypeScript
 uses `references({ limits: { maxReportBytes } })`. The default stays 8 MiB.
 
-`Evidence` is `Met`, `Violated`, `Inconclusive` or `NotApplicable`. A document's
-`Conformance` is conformant, non-conformant or undetermined. Findings explain rule
-evidence. Under OpenBindings §10, incomplete evidence can establish
+`RuleStatus` is `Met`, `Violated`, `Inconclusive` or `NotApplicable`. A document's
+`Conformance` is conformant, non-conformant or undetermined: the valid, invalid
+and undetermined of OpenBindings §10. Findings explain each rule's status. Under OpenBindings §10, incomplete evidence can establish
 non-conformance. Otherwise a partial assessment remains undetermined.
 A version refusal is
 represented by Rust's `Err(VersionRefusal)` and TypeScript's
 `version-refused` status. Only a version no published text governs yields the corpus outcome `not-assessed`. A refusal of another published line means a line this build does not implement. A repeated `openbindings` member declares no version
-and violates OBI-01. The keys of `ValidationReport::evidence` list every assessed rule,
+and violates OBI-01. The keys of `ValidationReport::rules` list every assessed rule,
 including those marked `NotApplicable`, even when findings are omitted. Use rule IDs,
 codes and evidence for logic, and treat explanatory messages as display text.
 `ValidationLimits` (`max_findings`, `max_pointer_bytes`) passed to
@@ -187,8 +187,8 @@ cached default report. A proof using local native references retains physical
 paths and requires fresh assessment when validation runs again.
 
 Both readers apply OBI-01 through OBI-16. Ordinary validation follows
-local references with no registered external representations.
-`assess_native_draft` and `assessNativeDraft` also accept supplied resources
+local references with no supplied external representations.
+`assess` and `assessDocument` also accept supplied resources
 and explicit evidence of absence. An omitted address alone proves no violation.
 Supply JSON Schema resources separately for instance evaluation.
 
@@ -199,7 +199,7 @@ sharing the retention limits with `findings`. Explicit assessment lists
 both in encounter order. The established rule evidence and conclusion
 remain available even when no explanations are retained.
 
-`is_native_draft()` and `isNativeDraft` indicate path retention. Explicit
+`retains_native_chains()` and `retainsNativeChains` indicate path retention. Explicit
 assessments retain paths even for direct entries. Ordinary by-value proofs
 omit paths. Use `uses_native_references()` or `usesNativeReferences` for
 transport checks. Both invocation request decoders, the corresponding encoders

@@ -71,7 +71,7 @@ def inject(root):
 
     replace("OBI-01", "duplicates.len() != 0", "false")
     skip("OBI-02", "checks.fixed_checked(at.value, Rule::Obi02, result);", FINDINGS)
-    skip("OBI-02", 'self.update("OBI-02", Evidence::Violated);', FINDINGS)
+    skip("OBI-02", 'self.update("OBI-02", RuleStatus::Violated);', FINDINGS)
     replace("OBI-03", "check_version(s) != VersionDecision::Malformed", "true")
     skip("OBI-04", "checks.entry_names(consumer, is_valid_name, NAME_MESSAGE);", WALK)
     # Selected entries and aliases use the consumer's identity and relationship rules.
@@ -105,7 +105,7 @@ def inject(root):
         Ok("reject-claims") => {
             for entry in value.get("bindings").and_then(|m| m.members()).into_iter().flatten() {
                 if entry.value.get("idempotent").is_some() {
-                    c.update_evidence(Rule::Obi02, Evidence::Violated);
+                    c.update_evidence(Rule::Obi02, RuleStatus::Violated);
                 }
             }
         }
@@ -119,7 +119,7 @@ def inject(root):
         Ok("closed-root") => {
             if value.view().members().into_iter().flatten().any(|m|
                 m.name.as_str().is_some_and(|s| s.starts_with("x-"))) {
-                c.update_evidence(Rule::Obi02, Evidence::Violated);
+                c.update_evidence(Rule::Obi02, RuleStatus::Violated);
             }
         }
         _ => {}

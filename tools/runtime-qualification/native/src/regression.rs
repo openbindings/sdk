@@ -1,4 +1,4 @@
-use openbindings::{Conformance, Document, Evidence, JsonValue, PreparedSchema, ValueOutcome};
+use openbindings::{Conformance, Document, RuleStatus, JsonValue, PreparedSchema, ValueOutcome};
 use openbindings_json_schema_evaluator::DefaultEvaluator;
 use serde_json::json;
 use std::{hint::black_box, time::Instant};
@@ -60,8 +60,8 @@ fn main() {
                 4096
             };
             assert_eq!(report.findings.len(), expected_count);
-            assert_eq!(report.evidence["OBI-01"], Evidence::Violated);
-            assert_eq!(report.evidence["OBI-02"], Evidence::NotApplicable);
+            assert_eq!(report.rules["OBI-01"], RuleStatus::Violated);
+            assert_eq!(report.rules["OBI-02"], RuleStatus::NotApplicable);
             assert!(report.findings_truncated);
             let offset = source.find("{\"k\"").unwrap();
             for f in &report.findings {
@@ -75,7 +75,7 @@ fn main() {
             }
         } else {
             assert_eq!(name, "names-prefix");
-            assert_eq!(report.evidence["OBI-05"], Evidence::Violated);
+            assert_eq!(report.rules["OBI-05"], RuleStatus::Violated);
             assert_eq!(report.findings.len(), 4096);
             assert!(report.findings_truncated);
             let mut offset = source.find("\"aliases\":[").unwrap() + "\"aliases\":[".len();
@@ -91,7 +91,7 @@ fn main() {
                 offset += format!("\"op{index}\",\n").len();
             }
         }
-        json!({"conclusion":report.conclusion,"evidence":report.evidence,"findings":report.findings.len(),"truncated":report.findings_truncated,"pointer_bytes":report.findings.iter().filter_map(|f|f.location.as_ref()?.pointer.as_ref()).map(pointer_bytes).sum::<usize>()})
+        json!({"conclusion":report.conclusion,"evidence":report.rules,"findings":report.findings.len(),"truncated":report.findings_truncated,"pointer_bytes":report.findings.iter().filter_map(|f|f.location.as_ref()?.pointer.as_ref()).map(pointer_bytes).sum::<usize>()})
     };
     if args.get(5).is_some_and(|x| x == "--check") {
         println!(

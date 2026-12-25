@@ -215,8 +215,8 @@ fn selection_distinguishes_absent_contracts_missing_and_ambiguous_operations() {
     .unwrap();
     assert!(plain.validate().unwrap().conformant().is_none());
     assert_eq!(
-        plain.validate().unwrap().report().evidence["OBI-05"],
-        Evidence::Violated
+        plain.validate().unwrap().report().rules["OBI-05"],
+        RuleStatus::Violated
     );
     for key in ["a", "b"] {
         assert_eq!(

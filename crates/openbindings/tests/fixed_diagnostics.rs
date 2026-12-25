@@ -13,13 +13,13 @@ fn fixed_message_preserves_rule_location_and_rejected_value_privacy() {
     let validation = validate_document(text).unwrap();
     let report = validation.report();
     assert_eq!(report.conclusion, Conformance::NonConformant);
-    assert_eq!(report.evidence["OBI-02"], Evidence::Violated);
+    assert_eq!(report.rules["OBI-02"], RuleStatus::Violated);
     assert_eq!(report.findings.len(), 1);
     assert!(!report.findings_truncated);
     let finding = &report.findings[0];
     assert_eq!(finding.rule, "OBI-02");
     assert_eq!(finding.code, "schema-mismatch");
-    assert_eq!(finding.status, Evidence::Violated);
+    assert_eq!(finding.status, RuleStatus::Violated);
     assert_eq!(finding.message, MESSAGE);
     let at = finding.location.as_ref().unwrap();
     assert_eq!(
@@ -227,9 +227,9 @@ fn localized_findings_preserve_all_rule_evidence_under_the_findings_cap() {
         let report = validation.report();
         assert_eq!(report.findings.len(), 4096);
         assert_eq!(report.findings_truncated, count > 4096);
-        assert_eq!(report.evidence["OBI-02"], Evidence::Met);
-        assert_eq!(report.evidence["OBI-10"], Evidence::Violated);
-        assert_eq!(report.evidence.len(), 16);
+        assert_eq!(report.rules["OBI-02"], RuleStatus::Met);
+        assert_eq!(report.rules["OBI-10"], RuleStatus::Violated);
+        assert_eq!(report.rules.len(), 16);
         assert!(
             report
                 .findings
@@ -249,7 +249,7 @@ fn findings_respect_aggregate_source_pointer_allowance() {
     let text = format!(r#"{{"openbindings":"0.2.0","operations":{{"{name}":{{{fields}}}}}}}"#);
     let validation = validate_document(text).unwrap();
     let report = validation.report();
-    assert_eq!(report.evidence["OBI-02"], Evidence::Violated);
+    assert_eq!(report.rules["OBI-02"], RuleStatus::Violated);
     assert!(report.findings.len() > 1);
     assert!(report.findings_truncated);
     let bytes: usize = report
@@ -293,16 +293,13 @@ fn ambiguous_json_refusals_are_not_replaced_by_field_guidance() {
             .all(|f| f.code == "duplicate-member")
     );
     assert_eq!(
-        duplicates.report().evidence["OBI-02"],
-        Evidence::NotApplicable
+        duplicates.report().rules["OBI-02"],
+        RuleStatus::NotApplicable
     );
     let unpaired =
         validate_document(r#"{"openbindings":"0.2.0","operations":{},"\ud800":0}"#).unwrap();
-    assert_eq!(unpaired.report().evidence["OBI-01"], Evidence::Violated);
-    assert_eq!(
-        unpaired.report().evidence["OBI-02"],
-        Evidence::NotApplicable
-    );
+    assert_eq!(unpaired.report().rules["OBI-01"], RuleStatus::Violated);
+    assert_eq!(unpaired.report().rules["OBI-02"], RuleStatus::NotApplicable);
     assert_eq!(unpaired.report().findings[0].code, "unpaired-surrogate");
     assert_eq!(
         unpaired.report().findings[0].message,
@@ -397,7 +394,7 @@ fn independent_container_findings_keep_children_and_truthful_omissions() {
     ] {
         let validation = validate_document(text).unwrap();
         let report = validation.report();
-        assert_eq!(report.evidence["OBI-02"], Evidence::Violated);
+        assert_eq!(report.rules["OBI-02"], RuleStatus::Violated);
         assert!(!report.findings_truncated);
         let actual: Vec<_> = report
             .findings
@@ -523,7 +520,7 @@ fn missing_members_remain_distinct_and_many_fixed_facts_stay_bounded() {
         let report = validation.report();
         assert_eq!(report.findings.len(), (2 * count).min(4096));
         assert_eq!(report.findings_truncated, count > 2048);
-        assert_eq!(report.evidence["OBI-02"], Evidence::Violated);
+        assert_eq!(report.rules["OBI-02"], RuleStatus::Violated);
         let mut bytes = 0;
         for pair in report.findings.as_chunks::<2>().0 {
             for (finding, member) in pair.iter().zip(["operation", "source"]) {

@@ -206,7 +206,7 @@ fn zero_retention_preserves_json_failures_version_refusal_and_conformance_proof(
         let document = Document::parse(text).unwrap();
         let baseline = document.validate().unwrap();
         let actual = document.validate_with_limits(limits).unwrap();
-        assert_eq!(actual.report().evidence, baseline.report().evidence);
+        assert_eq!(actual.report().rules, baseline.report().rules);
         assert_eq!(actual.report().conclusion, Conformance::NonConformant);
         assert!(actual.report().findings.is_empty());
         assert!(actual.report().findings_truncated);
@@ -238,7 +238,7 @@ fn validation_pointer_allowance_can_exceed_the_default() {
             limits
         })
         .unwrap();
-    assert_eq!(raised.report().evidence, baseline.report().evidence);
+    assert_eq!(raised.report().rules, baseline.report().rules);
     assert_eq!(raised.report().conclusion, baseline.report().conclusion);
     assert_eq!(raised.report().findings.len(), 40);
     assert!(!raised.report().findings_truncated);

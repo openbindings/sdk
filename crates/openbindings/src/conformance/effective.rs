@@ -1,4 +1,4 @@
-//! Shared assessment for direct and referenced entries. Explicit registrations
+//! Shared assessment for direct and referenced entries. Supplied resources
 //! do not consult or replace the ordinary consumer validation cache.
 use super::*;
 use crate::document::index::{Bindings, Namespace, NamespaceCache, Operations};
@@ -151,7 +151,7 @@ pub(crate) struct Assessment<M = Arc<Effective>> {
 impl<M> Assessment<M> {
     pub(crate) fn conclusion(&self) -> Conformance {
         let evidence = &self.findings.evidence;
-        if self.findings.contradiction || evidence.values().any(|e| *e == Evidence::Violated) {
+        if self.findings.contradiction || evidence.values().any(|e| *e == RuleStatus::Violated) {
             Conformance::NonConformant
         } else if self.findings.incomplete {
             Conformance::Undetermined
@@ -171,7 +171,7 @@ impl Assessment {
 }
 
 // Project the same physical assessment onto the ordinary report. No
-// registrations means that every inspected occurrence belongs to the consumer.
+// supplied resources means that every inspected occurrence belongs to the consumer.
 pub(crate) fn validate(
     document: &Document,
     limits: ValidationLimits,
@@ -229,7 +229,7 @@ pub(crate) fn validate(
             observations,
             complete: !result.findings.incomplete,
             contradiction: result.findings.contradiction,
-            evidence: result.findings.evidence,
+            rules: result.findings.evidence,
             findings_truncated: result.findings.truncated,
         }),
     })
@@ -485,7 +485,7 @@ impl<'a> Walk<'a> {
         // operation outside that consumer, so check it independently.
         if self.path.len() != 1
             || role == Role::Example
-            || self.findings.evidence["OBI-02"] != Evidence::Met
+            || self.findings.evidence["OBI-02"] != RuleStatus::Met
         {
             self.findings.shape(entry_shape(role), origin);
         }
@@ -569,17 +569,17 @@ impl<'a> Walk<'a> {
     }
     fn unresolved(&mut self, role: Role, last: Origin<'a>) {
         for rule in ["OBI-01", "OBI-02", "OBI-15", "OBI-16"] {
-            self.findings.update(rule, Evidence::Inconclusive);
+            self.findings.update(rule, RuleStatus::Inconclusive);
         }
         if role == Role::Operation {
             for rule in [
                 "OBI-04", "OBI-05", "OBI-09", "OBI-10", "OBI-11", "OBI-12", "OBI-13", "OBI-14",
             ] {
-                self.findings.update(rule, Evidence::Inconclusive);
+                self.findings.update(rule, RuleStatus::Inconclusive);
             }
         }
         for &(_, map, rule) in relationships(role) {
-            self.findings.update(rule, Evidence::Inconclusive);
+            self.findings.update(rule, RuleStatus::Inconclusive);
             if self
                 .consumer
                 .get(map)

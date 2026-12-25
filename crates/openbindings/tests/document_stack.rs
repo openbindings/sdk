@@ -17,7 +17,7 @@ fn local_meta_checks_at_arbitrary_depth_on_small_stack() {
         .stack_size(256 * 1024)
         .spawn(|| {
             let failed = checked(r#"{"openbindings":"0.2.0","name":42}"#);
-            assert_eq!(failed.report().evidence["OBI-02"], Evidence::Violated);
+            assert_eq!(failed.report().rules["OBI-02"], RuleStatus::Violated);
             let locations: Vec<_> = failed
                 .report()
                 .findings
@@ -55,11 +55,11 @@ fn local_meta_checks_at_arbitrary_depth_on_small_stack() {
                         "depth {depth}"
                     );
                     assert_eq!(
-                        validation.report().evidence["OBI-10"],
+                        validation.report().rules["OBI-10"],
                         if bad {
-                            Evidence::Violated
+                            RuleStatus::Violated
                         } else {
-                            Evidence::Met
+                            RuleStatus::Met
                         }
                     );
                 }

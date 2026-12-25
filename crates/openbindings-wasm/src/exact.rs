@@ -74,7 +74,7 @@ impl Exact for Finding {
         #[derive(serde::Serialize)]
         struct Fields<'a> {
             rule: &'a str,
-            status: Evidence,
+            status: RuleStatus,
             code: &'a str,
             location: Json<'a, Option<SourceLocation>>,
             message: &'a str,
@@ -100,7 +100,7 @@ impl Exact for Finding {
 }
 record!(ValidationReport, v, {
     "release": v.release, "revision": v.revision, "conclusion": v.conclusion,
-    "evidence": &v.evidence, "complete": v.complete, "contradiction": v.contradiction,
+    "rules": &v.rules, "complete": v.complete, "contradiction": v.contradiction,
     "observations": json(&v.observations), "findings": json(&v.findings),
     "findings_truncated": v.findings_truncated,
 });
@@ -221,12 +221,12 @@ impl Exact for ValueOutcome {
     }
 }
 
-record!(native_draft::Report, v, {
-    "conclusion": v.conclusion, "evidence": &v.evidence, "complete": v.complete,
+record!(native_references::Report, v, {
+    "conclusion": v.conclusion, "rules": &v.rules, "complete": v.complete,
     "contradiction": v.contradiction, "findings": json(&v.findings),
     "findings_truncated": v.findings_truncated,
 });
-record!(native_draft::Finding, v, {
+record!(native_references::Finding, v, {
     "rule": v.rule, "status": v.status, "code": v.code,
     "message": &v.message, "uri": &v.uri, "location": json(&v.location),
     "keyword": v.keyword, "schema": json(&v.schema), "details": json(&v.details),

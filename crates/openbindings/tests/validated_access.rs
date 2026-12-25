@@ -198,8 +198,8 @@ fn missing_contained_reference_targets_prevent_conformance() {
     ] {
         let validation = validate_document(document).unwrap();
         assert_eq!(
-            validation.report().evidence["OBI-12"],
-            Evidence::Violated,
+            validation.report().rules["OBI-12"],
+            RuleStatus::Violated,
             "{id}"
         );
         assert!(validation.conformant().is_none(), "{id}: {instance}");

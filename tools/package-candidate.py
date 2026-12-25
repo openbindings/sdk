@@ -224,7 +224,7 @@ def specification_provenance():
         "specification": {**current, "cases": pin["cases"], "corpusSha256": pin["corpusSha256"]},
         "compatibilityCorpus": {"commit": history["spec_commit"], "cases": history["count"],
                                 "inventorySha256": digest(inventory)},
-        "nativeDraft": current,
+        "nativeReferences": current,
     }
 
 

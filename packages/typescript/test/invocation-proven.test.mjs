@@ -71,7 +71,7 @@ function pinned(text, options) {
 
 /** A draft proof; the assessment is released here. */
 function drafted(text, resources = []) {
-  const result = sdk.assessNativeDraft(text, { resources });
+  const result = sdk.assessDocument(text, { resources });
   assert.equal(result.status, "assessed");
   try {
     const proof = result.assessment.conformant();
@@ -217,7 +217,7 @@ const hostPinned = (text) => {
   return result.status === "conformant" ? result.document : undefined;
 };
 const hostDraft = (resources) => (text) => {
-  const result = sdk.assessNativeDraft(text, { resources });
+  const result = sdk.assessDocument(text, { resources });
   if (result.status !== "assessed") return undefined;
   try {
     return result.assessment.conformant();
@@ -437,9 +437,9 @@ test("the view, its records and lists are frozen, detached and hold no SDK owner
 });
 
 test("effective references: local hops stay self-contained, registered ones are listed, never flattened", () => {
-  // isNativeDraft reports retained selection paths, which the pinned rules keep for local hops.
+  // retainsNativeChains reports retained selection paths, which the pinned rules keep for local hops.
   const localProof = pinned(LOCAL);
-  assert.equal(localProof.isNativeDraft, true);
+  assert.equal(localProof.retainsNativeChains, true);
   assert.equal(localProof.usesNativeReferences, true);
   for (const [entry, pointer] of [
     [{ kind: "operation", key: "go" }, "/x-op"],
@@ -451,7 +451,7 @@ test("effective references: local hops stay self-contained, registered ones are 
   const local = viewOf(localProof);
   assert.equal(local.text, LOCAL);
   assert.deepEqual(local.references, {
-    draft: true,
+    retainsNativeChains: true,
     used: true,
     resources: [],
     selfContained: true,
@@ -473,7 +473,7 @@ test("effective references: local hops stay self-contained, registered ones are 
 
   const external = viewOf(drafted(EXTERNAL, RESOURCES));
   assert.equal(external.text, EXTERNAL, "resources are not inlined");
-  assert.equal(external.references.draft, true);
+  assert.equal(external.references.retainsNativeChains, true);
   assert.equal(external.references.used, true);
   assert.equal(external.references.selfContained, false);
   assert.deepEqual(
@@ -493,13 +493,13 @@ test("effective references: local hops stay self-contained, registered ones are 
   assert.equal(sdk.validateDocument(EXTERNAL).status, "report");
 
   assert.deepEqual(viewOf(pinned(MAIN)).references, {
-    draft: false,
+    retainsNativeChains: false,
     used: false,
     resources: [],
     selfContained: true,
   });
   assert.deepEqual(viewOf(drafted(MAIN)).references, {
-    draft: true,
+    retainsNativeChains: true,
     used: false,
     resources: [],
     selfContained: true,
@@ -527,7 +527,7 @@ test("deep disposal: every route releases all storage once its roots are gone", 
     external: () => viewOf(drafted(EXTERNAL, RESOURCES)),
     reassessed: () => {
       const document = sdk.Document.parse(EXTERNAL).value;
-      const result = document.assessNativeDraft({ resources: RESOURCES });
+      const result = document.assess({ resources: RESOURCES });
       const proof = result.assessment.conformant();
       try {
         return interfaceView(proof);
@@ -589,7 +589,7 @@ test("failures release every acquired owner and leave the caller's proof alive",
     "bindingData",
     "sourceData",
     "operationBindings",
-    "isNativeDraft",
+    "retainsNativeChains",
     "usesNativeReferences",
     "examples",
     "dependencies",
@@ -676,7 +676,7 @@ test("only a live conformant proof is accepted", () => {
   );
   const view = viewOf(pinned(MAIN));
   const document = sdk.Document.parse(MAIN).value;
-  const assessment = sdk.assessNativeDraft(MAIN).assessment;
+  const assessment = sdk.assessDocument(MAIN).assessment;
   const value = sdk.parseJson(MAIN).value;
   try {
     for (const candidate of [
@@ -741,7 +741,7 @@ test("invalid documents yield no proof, so no view", () => {
     sdk.validateDocument('{"openbindings":"0.3.0","operations":{}}').status,
     "version-refused",
   );
-  const missing = sdk.assessNativeDraft(EXTERNAL, {
+  const missing = sdk.assessDocument(EXTERNAL, {
     resources: [RESOURCES[0], { uri: RESOURCES[1].uri, absent: true }],
   });
   assert.equal(missing.status, "assessed");

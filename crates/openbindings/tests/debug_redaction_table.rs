@@ -166,7 +166,7 @@ fn probe_finding(
         .findings[0]
         .clone();
     finding.rule = rule;
-    finding.status = Evidence::Violated;
+    finding.status = RuleStatus::Violated;
     finding.code = code;
     finding.location = location;
     finding.message = SECRET.into();
@@ -281,7 +281,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
     report.release = SECRET;
     report.revision = SECRET;
     report.conclusion = Conformance::NonConformant;
-    report.evidence = BTreeMap::from([(SECRET, Evidence::Violated)]);
+    report.rules = BTreeMap::from([(SECRET, RuleStatus::Violated)]);
     report.findings = vec![finding.clone()];
     report.findings_truncated = false;
     let mut version = Document::parse(r#"{"openbindings":"0.3.0","operations":{}}"#)
@@ -540,7 +540,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
             &[("rule", "<redacted>"), ("code", custom_rule.code)],
         ));
     }
-    for &rule in decision.report().evidence.keys() {
+    for &rule in decision.report().rules.keys() {
         let finding = probe_finding(rule, "schema-mismatch", Some(probe_location()));
         rows.push(row_with_fields(
             "Finding known OBI rule",

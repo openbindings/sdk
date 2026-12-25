@@ -495,12 +495,12 @@ test("Wasm reports retain specification evidence without application policy", ()
       "complete",
       "conclusion",
       "contradiction",
-      "evidence",
       "findings",
       "findingsTruncated",
       "observations",
       "release",
       "revision",
+      "rules",
     ],
   );
   document.dispose();

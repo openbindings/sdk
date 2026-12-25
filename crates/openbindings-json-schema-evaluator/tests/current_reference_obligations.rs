@@ -19,8 +19,8 @@ fn invalid_documents_refuse_admission_under_their_original_rule() {
     for case in cases {
         let validation = Document::parse(case.document).unwrap().validate().unwrap();
         assert_eq!(
-            validation.report().evidence[case.rule.as_str()],
-            Evidence::Violated,
+            validation.report().rules[case.rule.as_str()],
+            RuleStatus::Violated,
             "{}",
             case.id
         );
@@ -126,8 +126,8 @@ fn check_values(cases: Vec<Case>) {
             .unwrap();
         if let Some(rule) = case.required.strip_prefix("admission:") {
             assert_eq!(
-                validation.report().evidence[rule],
-                Evidence::Violated,
+                validation.report().rules[rule],
+                RuleStatus::Violated,
                 "{}",
                 case.id
             );

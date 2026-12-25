@@ -88,10 +88,10 @@ fn prospective(
     attempt.check()?;
     let prospective = prospective.map_err(Failure::Edit)?;
     // Keep the caller’s path retention and error shape. Both routes use the
-    // same assessment without registrations and refuse new native hops.
-    if request.interface().is_native_draft() {
+    // same assessment without supplied resources and refuse new native hops.
+    if request.interface().retains_native_chains() {
         let assessment = prospective
-            .assess_native_draft(Vec::new(), Default::default())
+            .assess(Vec::new(), Default::default())
             .map_err(|_| Failure::InvalidDraftAdditions)?;
         attempt.check()?;
         let proof = assessment

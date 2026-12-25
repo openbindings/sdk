@@ -1,6 +1,6 @@
 //! Both the inherent and Stream receivers exercise these paths.
 use super::*;
-use openbindings::native_draft as nd;
+use openbindings::native_references as nd;
 
 const CONSUMER: &str = r#"{
     "openbindings":"0.2.0",
@@ -21,7 +21,7 @@ fn proof(consumer: &str, n: u8) -> ConformantDocument {
     }"##.replace('N', &n.to_string());
     nd::assess(
         consumer.as_bytes(),
-        vec![nd::Resource::Present {
+        vec![nd::NativeResource::Present {
             uri: "urn:carrier".into(),
             bytes: carrier.into_bytes(),
         }],
@@ -109,7 +109,7 @@ fn by_value_draft_with_unused_resources_roundtrips_both_openings() {
             .interface,
     ] {
         assert_eq!(received.as_bytes(), bytes.as_bytes());
-        assert!(!received.is_native_draft());
+        assert!(!received.retains_native_chains());
     }
 }
 

@@ -294,7 +294,7 @@ impl SchemaIndex {
     pub fn build(document: &JsonValue) -> Self {
         Self::carrier(document, false)
     }
-    /// §7 of the native draft. Retain the physical root even for an
+    /// §7 of the specification. Retain the physical root even for an
     /// isolated operation at a nested position in an ordinary JSON document.
     pub fn native(document: &JsonValue, operation: Option<JsonRef<'_>>) -> Self {
         if let Some(operation) = operation {

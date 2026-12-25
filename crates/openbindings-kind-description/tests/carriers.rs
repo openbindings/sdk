@@ -312,8 +312,8 @@ fn exact_extension_prefixes_do_not_claim_document_unicode_conformance() {
     ))
     .unwrap();
     assert_eq!(
-        document.validate().unwrap().report().evidence["OBI-01"],
-        openbindings::Evidence::Violated
+        document.validate().unwrap().report().rules["OBI-01"],
+        openbindings::RuleStatus::Violated
     );
 }
 

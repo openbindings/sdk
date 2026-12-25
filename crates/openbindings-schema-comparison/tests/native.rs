@@ -1,4 +1,4 @@
-use openbindings::{ConformantDocument, native_draft as nd};
+use openbindings::{ConformantDocument, native_references as nd};
 use openbindings_schema_comparison::{
     ComparisonContext, ComparisonFailureKind, ComparisonLimits, ComparisonSide, Direction,
     SchemaInput, check_interface, compare, identical, identical_with_references,
@@ -22,7 +22,7 @@ fn proof(op: &str) -> ConformantDocument {
     }"##;
     nd::assess(
         consumer.as_bytes(),
-        vec![nd::Resource::Present {
+        vec![nd::NativeResource::Present {
             uri: "urn:other".into(),
             bytes: carrier.to_vec(),
         }],

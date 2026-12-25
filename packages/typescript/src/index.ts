@@ -20,7 +20,7 @@ export {
   parseJson,
 } from "./json.js";
 export {
-  Evidence,
+  RuleStatus,
   Finding,
   ValidationReport,
   ValidationLimits,
@@ -82,17 +82,16 @@ export type {
 } from "./evaluator-contract.js";
 export { workerEvaluator, WorkerPreparedSchema } from "./worker-evaluator.js";
 export {
-  NATIVE_DRAFT_REVISION,
-  assessNativeDraft,
-  nativeDraftLimits,
-  NativeDraftAssessment,
-  NativeDraftResource,
-  NativeDraftLimits,
-  NativeDraftOptions,
-  NativeDraftEntry,
-  NativeDraftSite,
-  NativeDraftChain,
-  NativeDraftResult,
-  NativeDraftFinding,
-  NativeDraftReport,
-} from "./native-draft.js";
+  assessDocument,
+  assessmentLimits,
+  Assessment,
+  NativeResource,
+  AssessmentLimits,
+  AssessmentOptions,
+  NativeEntry,
+  NativeSite,
+  NativeChain,
+  AssessmentResult,
+  AssessmentFinding,
+  AssessmentReport,
+} from "./assessment.js";

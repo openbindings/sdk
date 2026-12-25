@@ -18,12 +18,12 @@ fn assert_unpaired(text: &str, token: &str, pointer: &str) {
     ] {
         let report = validation.report();
         assert_eq!(report.conclusion, Conformance::NonConformant);
-        assert_eq!(report.evidence["OBI-01"], Evidence::Violated);
+        assert_eq!(report.rules["OBI-01"], RuleStatus::Violated);
         for number in 2..=14 {
             let rule = format!("OBI-{number:02}");
             assert_eq!(
-                report.evidence[rule.as_str()],
-                Evidence::NotApplicable,
+                report.rules[rule.as_str()],
+                RuleStatus::NotApplicable,
                 "{rule}"
             );
         }
@@ -33,7 +33,7 @@ fn assert_unpaired(text: &str, token: &str, pointer: &str) {
         assert!(!report.findings_truncated);
         let finding = &report.findings[0];
         assert_eq!(finding.rule, "OBI-01");
-        assert_eq!(finding.status, Evidence::Violated);
+        assert_eq!(finding.status, RuleStatus::Violated);
         assert_eq!(finding.code, "unpaired-surrogate");
         assert!(format!("{finding:?}").contains("unpaired-surrogate"));
         let at = finding.location.as_ref().unwrap();
@@ -89,9 +89,9 @@ fn escaped_pairs_and_noncharacters_remain_conformant() {
         assert!(
             validation
                 .report()
-                .evidence
+                .rules
                 .values()
-                .all(|e| *e == Evidence::Met)
+                .all(|e| *e == RuleStatus::Met)
         );
         assert!(validation.report().findings.is_empty());
         let proof = validation.conformant().unwrap();
@@ -144,6 +144,6 @@ fn surrogate_findings_obey_the_document_finding_cap() {
     );
     for number in 2..=14 {
         let rule = format!("OBI-{number:02}");
-        assert_eq!(report.evidence[rule.as_str()], Evidence::NotApplicable);
+        assert_eq!(report.rules[rule.as_str()], RuleStatus::NotApplicable);
     }
 }

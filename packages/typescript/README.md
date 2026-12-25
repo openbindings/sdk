@@ -205,18 +205,18 @@ call `initialize()` again on the next request. The
 [TypeScript reference](https://github.com/openbindings/sdk/blob/main/docs/typescript-reference.md#initialization)
 covers asset loading, retries and recovery.
 
-## Native references in the local draft
+## Native references
 
 `validateDocument` and `Document.validate()` apply the same 16 rules with no
-external registrations. They follow local references. To add a fixed resource
-snapshot, use `assessNativeDraft` on exact input or call
-`document.assessNativeDraft(options)` on a parsed consumer.
+supplied resources. They follow local references. To add a fixed resource
+snapshot, use `assessDocument` on exact input or call
+`document.assess(options)` on a parsed consumer.
 
 ```ts
-import { assessNativeDraft, initialize } from "@openbindings/sdk";
+import { assessDocument, initialize } from "@openbindings/sdk";
 
 await initialize();
-const result = assessNativeDraft(
+const result = assessDocument(
   '{"openbindings":"0.2.0","operations":{"run":{"$ref":"urn:op"}}}',
   { resources: [{ uri: "urn:op", document: '{"aliases":["go"],"input":true}' }] },
 );
@@ -234,7 +234,7 @@ if (result.status === "assessed") {
 }
 ```
 
-Each registration pairs one exact fragmentless absolute URI with either
+Each supplied resource pairs one exact fragmentless absolute URI with either
 `document` (scalar text or a `Uint8Array`) or `absent: true` (confirmed
 nonexistence). Omit unavailable addresses. Duplicate and malformed admitted
 keys throw `SdkError`. Empty bytes, malformed JSON and JSON null remain
@@ -244,7 +244,7 @@ embedding. Keep `schema.nativeUri` with that pointer to distinguish carriers.
 `proof.locate()` inspects the consumer only.
 
 A partial assessment can still prove invalidity. Inspect the frozen report's
-evidence, completeness and contradiction flag even when findings are omitted.
+rule statuses, completeness and contradiction flag even when findings are omitted.
 Only established conformance yields a proof. Each assessment, acquired proof,
 schema and exact value owns an independent lifetime. Dispose each one. A
 chain borrows its owner, while returned sites and reports survive disposal.
@@ -252,7 +252,7 @@ chain borrows its owner, while returned sites and reports survive disposal.
 that consumer without its native proof. Reassess explicitly after edits.
 
 Bound raw consumer size before calling, since even failed admission retains
-the original bytes. See `nativeDraftLimits()` for defaults. Exceeding the
+the original bytes. See `assessmentLimits()` for defaults. Exceeding the
 resource count or total URI and representation byte allowance declines the
 whole set. Reached external lookups then lack evidence. Traversal limits
 are independent of diagnostic retention. `retainedBytes()` estimates Rust
@@ -376,7 +376,7 @@ to proceed, and others use none.
 ### Use
 
 1. Prove the document with the root entry: `validateDocument`, or
-   `assessNativeDraft` with registered resources. Bound admission as described
+   `assessDocument` with supplied resources. Bound admission as described
    under "Untrusted input".
 2. Call `interfaceView(proof)`. It returns a detached, frozen routing view: the
    exact text, the alias namespace, binding records with exact binding and
@@ -608,10 +608,10 @@ conformance check, validates no input or output value against operation
 schemas, never evaluates a challenge's schema and does not interpret binding
 data. Your binding invoker does that.
 
-`view.references` reports what the proof needed besides `text`. `draft` is the
-proof's `isNativeDraft`: it retains selection paths. An explicit native-draft
+`view.references` reports what the proof needed besides `text`. `retainsNativeChains` is the
+proof's own answer: it retains selection paths. An explicit
 assessment always does, and ordinary validation may too, for example after
-local references. `resources` lists the registered URIs a selection reached,
+local references. `resources` lists the supplied URIs a selection reached,
 and `selfContained` is true only when every entry was found within the text. A
 delegate sends the text alone, never resources, and the host proves it again in
 `admit`. A host holding other representations at those URIs proves other

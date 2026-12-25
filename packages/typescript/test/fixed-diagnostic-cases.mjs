@@ -131,7 +131,7 @@ export function fixedDiagnosticCases(sdk) {
       }
       if (!fixture.healthy) {
         check(
-          report.evidence["OBI-02"] === "violated",
+          report.rules["OBI-02"] === "violated",
           `${fixture.name}: rule evidence`,
         );
         const finding = report.findings.find(
@@ -311,7 +311,7 @@ export function fixedDiagnosticCases(sdk) {
       bytes += size;
     });
     check(
-      bytes <= 4096 * 201 && report.evidence["OBI-02"] === "violated",
+      bytes <= 4096 * 201 && report.rules["OBI-02"] === "violated",
       "aggregate facts and independent evidence",
     );
   }
@@ -327,12 +327,12 @@ export function fixedDiagnosticCases(sdk) {
       check(report.findings.length === 4096, "localized finding cap");
       check(report.findingsTruncated === count > 4096, "truthful truncation");
       check(
-        report.evidence["OBI-02"] === "met" &&
-          report.evidence["OBI-10"] === "violated",
+        report.rules["OBI-02"] === "met" &&
+          report.rules["OBI-10"] === "violated",
         "independent evidence",
       );
       check(
-        Object.keys(report.evidence).length === 16,
+        Object.keys(report.rules).length === 16,
         "all rule evidence retained",
       );
     } finally {
@@ -370,8 +370,8 @@ export function fixedDiagnosticCases(sdk) {
         "duplicate truncation is truthful",
       );
       check(
-        report.evidence["OBI-01"] === "violated" &&
-          report.evidence["OBI-02"] === "not-applicable",
+        report.rules["OBI-01"] === "violated" &&
+          report.rules["OBI-02"] === "not-applicable",
         "duplicate evidence is independent of retention",
       );
       // The first occurrence is valid; every later occurrence names its own

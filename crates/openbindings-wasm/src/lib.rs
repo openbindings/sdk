@@ -39,7 +39,7 @@ macro_rules! object {
 mod evaluator_context;
 mod exact;
 mod limits;
-mod native_draft;
+mod native_references;
 
 // A schema location as exact JSON text, so its pointer keeps unpaired units.
 fn schema_location(text: &str) -> Result<SchemaOrigin, JsValue> {
@@ -1579,7 +1579,7 @@ mod proof_mutation_tests {
         let proof = transfer.take_conformant().unwrap();
         assert!(transfer.take_conformant().is_none());
         drop(transfer);
-        assert!(proof.is_native_draft().unwrap());
+        assert!(proof.retains_native_chains().unwrap());
         assert_eq!(proof.to_bytes(), raw.as_bytes());
     }
 

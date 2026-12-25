@@ -15,7 +15,7 @@ const carrier =
 const options = { resources: [{ uri, document: carrier }] };
 
 test("carrier scope survives every parent and stays separate from schema retrieval", () => {
-  const { assessment } = sdk.assessNativeDraft(consumer, options);
+  const { assessment } = sdk.assessDocument(consumer, options);
   const proof = assessment.conformant();
   const operation = proof.operationIdentifiedBy("find");
   assert.equal(operation.key, "call");
@@ -54,7 +54,7 @@ test("carrier scope survives every parent and stays separate from schema retriev
 });
 
 test("whole-set refusal crosses no registrations and a broken report releases the snapshot", () => {
-  sdk.assessNativeDraft(consumer, options).assessment.dispose();
+  sdk.assessDocument(consumer, options).assessment.dispose();
   const baseline = liveStorageOwners();
   const input = bridge.WasmNativeInput.prototype,
     assessment = bridge.WasmNativeAssessment.prototype;
@@ -66,13 +66,13 @@ test("whole-set refusal crosses no registrations and a broken report releases th
       { maxResources: 0 },
       { maxResourceBytes: Buffer.byteLength(uri + carrier) - 1 },
     ]) {
-      const result = sdk.assessNativeDraft(consumer, { ...options, limits });
+      const result = sdk.assessDocument(consumer, { ...options, limits });
       assert.equal(result.assessment.report.conclusion, "undetermined");
       result.assessment.dispose();
     }
     input.present = present;
     assessment.report = () => "{";
-    assert.throws(() => sdk.assessNativeDraft(consumer, options), SyntaxError);
+    assert.throws(() => sdk.assessDocument(consumer, options), SyntaxError);
   } finally {
     input.present = present;
     assessment.report = report;

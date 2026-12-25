@@ -6,7 +6,7 @@ pub use api::{Entry, Error as Refusal};
 #[derive(Debug)]
 pub struct Observation {
     pub conclusion: Conformance,
-    pub evidence: BTreeMap<&'static str, Evidence>,
+    pub rules: BTreeMap<&'static str, RuleStatus>,
     pub proof: Option<ConformantDocument>,
     pub contradiction: bool,
     assessment: api::Assessment,
@@ -29,11 +29,11 @@ pub fn assess<'a>(
     let resources = supplied
         .into_iter()
         .map(|(uri, resource)| match resource {
-            Some(bytes) => api::Resource::Present {
+            Some(bytes) => api::NativeResource::Present {
                 uri: uri.into(),
                 bytes,
             },
-            None => api::Resource::Absent { uri: uri.into() },
+            None => api::NativeResource::Absent { uri: uri.into() },
         })
         .collect::<Vec<_>>();
     let assessment = api::assess(bytes, resources, api::Limits::default())?;
@@ -42,7 +42,7 @@ pub fn assess<'a>(
         conclusion: report.conclusion,
         proof: assessment.conformant(),
         contradiction: report.contradiction,
-        evidence: report.evidence.clone(),
+        rules: report.rules.clone(),
         assessment,
     })
 }

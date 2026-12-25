@@ -1,7 +1,7 @@
 //! Public integration contract. No qualification feature or SDK internals.
 use openbindings::{
-    Conformance, ConformantDocument, Document, Evidence, ExternalSchemas, NeverCancelled,
-    PreparationLimits, native_draft::*,
+    Conformance, ConformantDocument, Document, ExternalSchemas, NeverCancelled, PreparationLimits,
+    RuleStatus, native_references::*,
 };
 
 const URI: &str = "urn:src?X";
@@ -11,13 +11,13 @@ const GOOD: &[u8] = br##" {
           "examples":{"e":{"$ref":"#/sample"}}},
     "sample":{"input":1.00}
 } "##;
-fn present(uri: &str, bytes: &[u8]) -> Resource {
-    Resource::Present {
+fn present(uri: &str, bytes: &[u8]) -> NativeResource {
+    NativeResource::Present {
         uri: uri.into(),
         bytes: bytes.into(),
     }
 }
-fn supplied(bytes: &[u8]) -> Vec<Resource> {
+fn supplied(bytes: &[u8]) -> Vec<NativeResource> {
     vec![present(URI, bytes)]
 }
 fn given(bytes: &[u8]) -> Assessment {
@@ -34,9 +34,7 @@ fn exact_input_and_parsed_paths_retain_separate_snapshots() {
     assert!(document.validate().unwrap().conformant().is_none());
     let previous = initial.conformant().unwrap();
     drop(initial);
-    let unavailable = document
-        .assess_native_draft(vec![], Limits::default())
-        .unwrap();
+    let unavailable = document.assess(vec![], Limits::default()).unwrap();
     assert!(unavailable.conformant().is_none());
     assert_eq!(unavailable.report().conclusion, Conformance::Undetermined);
     assert_eq!(
@@ -44,7 +42,7 @@ fn exact_input_and_parsed_paths_retain_separate_snapshots() {
         Some(&Stop::Incomplete(Gap::Unavailable))
     );
     let changed = document
-        .assess_native_draft(
+        .assess(
             supplied(br#"{"op":{"aliases":["other"],"input":false}}"#),
             Limits::default(),
         )
@@ -119,13 +117,13 @@ fn only_real_native_hops_require_transport() {
         .unwrap()
         .conformant()
         .unwrap();
-    assert!(!pinned.is_native_draft() && !pinned.uses_native_references());
+    assert!(!pinned.retains_native_chains() && !pinned.uses_native_references());
     assert_eq!(pinned.retained_bytes(), pinned.document().retained_bytes());
     let draft = assess(inline, supplied(b"bad"), Limits::default())
         .unwrap()
         .conformant()
         .unwrap();
-    assert!(draft.is_native_draft() && !draft.uses_native_references());
+    assert!(draft.retains_native_chains() && !draft.uses_native_references());
     assert_eq!(
         draft
             .native_chain(Entry::Operation("go"))
@@ -143,7 +141,7 @@ fn only_real_native_hops_require_transport() {
             .unwrap()
             .conformant()
             .unwrap();
-        assert!(proof.is_native_draft() && proof.uses_native_references());
+        assert!(proof.retains_native_chains() && proof.uses_native_references());
     }
 }
 
@@ -155,7 +153,7 @@ fn registration_version_absence_and_malformed_inputs_are_distinct() {
             Error::Registration(RegistrationError::InvalidKey)
         );
     }
-    let absent = || Resource::Absent { uri: URI.into() };
+    let absent = || NativeResource::Absent { uri: URI.into() };
     assert_eq!(
         assess(RAW, vec![present(URI, GOOD), absent()], Limits::default()).unwrap_err(),
         Error::Registration(RegistrationError::RepeatedKey)
@@ -171,7 +169,7 @@ fn registration_version_absence_and_malformed_inputs_are_distinct() {
     let bad = assess(b"\xff", vec![], Limits::default()).unwrap();
     assert!(bad.document().is_none());
     assert_eq!(bad.as_bytes(), &b"\xff"[..]);
-    assert_eq!(bad.report().evidence["OBI-01"], Evidence::Violated);
+    assert_eq!(bad.report().rules["OBI-01"], RuleStatus::Violated);
     let absent = assess(RAW, vec![absent()], Limits::default()).unwrap();
     assert_eq!(
         absent.chain(Entry::Operation("run")).unwrap().stop(),
@@ -193,8 +191,8 @@ fn registration_version_absence_and_malformed_inputs_are_distinct() {
         Some(&Stop::Invalid(Violation::Missing))
     );
     let present_null = given(br#"{"op":null}"#);
-    assert_eq!(present_null.report().evidence["OBI-02"], Evidence::Violated);
-    assert_eq!(present_null.report().evidence["OBI-16"], Evidence::Met);
+    assert_eq!(present_null.report().rules["OBI-02"], RuleStatus::Violated);
+    assert_eq!(present_null.report().rules["OBI-16"], RuleStatus::Met);
 }
 
 #[test]
@@ -235,15 +233,15 @@ fn inclusive_preflight_and_lookup_limits_leave_local_evidence_intact() {
         );
     }
     exact.max_resources = 0;
-    let preflight = assess(RAW, Resources::Limited, exact).unwrap();
+    let preflight = assess(RAW, NativeResources::Limited, exact).unwrap();
     assert_eq!(
         assess(RAW, supplied(bytes), exact).unwrap().report(),
         preflight.report()
     );
-    let bad=assess(br#"{"openbindings":"0.2.0","operations":{"a":{"$ref":"urn:src"}},"bindings":{"b":{"operation":"z","source":"s"}}}"#,Resources::Limited,exact).unwrap();
+    let bad=assess(br#"{"openbindings":"0.2.0","operations":{"a":{"$ref":"urn:src"}},"bindings":{"b":{"operation":"z","source":"s"}}}"#,NativeResources::Limited,exact).unwrap();
     assert!(!bad.report().complete);
     assert_eq!(bad.report().conclusion, Conformance::NonConformant);
-    assert_eq!(bad.report().evidence["OBI-06"], Evidence::Violated);
+    assert_eq!(bad.report().rules["OBI-06"], RuleStatus::Violated);
 }
 
 #[test]
@@ -274,7 +272,7 @@ fn report_budgets_and_redaction_are_independent_of_verdict() {
     }] {
         let result = assess(raw, supplied(bytes), limited).unwrap();
         assert!(result.report().findings.is_empty() && result.report().findings_truncated);
-        assert_eq!(result.report().evidence, full.report().evidence);
+        assert_eq!(result.report().rules, full.report().rules);
         assert_eq!(result.report().conclusion, full.report().conclusion);
     }
     let impossible=assess(br#"{"openbindings":"0.2.0","operations":{"a":{"$ref":"urn:shared"}},"sources":{"s":{"$ref":"urn:shared#"}}}"#,vec![],Limits::default()).unwrap();
@@ -284,9 +282,9 @@ fn report_budgets_and_redaction_are_independent_of_verdict() {
         report
             .findings
             .iter()
-            .any(|f| f.rule.is_none() && f.status == Evidence::Violated)
+            .any(|f| f.rule.is_none() && f.status == RuleStatus::Violated)
     );
-    assert!(!report.evidence.values().any(|v| *v == Evidence::Violated));
+    assert!(!report.rules.values().any(|v| *v == RuleStatus::Violated));
 }
 
 #[test]
@@ -343,9 +341,9 @@ fn default_and_registered_reader_share_evidence_without_sharing_registrations() 
     limits.max_findings = 0;
     let silent = doc.validate_with_limits(limits).unwrap();
     let visible = doc.validate().unwrap();
-    let explicit = doc.assess_native_draft(vec![], Default::default()).unwrap();
-    assert_eq!(visible.report().evidence, explicit.report().evidence);
-    assert_eq!(silent.report().evidence, visible.report().evidence);
+    let explicit = doc.assess(vec![], Default::default()).unwrap();
+    assert_eq!(visible.report().rules, explicit.report().rules);
+    assert_eq!(silent.report().rules, visible.report().rules);
     assert_eq!(silent.report().conclusion, Conformance::NonConformant);
     assert!(silent.report().contradiction && !silent.report().complete);
     assert!(silent.report().findings_truncated);
@@ -438,11 +436,11 @@ fn non_object_entries_have_one_exact_role_failure_even_at_the_budget_boundary() 
             format!("/$defs/{role}/type")
         );
         assert_eq!(f.location.as_ref().unwrap().pointer().unwrap(), path);
-        assert_eq!(exact.report().evidence["OBI-02"], Evidence::Violated);
+        assert_eq!(exact.report().rules["OBI-02"], RuleStatus::Violated);
         assert!(!exact.report().findings_truncated);
         limits.max_pointer_bytes -= 1;
         let omitted = doc.validate_with_limits(limits).unwrap();
-        assert_eq!(omitted.report().evidence, exact.report().evidence);
+        assert_eq!(omitted.report().rules, exact.report().rules);
         assert!(omitted.report().findings_truncated && omitted.report().findings.is_empty());
     }
 }
@@ -454,8 +452,8 @@ fn non_object_reference_keeps_its_stop_reason_and_physical_coordinates() {
     )
     .unwrap();
     let result = doc
-        .assess_native_draft(
-            vec![Resource::Present {
+        .assess(
+            vec![NativeResource::Present {
                 uri: "urn:data".into(),
                 bytes: br#"{"source":42}"#.to_vec(),
             }],

@@ -158,7 +158,7 @@ jobs:
           python tools/qualification/replay/check-container-findings.py --binary target/debug/sdk-production-observer
       - run: python tools/verify-source-pull.py --archives --wasm
       - run: python tools/verify-invocation.py --archives --wasm
-      - name: Check native draft parity and compatibility
+      - name: Check native reference parity and compatibility
         run: |
           test "$(git -C target/native-spec rev-parse HEAD)" = "$(cat tools/qualification/native-revision.txt)"
           cargo build --locked --manifest-path tools/conformance-observer/Cargo.toml --features native-qualification --bin sdk-production-observer --example native-report

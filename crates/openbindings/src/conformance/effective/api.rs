@@ -1,13 +1,13 @@
-//! Explicit assessment against the local native-reference working draft.
+//! Document assessment (OpenBindings §10) with supplied native resources (§9).
 //!
-//! [`Document::validate`] uses these rules without registrations. No
+//! [`Document::validate`] applies the same rules without supplied resources. No
 //! lookup performs I/O. Each run owns independent evidence and typed indexes.
 //! Supply external JSON Schemas separately when preparing an instance validator.
 //!
 //! ```
-//! use openbindings::native_draft::{assess, Entry, Limits, Resource};
+//! use openbindings::native_references::{assess, Entry, Limits, NativeResource};
 //! let input = br#"{"openbindings":"0.2.0","operations":{"go":{"$ref":"urn:op"}}}"#;
-//! let resources = vec![Resource::Present {
+//! let resources = vec![NativeResource::Present {
 //!     uri: "urn:op".into(), bytes: br#"{"aliases":["run"]}"#.to_vec(),
 //! }];
 //! let result = assess(input, resources, Limits::default()).unwrap();
@@ -19,12 +19,9 @@
 use super::*;
 pub use crate::native::{Gap, RegistrationError, Stop, Violation};
 
-/// Exact specification revision applied by native draft assessment.
-pub const SPEC_REVISION: &str = "fb14d9f6d3464ad6b910a1fa493f456f8f3298ad";
-
-/// A registration under an exact absolute URI without a fragment.
+/// A native resource supplied under an exact absolute URI without a fragment.
 /// Omit a URI when its representation is unavailable.
-pub enum Resource {
+pub enum NativeResource {
     /// An exact representation. Empty bytes and malformed JSON remain input evidence.
     Present {
         /// Exact address, including the query.
@@ -38,7 +35,7 @@ pub enum Resource {
         uri: String,
     },
 }
-impl Resource {
+impl NativeResource {
     fn uri(&self) -> &str {
         match self {
             Self::Present { uri, .. } | Self::Absent { uri } => uri,
@@ -47,15 +44,15 @@ impl Resource {
 }
 
 /// Whole-set preflight. A vector of [`Resource`] converts directly.
-pub enum Resources {
-    /// Ordered registrations. Repeated keys are configuration errors.
-    Supplied(Vec<Resource>),
+pub enum NativeResources {
+    /// Supplied resources in order. Repeated keys are configuration errors.
+    Supplied(Vec<NativeResource>),
     /// The caller already declined this whole set on size grounds.
     /// All external lookups encounter [`Gap::ResourceLimit`].
     Limited,
 }
-impl From<Vec<Resource>> for Resources {
-    fn from(value: Vec<Resource>) -> Self {
+impl From<Vec<NativeResource>> for NativeResources {
+    fn from(value: Vec<NativeResource>) -> Self {
         Self::Supplied(value)
     }
 }
@@ -65,10 +62,10 @@ impl From<Vec<Resource>> for Resources {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Limits {
-    /// Registrations, including confirmed absences. Default 256.
+    /// Supplied resources, including confirmed absences. Default 256.
     pub max_resources: usize,
     /// Total UTF-8 URI and representation bytes, excluding consumer. Default 32 MiB.
-    /// Exceeding either registration limit declines the entire set before registration.
+    /// Exceeding either supply limit declines the entire set before it is read.
     pub max_resource_bytes: usize,
     /// Total attempted native lookups. Default 65,536.
     pub max_hops: usize,
@@ -102,7 +99,7 @@ impl Default for Limits {
 pub enum Error {
     /// The declared version is governed elsewhere.
     Version(VersionRefusal),
-    /// Invalid registration syntax or repeated URI.
+    /// A supplied URI is invalid or repeated.
     Registration(RegistrationError),
 }
 impl fmt::Display for Error {
@@ -127,7 +124,7 @@ pub struct Finding {
     /// A single proven or unresolved rule, if identifiable.
     pub rule: Option<&'static str>,
     /// The status of this particular observation.
-    pub status: Evidence,
+    pub status: RuleStatus,
     /// Machine-readable reason.
     pub code: &'static str,
     /// Human-readable guidance.
@@ -145,14 +142,14 @@ pub struct Finding {
     pub details: Option<ValueProblemDetails>,
 }
 
-/// The local draft result. Completeness and diagnostic truncation are
-/// independent of the verdict. See [`SPEC_REVISION`] for the draft.
+/// The assessment result. Completeness and diagnostic truncation are
+/// independent of the verdict. See [`crate::APPLIED_SPEC_REVISION`] for the applied text.
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Report {
     /// Any proven failure wins over missing evidence.
     pub conclusion: Conformance,
-    /// Evidence for OBI-01 through OBI-16.
-    pub evidence: BTreeMap<&'static str, Evidence>,
+    /// Status of OBI-01 through OBI-16.
+    pub rules: BTreeMap<&'static str, RuleStatus>,
     /// All required evidence was available within processing limits.
     pub complete: bool,
     /// A joint impossibility was proved without assigning a particular rule.
@@ -184,7 +181,7 @@ macro_rules! structural_debug {
         }
     })*};
 }
-structural_debug!(Resource, Resources, Finding, Report, Assessment);
+structural_debug!(NativeResource, NativeResources, Finding, Report, Assessment);
 
 /// Select an entry by consumer keys. A nested chain begins at the terminal operation.
 #[derive(Clone, Copy)]
@@ -240,7 +237,7 @@ impl Assessment {
             Input::Rejected(_) => None,
         }
     }
-    /// Borrow the immutable draft evidence.
+    /// Borrow the immutable report.
     pub fn report(&self) -> &Report {
         &self.inner.report
     }
@@ -252,7 +249,7 @@ impl Assessment {
             Input::Rejected(raw) => std::borrow::Cow::Borrowed(raw),
         }
     }
-    /// Consumer if admitted. Ordinary validation on it has no registrations.
+    /// Consumer if admitted. Ordinary validation on it has no supplied resources.
     pub fn document(&self) -> Option<&Document> {
         Some(&self.model()?.snapshot.consumer)
     }
@@ -274,7 +271,7 @@ impl Assessment {
 }
 impl ConformantDocument {
     /// True for proofs retaining selection paths, including explicit assessments.
-    pub fn is_native_draft(&self) -> bool {
+    pub fn retains_native_chains(&self) -> bool {
         self.effective.is_some()
     }
     /// Whether an actual native hop was used, including local and nested ones.
@@ -282,13 +279,13 @@ impl ConformantDocument {
     pub fn uses_native_references(&self) -> bool {
         self.effective.as_ref().is_some_and(|model| model.used)
     }
-    /// Inspect the retained draft path. Compact by-value proofs have no paths.
+    /// Inspect the retained selection path. Compact by-value proofs have no paths.
     pub fn native_chain(&self, entry: Entry<'_>) -> Option<Chain<'_>> {
         self.effective.as_ref()?.chain(entry)
     }
 }
 
-impl Resources {
+impl NativeResources {
     fn preflight(self, limits: Limits) -> Self {
         if let Self::Supplied(items) = &self {
             if items.len() > limits.max_resources {
@@ -297,8 +294,8 @@ impl Resources {
             let mut remaining = limits.max_resource_bytes;
             for item in items {
                 let bytes = match item {
-                    Resource::Present { bytes, .. } => bytes.len(),
-                    Resource::Absent { .. } => 0,
+                    NativeResource::Present { bytes, .. } => bytes.len(),
+                    NativeResource::Absent { .. } => 0,
                 };
                 let Some(left) = remaining
                     .checked_sub(item.uri().len())
@@ -321,11 +318,11 @@ impl Resources {
         };
         let pairs = items.iter_mut().map(|item| {
             let value = match item {
-                Resource::Present { bytes, .. } => native::Resource::Bytes(
+                NativeResource::Present { bytes, .. } => native::Resource::Bytes(
                     std::mem::take(bytes).into_boxed_slice(),
                     OnceLock::new(),
                 ),
-                Resource::Absent { .. } => native::Resource::Absent,
+                NativeResource::Absent { .. } => native::Resource::Absent,
             };
             (item.uri(), value)
         });
@@ -337,7 +334,7 @@ impl Assessment {
     fn new(input: Input, findings: Findings, conclusion: Conformance) -> Self {
         let report = Report {
             conclusion,
-            evidence: findings.evidence,
+            rules: findings.evidence,
             complete: !findings.incomplete,
             contradiction: findings.contradiction,
             findings: findings.diagnostics,
@@ -354,23 +351,23 @@ impl Assessment {
 /// The caller must bound the size of raw buffers it is willing to retain.
 ///
 /// # Errors
-/// Returns a version refusal or an invalid registration. An over-budget
-/// resource set is declined as a whole before registration.
+/// Returns a version refusal or an invalid supplied URI. An over-budget
+/// resource set is declined as a whole before it is read.
 pub fn assess(
     bytes: &[u8],
-    resources: impl Into<Resources>,
+    resources: impl Into<NativeResources>,
     limits: Limits,
 ) -> Result<Assessment, Error> {
     match Document::parse(bytes) {
-        Ok(doc) => doc.assess_native_draft(resources, limits),
+        Ok(doc) => doc.assess(resources, limits),
         Err(error) => {
             let mut findings = Findings::new(limits);
             let limit = error.kind() == InputErrorKind::Limit;
             for status in findings.evidence.values_mut() {
                 *status = if limit {
-                    Evidence::Inconclusive
+                    RuleStatus::Inconclusive
                 } else {
-                    Evidence::NotApplicable
+                    RuleStatus::NotApplicable
                 };
             }
             findings.input(None, &error);
@@ -388,15 +385,15 @@ pub fn assess(
     }
 }
 impl Document {
-    /// Assess this parsed consumer against a fresh native draft snapshot.
+    /// Assess this parsed consumer against a fresh snapshot of supplied resources.
     /// Never reads or replaces the ordinary validation cache.
     ///
     /// # Errors
-    /// Returns a version refusal before selection or a registration error
+    /// Returns a version refusal before selection or a supplied-URI error
     /// for an admitted set with invalid or repeated URI keys.
-    pub fn assess_native_draft(
+    pub fn assess(
         &self,
-        resources: impl Into<Resources>,
+        resources: impl Into<NativeResources>,
         limits: Limits,
     ) -> Result<Assessment, Error> {
         if let Some(refusal) = version_refusal(self.value()) {
@@ -426,7 +423,7 @@ impl Assessment {
         input
             + size_of::<Inner>()
             + 2 * size_of::<usize>()
-            + backend::btree_bytes(&report.evidence)
+            + backend::btree_bytes(&report.rules)
             + backend::vec_bytes(&report.findings)
             + report
                 .findings
