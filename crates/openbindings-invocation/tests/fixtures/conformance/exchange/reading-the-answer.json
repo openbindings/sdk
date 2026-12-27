@@ -1,0 +1,179 @@
+{
+  "cluster": "reading-the-answer",
+  "description": "A consumer interprets complete and error as terminal outcomes; an output alone does not report success. No further frames belong to the invocation after its terminal frame.",
+  "document": {
+    "openbindings": "0.2.0",
+    "name": "Exchange fixture",
+    "operations": {
+      "echo": {}
+    },
+    "sources": {
+      "fixture": {
+        "kind": "example.exchange@1"
+      }
+    },
+    "bindings": {
+      "echo.fixture": {
+        "operation": "echo",
+        "source": "fixture",
+        "data": "echo"
+      }
+    }
+  },
+  "tests": [
+    {
+      "description": "outputs, then complete",
+      "role": "caller",
+      "steps": [
+        {
+          "answer": {
+            "kind": "output",
+            "value": 1
+          }
+        },
+        {
+          "answer": {
+            "kind": "complete"
+          }
+        },
+        {
+          "end": "orderly"
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "outputs, then an error: the output stands and the outcome is the error, its null data kept",
+      "role": "caller",
+      "steps": [
+        {
+          "answer": {
+            "kind": "output",
+            "value": 1
+          }
+        },
+        {
+          "answer": {
+            "kind": "error",
+            "error": {
+              "code": "example.exchange.failed",
+              "data": null
+            }
+          }
+        },
+        {
+          "end": "orderly"
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "error",
+          "error": {
+            "code": "example.exchange.failed",
+            "data": null
+          }
+        }
+      }
+    },
+    {
+      "description": "an output after the terminal frame does not belong to the invocation",
+      "role": "caller",
+      "steps": [
+        {
+          "answer": {
+            "kind": "output",
+            "value": 1
+          }
+        },
+        {
+          "answer": {
+            "kind": "complete"
+          }
+        },
+        {
+          "answer": {
+            "kind": "output",
+            "value": 2
+          }
+        },
+        {
+          "end": "orderly"
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "a second terminal frame does not change the first",
+      "role": "caller",
+      "steps": [
+        {
+          "answer": {
+            "kind": "complete"
+          }
+        },
+        {
+          "answer": {
+            "kind": "error",
+            "error": {
+              "code": "example.exchange.failed"
+            }
+          }
+        },
+        {
+          "end": "orderly"
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "a connection lost after the terminal frame does not change the outcome",
+      "role": "caller",
+      "steps": [
+        {
+          "answer": {
+            "kind": "output",
+            "value": 1
+          }
+        },
+        {
+          "answer": {
+            "kind": "complete"
+          }
+        },
+        {
+          "end": "lost"
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    }
+  ]
+}

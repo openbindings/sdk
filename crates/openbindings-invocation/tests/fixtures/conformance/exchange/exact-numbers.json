@@ -1,0 +1,94 @@
+{
+  "cluster": "exact-numbers",
+  "description": "A number crosses the exchange with its exact decimal value, because two numbers are equal exactly when their exact decimal values are (OpenBindings §5). If it cannot, the invocation ends in an error.",
+  "document": {
+    "openbindings": "0.2.0",
+    "name": "Exchange fixture",
+    "operations": {
+      "echo": {}
+    },
+    "sources": {
+      "fixture": {
+        "kind": "example.exchange@1"
+      }
+    },
+    "bindings": {
+      "echo.fixture": {
+        "operation": "echo",
+        "source": "fixture",
+        "data": "echo"
+      }
+    }
+  },
+  "tests": [
+    {
+      "description": "an integer past 2 to the power 53 and a long decimal arrive unchanged, or the invocation fails",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "echo.fixture"
+          }
+        },
+        {
+          "sendText": "{\"kind\":\"input\",\"value\":9007199254740993}"
+        },
+        {
+          "sendText": "{\"kind\":\"input\",\"value\":0.1000000000000000055511151231257827}"
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputsText": [
+          "9007199254740993",
+          "0.1000000000000000055511151231257827"
+        ],
+        "terminal": {
+          "kind": "complete"
+        },
+        "mayFail": true
+      }
+    },
+    {
+      "description": "the same numbers in the answers reach the caller unchanged, or the invocation fails",
+      "role": "caller",
+      "steps": [
+        {
+          "answer": {
+            "kind": "output",
+            "value": 1
+          }
+        },
+        {
+          "answerText": "{\"kind\":\"output\",\"value\":9007199254740993}"
+        },
+        {
+          "answerText": "{\"kind\":\"output\",\"value\":0.1000000000000000055511151231257827}"
+        },
+        {
+          "answer": {
+            "kind": "complete"
+          }
+        },
+        {
+          "end": "orderly"
+        }
+      ],
+      "expected": {
+        "outputsText": [
+          "1",
+          "9007199254740993",
+          "0.1000000000000000055511151231257827"
+        ],
+        "terminal": {
+          "kind": "complete"
+        },
+        "mayFail": true
+      }
+    }
+  ]
+}

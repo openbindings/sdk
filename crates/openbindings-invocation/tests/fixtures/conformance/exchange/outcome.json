@@ -1,0 +1,147 @@
+{
+  "cluster": "outcome",
+  "description": "The service returns output and input_closed frames followed by one terminal complete or error. A late failure does not retract values already delivered. An absent error data member means no portable associated value, while an explicit null is a present JSON null value.",
+  "document": {
+    "openbindings": "0.2.0",
+    "name": "Exchange fixture",
+    "operations": {
+      "fail-after-one": {},
+      "fail-without-data": {},
+      "refuse": {},
+      "done": {}
+    },
+    "sources": {
+      "fixture": {
+        "kind": "example.exchange@1"
+      }
+    },
+    "bindings": {
+      "fail-after-one.fixture": {
+        "operation": "fail-after-one",
+        "source": "fixture",
+        "data": "fail-after-one"
+      },
+      "fail-without-data.fixture": {
+        "operation": "fail-without-data",
+        "source": "fixture",
+        "data": "fail-without-data"
+      },
+      "refuse.fixture": {
+        "operation": "refuse",
+        "source": "fixture",
+        "data": "refuse"
+      },
+      "done.fixture": {
+        "operation": "done",
+        "source": "fixture",
+        "data": "done"
+      }
+    }
+  },
+  "tests": [
+    {
+      "description": "a failure after an output keeps the output and ends in the error, with its null data present",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "fail-after-one.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "error",
+          "error": {
+            "code": "example.exchange.failed",
+            "data": null
+          }
+        }
+      }
+    },
+    {
+      "description": "an error without data is reported without a data member",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "fail-without-data.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "error",
+          "error": {
+            "code": "example.exchange.failed",
+            "withoutData": true
+          }
+        }
+      }
+    },
+    {
+      "description": "a refusal keeps the reason its kind gave",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "refuse.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "error",
+          "error": {
+            "code": "ERR_REFUSED",
+            "data": {
+              "reason": "quota"
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "completion without any output is a success",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "done.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "cluster": "unreadable-value",
+  "description": "An input value that cannot be read or delivered while the binding still accepts input ends the invocation in an error, and so does an output value that cannot be read or delivered before the invocation ends.",
+  "document": {
+    "openbindings": "0.2.0",
+    "name": "Exchange fixture",
+    "operations": {
+      "count": {}
+    },
+    "sources": {
+      "fixture": {
+        "kind": "example.exchange@1"
+      }
+    },
+    "bindings": {
+      "count.fixture": {
+        "operation": "count",
+        "source": "fixture",
+        "data": "count"
+      }
+    }
+  },
+  "tests": [
+    {
+      "description": "an input message cut off in the middle",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "count.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": "a"
+          }
+        },
+        {
+          "sendText": "{\"kind\":\"input\",\"value\":"
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "error"
+        }
+      }
+    },
+    {
+      "description": "an output message cut off in the middle",
+      "role": "caller",
+      "steps": [
+        {
+          "answer": {
+            "kind": "output",
+            "value": 1
+          }
+        },
+        {
+          "answerText": "{\"kind\":\"output\",\"value\":"
+        },
+        {
+          "answer": {
+            "kind": "complete"
+          }
+        },
+        {
+          "end": "orderly"
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "error"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,94 @@
+{
+  "cluster": "preflight",
+  "description": "Report context requirements identifiable for a possible invocation, as ContextChallenge, or null for no prediction. It is advisory: null is always conformant. Preflight does not perform the requested operation. The operation invoker names the selected binding beside the binding's answer.",
+  "document": {
+    "openbindings": "0.2.0",
+    "name": "Exchange fixture",
+    "operations": {
+      "guarded": {},
+      "echo": {}
+    },
+    "sources": {
+      "fixture": {
+        "kind": "example.exchange@1"
+      }
+    },
+    "bindings": {
+      "guarded.fixture": {
+        "operation": "guarded",
+        "source": "fixture",
+        "data": "guarded"
+      },
+      "echo.fixture": {
+        "operation": "echo",
+        "source": "fixture",
+        "data": "echo"
+      }
+    }
+  },
+  "tests": [
+    {
+      "description": "a challenge, when one is reported, is the binding's own, and the operation is not run",
+      "role": "service",
+      "steps": [
+        {
+          "preflight": {
+            "binding": "guarded.fixture"
+          }
+        }
+      ],
+      "expected": {
+        "challenge": {
+          "message": "The exchange fixture needs an access token.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "accessToken": {
+                "type": "string",
+                "writeOnly": true,
+                "description": "The word granted."
+              }
+            },
+            "required": [
+              "accessToken"
+            ]
+          }
+        },
+        "binding": "guarded.fixture"
+      }
+    },
+    {
+      "description": "a binding that needs no context has none predicted, and that is not a failure",
+      "role": "service",
+      "steps": [
+        {
+          "preflight": {
+            "binding": "echo.fixture"
+          }
+        }
+      ],
+      "expected": {
+        "challenge": null,
+        "binding": "echo.fixture"
+      }
+    },
+    {
+      "description": "context supplied to preflight counts for that answer",
+      "role": "service",
+      "steps": [
+        {
+          "preflight": {
+            "binding": "guarded.fixture",
+            "context": {
+              "accessToken": "granted"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "challenge": null,
+        "binding": "guarded.fixture"
+      }
+    }
+  ]
+}

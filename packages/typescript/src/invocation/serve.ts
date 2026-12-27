@@ -276,7 +276,7 @@ async function relay(
         // No frame refuses one value, and dropping it would hide the loss: fail the attempt (serving policy).
         return fail(InvocationError.executionFailed());
       }
-      // Other late input after either closure is dropped: implementation policy.
+      // A value after either closure is discarded, and that is not an error (binding-invoker).
     }
   };
   // Anything else that fails while relaying input is this host's own failure.

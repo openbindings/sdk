@@ -35,7 +35,8 @@ impl PullRequest {
         self
     }
     /// Supply a nonempty prefix for keys the puller projects from the source.
-    /// The puller owns applying it and determining whether it can begin a key.
+    /// A key is any nonempty string, so `billing/` is a prefix like any other.
+    /// The puller owns applying it.
     pub fn with_key_prefix(mut self, prefix: impl Into<String>) -> Result<Self, RequestError> {
         let prefix = prefix.into();
         if prefix.is_empty() {

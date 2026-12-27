@@ -716,7 +716,7 @@ checkout, which runs it and checks that both copies match byte for byte.
 
 ### Evidence and limits
 
-The package ships no carrier and no transport adapter.
+The package ships no provider for any kind, no carrier and no transport adapter.
 `test/invocation-example.test.mjs` and `test/invocation-proven.test.mjs` in the
 SDK checkout run the real core through the built entries
 over synthetic in-memory carriers. The invocation suite runs at least 211
@@ -725,7 +725,8 @@ runs frames over TCP on 127.0.0.1 with test-only framing. In-memory carriers
 never lose, reorder, delay or split frames, so they show the lifecycle and
 frame contract, not network behavior. WebSocket, `fetch`, `MessagePort` and
 pipe adapters are untested, and the browser, dedicated Worker and workerd
-harnesses have not been run. No invocation has a timeout; deadlines are
+harnesses have not been run. The message exchange cases of the project's
+interfaces run against both sides in `test/invocation-exchange.test.mjs`. No invocation has a timeout; deadlines are
 carrier policy.
 
 ## Reference

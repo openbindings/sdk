@@ -2341,6 +2341,102 @@
         ]
       },
       "schemaValid": false
+    },
+    {
+      "description": "Keys hold slashes and tildes. existing, alsoIdentifies and references encode them as in a JSON Pointer, while item, binding and operation carry them as they are",
+      "interface": {
+        "openbindings": "0.2.0",
+        "schemas": {
+          "Task/Filter~1": {
+            "type": "object"
+          }
+        },
+        "operations": {
+          "tasks/list~1": {
+            "input": {
+              "$id": "https://example.com/schemas/list-input",
+              "type": "object"
+            },
+            "output": {
+              "type": "array"
+            }
+          },
+          "tasks/every~0": {
+            "output": {
+              "type": "array"
+            }
+          }
+        },
+        "sources": {
+          "api": {
+            "kind": "example.report@1",
+            "data": {
+              "location": "https://example.com/openapi.json"
+            }
+          }
+        },
+        "bindings": {
+          "tasks/every~0.api": {
+            "operation": "tasks/every~0",
+            "source": "api",
+            "data": {
+              "selector": "#/paths/~1tasks/get",
+              "codec": "#/schemas/Task~1Filter~01",
+              "body": "#/operations/tasks~1list~01/input"
+            }
+          }
+        }
+      },
+      "source": "api",
+      "additions": {},
+      "report": {
+        "exhaustive": true,
+        "added": [],
+        "existing": [
+          {
+            "binding": "tasks/every~0.api",
+            "status": "current",
+            "references": [
+              "schemas/Task~1Filter~01",
+              "operations/tasks~1list~01/input"
+            ]
+          }
+        ],
+        "omitted": [
+          {
+            "status": "conflict",
+            "reasonCode": "example.identifiers-split",
+            "message": "tasks/list~1 and its alias tasks/every~0 name two operations.",
+            "item": "operations/tasks/list~1",
+            "existing": "operations/tasks~1list~01",
+            "alsoIdentifies": [
+              "operations/tasks~1every~00"
+            ],
+            "offered": {
+              "aliases": [
+                "tasks/every~0"
+              ],
+              "output": {
+                "type": "array"
+              }
+            }
+          },
+          {
+            "status": "conflict",
+            "reasonCode": "example.identifier-conflict",
+            "message": "The input of tasks/find would declare again an identifier that the input of tasks/list~1 declares.",
+            "item": "operations/tasks/find",
+            "identifier": "https://example.com/schemas/list-input",
+            "existing": "operations/tasks~1list~01/input",
+            "offered": {
+              "$id": "https://example.com/schemas/list-input",
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "schemaValid": true,
+      "completePull": true
     }
   ]
 }

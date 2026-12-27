@@ -1,0 +1,195 @@
+{
+  "cluster": "end-of-stream",
+  "description": "A close frame completes caller input. The end of the caller's frame stream counts as a close frame when that end shows, under the kind that carries the frames, that the caller finished, as the end of a complete HTTP request does. After any other end, such as a closed pipe or an aborted request, input still open has broken off and is not complete.",
+  "document": {
+    "openbindings": "0.2.0",
+    "name": "Exchange fixture",
+    "operations": {
+      "count": {},
+      "echo": {}
+    },
+    "sources": {
+      "fixture": {
+        "kind": "example.exchange@1"
+      }
+    },
+    "bindings": {
+      "count.fixture": {
+        "operation": "count",
+        "source": "fixture",
+        "data": "count"
+      },
+      "echo.fixture": {
+        "operation": "echo",
+        "source": "fixture",
+        "data": "echo"
+      }
+    }
+  },
+  "tests": [
+    {
+      "description": "an end that shows the caller finished completes input without a close frame",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "count.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": "a"
+          }
+        },
+        {
+          "end": "finished"
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "an end that does not show it never completes input",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "count.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": "a"
+          }
+        },
+        {
+          "end": "unmarked"
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "error"
+        }
+      }
+    },
+    {
+      "description": "an end that the carrying kind reports as a lost caller never completes input",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "count.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": "a"
+          }
+        },
+        {
+          "end": "lost"
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "error"
+        }
+      }
+    },
+    {
+      "description": "an end that does not show it never completes empty input",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "count.fixture"
+          }
+        },
+        {
+          "end": "unmarked"
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "error"
+        }
+      }
+    },
+    {
+      "description": "outputs delivered before the break stand",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "echo.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": "a"
+          }
+        },
+        {
+          "await": "output"
+        },
+        {
+          "end": "unmarked"
+        }
+      ],
+      "expected": {
+        "outputs": [
+          "a"
+        ],
+        "terminal": {
+          "kind": "error"
+        }
+      }
+    },
+    {
+      "description": "after a close frame the end of the stream says nothing more",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "count.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": "a"
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        },
+        {
+          "end": "unmarked"
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    }
+  ]
+}

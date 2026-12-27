@@ -1,0 +1,216 @@
+{
+  "cluster": "completing-input",
+  "description": "A close frame completes caller input. close means no further input values. Repeated close has the same meaning. A caller close is unnecessary when input has already closed or the invocation has ended.",
+  "document": {
+    "openbindings": "0.2.0",
+    "name": "Exchange fixture",
+    "operations": {
+      "count": {},
+      "echo": {},
+      "done": {}
+    },
+    "sources": {
+      "fixture": {
+        "kind": "example.exchange@1"
+      }
+    },
+    "bindings": {
+      "count.fixture": {
+        "operation": "count",
+        "source": "fixture",
+        "data": "count"
+      },
+      "echo.fixture": {
+        "operation": "echo",
+        "source": "fixture",
+        "data": "echo"
+      },
+      "done.fixture": {
+        "operation": "done",
+        "source": "fixture",
+        "data": "done"
+      }
+    }
+  },
+  "tests": [
+    {
+      "description": "two values and a close: the binding sees two values and a completed input",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "count.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": "a"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": "b"
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [
+          2
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "a close with no value before it is completed, empty input",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "count.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [
+          0
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "a null value is a value, not empty input",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "count.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": null
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "a repeated close changes nothing",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "count.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": "a"
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "close ends input, not the invocation: outputs still follow it",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "echo.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": "a"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": "b"
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [
+          "a",
+          "b"
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "a binding that needs no input completes without a close",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "done.fixture"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    }
+  ]
+}

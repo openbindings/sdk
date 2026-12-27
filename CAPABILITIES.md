@@ -158,7 +158,7 @@ qualification scopes are recorded in [performance boundaries](docs/performance-b
 The optional [comparison companion](crates/openbindings-schema-comparison/README.md)
 implements normalized identity, directional compatibility and interface checking
 from `OB-2020-12` profile 0.1 at interfaces revision
-`f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d`. It preserves optional
+`97d21f023074a0cd47152ae3386dde6fd5b01eff`. It preserves optional
 slots, exact numbers/strings, opaque keyword values and union multiplicity. Comparison resolves references under OpenBindings §7 with caller-supplied roots,
 bases and resources. The comparison code handles `$id` independently of the
 document validator and performs neither fetching nor value evaluation. Its identity answer
@@ -230,7 +230,25 @@ challenge. Native provider failures are unsuccessful completions.
 Kind implementations supply source interpretation, binding behavior and acquisition
 policy in separate projects. Applications choose providers; kinds remain exact
 opaque strings in OpenBindings. No fixed registry or universal kind-support claim follows
-from installing the SDK. TypeScript does not expose interface APIs.
+from installing the SDK.
+
+In TypeScript, the separate entry `@openbindings/sdk/invocation` of the unpublished
+package is a candidate for binding and operation invocation. It has:
+
+- `BindingInvoker`, the type that an application implements for its own kinds, with
+  `invokeBinding` and `preflightBinding` to call one
+- `DefaultOperationInvoker`, which finds the operation, selects the binding and
+  calls that provider in the same process
+- `RemoteOperationInvoker`, `serveOperationInvoker` and `servePreflight`, which
+  carry an operation invocation to another party and serve one, over a connection
+  that the application adapts
+- `interfaceView`, which prepares a conformant document for these calls.
+
+**It contains no provider for any kind.** Nothing in the package can call an API
+described by OpenAPI or a command described by Usage, and no transport is included.
+Binding invocation is not carried between processes, only operation invocation.
+Kind description and source pulling have no TypeScript API. See the
+[TypeScript guide](packages/typescript/README.md#invocation-candidate).
 
 [Source pulling](crates/openbindings-source-pull/README.md) provides exact carriers,
 original-document requests, borrowed providers and checked lazy callers.

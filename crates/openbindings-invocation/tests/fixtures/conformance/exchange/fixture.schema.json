@@ -1,0 +1,411 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openbindings.com/interfaces/conformance/exchange/fixture.schema.json",
+  "title": "Invoker message exchange conformance fixture",
+  "description": "One rule cluster of the exchange shared by invokeBinding and invokeOperation. See ../README.md for what a harness supplies.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "cluster": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "document": {
+      "type": "object",
+      "required": [
+        "openbindings",
+        "operations"
+      ],
+      "description": "The complete, valid document every case of the file sends as interface."
+    },
+    "tests": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "enum": [
+              "service",
+              "caller"
+            ],
+            "description": "Which side is under test: the side that answers the frames, or the side that sends them and reports an outcome."
+          },
+          "interface": {
+            "const": "operation-invoker",
+            "description": "Present when the case applies to invokeOperation only."
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "description": "What the harness does, in order. The harness does not wait for an answer except at await.",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "open": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "binding": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "operation": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "selection": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "minItems": 1
+                        },
+                        "context": {
+                          "type": "object"
+                        }
+                      },
+                      "required": [],
+                      "description": "The opening payload without interface, which is always the file's document.",
+                      "oneOf": [
+                        {
+                          "required": [
+                            "binding"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "operation"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "open"
+                  ],
+                  "description": "Send an open frame with this payload and the file's document."
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "preflight": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "binding": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "operation": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "selection": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "minItems": 1
+                        },
+                        "context": {
+                          "type": "object"
+                        }
+                      },
+                      "required": [],
+                      "description": "The opening payload without interface, which is always the file's document.",
+                      "oneOf": [
+                        {
+                          "required": [
+                            "binding"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "operation"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "preflight"
+                  ],
+                  "description": "Call the preflight operation with this payload and the file's document."
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "send": {
+                      "type": "object",
+                      "required": [
+                        "kind"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "send"
+                  ],
+                  "description": "Send this frame."
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "sendText": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "sendText"
+                  ],
+                  "description": "Send exactly this text as one message."
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "await": {
+                      "const": "output"
+                    }
+                  },
+                  "required": [
+                    "await"
+                  ],
+                  "description": "Wait for one more output frame."
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "release": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "release"
+                  ],
+                  "description": "Let the fixture binding continue past its hold."
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "cancel": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "cancel"
+                  ],
+                  "description": "Cancel as the carrying exchange defines it, while it can still deliver a terminal frame."
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "answer": {
+                      "type": "object",
+                      "required": [
+                        "kind"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "answer"
+                  ],
+                  "description": "As the service, send this frame."
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "answerText": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "answerText"
+                  ],
+                  "description": "As the service, send exactly this text as one message. It is never the first answer."
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "end": {
+                      "enum": [
+                        "finished",
+                        "unmarked",
+                        "orderly",
+                        "lost"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "end"
+                  ],
+                  "description": "Service cases: the caller's stream ends in a way that shows the caller finished (finished), that shows it was lost (lost), or that shows neither (unmarked). Caller cases: the exchange ends normally (orderly) or breaks (lost)."
+                }
+              ]
+            }
+          },
+          "expected": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "outputs": {
+                    "type": "array",
+                    "description": "Every output value, in order."
+                  },
+                  "outputsText": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "The same as JSON texts, compared by exact value."
+                  },
+                  "terminal": {
+                    "description": "The single terminal frame, without binding. An error without its error member stands for any error.",
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "complete"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "error"
+                          },
+                          "error": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "code": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "data": true,
+                              "withoutData": {
+                                "const": true,
+                                "description": "The error must have no data member."
+                              }
+                            },
+                            "required": [
+                              "code"
+                            ],
+                            "not": {
+                              "required": [
+                                "data",
+                                "withoutData"
+                              ]
+                            },
+                            "description": "Compare code, and data when it is given here. Other data on the error does not fail the case."
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
+                      }
+                    ]
+                  },
+                  "mayFail": {
+                    "const": true,
+                    "description": "The invocation may instead end in any error, after none, some or all of these outputs, in order from the first."
+                  },
+                  "binding": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "invokeOperation only: the key the first answered frame names, or null when none may. Absent means the key the case opened with."
+                  }
+                },
+                "required": [
+                  "terminal"
+                ],
+                "oneOf": [
+                  {
+                    "required": [
+                      "outputs"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "outputsText"
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "challenge": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "The challenge the binding reports. null is also correct in its place, because null is always conformant."
+                  },
+                  "binding": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "challenge",
+                  "binding"
+                ],
+                "description": "A preflight result. invokeBinding's preflight answers the challenge alone."
+              }
+            ]
+          }
+        },
+        "required": [
+          "description",
+          "role",
+          "steps",
+          "expected"
+        ]
+      }
+    }
+  },
+  "required": [
+    "cluster",
+    "description",
+    "document",
+    "tests"
+  ]
+}

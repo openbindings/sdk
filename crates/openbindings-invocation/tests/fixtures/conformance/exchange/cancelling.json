@@ -1,0 +1,59 @@
+{
+  "cluster": "cancelling",
+  "description": "Where the exchange can still deliver a terminal frame after the caller cancels, the invoker reports ERR_CANCELLED. A caller cancels by ending the exchange that carries the frames, as that exchange's kind defines; there is no cancel frame.",
+  "document": {
+    "openbindings": "0.2.0",
+    "name": "Exchange fixture",
+    "operations": {
+      "echo": {}
+    },
+    "sources": {
+      "fixture": {
+        "kind": "example.exchange@1"
+      }
+    },
+    "bindings": {
+      "echo.fixture": {
+        "operation": "echo",
+        "source": "fixture",
+        "data": "echo"
+      }
+    }
+  },
+  "tests": [
+    {
+      "description": "cancelling with input open ends in ERR_CANCELLED and keeps the output already delivered",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "echo.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": "a"
+          }
+        },
+        {
+          "await": "output"
+        },
+        {
+          "cancel": true
+        }
+      ],
+      "expected": {
+        "outputs": [
+          "a"
+        ],
+        "terminal": {
+          "kind": "error",
+          "error": {
+            "code": "ERR_CANCELLED"
+          }
+        }
+      }
+    }
+  ]
+}
