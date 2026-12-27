@@ -1,0 +1,77 @@
+{
+  "cluster": "input-closed",
+  "description": "input_closed reports that the invoked binding is no longer accepting input. This is not a terminal outcome; outputs may still follow.",
+  "document": {
+    "openbindings": "0.2.0",
+    "name": "Exchange fixture",
+    "operations": {
+      "announce": {}
+    },
+    "sources": {
+      "fixture": {
+        "kind": "example.exchange@1"
+      }
+    },
+    "bindings": {
+      "announce.fixture": {
+        "operation": "announce",
+        "source": "fixture",
+        "data": "announce"
+      }
+    }
+  },
+  "tests": [
+    {
+      "description": "a binding that takes no input still delivers its output and completes",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "announce.fixture"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [
+          "ready"
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "input_closed is not an outcome: the output and the completion after it count",
+      "role": "caller",
+      "steps": [
+        {
+          "answer": {
+            "kind": "input_closed"
+          }
+        },
+        {
+          "answer": {
+            "kind": "output",
+            "value": "ready"
+          }
+        },
+        {
+          "answer": {
+            "kind": "complete"
+          }
+        },
+        {
+          "end": "orderly"
+        }
+      ],
+      "expected": {
+        "outputs": [
+          "ready"
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    }
+  ]
+}

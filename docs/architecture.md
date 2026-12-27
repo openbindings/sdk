@@ -123,8 +123,10 @@ discovery. There is no second JavaScript schema engine or compatibility barrel.
 
 Initialization is explicit and asynchronous; CPU calls are synchronous. Workers
 provide interruption for bulk work. workerd initialization occurs in an active
-request and can then be reused. Rust interface companions are not exposed as
-TypeScript interface callbacks. External source/archive consumers and actual host
+request and can then be reused. The Rust interface companions are not exposed
+through the bridge. TypeScript has its own implementation of invocation in the
+separate entry `./invocation`, which loads no Wasm, and none of kind description
+or source pulling. External source/archive consumers and actual host
 probes qualify their stated scope; fixture bridges are not new public SDK APIs.
 
 kind implementations, protocol clients and applications remain independent.

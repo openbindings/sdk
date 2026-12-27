@@ -1,0 +1,190 @@
+{
+  "cluster": "late-input",
+  "description": "Values the binding has not taken when it stops accepting input, or when the invocation ends, are discarded, and that is not an error.",
+  "document": {
+    "openbindings": "0.2.0",
+    "name": "Exchange fixture",
+    "operations": {
+      "take-one": {},
+      "pause": {}
+    },
+    "sources": {
+      "fixture": {
+        "kind": "example.exchange@1"
+      }
+    },
+    "bindings": {
+      "take-one.fixture": {
+        "operation": "take-one",
+        "source": "fixture",
+        "data": "take-one"
+      },
+      "pause.fixture": {
+        "operation": "pause",
+        "source": "fixture",
+        "data": "pause"
+      }
+    }
+  },
+  "tests": [
+    {
+      "description": "values sent after the binding stopped accepting input do not fail the invocation",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "take-one.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": 1
+          }
+        },
+        {
+          "await": "output"
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": 2
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": 3
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        },
+        {
+          "release": true
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "a close sent after the binding stopped accepting input does not either",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "take-one.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": 1
+          }
+        },
+        {
+          "await": "output"
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        },
+        {
+          "release": true
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "values already waiting when the binding stops accepting input do not fail the invocation",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "take-one.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": 1
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": 2
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": 3
+          }
+        },
+        {
+          "await": "output"
+        },
+        {
+          "release": true
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "values still waiting when the binding completes do not fail the invocation",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "pause.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": 1
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": 2
+          }
+        },
+        {
+          "release": true
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    }
+  ]
+}

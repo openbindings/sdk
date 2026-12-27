@@ -137,9 +137,9 @@ resources. The attempt token is useful for detached work and synchronous loops
 that stop cooperatively. The SDK does not undo effects already performed.
 
 This unpublished companion applies interface version `0.1` at revision
-`f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d`, alongside the OpenBindings 0.2 document
-model. Interface and SDK versions are independent. No TypeScript interface API is
-claimed.
+`97d21f023074a0cd47152ae3386dde6fd5b01eff`, alongside the OpenBindings 0.2 document
+model. Interface and SDK versions are independent. The TypeScript package has no
+kind description.
 
 Descriptions carry `pull` exactly when `supports` names
 `openbindings.source-puller.pullSource`, and `invoke` exactly when it names

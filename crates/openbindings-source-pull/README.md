@@ -8,7 +8,7 @@ For a complete protocol implementation walkthrough, read
 [writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
 
 This unpublished companion implements source-puller version
-0.1 at interfaces revision `f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d`.
+0.1 at interfaces revision `97d21f023074a0cd47152ae3386dde6fd5b01eff`.
 It carries additions to one original document and the report for the
 pulled source. Kind implementations own source interpretation and projection.
 A report is a producer claim, not proof of live availability or fidelity.
@@ -25,15 +25,14 @@ use JSON Pointer tokens without the leading slash. For instance
 `operations/a/input` is the input slot of `a`, while `operations/a~1input` is the
 operation `a/input`. Escape tilde as `~0` before escaping slash as `~1`.
 Percent signs are literal. Ordinary key fields and entry-only labels such as
-`uses` retain the exact key after the first slash. The previous name alphabet
-uses neither slash nor tilde, so every formerly valid location is unchanged.
-This draft convention needs an explicit shared contract before distribution.
+`uses` and `item` retain the exact key after the first slash. The interface's
+descriptions state these forms.
 
 The carriers preserve exact JSON, allowed output metadata and absence versus null.
 `OmittedEntry` borrows `item`, `existing`, `also_identifies`, `offered`, `through`
 and `identifier` through accessors using the pinned
-[Report contract's label forms](https://github.com/openbindings/interfaces/blob/f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d/source-puller/README.md#report); absent
-members stay `None`. A proposal carries only fields the kind owns. Unknown metadata does not propose an edit. No TypeScript interface API is implied.
+[Report contract's label forms](https://github.com/openbindings/interfaces/blob/97d21f023074a0cd47152ae3386dde6fd5b01eff/source-puller/README.md#report); absent
+members stay `None`. A proposal carries only fields the kind owns. Unknown metadata does not propose an edit. The TypeScript package has no source pulling.
 
 On an `unassessed` entry, `ExistingEntry::judged_parts_current()` reads the
 puller's finding that every part it judged is current. A missing finding gives
@@ -50,7 +49,7 @@ author's recommendation (OpenBindings §5.1 and §5.3).
 `PullRequest` retains a complete `ConformantDocument`, the pulled source's key and
 optional shared `Context` and optional `keyPrefix`. Use
 `PullRequest::with_key_prefix` to supply a nonempty prefix from Rust. The puller
-reads the exact string with `key_prefix()`, checks that it can begin a key, and
+reads the exact string with `key_prefix()` and
 applies it to its projected keys and references.
 `PullRequest::from_json` applies the shared
 [SDK admission policy](https://github.com/openbindings/sdk/blob/main/crates/openbindings-context/README.md)

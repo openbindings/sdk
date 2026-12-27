@@ -1,0 +1,215 @@
+{
+  "cluster": "selected-binding",
+  "description": "The first frame the invoker emits once it has selected a binding names that binding's key as binding, whatever that frame is, and no other frame does. An invocation that ends before a binding is selected names none.",
+  "document": {
+    "openbindings": "0.2.0",
+    "name": "Exchange fixture",
+    "operations": {
+      "echo": {},
+      "done": {},
+      "announce": {},
+      "guarded": {},
+      "fail-without-data": {}
+    },
+    "sources": {
+      "fixture": {
+        "kind": "example.exchange@1"
+      }
+    },
+    "bindings": {
+      "echo.fixture": {
+        "operation": "echo",
+        "source": "fixture",
+        "data": "echo"
+      },
+      "done.fixture": {
+        "operation": "done",
+        "source": "fixture",
+        "data": "done"
+      },
+      "announce.fixture": {
+        "operation": "announce",
+        "source": "fixture",
+        "data": "announce"
+      },
+      "guarded.fixture": {
+        "operation": "guarded",
+        "source": "fixture",
+        "data": "guarded"
+      },
+      "fail-without-data.fixture": {
+        "operation": "fail-without-data",
+        "source": "fixture",
+        "data": "fail-without-data"
+      },
+      "echo.other": {
+        "operation": "echo",
+        "source": "fixture",
+        "data": "count"
+      }
+    }
+  },
+  "tests": [
+    {
+      "description": "the first output names the binding, the terminal does not",
+      "role": "service",
+      "interface": "operation-invoker",
+      "steps": [
+        {
+          "open": {
+            "operation": "echo",
+            "selection": [
+              "echo.other"
+            ]
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [
+          0
+        ],
+        "terminal": {
+          "kind": "complete"
+        },
+        "binding": "echo.other"
+      }
+    },
+    {
+      "description": "a completion with no output before it names the binding",
+      "role": "service",
+      "interface": "operation-invoker",
+      "steps": [
+        {
+          "open": {
+            "operation": "done"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "complete"
+        },
+        "binding": "done.fixture"
+      }
+    },
+    {
+      "description": "a challenge that ends the attempt names the binding",
+      "role": "service",
+      "interface": "operation-invoker",
+      "steps": [
+        {
+          "open": {
+            "operation": "guarded"
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "error",
+          "error": {
+            "code": "CONTEXT_REQUIRED",
+            "data": {
+              "message": "The exchange fixture needs an access token.",
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "accessToken": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "description": "The word granted."
+                  }
+                },
+                "required": [
+                  "accessToken"
+                ]
+              }
+            }
+          }
+        },
+        "binding": "guarded.fixture"
+      }
+    },
+    {
+      "description": "a kind's error names the binding",
+      "role": "service",
+      "interface": "operation-invoker",
+      "steps": [
+        {
+          "open": {
+            "operation": "fail-without-data"
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "error",
+          "error": {
+            "code": "example.exchange.failed"
+          }
+        },
+        "binding": "fail-without-data.fixture"
+      }
+    },
+    {
+      "description": "an unknown operation name names no binding",
+      "role": "service",
+      "interface": "operation-invoker",
+      "steps": [
+        {
+          "open": {
+            "operation": "missing"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "error",
+          "error": {
+            "code": "ERR_OPERATION_NOT_FOUND"
+          }
+        },
+        "binding": null
+      }
+    },
+    {
+      "description": "an unknown binding key names no binding",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "missing.fixture"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "error",
+          "error": {
+            "code": "ERR_BINDING_NOT_FOUND"
+          }
+        },
+        "binding": null
+      }
+    }
+  ]
+}

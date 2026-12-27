@@ -2,6 +2,15 @@
 
 ## Working draft
 
+- Apply the interfaces at `97d21f023074a0cd47152ae3386dde6fd5b01eff`. Only their
+  descriptions changed, and no behavior here had to. Their message exchange cases
+  now run against the TypeScript entry's `serveOperationInvoker`, `servePreflight`
+  and `RemoteOperationInvoker`. They cover, among others, input that ends without
+  a `close` frame, values that a binding never took, and an answer without an end.
+- Correct what the documentation says about TypeScript. The package has a candidate
+  entry for invocation, `./invocation`, and it includes no provider for any kind,
+  such as OpenAPI or Usage, and no transport.
+
 - Schema comparison compares two referenced schemas once, however many paths
   bring them together. The work used to double with each level that named the
   one below it twice, so a legal document of 40 small schemas never finished

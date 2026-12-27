@@ -36,8 +36,10 @@ output before using it. Keep `Fails` distinct from preparation errors,
 The former validation codes no longer have invoker-defined meanings.
 
 The TypeScript facade currently exposes exact documents, schema evaluation and HTTP
-discovery. Rust supplies the interface implementations. A fixture's Wasm bridge
-does not imply a public TypeScript interface API.
+discovery. Its separate entry `./invocation` is a candidate for binding and
+operation invocation and includes no provider for any kind. Kind description and
+source pulling are Rust only. A fixture's Wasm bridge does not imply a public
+TypeScript API for them.
 
 Start with [Rust first use](rust-first-use.md), the
 [TypeScript guide](../packages/typescript/README.md),

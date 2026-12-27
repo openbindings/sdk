@@ -212,7 +212,7 @@
                 {
                     "type": "object",
                     "title": "input_closed",
-                    "description": "The invoked binding is no longer accepting input. This is not a terminal outcome; outputs may still follow. Handling subsequent caller frames is implementation policy.",
+                    "description": "The invoked binding is no longer accepting input. This is not a terminal outcome; outputs may still follow. Values the binding has not taken are discarded, and that is not an error.",
                     "properties": {
                         "kind": {
                             "const": "input_closed"

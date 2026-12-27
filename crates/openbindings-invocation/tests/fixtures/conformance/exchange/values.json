@@ -1,0 +1,140 @@
+{
+  "cluster": "values",
+  "description": "The invoker relays each value in order. Preserve frame order and value payloads.",
+  "document": {
+    "openbindings": "0.2.0",
+    "name": "Exchange fixture",
+    "operations": {
+      "echo": {}
+    },
+    "sources": {
+      "fixture": {
+        "kind": "example.exchange@1"
+      }
+    },
+    "bindings": {
+      "echo.fixture": {
+        "operation": "echo",
+        "source": "fixture",
+        "data": "echo"
+      }
+    }
+  },
+  "tests": [
+    {
+      "description": "values arrive in the order they were sent",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "echo.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": 1
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": 2
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": 3
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1,
+          2,
+          3
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "null, an empty object and an empty array are values",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "echo.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": null
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": {}
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": []
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [
+          null,
+          {},
+          []
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    },
+    {
+      "description": "text is not normalized",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "echo.fixture"
+          }
+        },
+        {
+          "sendText": "{\"kind\":\"input\",\"value\":\"e\\u0301\"}"
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputsText": [
+          "\"e\\u0301\""
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    }
+  ]
+}

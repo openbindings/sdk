@@ -1,0 +1,95 @@
+{
+  "cluster": "no-answer",
+  "description": "An exchange that ends without a terminal frame, in an orderly way or not, leaves the outcome unknown, and ERR_TRANSPORT_CLOSED reports that.",
+  "document": {
+    "openbindings": "0.2.0",
+    "name": "Exchange fixture",
+    "operations": {
+      "echo": {}
+    },
+    "sources": {
+      "fixture": {
+        "kind": "example.exchange@1"
+      }
+    },
+    "bindings": {
+      "echo.fixture": {
+        "operation": "echo",
+        "source": "fixture",
+        "data": "echo"
+      }
+    }
+  },
+  "tests": [
+    {
+      "description": "the connection is lost after an output",
+      "role": "caller",
+      "steps": [
+        {
+          "answer": {
+            "kind": "output",
+            "value": 1
+          }
+        },
+        {
+          "end": "lost"
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "error",
+          "error": {
+            "code": "ERR_TRANSPORT_CLOSED"
+          }
+        }
+      }
+    },
+    {
+      "description": "the exchange ends in an orderly way after an output",
+      "role": "caller",
+      "steps": [
+        {
+          "answer": {
+            "kind": "output",
+            "value": 1
+          }
+        },
+        {
+          "end": "orderly"
+        }
+      ],
+      "expected": {
+        "outputs": [
+          1
+        ],
+        "terminal": {
+          "kind": "error",
+          "error": {
+            "code": "ERR_TRANSPORT_CLOSED"
+          }
+        }
+      }
+    },
+    {
+      "description": "the exchange ends in an orderly way with no frame at all",
+      "role": "caller",
+      "steps": [
+        {
+          "end": "orderly"
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "error",
+          "error": {
+            "code": "ERR_TRANSPORT_CLOSED"
+          }
+        }
+      }
+    }
+  ]
+}

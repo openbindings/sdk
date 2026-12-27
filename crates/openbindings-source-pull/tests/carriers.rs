@@ -38,7 +38,7 @@ fn all_pinned_pull_report_cases_keep_shape_and_complete_answers() {
             negative += 1;
         }
     }
-    assert_eq!((positive, negative), (33, 12));
+    assert_eq!((positive, negative), (34, 12));
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 #[test]

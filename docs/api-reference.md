@@ -25,8 +25,9 @@ It builds a complete kind implementation and explains the checked calls and kind
 The renderer follows actual exported declarations and inherited SDK members. It
 checks documentation and rejects public signatures that import private Wasm bindings.
 Private compiler graphs, scalar bridge records and lookup indexes are implementation
-mechanisms, not additional public document models. Current interface implementations are Rust
-APIs; the TypeScript facade does not expose their provider protocols.
+mechanisms, not additional public document models. The provider protocols of kind
+description and source pulling are Rust APIs. TypeScript has one for invocation, in its
+[candidate entry](../packages/typescript/README.md#invocation-candidate).
 
 For source pulling, `AddedEntry::uses` and `BindingProposal::uses` expose only
 additions needed by binding data. `SchemaProposal` exposes the replacement

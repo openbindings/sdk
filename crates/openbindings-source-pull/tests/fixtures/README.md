@@ -1,12 +1,12 @@
 # Pinned source-pull test inputs
 
 Interface-derived inputs target revision
-`f58cdbdadf40b4752a6c6084f2621ba0fff0ff9d`. The crate's tests and guide state the
+`97d21f023074a0cd47152ae3386dde6fd5b01eff`. The crate's tests and guide state the
 supported interface/profile scope. Additional SDK controls are identified below;
 they are test evidence, not replacements for the pinned publication.
 
 | Fixture | Evidence owner | SHA-256 |
 | --- | --- | --- |
 | `design-controls.json` | SDK controls | `9bbd35b311621e66b1788b405b87fdc62ea2e4848f6229e41dfffd8787a7f1f2` |
-| `pull-report.json` | Pinned interfaces | `817da22216b5dc7c749197279f570654fb2faa8a0e5400eddca8fe68866ec842` |
-| `source-puller.json` | Pinned interfaces | `878cf0a5792f1500cc806edca583e2735b8f4df6e03f0b7b4515b3c175876fb0` |
+| `pull-report.json` | Pinned interfaces | `212ab553f3a8358f06ace62b444d6cfb0c65af7e9332c3d038e7e20cf91f9a5a` |
+| `source-puller.json` | Pinned interfaces | `3e811c26af504e81e938aa92fa0ab8b2e781eb0f7e17539aa1a4f9af73af7e5b` |

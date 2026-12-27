@@ -1,0 +1,105 @@
+{
+  "cluster": "context",
+  "description": "CONTEXT_REQUIRED carries the context document's challenge. It means that the attempt produced neither operation output nor observable effects of the requested operation. The caller may acquire what the schema describes and make another attempt.",
+  "document": {
+    "openbindings": "0.2.0",
+    "name": "Exchange fixture",
+    "operations": {
+      "guarded": {}
+    },
+    "sources": {
+      "fixture": {
+        "kind": "example.exchange@1"
+      }
+    },
+    "bindings": {
+      "guarded.fixture": {
+        "operation": "guarded",
+        "source": "fixture",
+        "data": "guarded"
+      }
+    }
+  },
+  "tests": [
+    {
+      "description": "missing context ends the attempt with the binding's challenge, unchanged, before any output",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "guarded.fixture"
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": "a"
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [],
+        "terminal": {
+          "kind": "error",
+          "error": {
+            "code": "CONTEXT_REQUIRED",
+            "data": {
+              "message": "The exchange fixture needs an access token.",
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "accessToken": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "description": "The word granted."
+                  }
+                },
+                "required": [
+                  "accessToken"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "a new attempt with the context the challenge described runs",
+      "role": "service",
+      "steps": [
+        {
+          "open": {
+            "binding": "guarded.fixture",
+            "context": {
+              "accessToken": "granted"
+            }
+          }
+        },
+        {
+          "send": {
+            "kind": "input",
+            "value": "a"
+          }
+        },
+        {
+          "send": {
+            "kind": "close"
+          }
+        }
+      ],
+      "expected": {
+        "outputs": [
+          "a"
+        ],
+        "terminal": {
+          "kind": "complete"
+        }
+      }
+    }
+  ]
+}

@@ -282,7 +282,7 @@ fit `Reply::count`, so decoding still fails. Choose types that represent every a
 output value. Use exact `JsonValue` fields when ordinary Rust types lose information.
 For ongoing streams, decode each value while continuing to observe the terminal.
 
-TypeScript has no invocation surface; use its [document validation](../packages/typescript/README.md#first-useful-result) and [value evaluation](typescript-reference.md#evaluate-values) guides.
+This walkthrough is for Rust. For TypeScript, see its [invocation candidate](../packages/typescript/README.md#invocation-candidate), [document validation](../packages/typescript/README.md#first-useful-result) and [value evaluation](typescript-reference.md#evaluate-values).
 
 The [invocation guide](invocation.md) covers streaming, cancellation and context
 in more detail. [Host support](support.md) explains isolation for expensive work.
