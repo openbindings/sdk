@@ -106,17 +106,18 @@ export class ContextChallenge {
   /**
    * Admit a closed object with a nonempty string `message` and an object
    * `schema` and no other member. Anything else is an `invalid-carrier`
-   * BoundaryFailure. It never throws and never evaluates the schema.
+   * BoundaryFailure, whose pointer starts at the challenge. It never throws
+   * and never evaluates the schema.
    */
   static parse(value: Json): ContextChallenge | BoundaryFailure {
-    if (!Json.is(value)) return failure("invalid-carrier", "/data");
+    if (!Json.is(value)) return failure("invalid-carrier", "");
     const members = closedMembers(value.text, challengeEnvelope);
-    if (!members) return failure("invalid-carrier", "/data");
+    if (!members) return failure("invalid-carrier", "");
     const [message, schema] = challengeEnvelope.closed;
     const raw = members.get(message);
     const pointer =
       challengeErrors[challengeFact(raw)][challengeFact(members.get(schema))];
-    if (pointer !== null) return failure("invalid-carrier", "/data" + pointer);
+    if (pointer !== null) return failure("invalid-carrier", pointer);
     const text = JSON.parse(raw!) as string;
     return new ContextChallenge(value, text);
   }
@@ -201,7 +202,8 @@ export class InvocationError {
     if (rule === "Challenge") {
       if (data === undefined) return failure("invalid-carrier", "/data");
       const challenge = ContextChallenge.parse(data);
-      if (isBoundaryFailure(challenge)) return challenge;
+      if (isBoundaryFailure(challenge))
+        return failure(challenge.kind, `/data${challenge.pointer}`);
     }
     return new InvocationError(code, data);
   }

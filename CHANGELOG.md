@@ -24,6 +24,10 @@
   of the number, literal or escape sequence before. A test now compares
   both parsers on 20,000 fixed texts and on hard cases.
 
+- TypeScript: the pointer of a challenge that `ContextChallenge.parse` refuses
+  starts at the challenge, as in Rust: `/message`, not `/data/message`. In an
+  error's data, `InvocationError.create` still reports `/data/message`.
+
 - Schema comparison compares two referenced schemas once, however many paths
   bring them together. The work used to double with each level that named the
   one below it twice, so a legal document of 40 small schemas never finished

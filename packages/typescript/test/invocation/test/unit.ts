@@ -5114,11 +5114,11 @@ test("preflight bounds a complete selection error and respects prior cancellatio
 
 test("challenge diagnostics identify the first invalid member after checking the envelope", () => {
   for (const [text, pointer] of [
-    ['{"schema":null,"message":""}', "/data/message"],
-    ['{"message":"why","schema":null}', "/data/schema"],
-    ['{"message":"why"}', "/data/schema"],
-    ['{"message":"why","message":"","schema":{}}', "/data"],
-    ['{"message":"","schema":{},"extra":1}', "/data"],
+    ['{"schema":null,"message":""}', "/message"],
+    ['{"message":"why","schema":null}', "/schema"],
+    ['{"message":"why"}', "/schema"],
+    ['{"message":"why","message":"","schema":{}}', ""],
+    ['{"message":"","schema":{},"extra":1}', ""],
   ] as const) {
     const result = ContextChallenge.parse(Json.of(text));
     assert(isBoundaryFailure(result), "invalid challenge");
