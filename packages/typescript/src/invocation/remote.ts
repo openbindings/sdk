@@ -150,6 +150,7 @@ async function pumpInput(
     if (value === undefined) {
       // Half-close, never cancellation. Optional once the exchange has ended.
       await write(CLOSE_FRAME);
+      refreshOwner(io);
       return;
     }
     let result: "accepted" | "closed" = "closed";
@@ -157,6 +158,7 @@ async function pumpInput(
       result = await write(encodeInput(value));
     } finally {
       count(result);
+      refreshOwner(io);
     }
     if (result === "closed") return;
   }
