@@ -7,6 +7,7 @@ import {
   Invocation,
   invocationLimits,
   limitOverrides,
+  observeAbort,
   type InvocationLimits,
   type OutputEvent,
 } from "./channel.js";
@@ -152,12 +153,23 @@ export async function serveOperationInvoker(
   // nothing accumulates per frame while the exchange stays open.
   const lifetime = new AbortController();
   const stop = (): void => lifetime.abort();
-  if (end.signal.aborted) stop();
-  else end.signal.addEventListener("abort", stop, { once: true });
-  // Nothing is read from or written to the carrier once the exchange is over.
-  const read: Read = () =>
-    unlessAborted(lifetime.signal, undefined, () => end.read());
+  const signal = end.signal;
+  const detach = observeAbort(signal, stop);
+  // Hosts without dependent signals can miss a stopped event. Recheck
+  // the owning signal at handoffs, including a previously pending read.
+  const gone = (): boolean => {
+    if (signal.aborted) stop();
+    return lifetime.signal.aborted;
+  };
+  const read: Read = async () => {
+    if (gone()) return undefined;
+    const frame = await unlessAborted(lifetime.signal, undefined, () =>
+      end.read(),
+    );
+    return gone() ? undefined : frame;
+  };
   const write: Write = async (frame) => {
+    if (gone()) return "closed";
     try {
       return await unlessAborted(lifetime.signal, "closed" as const, () =>
         end.write(frame),
@@ -178,7 +190,7 @@ export async function serveOperationInvoker(
       // Lost before any attempt existed: there is nothing to settle.
       return;
     }
-    if (first === undefined) return;
+    if (first === undefined || gone()) return;
     // The open frame carries the whole interface, which no invocation limit bounds.
     const frame = decodeInputFrame(first);
     if (isBoundaryFailure(frame) || frame.kind !== "open")
@@ -191,10 +203,11 @@ export async function serveOperationInvoker(
       return await refuse(InvocationError.executionFailed());
     if (isBoundaryFailure(admittedRequest))
       return await refuse(InvocationError.frameProtocol());
+    if (gone()) return;
     const invokeOptions =
       config.limits === undefined
-        ? { signal: end.signal }
-        : { signal: end.signal, limits: config.limits };
+        ? { signal }
+        : { signal, limits: config.limits };
     const call = admitted(() => invoker.invoke(admittedRequest, invokeOptions));
     // The open frame decoded and its document was admitted, so a refusal is this host's
     // (its limits or invoker), not evidence that the peer broke the frame contract.
@@ -206,13 +219,13 @@ export async function serveOperationInvoker(
       call,
       read,
       write,
-      end.signal,
+      signal,
       typeof maxValueBytes === "number"
         ? FRAME_SLACK + maxValueBytes
         : undefined,
     );
   } finally {
-    end.signal.removeEventListener("abort", stop);
+    detach();
     stop();
     try {
       end.end();
