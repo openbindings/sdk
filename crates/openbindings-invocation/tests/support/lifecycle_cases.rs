@@ -820,6 +820,218 @@ async fn error_data_keeps_its_depth_budget_without_an_extra_byte() {
 }
 
 #[tokio::test]
+async fn error_data_keeps_its_explicit_node_budget_without_an_extra_byte() {
+    let limits = openbindings::JsonLimits::default();
+    let n = limits.max_nodes;
+    let data = format!("[{}0]", "0,".repeat(n - 1));
+    let mut raised = limits;
+    raised.max_nodes = n + 1;
+    assert!(JsonValue::parse(&data).is_err());
+    let parsed = JsonValue::parse_with_limits(&data, raised).unwrap();
+    let error = InvocationError::new("X", Some(parsed)).unwrap();
+    assert!(error.to_json_with_limits(raised).is_err());
+    raised.max_nodes += 4;
+    assert!(error.to_json_with_limits(raised).is_ok());
+    // Explicit serialization limits still apply to the entire supplied document.
+    assert!(error.to_json_with_limits(limits).is_err());
+    let provider = Prediction {
+        answer: Err(error.clone()),
+        terminal: Err(error),
+        calls: AtomicUsize::new(0),
+    };
+    let size = format!(r#"{{"code":"X","data":{data}}}"#).len();
+    for budget in [size, size - 1] {
+        let mut handoff = InvocationLimits::default();
+        handoff.max_error_bytes = budget;
+        let advice = provider
+            .preflight_with_limits(request(), cancel(), handoff)
+            .unwrap()
+            .await
+            .unwrap_err();
+        let call = provider
+            .invoke_with_limits(request(), cancel(), handoff)
+            .unwrap();
+        let (mut input, mut output) = call.split();
+        input.close();
+        let Some(OutputEvent::Error(terminal)) = output.next().await else {
+            panic!("expected one terminal error")
+        };
+        for actual in [advice, terminal] {
+            if budget == size {
+                assert_eq!(actual.code(), "X");
+                assert_eq!(actual.data().unwrap().text(), data);
+            } else {
+                assert_eq!(actual.code(), "ERR_EXECUTION_FAILED");
+                assert!(actual.data().is_none());
+            }
+        }
+        assert!(output.next().await.is_none());
+    }
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn an_admitted_challenge_obeys_the_handoff_byte_limit() {
+    let mut raised = openbindings::JsonLimits::default();
+    let data = format!(
+        r#"{{"message":"prompt","schema":{{"enum":[{}0]}}}}"#,
+        "0,".repeat(raised.max_nodes)
+    );
+    assert!(JsonValue::parse(&data).is_err());
+    raised.max_nodes += 16;
+    let parsed = JsonValue::parse_with_limits(&data, raised).unwrap();
+    let challenge = ContextChallenge::try_from(parsed).unwrap();
+    let provider = Prediction {
+        answer: Ok(Some(challenge)),
+        terminal: Ok(()),
+        calls: AtomicUsize::new(0),
+    };
+    for budget in [data.len(), data.len() - 1] {
+        let mut limits = InvocationLimits::default();
+        limits.max_error_bytes = budget;
+        let result = provider
+            .preflight_with_limits(request(), cancel(), limits)
+            .unwrap()
+            .await;
+        if budget == data.len() {
+            assert_eq!(result.unwrap().unwrap().value().value().text(), data);
+        } else {
+            assert_eq!(result.unwrap_err().code(), "ERR_EXECUTION_FAILED");
+        }
+    }
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+}
+
+// Exercise the same value as an admitted local payload and as a new wire
+// document. A receiver chooses its own bounds for the latter.
+async fn check_explicit_depth(advisory_challenge: bool) {
+    let mut limits = openbindings::JsonLimits::default();
+    let depth = limits.max_depth + 1;
+    let levels = if advisory_challenge { depth - 2 } else { depth };
+    let array = format!("{}0{}", "[".repeat(levels), "]".repeat(levels));
+    let (code, data) = if advisory_challenge {
+        (
+            "CONTEXT_REQUIRED",
+            format!(r#"{{"message":"request","schema":{{"default":{array}}}}}"#),
+        )
+    } else {
+        ("app", array)
+    };
+    assert_eq!(JsonValue::parse(&data).unwrap_err().code(), "depth-limit");
+    limits.max_depth = depth;
+    let payload = JsonValue::parse_with_limits(&data, limits).unwrap();
+    let terminal = InvocationError::new(code, Some(payload)).unwrap();
+    let envelope = format!(r#"{{"code":"{code}","data":{data}}}"#);
+    assert!(envelope.len() < InvocationLimits::default().max_error_bytes);
+
+    // Admission of the payload neither changes public defaults nor pays for
+    // the enclosing object when encoding the whole error.
+    assert_eq!(
+        terminal.to_json().unwrap_err().kind(),
+        BoundaryFailureKind::EncodingLimit
+    );
+    assert!(serde_json::to_vec(&terminal).is_err());
+    assert_eq!(
+        terminal.to_json_with_limits(limits).unwrap_err().kind(),
+        BoundaryFailureKind::EncodingLimit
+    );
+    limits.max_depth += 1;
+    limits.max_bytes = envelope.len();
+    let encoded = terminal.to_json_with_limits(limits).unwrap();
+    assert!(encoded.text() == envelope);
+    assert_eq!(
+        JsonValue::parse(&envelope).unwrap_err().code(),
+        "depth-limit"
+    );
+    let received = JsonValue::parse_with_limits(&envelope, limits).unwrap();
+    let restored = InvocationError::from_json(&received).unwrap();
+    assert_eq!(restored.code(), code);
+    assert!(restored.data().unwrap().text() == data);
+    limits.max_bytes -= 1;
+    assert_eq!(
+        terminal.to_json_with_limits(limits).unwrap_err().kind(),
+        BoundaryFailureKind::EncodingLimit
+    );
+    assert!(JsonValue::parse_with_limits(&envelope, limits).is_err());
+
+    let advice_bytes = if advisory_challenge {
+        data.len()
+    } else {
+        envelope.len()
+    };
+    let provider = Prediction {
+        answer: if advisory_challenge {
+            Ok(Some(terminal.context_required().unwrap()))
+        } else {
+            Err(terminal.clone())
+        },
+        terminal: Err(terminal),
+        calls: AtomicUsize::new(0),
+    };
+    let mut budgets = vec![
+        InvocationLimits::default().max_error_bytes,
+        envelope.len(),
+        envelope.len() - 1,
+    ];
+    if advisory_challenge {
+        budgets.extend([advice_bytes, advice_bytes - 1]);
+    }
+    for (index, budget) in budgets.into_iter().enumerate() {
+        let mut handoff = InvocationLimits::default();
+        handoff.max_error_bytes = budget;
+        let advice = provider
+            .preflight_with_limits(request(), cancel(), handoff)
+            .unwrap()
+            .await;
+        assert_eq!(provider.calls.load(Ordering::SeqCst), index);
+        if budget < advice_bytes {
+            let failure = advice.unwrap_err();
+            assert_eq!(failure.code(), "ERR_EXECUTION_FAILED");
+            assert!(failure.data().is_none());
+        } else if advisory_challenge {
+            assert!(advice.unwrap().unwrap().value().value().text() == data);
+        } else {
+            let application = advice.unwrap_err();
+            assert_eq!(application.code(), code);
+            assert!(application.data().unwrap().text() == data);
+        }
+        let call = provider
+            .invoke_with_limits(request(), cancel(), handoff)
+            .unwrap();
+        let control = call.control();
+        let (mut input, mut output) = call.split();
+        input.close();
+        let Some(OutputEvent::Error(actual)) = output.next().await else {
+            panic!("expected a terminal error")
+        };
+        assert!(output.next().await.is_none());
+        assert_eq!(provider.calls.load(Ordering::SeqCst), index + 1);
+        if budget < envelope.len() {
+            assert_eq!(actual.code(), "ERR_EXECUTION_FAILED");
+            assert!(actual.data().is_none());
+            let finding = control.boundary_failure().unwrap();
+            assert_eq!(finding.kind(), BoundaryFailureKind::TerminalResourceLimit);
+            assert_eq!(finding.path(), "/error");
+        } else {
+            assert_eq!(actual.code(), code);
+            assert!(actual.data().unwrap().text() == data);
+            assert_eq!(actual.context_required().is_some(), advisory_challenge);
+            assert!(control.boundary_failure().is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_explicitly_deeper_application_error_keeps_local_and_receiver_limits_separate() {
+    check_explicit_depth(false).await;
+}
+
+#[tokio::test]
+async fn an_explicitly_deeper_challenge_counts_its_terminal_envelope_separately() {
+    check_explicit_depth(true).await;
+}
+
+#[tokio::test]
 async fn oversized_terminal_and_preflight_answers_fall_back_without_data_or_retry_claim() {
     let huge = JsonValue::string(&"x".repeat(600)).unwrap();
     let error = InvocationError::new("example.application", Some(huge.clone())).unwrap();

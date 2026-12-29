@@ -112,30 +112,42 @@ impl InvocationError {
     /// # Errors
     /// Returns an error if the carrier cannot be serialized or its encoded JSON exceeds the admission limits.
     pub fn to_json_with_limits(&self, limits: JsonLimits) -> Result<JsonValue, BoundaryFailure> {
-        crate::boundary::encode_with(limits, |mut writer| {
-            writer.write_all(b"{\"code\":")?;
-            serde_json::to_writer(&mut writer, &self.code).map_err(std::io::Error::other)?;
-            if let Some(data) = &self.data {
-                writer.write_all(b",\"data\":")?;
-                // An admitted application object may use any member name.
-                // Its exact export needs no second generic Serde conversion.
-                data.write_json(&mut writer)?;
-            }
-            writer.write_all(b"}")
-        })
+        crate::boundary::encode_with(limits, |writer| self.write_envelope(writer))
     }
 
-    // Charge the entire encoded error against the handoff byte limit.
-    // Count data from its own root, just as for a standalone value. The
-    // envelope adds one object, two member names and the code string.
-    pub(crate) fn fits_handoff(&self, max_bytes: usize) -> bool {
-        let mut limits = JsonLimits::default();
-        limits.max_bytes = max_bytes;
-        if self.data.is_some() {
-            limits.max_depth += 1;
-            limits.max_nodes += 4;
+    fn write_envelope(&self, mut writer: impl std::io::Write) -> std::io::Result<()> {
+        writer.write_all(b"{\"code\":")?;
+        serde_json::to_writer(&mut writer, &self.code).map_err(std::io::Error::other)?;
+        if let Some(data) = &self.data {
+            writer.write_all(b",\"data\":")?;
+            // An admitted application object may use any member name.
+            // Its exact export needs no second generic Serde conversion.
+            data.write_json(&mut writer)?;
         }
-        self.to_json_with_limits(limits).is_ok()
+        writer.write_all(b"}")
+    }
+
+    // Both sides of a local handoff already have the admitted value. Charge
+    // precisely the same bytes as public encoding, without imposing a new
+    // parser budget on that value. A wire consumer still has its own limits.
+    pub(crate) fn fits_handoff(&self, max_bytes: usize) -> bool {
+        struct Remaining(usize);
+
+        impl std::io::Write for Remaining {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0 = self
+                    .0
+                    .checked_sub(bytes.len())
+                    .ok_or_else(|| std::io::Error::other("invocation error byte limit"))?;
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        self.write_envelope(Remaining(max_bytes)).is_ok()
     }
 
     /// Refuse before any observable effect of the requested operation.
@@ -274,5 +286,30 @@ impl Serialize for InvocationError {
         self.to_json()
             .map_err(serde::ser::Error::custom)?
             .serialize(serializer)
+    }
+}
+
+#[cfg(test)]
+mod budget_probe {
+    use super::*;
+    #[test]
+    fn compare_to_exact_encoded_bytes() {
+        for code in ["app", "🔥", "\t\0\n\"\\"] {
+            for data in [
+                None,
+                Some(JsonValue::string("𝄞\r").unwrap()),
+                Some(JsonValue::parse(r#"{"$serde_json::private::RawValue":1}"#).unwrap()),
+                Some(JsonValue::parse("null").unwrap()),
+                Some(JsonValue::parse("0").unwrap()),
+                Some(JsonValue::parse(" [ 1.0,   9007199254740993 ] ").unwrap()),
+                Some(JsonValue::parse(r#"{"deep":[1,2]}"#).unwrap()),
+            ] {
+                let err = InvocationError::new(code, data).unwrap();
+                let size = err.to_json().unwrap().encoded_len();
+                for bound in [0, 1, size - 1, size, size + 1, usize::MAX] {
+                    assert_eq!(err.fits_handoff(bound), bound >= size);
+                }
+            }
+        }
     }
 }
