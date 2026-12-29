@@ -3,7 +3,7 @@
  * single terminal. Mirrors the Rust `openbindings-invocation` channel lifecycle
  * with Web primitives only (Promise, AbortSignal, setTimeout).
  */
-import { terminalAction } from "./routing.js";
+import { bounds, terminalAction } from "./routing.js";
 import { Json, utf8Exceeds } from "./json.js";
 import {
   failure,
@@ -27,7 +27,7 @@ export interface InvocationLimits {
 }
 
 /** SDK I/O credits granted to the provider per caller output read. */
-export const POLL_CREDITS = 64;
+export const POLL_CREDITS = bounds.credits;
 
 const count = (n: unknown, min: number): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= min;
@@ -49,11 +49,14 @@ function admitLimits(
       value as Partial<Record<keyof InvocationLimits, unknown>>;
     read = defaults
       ? {
-          inputCapacity: inputCapacity === undefined ? 1 : inputCapacity,
-          outputCapacity: outputCapacity === undefined ? 4 : outputCapacity,
-          maxValueBytes,
+          inputCapacity:
+            inputCapacity === undefined ? bounds.input : inputCapacity,
+          outputCapacity:
+            outputCapacity === undefined ? bounds.output : outputCapacity,
+          maxValueBytes:
+            maxValueBytes === undefined ? bounds.valueBytes : maxValueBytes,
           maxErrorBytes:
-            maxErrorBytes === undefined ? 64 * 1024 : maxErrorBytes,
+            maxErrorBytes === undefined ? bounds.errorBytes : maxErrorBytes,
         }
       : { inputCapacity, outputCapacity, maxValueBytes, maxErrorBytes };
   } catch {
@@ -62,9 +65,9 @@ function admitLimits(
   }
   const { inputCapacity, outputCapacity, maxValueBytes, maxErrorBytes } = read;
   if (
-    !count(inputCapacity, 1) ||
-    !count(outputCapacity, 1) ||
-    !count(maxErrorBytes, 256)
+    !count(inputCapacity, bounds.minCapacity) ||
+    !count(outputCapacity, bounds.minCapacity) ||
+    !count(maxErrorBytes, bounds.minErrorBytes)
   )
     return failure("invalid-limits");
   if (maxValueBytes !== undefined && !count(maxValueBytes, 0))

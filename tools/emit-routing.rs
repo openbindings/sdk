@@ -5,6 +5,9 @@ mod program;
 #[path = "../crates/openbindings-invocation/src/operation/routing/identity.rs"]
 mod identity;
 
+#[path = "../crates/openbindings-invocation/src/channel/policy.rs"]
+mod policy;
+
 #[path = "../crates/openbindings-invocation/src/channel/terminal.rs"]
 mod terminal;
 
@@ -115,6 +118,21 @@ fn main() {
     context();
     envelopes();
     frames();
+    bounds();
+}
+
+fn bounds() {
+    use policy::*;
+    let value = VALUE_BYTES.map_or_else(|| "undefined".to_string(), |n| n.to_string());
+    println!("export const bounds = Object.freeze({{");
+    println!("  credits: {POLL_CREDITS},");
+    println!("  input: {INPUT_CAPACITY},");
+    println!("  output: {OUTPUT_CAPACITY},");
+    println!("  valueBytes: {value},");
+    println!("  errorBytes: {ERROR_BYTES},");
+    println!("  minCapacity: {MIN_CAPACITY},");
+    println!("  minErrorBytes: {MIN_ERROR_BYTES},");
+    println!("}} as const);");
 }
 
 fn responses() {

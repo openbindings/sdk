@@ -1,10 +1,12 @@
 //! Bounded channels with a single caller-owned output driver. Provider handles
 //! exchange exact values with the caller.
 pub(crate) mod driver;
+mod policy;
 mod signal;
 mod terminal;
 #[cfg(test)]
 mod tests;
+use self::policy::POLL_CREDITS;
 use self::signal::{Signal, Waiter};
 use crate::{
     CancellationToken, InvocationError,
@@ -23,7 +25,6 @@ use std::{
 };
 
 type Outcome = Result<(), InvocationError>;
-const POLL_CREDITS: usize = 64;
 
 /// Queue capacities, optional value admission policy and error encoding budget.
 /// Start from `Default` and set the fields to change; later versions may add limits.
@@ -44,10 +45,10 @@ pub struct InvocationLimits {
 impl Default for InvocationLimits {
     fn default() -> Self {
         Self {
-            input_capacity: 1,
-            output_capacity: 4,
-            max_value_bytes: None,
-            max_error_bytes: 64 * 1024,
+            input_capacity: policy::INPUT_CAPACITY,
+            output_capacity: policy::OUTPUT_CAPACITY,
+            max_value_bytes: policy::VALUE_BYTES,
+            max_error_bytes: policy::ERROR_BYTES,
         }
     }
 }
@@ -56,13 +57,20 @@ impl Default for InvocationLimits {
 pub struct LimitError;
 impl fmt::Display for LimitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("capacities must be positive; terminal limit must be at least 256 bytes")
+        write!(
+            f,
+            "capacities must be positive; terminal limit must be at least {} bytes",
+            policy::MIN_ERROR_BYTES
+        )
     }
 }
 impl std::error::Error for LimitError {}
 impl InvocationLimits {
     pub(crate) fn validate(self) -> Result<Self, LimitError> {
-        if self.input_capacity == 0 || self.output_capacity == 0 || self.max_error_bytes < 256 {
+        if self.input_capacity < policy::MIN_CAPACITY
+            || self.output_capacity < policy::MIN_CAPACITY
+            || self.max_error_bytes < policy::MIN_ERROR_BYTES
+        {
             Err(LimitError)
         } else {
             Ok(self)

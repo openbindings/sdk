@@ -185,3 +185,12 @@ export const outputFrames = new Map<string, readonly string[]>([
   ["complete", ["kind", "binding"]],
   ["error", ["kind", "binding", "error"]],
 ]);
+export const bounds = Object.freeze({
+  credits: 64,
+  input: 1,
+  output: 4,
+  valueBytes: undefined,
+  errorBytes: 65536,
+  minCapacity: 1,
+  minErrorBytes: 256,
+} as const);
