@@ -312,6 +312,14 @@ test("every published case ran", () => {
 });
 
 test("a connector cannot suppress settlement of a pending input write", async () => {
+  await pendingWrite(false);
+});
+
+test("freezing a live diagnostic cannot suppress release or change the final counts", async () => {
+  await pendingWrite(true);
+});
+
+async function pendingWrite(freezeDiagnostic) {
   let started, accept;
   const writing = new Promise((resolve) => {
     started = resolve;
@@ -359,6 +367,7 @@ test("a connector cannot suppress settlement of a pending input write", async ()
   const next = call.output.next();
   await writing;
   const evidence = call.control.diagnostic();
+  if (freezeDiagnostic) Object.freeze(evidence);
   call.control.cancel();
   assert.equal((await next).event.error.code, "ERR_CANCELLED");
   assert.equal(exchange.aborted, true);
@@ -371,7 +380,7 @@ test("a connector cannot suppress settlement of a pending input write", async ()
   assert.equal(releases, 1);
   assert.equal(evidence.written, 0);
   assert.equal(evidence.unwritten, 1);
-});
+}
 
 test("serve never answers a late frame after the connection has gone", async () => {
   const owner = new AbortController();
