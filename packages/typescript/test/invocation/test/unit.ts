@@ -4322,3 +4322,41 @@ test("withdrawal during preflight subscription never enters the provider or carr
     }
   }
 });
+
+test("preflight cancellation during callback precedes an immediate reply or failure", async () => {
+  for (const mode of ["throw", "reject", "reply"]) {
+    for (const remote of [false, true]) {
+      const controller = new AbortController();
+      let starts = 0;
+      const withdraw = <T>(reply: T): Promise<T> => {
+        starts++;
+        controller.abort();
+        if (mode === "throw") return syntheticFailure();
+        if (mode === "reject") return Promise.reject(new Error("late failure"));
+        return Promise.resolve(reply);
+      };
+      const invoker: OperationInvoker = remote
+        ? new RemoteOperationInvoker({
+            connect: syntheticFailure,
+            preflight: () => withdraw({ kind: "lost" } as const),
+          })
+        : new DefaultOperationInvoker({
+            canActOn: (kind) => kind === KIND,
+            handleInvoke: syntheticFailure,
+            handlePreflight: () =>
+              withdraw({ kind: "answer", challenge: null } as const),
+          });
+      const result = invoker.preflight(request(op("echo")), {
+        signal: controller.signal,
+      });
+      assert(result.status === "admitted", "admitted");
+      const answer = await result.value;
+      equal(starts, 1, "one callback");
+      equal(
+        answer.kind === "error" ? answer.error.code : answer.kind,
+        "ERR_CANCELLED",
+        mode,
+      );
+    }
+  }
+});
