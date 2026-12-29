@@ -12,7 +12,8 @@ import {
   type Outcome,
   type ProviderIo,
 } from "./channel.js";
-import type { InterfaceView } from "./document.js";
+import type { BindingRecord, InterfaceView } from "./document.js";
+import { start, step } from "./routing.js";
 import {
   Context,
   ContextChallenge,
@@ -412,44 +413,83 @@ export function select(
   address: OperationAddress,
   router: CanActOnKind,
 ): { readonly binding: string } | InvocationError {
-  if (address.kind === "binding") {
-    // Explicit addressing bypasses binding selection and routing knowledge.
-    const binding = address.binding;
-    return view.binding(binding) !== undefined
-      ? { binding }
-      : InvocationError.bindingNotFound();
-  }
-  // Both lookup and support callbacks can select again using the caller's
-  // array. Check and choose from the same keys even if that array is reused.
-  const { name, selection } = address;
-  const keys =
-    selection === undefined ? undefined : Object.freeze([...selection]);
-  const operation = view.operationIdentifiedBy(name);
-  if (operation === undefined) return InvocationError.operationNotFound();
-  if (keys !== undefined) {
-    // Admit the entire list before any support query or prefix choice.
-    for (const key of keys) {
-      if (view.binding(key)?.operation !== operation)
+  // Snapshot once before asking the host. It can re-enter selection.
+  const direct = address.kind === "binding";
+  const key = direct ? address.binding : address.name;
+  const selection = direct ? undefined : address.selection;
+  const keys = selection === undefined ? undefined : [...selection];
+  const saved: BindingRecord[] = [];
+  let operation: string | undefined;
+  let current: BindingRecord | undefined;
+  let candidates: Iterator<BindingRecord> | undefined;
+  let index = 0;
+  let state = start;
+  for (;;) {
+    const [action, yes, no] = step(state);
+    let observed = true;
+    switch (action) {
+      case "Direct":
+        observed = direct;
+        break;
+      case "Lookup":
+        current = view.binding(key);
+        observed = current !== undefined;
+        break;
+      case "Identify":
+        operation = view.operationIdentifiedBy(key);
+        observed = operation !== undefined;
+        break;
+      case "Ordered":
+        observed = keys !== undefined;
+        break;
+      case "Advance":
+        observed = index < keys!.length;
+        current = observed ? view.binding(keys![index++]) : undefined;
+        break;
+      case "Belongs":
+        observed = current?.operation === operation;
+        break;
+      case "Rewind":
+        index = 0;
+        break;
+      case "Supports":
+        observed = router.canActOn(current!.kind);
+        break;
+      case "Candidates":
+        candidates = view.operationBindings(operation!)[Symbol.iterator]();
+        break;
+      case "Next": {
+        const item = candidates!.next();
+        observed = !item.done;
+        current = item.value;
+        break;
+      }
+      case "Save":
+        saved.push(current!);
+        break;
+      case "Empty":
+        observed = saved.length === 0;
+        break;
+      case "Single":
+        observed = saved.length === 1;
+        break;
+      case "Choose":
+        return { binding: current!.key };
+      case "Sole":
+        return { binding: saved[0].key };
+      case "Ambiguous":
+        return InvocationError.selectionRequired(saved.map((b) => b.key));
+      case "Unknown":
+        return InvocationError.operationNotFound();
+      case "Missing":
         return InvocationError.bindingNotFound();
+      default: {
+        const unknown: never = action;
+        throw new Error(String(unknown));
+      }
     }
-    const chosen = keys.find((key) =>
-      router.canActOn(view.binding(key)?.kind ?? ""),
-    );
-    return chosen !== undefined
-      ? { binding: chosen }
-      : InvocationError.bindingNotFound();
+    state = observed ? yes : no;
   }
-  const supported = view
-    .operationBindings(operation)
-    .filter((binding) => router.canActOn(binding.kind));
-  if (supported.length > 1)
-    return InvocationError.selectionRequired(
-      supported.map((binding) => binding.key),
-    );
-  const sole = supported[0];
-  return sole !== undefined
-    ? { binding: sole.key }
-    : InvocationError.bindingNotFound();
 }
 
 function admitProviderOutcome(
