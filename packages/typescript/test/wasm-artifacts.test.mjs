@@ -33,6 +33,9 @@ test("build record includes nested modules and rejects missing or altered snippe
     await mkdir(path.dirname(destination), { recursive: true });
     await cp(path.join(repository, name), destination);
   }
+  const emitter = "tools/emit-routing.rs";
+  const generator = path.join(fixture, emitter);
+  await cp(path.join(repository, emitter), generator);
   const fixturePackage = path.join(fixture, "packages/typescript");
   for (const name of [
     "scripts",
@@ -72,6 +75,17 @@ test("build record includes nested modules and rejects missing or altered snippe
     assert.match(altered.stderr, /Generated Wasm artifact changed/);
     await writeFile(snippet, bytes);
   }
+  const generatorBytes = await readFile(generator);
+  await writeFile(
+    generator,
+    Buffer.concat([generatorBytes, Buffer.from("\n// changed\n")]),
+  );
+  const changedGenerator = check();
+  assert.notEqual(changedGenerator.status, 0);
+  assert.match(changedGenerator.stderr, /Generated Wasm is stale/);
+  await writeFile(generator, generatorBytes);
+  assert.equal(check().status, 0, "the restored generator is accepted");
+
   const program = path.join(fixturePackage, "src/invocation/routing.ts");
   const original = await readFile(program);
   await writeFile(
