@@ -68,7 +68,7 @@ impl InvocationError {
     /// # Errors
     /// Returns a boundary error for a malformed carrier: invalid field types, missing required fields, duplicate members, or unsupported fields. Opaque payloads are preserved.
     fn from_json_ref(value: JsonRef<'_>) -> Result<Self, BoundaryFailure> {
-        object(value, &["code", "data"], "")?;
+        object(value, crate::carrier::ERROR, "")?;
         let code = value
             .get("code")
             .ok_or_else(|| shape(CarrierErrorKind::MissingField("code"), "/code"))?;

@@ -1,14 +1,9 @@
-import {
-  checkJson,
-  isScanFailure,
-  kindOf,
-  closedMembers,
-  objectMembers,
-} from "./exact-json.js";
+import { checkJson, kindOf, closedMembers } from "./exact-json.js";
 import { Json, scannedJson } from "./json.js";
 import {
   challengeErrors,
   challengeEnvelope,
+  errorEnvelope,
   uniqueContextMembers,
 } from "./routing.js";
 
@@ -230,12 +225,8 @@ export class InvocationError {
 
   /** Read a closed `{code, data?}` object without collapsing duplicate members; `data` keeps the whole MAX_DEPTH. */
   static fromText(text: string): InvocationError | BoundaryFailure {
-    const members = objectMembers(text);
-    if (isScanFailure(members)) return failure("invalid-carrier", "");
-    for (const name of members.keys()) {
-      if (name !== "code" && name !== "data")
-        return failure("invalid-carrier", "");
-    }
+    const members = closedMembers(text, errorEnvelope);
+    if (!members) return failure("invalid-carrier", "");
     const code = members.get("code");
     if (code === undefined || kindOf(code) !== "string")
       return failure("invalid-carrier", "/code");

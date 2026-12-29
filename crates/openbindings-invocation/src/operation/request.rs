@@ -1,7 +1,8 @@
 //! Closed operation opening payload with one explicit addressing form.
 use crate::{
     BoundaryFailure, CarrierErrorKind,
-    boundary::{encode, nonempty, object, shape, string},
+    boundary::{encode, object, shape, string},
+    carrier::{self, Address, SelectionError},
     value,
 };
 use openbindings::{ConformantDocument, JsonLimits, JsonRef, JsonValue};
@@ -79,19 +80,22 @@ impl OperationRequest {
     /// Rejects empty ordered selections and empty names within them. Operation
     /// and binding names, including empty strings, are resolved at invocation.
     pub fn admit(&self) -> Result<(), BoundaryFailure> {
-        match &self.address {
-            OperationAddress::Binding(_) => Ok(()),
-            OperationAddress::Operation { selection, .. } => {
-                if let Some(keys) = selection {
-                    if keys.is_empty() {
-                        return Err(shape(CarrierErrorKind::EmptyArray, "/selection"));
-                    }
-                    for key in keys {
-                        nonempty(key, "/selection")?;
-                    }
-                }
-                Ok(())
+        let OperationAddress::Operation {
+            selection: Some(keys),
+            ..
+        } = &self.address
+        else {
+            return Ok(());
+        };
+        match carrier::selection(keys.is_empty(), keys.iter().any(String::is_empty)) {
+            Some(SelectionError::EmptyList) => {
+                Err(shape(CarrierErrorKind::EmptyArray, "/selection"))
             }
+            Some(SelectionError::EmptyKey) => Err(shape(
+                CarrierErrorKind::EmptyString("selection"),
+                "/selection",
+            )),
+            None => Ok(()),
         }
     }
     /// Admit an exact closed opening payload and prove document conformance.
@@ -108,17 +112,14 @@ impl OperationRequest {
     /// # Errors
     /// Returns the same local failures as [`Self::from_json`].
     fn from_json_ref(value: JsonRef<'_>) -> Result<Self, BoundaryFailure> {
-        object(
-            value,
-            &["interface", "operation", "binding", "selection", "context"],
-            "",
-        )?;
-        let address = match (
+        object(value, carrier::OPEN, "")?;
+        let selection = value.get("selection");
+        let address = match carrier::address(
             value.get("operation"),
             value.get("binding"),
-            value.get("selection"),
+            selection.is_some(),
         ) {
-            (Some(name), None, selection) => {
+            Some(Address::Operation(name)) => {
                 let name = string(name, "/operation")?.into_owned();
                 let selection = selection
                     .map(|keys| {
@@ -132,10 +133,10 @@ impl OperationRequest {
                     .transpose()?;
                 OperationAddress::Operation { name, selection }
             }
-            (None, Some(key), None) => {
+            Some(Address::Binding(key)) => {
                 OperationAddress::Binding(string(key, "/binding")?.into_owned())
             }
-            _ => return Err(shape(CarrierErrorKind::InvalidAddress, "")),
+            None => return Err(shape(CarrierErrorKind::InvalidAddress, "")),
         };
         let request = Self {
             interface: value::interface(value)?,

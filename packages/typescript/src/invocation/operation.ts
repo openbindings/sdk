@@ -14,7 +14,7 @@ import {
   type ProviderIo,
 } from "./channel.js";
 import type { BindingRecord, InterfaceView } from "./document.js";
-import { forbiddenReport, start, step } from "./routing.js";
+import { forbiddenReport, start, step, selectionAllowed } from "./routing.js";
 import {
   Context,
   ContextChallenge,
@@ -168,6 +168,13 @@ function refused<T>(reason: BoundaryFailure): Admission<T> {
   return { status: "refused", failure: reason };
 }
 
+/** Observe supplied keys without sorting, deduplicating or resolving them. */
+export function admittedSelection(keys: readonly string[]): boolean {
+  const empty = keys.length === 0;
+  const blank = !empty && keys.some((key) => key.length === 0);
+  return selectionAllowed[(empty ? 2 : 0) + (blank ? 1 : 0)] === true;
+}
+
 /**
  * Address shape only (Rust `OperationRequest::admit`); missing names stay terminals.
  * Names are Unicode scalar strings, so a lone surrogate (escaped or not) is refused.
@@ -183,10 +190,7 @@ export function admitAddress(
   if (hasLoneSurrogate(address.name))
     return failure("unpaired-string", "/operation");
   if (address.selection !== undefined) {
-    if (
-      address.selection.length === 0 ||
-      address.selection.some((key) => key.length === 0)
-    ) {
+    if (!admittedSelection(address.selection)) {
       return failure("invalid-request", "/selection");
     }
     const at = address.selection.findIndex((key) => hasLoneSurrogate(key));

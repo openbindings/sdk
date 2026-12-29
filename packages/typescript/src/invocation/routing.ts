@@ -124,3 +124,29 @@ export const challengeErrors = {
     Other: "/message",
   },
 } as const;
+export const operationEnvelope = {
+  closed: ["interface", "operation", "binding", "selection", "context"],
+} as const;
+export const errorEnvelope = { closed: ["code", "data"] } as const;
+export const addressByPresence = [
+  null,
+  null,
+  "binding",
+  null,
+  "operation",
+  "operation",
+  null,
+  null,
+] as const;
+export const selectionAllowed = [true, false, false, false] as const;
+export const inputFrames = new Map<string, readonly string[]>([
+  ["open", ["kind", "input"]],
+  ["input", ["kind", "value"]],
+  ["close", ["kind"]],
+]);
+export const outputFrames = new Map<string, readonly string[]>([
+  ["output", ["kind", "binding", "value"]],
+  ["input_closed", ["kind", "binding"]],
+  ["complete", ["kind", "binding"]],
+  ["error", ["kind", "binding", "error"]],
+]);

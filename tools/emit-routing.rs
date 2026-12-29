@@ -14,6 +14,66 @@ mod roles;
 #[path = "../crates/openbindings-context/src/admission.rs"]
 mod admission;
 
+#[path = "../crates/openbindings-invocation/src/carrier.rs"]
+mod carrier;
+
+/// Structural envelopes of operation-invoker 0.1. The binding-invoker
+/// wire protocol is a different contract. Its output has no binding name.
+/// Payload decoding and identity across frames are separate checks.
+fn frames() {
+    let input = [
+        ("open", Some("input")),
+        ("input", Some("value")),
+        ("close", None),
+    ];
+    let output = [
+        ("output", Some("value")),
+        ("input_closed", None),
+        ("complete", None),
+        ("error", Some("error")),
+    ];
+    for (name, events, common) in [
+        ("inputFrames", input.as_slice(), &["kind"][..]),
+        ("outputFrames", output.as_slice(), &["kind", "binding"][..]),
+    ] {
+        println!("export const {name} = new Map<string, readonly string[]>([");
+        for (kind, field) in events {
+            let mut allowed = common.to_vec();
+            allowed.extend(field);
+            println!("  [{kind:?}, {allowed:?}],");
+        }
+        println!("]);");
+    }
+}
+
+fn envelopes() {
+    use carrier::Address;
+    println!("export const operationEnvelope = {{");
+    println!("  closed: {:?},", carrier::OPEN);
+    println!("}} as const;");
+    println!(
+        "export const errorEnvelope = {{ closed: {:?} }} as const;",
+        carrier::ERROR
+    );
+    // Bits, high to low: operation, binding, selection. Presence is
+    // independent of the supplied value (including an explicit null).
+    println!("export const addressByPresence = [");
+    for bits in 0..8 {
+        let op = (bits & 4 != 0).then_some(());
+        let key = (bits & 2 != 0).then_some(());
+        let outcome = match carrier::address(op, key, bits & 1 != 0) {
+            Some(Address::Operation(())) => r#""operation""#,
+            Some(Address::Binding(())) => r#""binding""#,
+            None => "null",
+        };
+        println!("  {outcome},");
+    }
+    println!("] as const;");
+    let permitted =
+        [0, 1, 2, 3].map(|bits| carrier::selection(bits & 2 != 0, bits & 1 != 0).is_none());
+    println!("export const selectionAllowed = {permitted:?} as const;");
+}
+
 fn context() {
     println!(
         "export const uniqueContextMembers = {};",
@@ -52,6 +112,8 @@ fn main() {
     terminals();
     reports();
     context();
+    envelopes();
+    frames();
 }
 
 fn responses() {

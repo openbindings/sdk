@@ -6,6 +6,7 @@
 
 mod binding;
 mod boundary;
+mod carrier;
 mod channel;
 mod erased;
 mod error;
