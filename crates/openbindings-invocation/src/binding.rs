@@ -142,7 +142,9 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
     // Protect constructor panics, then cancel before the provider future drops.
     let _cancel_before_job_drop = cancel_on_drop;
     let result = poll_fn(|cx| {
-        if cancelled.as_mut().poll(cx).is_ready() {
+        // A sibling can resume this check while the caller is waking
+        // cancellation listeners, before our own relay has run.
+        if cancelled.as_mut().poll(cx).is_ready() || external.is_cancelled() {
             return Poll::Ready(Err(InvocationError::cancelled()));
         }
         let result = job.as_mut().poll(cx);
