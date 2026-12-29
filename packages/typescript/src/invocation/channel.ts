@@ -198,17 +198,39 @@ class Signal {
         reject(abort.reason);
         return;
       }
-      const done = (): void => {
+      let detach: (() => void) | undefined;
+      const remove = (): void => {
         this.#waiters.delete(done);
-        abort?.removeEventListener("abort", onAbort);
+        // Cleanup cannot strand another waiter or change the wake reason.
+        try {
+          detach?.();
+        } catch {
+          // Listener removal is host-owned.
+        }
+      };
+      const done = (): void => {
         resolve();
+        remove();
       };
       const onAbort = (): void => {
-        this.#waiters.delete(done);
-        reject(abort?.reason);
+        try {
+          reject(abort?.reason);
+        } catch (error) {
+          reject(error);
+        }
+        remove();
       };
       this.#waiters.add(done);
-      abort?.addEventListener("abort", onAbort, { once: true });
+      if (abort) {
+        try {
+          detach = observeAbort(abort, onAbort);
+          // A subscription can itself synchronously wake this waiter.
+          if (!this.#waiters.has(done)) remove();
+        } catch (error) {
+          this.#waiters.delete(done);
+          reject(error);
+        }
+      }
     });
   }
 
