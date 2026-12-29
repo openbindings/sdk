@@ -7,6 +7,7 @@ import {
   Invocation,
   invocationLimits,
   limitOverrides,
+  observeAbort,
   type InvocationLimits,
   type OutputEvent,
 } from "./channel.js";
@@ -152,12 +153,20 @@ export async function serveOperationInvoker(
   // nothing accumulates per frame while the exchange stays open.
   const lifetime = new AbortController();
   const stop = (): void => lifetime.abort();
-  if (end.signal.aborted) stop();
-  else end.signal.addEventListener("abort", stop, { once: true });
-  // Nothing is read from or written to the carrier once the exchange is over.
+  const signal = end.signal;
+  const detach = observeAbort(signal, stop);
+  // Hosts without dependent signals can miss a stopped event. Recheck
+  // the owning signal at handoffs, including a previously pending read.
+  const gone = (): boolean => {
+    if (signal.aborted) stop();
+    return lifetime.signal.aborted;
+  };
   const read: Read = () =>
-    unlessAborted(lifetime.signal, undefined, () => end.read());
+    gone()
+      ? Promise.resolve(undefined)
+      : unlessAborted(lifetime.signal, undefined, () => end.read());
   const write: Write = async (frame) => {
+    if (gone()) return "closed";
     try {
       return await unlessAborted(lifetime.signal, "closed" as const, () =>
         end.write(frame),
@@ -178,7 +187,7 @@ export async function serveOperationInvoker(
       // Lost before any attempt existed: there is nothing to settle.
       return;
     }
-    if (first === undefined) return;
+    if (first === undefined || gone()) return;
     // The open frame carries the whole interface, which no invocation limit bounds.
     const frame = decodeInputFrame(first);
     if (isBoundaryFailure(frame) || frame.kind !== "open")
@@ -191,10 +200,11 @@ export async function serveOperationInvoker(
       return await refuse(InvocationError.executionFailed());
     if (isBoundaryFailure(admittedRequest))
       return await refuse(InvocationError.frameProtocol());
+    if (gone()) return;
     const invokeOptions =
       config.limits === undefined
-        ? { signal: end.signal }
-        : { signal: end.signal, limits: config.limits };
+        ? { signal }
+        : { signal, limits: config.limits };
     const call = admitted(() => invoker.invoke(admittedRequest, invokeOptions));
     // The open frame decoded and its document was admitted, so a refusal is this host's
     // (its limits or invoker), not evidence that the peer broke the frame contract.
@@ -206,13 +216,13 @@ export async function serveOperationInvoker(
       call,
       read,
       write,
-      end.signal,
+      signal,
       typeof maxValueBytes === "number"
         ? FRAME_SLACK + maxValueBytes
         : undefined,
     );
   } finally {
-    end.signal.removeEventListener("abort", stop);
+    detach();
     stop();
     try {
       end.end();
@@ -242,17 +252,17 @@ async function relay(
       try {
         text = await read();
       } catch {
-        // The carrier failed to deliver input: transport loss, which is not the caller's cancellation.
+        if (lost.aborted) return call.control.cancel();
+        // A read failure on a live exchange indicates transport loss.
         return fail(InvocationError.transportClosed());
       }
       // After settlement no further frame is acted on, and reading stops.
       if (call.control.outcome() !== undefined) return;
+      if (lost.aborted) return call.control.cancel();
       if (text === undefined) {
-        // An aborted exchange is cancellation (FrameServerEnd.signal).
-        if (lost.aborted) call.control.cancel();
         // Undefined is no evidence that the caller finished: a dead peer's connection can end like a finished
         // one, and a carrier that saw the caller finish returned a close frame. After either closure it says nothing.
-        else if (!call.input.isClosed) fail(InvocationError.transportClosed());
+        if (!call.input.isClosed) fail(InvocationError.transportClosed());
         return;
       }
       if (
@@ -284,6 +294,9 @@ async function relay(
 
   try {
     for (;;) {
+      // The connection may have gone away during a pending write. Reading
+      // another output would allow the provider to resume doing work.
+      if (lost.aborted) return;
       const next = await call.output.next();
       if (next === undefined) return;
       const event =

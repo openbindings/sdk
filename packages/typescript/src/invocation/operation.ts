@@ -4,6 +4,7 @@
  */
 import {
   errorOutcome,
+  preflightLifetime,
   Invocation,
   invocationLimits,
   limitOverrides,
@@ -12,7 +13,8 @@ import {
   type Outcome,
   type ProviderIo,
 } from "./channel.js";
-import type { InterfaceView } from "./document.js";
+import type { BindingRecord, InterfaceView } from "./document.js";
+import { forbiddenReport, start, step } from "./routing.js";
 import {
   Context,
   ContextChallenge,
@@ -158,11 +160,6 @@ export interface OperationInvoker {
     options?: InvokeOptions,
   ): Admission<Promise<OperationPreflight>>;
 }
-
-const RESERVED_PROVIDER_CODES = new Set([
-  "ERR_OPERATION_NOT_FOUND",
-  "ERR_BINDING_SELECTION_REQUIRED",
-]);
 
 function admitted<T>(value: T): Admission<T> {
   return { status: "admitted", value };
@@ -412,38 +409,83 @@ export function select(
   address: OperationAddress,
   router: CanActOnKind,
 ): { readonly binding: string } | InvocationError {
-  if (address.kind === "binding") {
-    // Explicit addressing bypasses binding selection and routing knowledge.
-    return view.binding(address.binding) !== undefined
-      ? { binding: address.binding }
-      : InvocationError.bindingNotFound();
-  }
-  const operation = view.operationIdentifiedBy(address.name);
-  if (operation === undefined) return InvocationError.operationNotFound();
-  if (address.selection !== undefined) {
-    // Admit the entire list before any support query or prefix choice.
-    for (const key of address.selection) {
-      if (view.binding(key)?.operation !== operation)
+  // Snapshot once before asking the host. It can re-enter selection.
+  const direct = address.kind === "binding";
+  const key = direct ? address.binding : address.name;
+  const selection = direct ? undefined : address.selection;
+  const keys = selection === undefined ? undefined : [...selection];
+  const saved: BindingRecord[] = [];
+  let operation: string | undefined;
+  let current: BindingRecord | undefined;
+  let candidates: Iterator<BindingRecord> | undefined;
+  let index = 0;
+  let state = start;
+  for (;;) {
+    const [action, yes, no] = step(state);
+    let observed = true;
+    switch (action) {
+      case "Direct":
+        observed = direct;
+        break;
+      case "Lookup":
+        current = view.binding(key);
+        observed = current !== undefined;
+        break;
+      case "Identify":
+        operation = view.operationIdentifiedBy(key);
+        observed = operation !== undefined;
+        break;
+      case "Ordered":
+        observed = keys !== undefined;
+        break;
+      case "Advance":
+        observed = index < keys!.length;
+        current = observed ? view.binding(keys![index++]) : undefined;
+        break;
+      case "Belongs":
+        observed = current?.operation === operation;
+        break;
+      case "Rewind":
+        index = 0;
+        break;
+      case "Supports":
+        observed = router.canActOn(current!.kind);
+        break;
+      case "Candidates":
+        candidates = view.operationBindings(operation!)[Symbol.iterator]();
+        break;
+      case "Next": {
+        const item = candidates!.next();
+        observed = !item.done;
+        current = item.value;
+        break;
+      }
+      case "Save":
+        saved.push(current!);
+        break;
+      case "Empty":
+        observed = saved.length === 0;
+        break;
+      case "Single":
+        observed = saved.length === 1;
+        break;
+      case "Choose":
+        return { binding: current!.key };
+      case "Sole":
+        return { binding: saved[0].key };
+      case "Ambiguous":
+        return InvocationError.selectionRequired(saved.map((b) => b.key));
+      case "Unknown":
+        return InvocationError.operationNotFound();
+      case "Missing":
         return InvocationError.bindingNotFound();
+      default: {
+        const unknown: never = action;
+        throw new Error(String(unknown));
+      }
     }
-    const chosen = address.selection.find((key) =>
-      router.canActOn(view.binding(key)?.kind ?? ""),
-    );
-    return chosen !== undefined
-      ? { binding: chosen }
-      : InvocationError.bindingNotFound();
+    state = observed ? yes : no;
   }
-  const supported = view
-    .operationBindings(operation)
-    .filter((binding) => router.canActOn(binding.kind));
-  if (supported.length > 1)
-    return InvocationError.selectionRequired(
-      supported.map((binding) => binding.key),
-    );
-  const sole = supported[0];
-  return sole !== undefined
-    ? { binding: sole.key }
-    : InvocationError.bindingNotFound();
 }
 
 function admitProviderOutcome(
@@ -461,7 +503,7 @@ function admitProviderOutcome(
   }
   if (
     outcome.kind === "error" &&
-    RESERVED_PROVIDER_CODES.has(outcome.error.code)
+    forbiddenReport("binding", outcome.error.code)
   ) {
     record(failure("reserved-provider-code", "/error/code"));
     return errorOutcome(InvocationError.executionFailed());
@@ -518,16 +560,7 @@ async function runPreflight(
   };
   if (request instanceof InvocationError)
     return { kind: "error", error: request };
-  const local = new AbortController();
-  const onAbort = (): void => {
-    let reason: unknown;
-    try {
-      reason = external?.reason;
-    } catch {
-      // An unreadable reason still cancels, with the default reason.
-    }
-    local.abort(reason);
-  };
+  const lifetime = preflightLifetime(external, cancelled);
   const failed: PreflightAnswer = {
     kind: "error",
     error: InvocationError.executionFailed(),
@@ -538,37 +571,26 @@ async function runPreflight(
     if (external?.aborted) return cancelled;
     if (request.interface.binding(request.binding) === undefined)
       return { kind: "error", error: InvocationError.bindingNotFound() };
-    external?.addEventListener("abort", onAbort, { once: true });
-    const abandoned = new Promise<PreflightAnswer>((resolve) => {
-      local.signal.addEventListener("abort", () => resolve(cancelled), {
-        once: true,
-      });
-    });
+    lifetime.listen();
+    if (lifetime.signal.aborted) return cancelled;
     // Read once: later checks never re-read a provider getter.
-    answer =
-      snapshotAnswer(
-        await Promise.race([
-          provider.handlePreflight(request, local.signal),
-          abandoned,
-        ]),
-      ) ?? failed;
+    let reply: PreflightAnswer;
+    try {
+      reply = await lifetime.wait((signal) =>
+        provider.handlePreflight(request, signal),
+      );
+    } catch {
+      reply = failed;
+    }
+    answer = lifetime.missed() ? cancelled : (snapshotAnswer(reply) ?? failed);
   } catch {
     answer = failed;
   } finally {
-    try {
-      external?.removeEventListener("abort", onAbort);
-    } catch {
-      // As at settlement: the caller's listener is not ours to keep, and the answer stands.
-    }
-    local.abort();
+    lifetime.dispose();
   }
   if (answer.kind === "error") {
     // Requirements belong only to the successful advisory result.
-    if (
-      answer.error.code === "CONTEXT_REQUIRED" ||
-      RESERVED_PROVIDER_CODES.has(answer.error.code)
-    )
-      answer = failed;
+    if (forbiddenReport("bindingPreflight", answer.error.code)) answer = failed;
   }
   const encoded =
     answer.kind === "error"
@@ -610,7 +632,8 @@ export class DefaultOperationInvoker implements OperationInvoker {
 
   /**
    * Select without context, schema work or provider work other than canActOn.
-   * The request is used as given: unlike invoke and preflight, this admits nothing.
+   * Capture the address before consulting the view or provider. Unlike
+   * invoke and preflight, this performs no request admission.
    */
   select(request: OperationRequest):
     | {

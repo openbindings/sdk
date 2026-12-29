@@ -1,6 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { appendFile, readFile, mkdir, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  readFile,
+  mkdir,
+  mkdtemp,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { discoverRuntimeArtifacts } from "./wasm-artifacts.mjs";
@@ -19,6 +26,34 @@ const target = path.resolve(
   repository,
   process.env.CARGO_TARGET_DIR ?? "target",
 );
+// Check the native selection program before building any guest. The invocation
+// entry itself must remain usable in hosts without a WebAssembly runtime.
+const scratch = path.join(target, "debug");
+await mkdir(scratch, { recursive: true });
+const generator = await mkdtemp(path.join(scratch, "routing-"));
+const executable = path.join(
+  generator,
+  process.platform === "win32" ? "emit.exe" : "emit",
+);
+let routing;
+try {
+  execFileSync(
+    process.env.RUSTC ?? "rustc",
+    ["--edition", "2024", "tools/emit-routing.rs", "-o", executable],
+    { cwd: repository, stdio: "inherit" },
+  );
+  routing = execFileSync(executable, [], { cwd: repository });
+} finally {
+  await rm(generator, { recursive: true, force: true });
+}
+if (
+  !routing.equals(
+    await readFile(path.join(packageRoot, "src/invocation/routing.ts")),
+  )
+)
+  throw new Error(
+    "Stale invocation routing. Regenerate src/invocation/routing.ts with tools/emit-routing.rs.",
+  );
 // The module embeds the source path of every panic location it can report.
 // Cargo passes workspace sources as relative paths, but registry sources live
 // under the builder's Cargo home. Map each builder-specific directory to a fixed
@@ -184,6 +219,7 @@ const checkout = existsSync(path.join(repository, ".git"));
 const info = {
   format: "openbindings.wasm-build@1",
   rustSource: after,
+  routingSha256: sha256(routing),
   commit: checkout
     ? execFileSync("git", ["rev-parse", "HEAD"], {
         cwd: repository,

@@ -142,7 +142,9 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
     // Protect constructor panics, then cancel before the provider future drops.
     let _cancel_before_job_drop = cancel_on_drop;
     let result = poll_fn(|cx| {
-        if cancelled.as_mut().poll(cx).is_ready() {
+        // A sibling can resume this check while the caller is waking
+        // cancellation listeners, before our own relay has run.
+        if cancelled.as_mut().poll(cx).is_ready() || external.is_cancelled() {
             return Poll::Ready(Err(InvocationError::cancelled()));
         }
         let result = job.as_mut().poll(cx);
@@ -155,12 +157,10 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
     .await
     .map_err(|error| {
         // Requirements belong only to the successful advisory result.
-        if error.code() == "CONTEXT_REQUIRED" {
+        if crate::roles::preflight_exclusions(true).any(|code| code == error.code()) {
             InvocationError::execution_failed()
         } else {
             error
-                .admit_provider_code()
-                .unwrap_or_else(|_| InvocationError::execution_failed())
         }
     });
     let mut bounds = openbindings::JsonLimits::default();

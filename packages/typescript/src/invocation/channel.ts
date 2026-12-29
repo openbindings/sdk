@@ -3,6 +3,7 @@
  * single terminal. Mirrors the Rust `openbindings-invocation` channel lifecycle
  * with Web primitives only (Promise, AbortSignal, setTimeout).
  */
+import { forbiddenChallenge } from "./routing.js";
 import { Json, utf8Exceeds } from "./json.js";
 import {
   failure,
@@ -198,17 +199,39 @@ class Signal {
         reject(abort.reason);
         return;
       }
-      const done = (): void => {
+      let detach: (() => void) | undefined;
+      const remove = (): void => {
         this.#waiters.delete(done);
-        abort?.removeEventListener("abort", onAbort);
+        // Cleanup cannot strand another waiter or change the wake reason.
+        try {
+          detach?.();
+        } catch {
+          // Listener removal is host-owned.
+        }
+      };
+      const done = (): void => {
         resolve();
+        remove();
       };
       const onAbort = (): void => {
-        this.#waiters.delete(done);
-        reject(abort?.reason);
+        try {
+          reject(abort?.reason);
+        } catch (error) {
+          reject(error);
+        }
+        remove();
       };
       this.#waiters.add(done);
-      abort?.addEventListener("abort", onAbort, { once: true });
+      if (abort) {
+        try {
+          detach = observeAbort(abort, onAbort);
+          // A subscription can itself synchronously wake this waiter.
+          if (!this.#waiters.has(done)) remove();
+        } catch (error) {
+          this.#waiters.delete(done);
+          reject(error);
+        }
+      }
     });
   }
 
@@ -242,6 +265,8 @@ export type StartFn = (
 ) => Promise<Outcome>;
 
 // Handles are made only for an Attempt; each class's static block assigns its factory.
+/** @internal Check the attempt owner again just before a transport handoff. */
+export let refreshOwner: (io: ProviderIo) => void;
 let makeProviderIo: (attempt: Attempt) => ProviderIo;
 let makeInput: (attempt: Attempt) => InvocationInput;
 let makeControl: (attempt: Attempt) => InvocationControl;
@@ -269,6 +294,9 @@ class Attempt {
   reading = false;
   credits = POLL_CREDITS;
   yieldPending = false;
+  // A stopped event on a host without signal composition may never reach
+  // the listener. Recheck at the next handoff, including resumed waits.
+  refreshAbort: (() => void) | undefined;
   detach: (() => void) | undefined;
 
   constructor(limits: InvocationLimits) {
@@ -292,7 +320,7 @@ class Attempt {
       if (utf8Exceeds(final.error.toText(), this.limits.maxErrorBytes)) {
         this.record(failure("terminal-resource-limit", "/error"));
         final = errorOutcome(InvocationError.executionFailed());
-      } else if (this.emitted && final.error.code === "CONTEXT_REQUIRED") {
+      } else if (forbiddenChallenge(this.emitted, final.error.code)) {
         this.record(failure("challenge-after-output", "/error"));
         final = errorOutcome(InvocationError.executionFailed());
       }
@@ -305,16 +333,19 @@ class Attempt {
     this.input = [];
     const detach = this.detach;
     this.detach = undefined;
-    try {
-      detach?.();
-    } catch {
-      // The parent signal's listener is not ours to keep; the terminal stands and waiters still wake.
-    }
+    this.refreshAbort = undefined;
+    // Publish final counts to the connected relay before removing the
+    // caller's listener. Its cleanup may read the terminal synchronously.
     this.local.abort(
       new SettledError(
         final.kind === "error" ? final.error : InvocationError.cancelled(),
       ),
     );
+    try {
+      detach?.();
+    } catch {
+      // The parent signal's listener is not ours to keep; the terminal stands and waiters still wake.
+    }
     this.notify();
     return true;
   }
@@ -340,6 +371,7 @@ class Attempt {
   }
 
   closeProviderInput(): void {
+    this.refreshAbort?.();
     if (!this.providerClosed) {
       this.providerClosed = true;
       if (this.terminal === undefined) this.queue.push(INPUT_CLOSED);
@@ -359,6 +391,7 @@ export class ProviderIo {
   }
 
   static {
+    refreshOwner = (io) => io.#a.refreshAbort?.();
     makeProviderIo = (attempt) => new ProviderIo(attempt);
   }
 
@@ -366,6 +399,7 @@ export class ProviderIo {
   async receive(): Promise<Json | undefined> {
     const a = this.#a;
     for (;;) {
+      a.refreshAbort?.();
       if (a.terminal?.kind === "error")
         throw new SettledError(a.terminal.error);
       const ready = a.input.length > 0 || a.providerClosed || a.callerClosed;
@@ -399,6 +433,7 @@ export class ProviderIo {
         refusal = failure("output-resource-limit", "/output");
     }
     for (;;) {
+      a.refreshAbort?.();
       if (a.terminal !== undefined) {
         throw new SettledError(
           a.terminal.kind === "error"
@@ -463,6 +498,7 @@ export class InvocationInput {
         code: "invalid-value",
       });
     if (signal?.aborted) throw signal.reason;
+    a.refreshAbort?.();
     // Already-closed input refuses before any size work.
     if (a.callerClosed || a.providerClosed) return "closed";
     const max = a.limits.maxValueBytes;
@@ -477,11 +513,13 @@ export class InvocationInput {
         return "accepted";
       }
       await a.caller.wait(signal);
+      a.refreshAbort?.();
     }
   }
 
   /** Half-close: no further values. Already accepted values still drain. Not cancellation. */
   close(): void {
+    this.#a.refreshAbort?.();
     this.#a.callerClosed = true;
     this.#a.notify();
   }
@@ -575,6 +613,7 @@ export class InvocationOutput implements AsyncIterable<OutputEvent> {
       a.provider.notify();
       for (;;) {
         if (options.signal?.aborted) throw options.signal.reason;
+        a.refreshAbort?.();
         const event = this.#take();
         if (event !== undefined) {
           const binding = a.framesRead === 0 ? a.selected : undefined;
@@ -694,18 +733,28 @@ export class Invocation {
       const onAbort = (): void => {
         a.settle(errorOutcome(InvocationError.cancelled()));
       };
-      try {
-        if (external.aborted) onAbort();
-        else {
-          external.addEventListener("abort", onAbort, { once: true });
-          a.detach = () => external.removeEventListener("abort", onAbort);
-        }
-      } catch {
-        // A signal that cannot be observed could not cancel the attempt, so it ends before any provider work.
+      const unreadable = (): void => {
         a.settle(
           errorOutcome(InvocationError.executionFailed()),
           failure("invalid-request"),
         );
+      };
+      try {
+        if (external.aborted) onAbort();
+        else {
+          a.refreshAbort = () => {
+            try {
+              if (external.aborted) onAbort();
+            } catch {
+              unreadable();
+            }
+          };
+          const detach = observeAbort(external, onAbort);
+          if (a.terminal !== undefined) detach();
+          else a.detach = detach;
+        }
+      } catch {
+        unreadable();
       }
     }
     const io = makeProviderIo(a);
@@ -735,6 +784,9 @@ export class Invocation {
     const begin = (): void => {
       if (a.started) return;
       a.started = true;
+      // An earlier listener can request the first frame during abort
+      // dispatch, before our listener observes the same signal.
+      a.refreshAbort?.();
       if (a.terminal !== undefined) return;
       let work: Promise<unknown>;
       try {
@@ -747,6 +799,7 @@ export class Invocation {
         (value) => {
           // Settle only ever sees a frozen snapshot, so it cannot throw and strand the attempt.
           const outcome = snapshotOutcome(value);
+          a.refreshAbort?.();
           if (outcome !== undefined) {
             a.settle(outcome);
           } else if (a.terminal === undefined) {
@@ -758,6 +811,7 @@ export class Invocation {
           }
         },
         (cause: unknown) => {
+          a.refreshAbort?.();
           if (a.terminal !== undefined) return;
           a.diagnostic = cause;
           a.settle(
@@ -774,4 +828,102 @@ export class Invocation {
 /** A nonempty Unicode scalar string, as every binding key is. */
 function validKey(key: unknown): key is string {
   return typeof key === "string" && key.length > 0 && !hasLoneSurrogate(key);
+}
+
+/** @internal Keep withdrawal private. A provider can stop event propagation
+ * on its own signal without preventing the caller's wait from ending. */
+export function preflightLifetime<T>(
+  external: AbortSignal | undefined,
+  cancelled: T,
+) {
+  const local = new AbortController();
+  let abandon!: () => void;
+  const abandoned = new Promise<T>((resolve) => {
+    abandon = () => resolve(cancelled);
+  });
+  const onAbort = (): void => {
+    abandon();
+    let reason: unknown;
+    try {
+      reason = external?.reason;
+    } catch {
+      // An unreadable reason still cancels, with the default reason.
+    }
+    local.abort(reason);
+  };
+  let detach: (() => void) | undefined;
+  return {
+    signal: local.signal,
+    wait<R>(start: (signal: AbortSignal) => Promise<R>): Promise<R | T> {
+      let work: Promise<R>;
+      try {
+        work = start(local.signal);
+      } catch (cause) {
+        work = Promise.reject(cause);
+      }
+      // Withdrawal inside start precedes its return. Subscribe to both,
+      // even when cancellation won, so later failures are observed.
+      return Promise.race([abandoned, work]);
+    },
+    listen(): void {
+      if (external) detach = observeAbort(external, onAbort);
+    },
+    // A host without composition may lose the event. Check on resumption
+    // only for a missed notice. Otherwise preserve the normal race order.
+    missed(): boolean {
+      if (local.signal.aborted || !external?.aborted) return false;
+      onAbort();
+      return true;
+    },
+    dispose(): void {
+      try {
+        detach?.();
+      } catch {
+        // The caller's listener is not ours to keep, and the answer stands.
+      }
+      local.abort();
+    },
+  };
+}
+
+/** @internal Preserve caller listener order. Also listen on a dependent signal
+ * when available, so another listener stopping propagation cannot hide abort. */
+export function observeAbort(
+  external: AbortSignal,
+  onAbort: () => void,
+): () => void {
+  let notice: AbortSignal | undefined;
+  if (
+    typeof AbortSignal !== "undefined" &&
+    typeof AbortSignal.any === "function"
+  ) {
+    try {
+      notice = AbortSignal.any([external]);
+    } catch {
+      // A host can accept a signal for events without supporting composition.
+    }
+  }
+  const detach = (): void => {
+    try {
+      notice?.removeEventListener("abort", notify);
+    } finally {
+      external.removeEventListener("abort", notify);
+    }
+  };
+  let delivered = false;
+  function notify(): void {
+    if (!delivered) {
+      delivered = true;
+      onAbort();
+    }
+  }
+  try {
+    notice?.addEventListener("abort", notify, { once: true });
+    external.addEventListener("abort", notify, { once: true });
+    if (external.aborted) notify();
+  } catch (error) {
+    detach();
+    throw error;
+  }
+  return detach;
 }

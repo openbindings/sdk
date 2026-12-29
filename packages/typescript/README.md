@@ -647,8 +647,13 @@ conformance or schemas.
 
 `input.send` resolving `"accepted"` means the local bounded queue took the
 value. A carrier's `"accepted"` means the carrier took a frame. Neither is
-delivery. A delegate's `control.diagnostic()` is `RemoteInputEvidence`:
-`written` counts input values the carrier accepted, and the frame contract cannot
+delivery. A failed connection can leave a raw, private rejection value in
+`control.diagnostic()`. After connection a delegate exposes `RemoteInputEvidence`
+there. The view is frozen but its counts update until `control.outcome()` reports
+settlement. Read `hasCause` and `cause` directly for a read or write rejection
+observed while the exchange was active. They are non-enumerable because a
+rejection can carry private information. `written` counts input values
+the carrier accepted, and the frame contract cannot
 show what the remote provider received. `control.undeliveredInputs()` counts
 accepted values no local `receive` returned; for a delegate, the relay is that
 provider.

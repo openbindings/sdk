@@ -310,3 +310,168 @@ test("every published case ran", () => {
   assert.equal(files.length, 14);
   assert.equal(ran, 49);
 });
+
+test("a connector cannot suppress settlement of a pending input write", async () => {
+  await pendingWrite(false);
+});
+
+test("freezing a live diagnostic cannot suppress release or change the final counts", async () => {
+  await pendingWrite(true);
+});
+
+test("removing the caller listener observes the same final counts as the terminal", async () => {
+  await pendingWrite(false, true);
+});
+
+async function pendingWrite(freezeDiagnostic, observeRemoval = false) {
+  let started, accept;
+  const writing = new Promise((resolve) => {
+    started = resolve;
+  });
+  const pending = new Promise((resolve) => {
+    accept = resolve;
+  });
+  let releases = 0,
+    exchange;
+  const invoker = new RemoteOperationInvoker({
+    connect(signal) {
+      signal.addEventListener("abort", (event) =>
+        event.stopImmediatePropagation(),
+      );
+      return {
+        async write(frame, local) {
+          if (JSON.parse(frame).kind === "input") {
+            exchange = local;
+            started();
+            await pending;
+          }
+          return "accepted";
+        },
+        read: () => new Promise(() => {}),
+        end() {},
+        abort() {
+          releases++;
+        },
+      };
+    },
+  });
+  const document = {
+    openbindings: "0.2.0",
+    operations: { work: {} },
+    sources: { api: { kind: KIND } },
+    bindings: { run: { operation: "work", source: "api" } },
+  };
+  const owner = new AbortController();
+  const snapshots = [];
+  if (observeRemoval) {
+    const remove = owner.signal.removeEventListener.bind(owner.signal);
+    owner.signal.removeEventListener = (...args) => {
+      remove(...args);
+      snapshots.push([
+        call.control.outcome()?.error?.code,
+        evidence.written,
+        evidence.unwritten,
+      ]);
+    };
+  }
+  const admission = invoker.invoke(
+    {
+      interface: admitInterface(JSON.stringify(document)),
+      address: { kind: "binding", binding: "run" },
+    },
+    observeRemoval ? { signal: owner.signal } : undefined,
+  );
+  assert.equal(admission.status, "admitted");
+  const call = admission.value;
+  await call.input.send(Json.parse("17"));
+  const next = call.output.next();
+  await writing;
+  const evidence = call.control.diagnostic();
+  if (freezeDiagnostic) Object.freeze(evidence);
+  call.control.cancel();
+  assert.equal((await next).event.error.code, "ERR_CANCELLED");
+  assert.equal(exchange.aborted, true);
+  assert.equal(releases, 1);
+  assert.ok(Object.isFrozen(evidence));
+  assert.equal(evidence.written, 0);
+  assert.equal(evidence.unwritten, 1);
+  if (observeRemoval) assert.deepEqual(snapshots, [["ERR_CANCELLED", 0, 1]]);
+  accept();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(releases, 1);
+  assert.equal(evidence.written, 0);
+  assert.equal(evidence.unwritten, 1);
+}
+
+test("serve never answers a late frame after the connection has gone", async () => {
+  const owner = new AbortController();
+  owner.signal.addEventListener("abort", (event) =>
+    event.stopImmediatePropagation(),
+  );
+  let ends = 0,
+    writes = 0,
+    deliver;
+  const pending = new Promise((resolve) => {
+    deliver = resolve;
+  });
+  const serving = serveOperationInvoker(
+    { invoke: () => assert.fail("not admitted") },
+    {
+      signal: owner.signal,
+      read: () => pending,
+      async write() {
+        writes++;
+        return "accepted";
+      },
+      end() {
+        ends++;
+      },
+    },
+    { admit: () => assert.fail("not an open frame") },
+  );
+  owner.abort();
+  deliver('{"kind":"close"}');
+  await serving;
+  assert.equal(writes, 0);
+  assert.equal(ends, 1);
+});
+
+test("carrier EOF and rejection with undefined retain distinct local evidence", async () => {
+  const document = {
+    openbindings: "0.2.0",
+    operations: { work: {} },
+    sources: { api: { kind: KIND } },
+    bindings: { run: { operation: "work", source: "api" } },
+  };
+  for (const rejected of [false, true]) {
+    let releases = 0;
+    const invoker = new RemoteOperationInvoker({
+      connect: () => ({
+        write: async () => "accepted",
+        read: () =>
+          rejected ? Promise.reject(undefined) : Promise.resolve(undefined),
+        end() {},
+        abort() {
+          releases++;
+        },
+      }),
+    });
+    const admission = invoker.invoke({
+      interface: admitInterface(JSON.stringify(document)),
+      address: { kind: "binding", binding: "run" },
+    });
+    assert.equal(admission.status, "admitted");
+    const call = admission.value;
+    const terminal = await call.output.next();
+    assert.equal(terminal.event.error.code, "ERR_TRANSPORT_CLOSED");
+    const evidence = call.control.diagnostic();
+    assert.deepEqual(evidence, {
+      kind: "remote-input-evidence",
+      written: 0,
+      unwritten: 0,
+    });
+    assert.equal(evidence.cause, undefined);
+    assert.equal(evidence.hasCause, rejected);
+    assert.equal(releases, 1);
+  }
+});

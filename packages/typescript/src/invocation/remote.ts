@@ -6,12 +6,13 @@
  */
 import {
   errorOutcome,
+  preflightLifetime,
+  refreshOwner,
   Invocation,
   limitOverrides,
   type AttemptScope,
   type InvocationLimits,
   type Outcome,
-  type OutputEvent,
   type ProviderIo,
 } from "./channel.js";
 import {
@@ -38,6 +39,7 @@ import {
   encodeOpenInput,
   FRAME_SLACK,
 } from "./frames.js";
+import { forbiddenReport, responseStep } from "./routing.js";
 import { utf8Exceeds } from "./json.js";
 import {
   admitOptions,
@@ -50,8 +52,8 @@ import {
 } from "./operation.js";
 
 /**
- * Local evidence, readable through `control.diagnostic()`. It is live while the
- * attempt is unsettled and frozen once it settles. `written` values were
+ * Local evidence, readable through `control.diagnostic()`. The frozen view reflects
+ * live counts until settlement, then retains the final counts. `written` values were
  * accepted by the carrier before settlement; `unwritten` are the other values
  * this hop received (refused, rejected, still in flight, or never written).
  * Whether the remote provider received any of them is not observable through
@@ -61,11 +63,39 @@ export interface RemoteInputEvidence {
   /** Tag that identifies this evidence among provider diagnostics. */
   readonly kind: "remote-input-evidence";
   /** Values the carrier accepted before settlement. Acceptance is not remote delivery. */
-  written: number;
+  readonly written: number;
   /** Values this hop received that the carrier had not accepted by settlement. None of them is resent. */
-  unwritten: number;
+  readonly unwritten: number;
   /** What a rejecting carrier reported when the outer exchange failed. May hold private data. */
+  readonly cause?: unknown;
+  /** True for a rejected carrier operation even when it rejected with undefined. */
+  readonly hasCause?: boolean;
+}
+
+interface InputCounts {
+  written: number;
+  unwritten: number;
   cause?: unknown;
+}
+
+// Keep the live view separate from the relay closure. Retaining it should
+// retain only the counts and any reported cause, never an entire exchange.
+function inputEvidence(counts: InputCounts): RemoteInputEvidence {
+  const view: RemoteInputEvidence = {
+    kind: "remote-input-evidence",
+    get written() {
+      return counts.written;
+    },
+    get unwritten() {
+      return counts.unwritten;
+    },
+  };
+  // Causes may hold private data. Inspect them directly, outside enumeration.
+  Object.defineProperties(view, {
+    cause: { get: () => counts.cause },
+    hasCause: { get: () => Object.hasOwn(counts, "cause") },
+  });
+  return Object.freeze(view);
 }
 
 /** Carriers and default limits of a RemoteOperationInvoker, read once at construction. */
@@ -77,18 +107,6 @@ export interface RemoteOptions {
   /** Limits applied to every call before per-call overrides. */
   readonly limits?: Partial<InvocationLimits>;
 }
-
-/**
- * Failures of operation lookup and selection themselves. Neither can follow a
- * selection, so they are admissible only on a first frame that names no binding.
- */
-const SELECTION_FAILURE_CODES = new Set([
-  "ERR_OPERATION_NOT_FOUND",
-  "ERR_BINDING_SELECTION_REQUIRED",
-]);
-
-const selectionFailure = (event: OutputEvent): boolean =>
-  event.kind === "error" && SELECTION_FAILURE_CODES.has(event.error.code);
 
 /**
  * Whether a remotely named binding is one this request could select: it is in
@@ -160,6 +178,7 @@ async function pumpInput(
     if (value === undefined) {
       // Half-close, never cancellation. Optional once the exchange has ended.
       await write(CLOSE_FRAME);
+      refreshOwner(io);
       return;
     }
     let result: "accepted" | "closed" = "closed";
@@ -167,6 +186,7 @@ async function pumpInput(
       result = await write(encodeInput(value));
     } finally {
       count(result);
+      refreshOwner(io);
     }
     if (result === "closed") return;
   }
@@ -186,67 +206,88 @@ async function relay(
     scope.recordFinding(failure("outer-transport-loss"));
     return errorOutcome(InvocationError.transportClosed());
   };
-  let carrier: FrameCarrier;
-  try {
-    carrier = await connect(signal);
-  } catch (cause) {
-    io.reportDiagnostic(cause);
-    return lost();
-  }
-  const evidence: RemoteInputEvidence = {
-    kind: "remote-input-evidence",
-    written: 0,
-    unwritten: 0,
-  };
+  const counts: InputCounts = { written: 0, unwritten: 0 };
+  const evidence = inputEvidence(counts);
   let sealed = false;
   const seal = (): void => {
     if (sealed) return;
     sealed = true;
     // Every received value the carrier had not accepted by settlement is unwritten, including one in flight.
-    evidence.unwritten = io.received - evidence.written;
-    Object.freeze(evidence);
+    counts.unwritten = io.received - counts.written;
   };
   const count = (result: "accepted" | "closed"): void => {
     if (sealed) return;
-    if (result === "accepted") evidence.written++;
-    else evidence.unwritten++;
+    if (result === "accepted") counts.written++;
+    else counts.unwritten++;
   };
+  // A connector may stop propagation even during event capture. Notify
+  // it on its own signal, keeping the attempt's settlement private.
+  const connection = new AbortController();
+  let releaseConnected: (() => void) | undefined;
+  signal.addEventListener(
+    "abort",
+    () => {
+      seal();
+      connection.abort(signal.reason);
+      releaseConnected?.();
+    },
+    { once: true },
+  );
+  let carrier: FrameCarrier;
+  try {
+    carrier = await connect(connection.signal);
+  } catch (cause) {
+    io.reportDiagnostic(cause);
+    return lost();
+  }
   io.reportDiagnostic(evidence);
-  // `signal` aborts exactly when the attempt settles: the evidence is fixed from then on.
-  if (signal.aborted) seal();
-  else signal.addEventListener("abort", seal, { once: true });
-  // One controller bounds the exchange. Local settlement or cancellation, an outer
+  // Use a private backup if the carrier stops the abort event.
+  // Local settlement or cancellation, an outer
   // failure and this hop's own terminal all end it; there is no cancel frame.
   const exchange = new AbortController();
+  const waits = new AbortController();
   const release = (): void => {
     if (exchange.signal.aborted) return;
     exchange.abort();
+    waits.abort();
     try {
       carrier.abort();
     } catch {
       // Nothing to retry: the exchange is over for this hop either way.
     }
   };
+  refreshOwner(io);
   if (signal.aborted) {
+    seal();
     release();
     return errorOutcome(InvocationError.cancelled());
   }
-  signal.addEventListener("abort", release, { once: true });
+  releaseConnected = release;
   // Nothing reaches the carrier once this hop released it, and no write or read outlives the
   // release, even when a carrier honors neither the signal nor abort(). Each wait subscribes
   // to the release on its own and unsubscribes when it settles, so nothing accumulates per frame.
-  const write: Write = (frame) =>
-    unlessAborted(exchange.signal, "closed" as const, () =>
-      carrier.write(frame, exchange.signal),
+  const write: Write = (frame) => {
+    refreshOwner(io);
+    return unlessAborted(
+      exchange.signal,
+      "closed" as const,
+      () => carrier.write(frame, exchange.signal),
+      waits.signal,
     );
-  const read = (): Promise<string | undefined> =>
-    unlessAborted(exchange.signal, undefined, () =>
-      carrier.read(exchange.signal),
+  };
+  const read = (): Promise<string | undefined> => {
+    refreshOwner(io);
+    return unlessAborted(
+      exchange.signal,
+      undefined,
+      () => carrier.read(exchange.signal),
+      waits.signal,
     );
+  };
   const fail = (cause: unknown): void => {
     // Rejections after settlement or release are expected and carry no evidence.
     if (exchange.signal.aborted) return;
-    if (!sealed) evidence.cause = cause;
+    if (!sealed) counts.cause = cause;
     release();
   };
   const protocol = (finding: BoundaryFailure): Outcome => {
@@ -265,8 +306,10 @@ async function relay(
     if ((await write(open)) !== "accepted") return lost();
     // A failed input write is an outer failure: it releases the exchange and so ends a pending read.
     pumpInput(io, write, count).catch(fail);
-    for (let first = true; ; first = false) {
+    for (let selected = false; ; ) {
       const text = await read();
+      refreshOwner(io);
+      if (signal.aborted) return errorOutcome(InvocationError.cancelled());
       if (text === undefined) return lost();
       if (
         maxFrame !== undefined &&
@@ -279,23 +322,27 @@ async function relay(
       const frame = decodeOutputFrame(text);
       if (isBoundaryFailure(frame)) return protocol(frame);
       const { binding, event } = frame;
-      // Checked before the name is adopted, so a refused frame never fixes the attempt's identity.
-      if (selectionFailure(event) && (!first || binding !== undefined)) {
-        return protocol(failure("frame-protocol", "/error/code"));
-      }
-      if (binding !== undefined) {
-        if (
-          !first ||
-          !consistent(request, binding) ||
-          !scope.selectBinding(binding)
-        ) {
+      const [probe, yes, no] = responseStep(
+        event.kind === "error" ? event.error.code : undefined,
+        selected,
+        binding !== undefined,
+      );
+      const action =
+        probe && (binding === undefined || !consistent(request, binding))
+          ? no
+          : yes;
+      switch (action) {
+        case "Bind":
+          if (binding === undefined || !scope.selectBinding(binding))
+            return protocol(failure("frame-protocol", "/binding"));
+          selected = true;
+          break;
+        case "Relay":
+          break;
+        case "RejectCode":
+          return protocol(failure("frame-protocol", "/error/code"));
+        case "RejectBinding":
           return protocol(failure("frame-protocol", "/binding"));
-        }
-      } else if (first && event.kind !== "error") {
-        // A value, closure or completion follows a selection, which the first frame must name.
-        // An attempt that ends before selecting names none, so an unnamed first error of any
-        // code, a valid challenge included, is relayed as it came and selects nothing here.
-        return protocol(failure("frame-protocol", "/binding"));
       }
       switch (event.kind) {
         case "output":
@@ -320,7 +367,7 @@ async function relay(
     fail(cause);
     return lost();
   } finally {
-    signal.removeEventListener("abort", release);
+    releaseConnected = undefined;
     release();
   }
 }
@@ -440,37 +487,25 @@ async function remotePreflight(
     error,
   });
   if (carrier === undefined) return fail(InvocationError.executionFailed());
-  const local = new AbortController();
-  const onAbort = (): void => {
-    let reason: unknown;
-    try {
-      reason = external?.reason;
-    } catch {
-      // An unreadable reason still cancels, with the default reason.
-    }
-    local.abort(reason);
-  };
+  const lifetime = preflightLifetime(external, "abandoned" as const);
   try {
     // A signal that throws here, after admission, is ERR_EXECUTION_FAILED before any carrier work.
     if (external?.aborted) return fail(InvocationError.cancelled());
-    external?.addEventListener("abort", onAbort, { once: true });
-    const abandoned = new Promise<"abandoned">((resolve) => {
-      local.signal.addEventListener("abort", () => resolve("abandoned"), {
-        once: true,
-      });
-    });
+    lifetime.listen();
+    if (lifetime.signal.aborted) return fail(InvocationError.cancelled());
     let reply: unknown;
     try {
-      reply = await Promise.race([carrier(input, local.signal), abandoned]);
+      reply = await lifetime.wait((signal) => carrier(input, signal));
     } catch {
       // The carrier failed instead of answering: an outer delivery failure, not a remote result.
       return fail(
-        local.signal.aborted
+        lifetime.signal.aborted || lifetime.missed()
           ? InvocationError.cancelled()
           : InvocationError.transportClosed(),
       );
     }
-    if (reply === "abandoned") return fail(InvocationError.cancelled());
+    if (reply === "abandoned" || lifetime.missed())
+      return fail(InvocationError.cancelled());
     // Read once: nothing below re-reads the carrier's reply.
     const { kind, text } = reply as { kind?: unknown; text?: unknown };
     if (kind === "lost") return fail(InvocationError.transportClosed());
@@ -483,7 +518,7 @@ async function remotePreflight(
       // A challenge belongs only to a successful advisory result.
       if (
         !(error instanceof InvocationError) ||
-        error.code === "CONTEXT_REQUIRED"
+        forbiddenReport("operationPreflight", error.code)
       )
         return fail(InvocationError.executionFailed());
       return fail(error);
@@ -514,16 +549,11 @@ async function remotePreflight(
     return { kind: "answer", binding: result.binding, challenge };
   } catch {
     return fail(
-      local.signal.aborted
+      lifetime.signal.aborted
         ? InvocationError.cancelled()
         : InvocationError.executionFailed(),
     );
   } finally {
-    try {
-      external?.removeEventListener("abort", onAbort);
-    } catch {
-      // As at settlement: the caller's listener is not ours to keep, and the answer stands.
-    }
-    local.abort();
+    lifetime.dispose();
   }
 }

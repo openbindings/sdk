@@ -104,3 +104,34 @@ fn synchronous_provider_and_preflight_start_observe_relay() {
     cancellation_overrides_success(true, false);
     cancellation_overrides_success(true, true);
 }
+
+#[test]
+fn an_unstarted_operation_retains_the_selected_key_after_external_cancellation() {
+    for before in [true, false] {
+        let external = CancellationToken::new();
+        let on_start = CancellationToken::new();
+        let client = DefaultOperationInvoker::new(CancelThenComplete {
+            external: on_start.clone(),
+            synchronous: false,
+        });
+        if before {
+            external.cancel();
+        }
+        let call = client
+            .invoke(OperationRequest::binding(doc(), "b"), external.clone())
+            .unwrap();
+        if !before {
+            external.cancel();
+        }
+        let (input, mut output) = call.split();
+        assert!(input.is_closed());
+        assert_eq!(output.control().undelivered_inputs(), Some(0));
+        let Poll::Ready(Some(frame)) = poll(pin!(output.next_frame())) else {
+            panic!("missing terminal");
+        };
+        assert_eq!(frame.binding.as_deref(), Some("b"));
+        assert!(matches!(frame.event, OutputEvent::Error(e) if e.code() == "ERR_CANCELLED"));
+        assert!(matches!(poll(pin!(output.next())), Poll::Ready(None)));
+        assert!(!on_start.is_cancelled());
+    }
+}

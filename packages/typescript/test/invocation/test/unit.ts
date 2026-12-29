@@ -1,5 +1,6 @@
 /** Lifecycle, carrier and frame cases that need a specific lane or a scripted peer. */
 import {
+  admitInterface,
   checkJson,
   CLOSE_FRAME,
   COMPLETE,
@@ -2358,6 +2359,112 @@ function lateReader(): {
   return { provider, seen };
 }
 
+test("selection: the key checked is the key returned, including through getters", () => {
+  const { invoker } = local();
+  let explicit = 0;
+  let ordered = 0;
+  let item = 0;
+  const keys = ["pair.a"];
+  Object.defineProperty(keys, 0, {
+    get: () => (++item === 1 ? "pair.a" : "null.b"),
+  });
+  const direct = invoker.select(
+    request({
+      kind: "binding",
+      get binding() {
+        return ++explicit === 1 ? "echo.b" : "null.b";
+      },
+    }),
+  );
+  const chosen = invoker.select(
+    request({
+      kind: "operation",
+      name: "pair",
+      get selection() {
+        return ++ordered === 1 ? keys : ["null.b"];
+      },
+    }),
+  );
+  equal(
+    [direct, chosen, explicit, ordered, item],
+    [{ binding: "echo.b" }, { binding: "pair.a" }, 1, 1, 1],
+    "read each key once",
+  );
+});
+
+test("selection: capture the list before lookup and check the entire tail before support", () => {
+  const keys = ["pair.a", "pair.b"];
+  let queries = 0;
+  const invoker = new DefaultOperationInvoker({
+    ...lateReader().provider,
+    canActOn() {
+      queries++;
+      return true;
+    },
+  });
+  const chosen = invoker.select({
+    ...request(op("pair", keys)),
+    interface: {
+      ...VIEW,
+      operationIdentifiedBy(name) {
+        keys.reverse();
+        return VIEW.operationIdentifiedBy(name);
+      },
+    },
+  });
+  equal(chosen, { binding: "pair.a" }, "original order");
+  for (const tail of ["null.b", "missing"]) {
+    const error = invoker.select(request(op("pair", ["pair.a", tail])));
+    assert(error instanceof InvocationError, "invalid tail");
+    equal(error.code, "ERR_BINDING_NOT_FOUND", tail);
+  }
+  equal(queries, 1, "only the valid first call queried support");
+});
+
+test("selection: a nested choice may reuse the caller's array without changing the outer choice", async () => {
+  const view = admitInterface(`{
+    "openbindings":"0.2.0","operations":{"one":{},"two":{}},
+    "sources":{"x":{"kind":"X"},"y":{"kind":"Y"}},
+    "bindings":{"a":{"operation":"one","source":"x"},
+                "b":{"operation":"one","source":"y"},
+                "c":{"operation":"two","source":"y"}}}`);
+  assert(!isBoundaryFailure(view), "test view");
+  const keys = ["a", "b"];
+  const { provider, seen } = lateReader();
+  const invoker = new DefaultOperationInvoker({
+    ...provider,
+    canActOn(kind) {
+      if (kind === "Y") return true;
+      keys.splice(0, keys.length, "c", "c");
+      const inner = invoker.select({
+        ...request(op("two", keys)),
+        interface: view,
+      });
+      equal(inner, { binding: "c" }, "nested choice");
+      return false;
+    },
+  });
+  const outer = { ...request(op("one", keys)), interface: view };
+  equal(invoker.select(outer), { binding: "b" }, "outer choice");
+  keys.splice(0, keys.length, "a", "b");
+  const advisory = invoker.preflight(outer);
+  assert(advisory.status === "admitted", "preflight admitted");
+  const answer = await advisory.value;
+  assert(
+    answer.kind === "answer" && answer.binding === "b",
+    "preflight choice",
+  );
+  keys.splice(0, keys.length, "a", "b");
+  const call = invoker.invoke(outer);
+  assert(call.status === "admitted", "call admitted");
+  equal((await call.value.output.next())?.binding, "b", "invocation choice");
+  equal(
+    seen,
+    ["b:no context", "b:no context"],
+    "only the selected provider calls",
+  );
+});
+
 test("admission: throwing or null limits are refused, never thrown, by every invoker and before any work", () => {
   const throwingMember: Partial<InvocationLimits> = {
     get outputCapacity(): number {
@@ -4052,5 +4159,204 @@ test("serve: a synchronously throwing end is transport loss, and settlements aft
       expected,
       `${settle}: nothing written after the exchange`,
     );
+  }
+});
+
+test("a first read during an earlier abort listener observes the caller signal", async () => {
+  const bounds = invocationLimits();
+  assert(!isBoundaryFailure(bounds), "limits");
+  for (const shared of [true, false]) {
+    const parent = new AbortController();
+    const source = shared ? parent : new AbortController();
+    let starts = 0;
+    let first: ReturnType<Invocation["output"]["next"]> | undefined;
+    parent.signal.addEventListener("abort", () => {
+      first = call.output.next();
+    });
+    const call = Invocation.create(
+      bounds,
+      source.signal,
+      async () => {
+        starts++;
+        return COMPLETE;
+      },
+      "chosen",
+    );
+    equal(await call.input.send(Json.of("1")), "accepted", "queued");
+    parent.abort();
+    const frame = await first;
+    assert(frame !== undefined, "earlier listener read a terminal");
+    equal(frame.binding, "chosen", "selected binding");
+    equal(starts, shared ? 0 : 1, "provider starts");
+    equal(
+      describe(frame.event),
+      shared ? "error:ERR_CANCELLED" : "complete",
+      "outcome",
+    );
+    equal(call.control.undeliveredInputs(), 1, "provider never took input");
+    equal(await call.output.next(), undefined, "one terminal");
+  }
+});
+
+test("a private abort notification survives another listener stopping propagation", async () => {
+  if (typeof AbortSignal.any !== "function") return;
+  const bounds = invocationLimits({ inputCapacity: 1 });
+  assert(!isBoundaryFailure(bounds), "limits");
+  const parent = new AbortController();
+  parent.signal.addEventListener("abort", (e) => e.stopImmediatePropagation(), {
+    once: true,
+  });
+  let starts = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const make = () =>
+    Invocation.create(bounds, parent.signal, async () => {
+      starts++;
+      await gate;
+      return COMPLETE;
+    });
+  const active = make();
+  const queued = make();
+  const read = active.output.next();
+  equal(await queued.input.send(Json.of("1")), "accepted", "first value");
+  const waiting = queued.input.send(Json.of("2"));
+  parent.abort();
+  release();
+  await ticks(2);
+  equal(codeOf(queued), "ERR_CANCELLED", "unstarted call cancelled");
+  equal(await waiting, "closed", "full input released");
+  equal(queued.control.undeliveredInputs(), 1, "one accepted input");
+  equal((await read)?.event.kind, "error", "started call stopped");
+  equal(codeOf(active), "ERR_CANCELLED", "active call cancelled");
+  equal(starts, 1, "no second start");
+});
+
+test("aborting a blocked read or send releases only that waiter even if a listener stops propagation", async () => {
+  if (typeof AbortSignal.any !== "function") return;
+  const bounds = invocationLimits({ inputCapacity: 1 });
+  assert(!isBoundaryFailure(bounds), "limits");
+  for (const reading of [false, true]) {
+    const abort = new AbortController();
+    abort.signal.addEventListener(
+      "abort",
+      (e) => e.stopImmediatePropagation(),
+      { once: true },
+    );
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const call = Invocation.create(bounds, undefined, async () => {
+      await gate;
+      return COMPLETE;
+    });
+    equal(await call.input.send(Json.of("1")), "accepted", "queued");
+    const options = { signal: abort.signal };
+    const reason = new Error("withdraw");
+    const pending = reading
+      ? call.output.next(options)
+      : call.input.send(Json.of("2"), options);
+    let rejected = false;
+    const observed = pending.catch((err: unknown) => {
+      rejected = err === reason;
+    });
+    await tick();
+    abort.abort(reason);
+    await tick();
+    const before = rejected;
+    release();
+    // Drain even a broken pending send. Otherwise the lazy provider
+    // cannot reach its terminal and the regression could hang this test.
+    const end = reading ? undefined : call.output.next();
+    await observed;
+    assert(before, "withdrawal before provider release");
+    equal(
+      (await (end ?? call.output.next()))?.event.kind,
+      "complete",
+      "call can finish",
+    );
+    equal(call.control.undeliveredInputs(), 1, "only first accepted");
+  }
+});
+
+test("withdrawal during preflight subscription never enters the provider or carrier", async () => {
+  for (const after of [false, true]) {
+    let starts = 0;
+    const unexpected = (): never => {
+      starts++;
+      return syntheticFailure();
+    };
+    const invokers: OperationInvoker[] = [
+      new DefaultOperationInvoker({
+        canActOn: (kind) => kind === KIND,
+        handleInvoke: unexpected,
+        handlePreflight: unexpected,
+      }),
+      new RemoteOperationInvoker({
+        connect: unexpected,
+        preflight: unexpected,
+      }),
+    ];
+    for (const invoker of invokers) {
+      const controller = new AbortController();
+      const signal = controller.signal;
+      const add = signal.addEventListener.bind(signal);
+      Object.defineProperty(signal, "addEventListener", {
+        value: (
+          type: string,
+          handler: EventListener,
+          options?: AddEventListenerOptions,
+        ) => {
+          if (!after) controller.abort();
+          add(type, handler, options);
+          if (after) controller.abort();
+        },
+      });
+      const result = invoker.preflight(request(op("echo")), { signal });
+      assert(result.status === "admitted", "admitted");
+      const answer = await result.value;
+      equal(starts, 0, "starts during cancellation");
+      equal(
+        answer.kind === "error" ? answer.error.code : answer.kind,
+        "ERR_CANCELLED",
+        "caller outcome",
+      );
+    }
+  }
+});
+
+test("preflight cancellation during callback precedes an immediate reply or failure", async () => {
+  for (const mode of ["throw", "reject", "reply"]) {
+    for (const remote of [false, true]) {
+      const controller = new AbortController();
+      let starts = 0;
+      const withdraw = <T>(reply: T): Promise<T> => {
+        starts++;
+        controller.abort();
+        if (mode === "throw") return syntheticFailure();
+        if (mode === "reject") return Promise.reject(new Error("late failure"));
+        return Promise.resolve(reply);
+      };
+      const invoker: OperationInvoker = remote
+        ? new RemoteOperationInvoker({
+            connect: syntheticFailure,
+            preflight: () => withdraw({ kind: "lost" } as const),
+          })
+        : new DefaultOperationInvoker({
+            canActOn: (kind) => kind === KIND,
+            handleInvoke: syntheticFailure,
+            handlePreflight: () =>
+              withdraw({ kind: "answer", challenge: null } as const),
+          });
+      const result = invoker.preflight(request(op("echo")), {
+        signal: controller.signal,
+      });
+      assert(result.status === "admitted", "admitted");
+      const answer = await result.value;
+      equal(starts, 1, "one callback");
+      equal(
+        answer.kind === "error" ? answer.error.code : answer.kind,
+        "ERR_CANCELLED",
+        mode,
+      );
+    }
   }
 });
