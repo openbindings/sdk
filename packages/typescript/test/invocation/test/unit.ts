@@ -4197,3 +4197,36 @@ test("a first read during an earlier abort listener observes the caller signal",
     equal(await call.output.next(), undefined, "one terminal");
   }
 });
+
+test("a private abort notification survives another listener stopping propagation", async () => {
+  if (typeof AbortSignal.any !== "function") return;
+  const bounds = invocationLimits({ inputCapacity: 1 });
+  assert(!isBoundaryFailure(bounds), "limits");
+  const parent = new AbortController();
+  parent.signal.addEventListener("abort", (e) => e.stopImmediatePropagation(), {
+    once: true,
+  });
+  let starts = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const make = () =>
+    Invocation.create(bounds, parent.signal, async () => {
+      starts++;
+      await gate;
+      return COMPLETE;
+    });
+  const active = make();
+  const queued = make();
+  const read = active.output.next();
+  equal(await queued.input.send(Json.of("1")), "accepted", "first value");
+  const waiting = queued.input.send(Json.of("2"));
+  parent.abort();
+  release();
+  await ticks(2);
+  equal(codeOf(queued), "ERR_CANCELLED", "unstarted call cancelled");
+  equal(await waiting, "closed", "full input released");
+  equal(queued.control.undeliveredInputs(), 1, "one accepted input");
+  equal((await read)?.event.kind, "error", "started call stopped");
+  equal(codeOf(active), "ERR_CANCELLED", "active call cancelled");
+  equal(starts, 1, "no second start");
+});
