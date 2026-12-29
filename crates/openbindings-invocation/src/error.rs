@@ -115,6 +115,19 @@ impl InvocationError {
         encode(&ErrorFields(self), limits)
     }
 
+    // Charge the entire encoded error against the handoff byte limit.
+    // Count data from its own root, just as for a standalone value. The
+    // envelope adds one object, two member names and the code string.
+    pub(crate) fn fits_handoff(&self, max_bytes: usize) -> bool {
+        let mut limits = JsonLimits::default();
+        limits.max_bytes = max_bytes;
+        if self.data.is_some() {
+            limits.max_depth += 1;
+            limits.max_nodes += 4;
+        }
+        self.to_json_with_limits(limits).is_ok()
+    }
+
     /// Refuse before any observable effect of the requested operation.
     ///
     /// The provider may use this only when it can uphold that guarantee.

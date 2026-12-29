@@ -132,13 +132,11 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
 ) -> Result<Option<ContextChallenge>, InvocationError> {
     let cancel_on_drop = CancelOnDrop(local.clone());
     let _relay = cancellation_relay(&external, &local);
-    let mut bounds = openbindings::JsonLimits::default();
-    bounds.max_bytes = limits.max_error_bytes;
     let withdrawn = local.is_cancelled() || external.is_cancelled();
     let oversized = !withdrawn
         && request
             .as_ref()
-            .is_err_and(|error| error.to_json_with_limits(bounds).is_err());
+            .is_err_and(|error| !error.fits_handoff(limits.max_error_bytes));
     if let Some(code) = crate::roles::preflight_start(withdrawn, oversized) {
         return Err(error(code));
     }
@@ -172,8 +170,12 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
     });
     let bounded = match &result {
         Ok(None) => true,
-        Ok(Some(challenge)) => crate::boundary::encode(challenge.value().value(), bounds).is_ok(),
-        Err(error) => error.to_json_with_limits(bounds).is_ok(),
+        Ok(Some(challenge)) => {
+            let mut bounds = openbindings::JsonLimits::default();
+            bounds.max_bytes = limits.max_error_bytes;
+            crate::boundary::encode(challenge.value().value(), bounds).is_ok()
+        }
+        Err(error) => error.fits_handoff(limits.max_error_bytes),
     };
     if bounded {
         result

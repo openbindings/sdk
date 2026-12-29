@@ -748,6 +748,50 @@ async fn no_preflight_prediction_does_not_suppress_a_live_context_challenge() {
     );
 }
 #[tokio::test]
+async fn error_data_keeps_its_depth_budget_without_an_extra_byte() {
+    let limits = openbindings::JsonLimits::default();
+    let n = limits.max_depth;
+    let data = format!("{}0{}", "[".repeat(n), "]".repeat(n));
+    let error = InvocationError::new("X", Some(json(&data))).unwrap();
+    // Explicit serialization limits still apply to the entire supplied document.
+    assert!(error.to_json_with_limits(limits).is_err());
+    let provider = Prediction {
+        answer: Err(error.clone()),
+        terminal: Err(error),
+        calls: AtomicUsize::new(0),
+    };
+    let size = format!(r#"{{"code":"X","data":{data}}}"#).len();
+    for budget in [size, size - 1] {
+        let mut handoff = InvocationLimits::default();
+        handoff.max_error_bytes = budget;
+        let advice = provider
+            .preflight_with_limits(request(), cancel(), handoff)
+            .unwrap()
+            .await
+            .unwrap_err();
+        let call = provider
+            .invoke_with_limits(request(), cancel(), handoff)
+            .unwrap();
+        let (mut input, mut output) = call.split();
+        input.close();
+        let Some(OutputEvent::Error(terminal)) = output.next().await else {
+            panic!("expected one terminal error")
+        };
+        for actual in [advice, terminal] {
+            if budget == size {
+                assert_eq!(actual.code(), "X");
+                assert_eq!(actual.data().unwrap().text(), data);
+            } else {
+                assert_eq!(actual.code(), "ERR_EXECUTION_FAILED");
+                assert!(actual.data().is_none());
+            }
+        }
+        assert!(output.next().await.is_none());
+    }
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn oversized_terminal_and_preflight_answers_fall_back_without_data_or_retry_claim() {
     let huge = JsonValue::string(&"x".repeat(600)).unwrap();
     let error = InvocationError::new("example.application", Some(huge.clone())).unwrap();
