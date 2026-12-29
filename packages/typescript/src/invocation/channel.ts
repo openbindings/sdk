@@ -49,10 +49,11 @@ function admitLimits(
       value as Partial<Record<keyof InvocationLimits, unknown>>;
     read = defaults
       ? {
-          inputCapacity: inputCapacity ?? 1,
-          outputCapacity: outputCapacity ?? 4,
+          inputCapacity: inputCapacity === undefined ? 1 : inputCapacity,
+          outputCapacity: outputCapacity === undefined ? 4 : outputCapacity,
           maxValueBytes,
-          maxErrorBytes: maxErrorBytes ?? 64 * 1024,
+          maxErrorBytes:
+            maxErrorBytes === undefined ? 64 * 1024 : maxErrorBytes,
         }
       : { inputCapacity, outputCapacity, maxValueBytes, maxErrorBytes };
   } catch {

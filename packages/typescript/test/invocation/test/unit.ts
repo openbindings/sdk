@@ -206,7 +206,11 @@ test("only absent or undefined limits use defaults", () => {
     equal(invokeBinding(kind, binding, options).status, "refused", key);
     equal(preflightBinding(kind, binding, options).status, "refused", key);
     equal(invoker.invoke(request(op("echo")), options).status, "refused", key);
-    equal(invoker.preflight(request(op("echo")), options).status, "refused", key);
+    equal(
+      invoker.preflight(request(op("echo")), options).status,
+      "refused",
+      key,
+    );
   }
   equal(kind.calls, 0, "no provider work");
 });
