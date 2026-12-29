@@ -369,6 +369,7 @@ class Attempt {
   }
 
   closeProviderInput(): void {
+    this.refreshAbort?.();
     if (!this.providerClosed) {
       this.providerClosed = true;
       if (this.terminal === undefined) this.queue.push(INPUT_CLOSED);
@@ -610,6 +611,7 @@ export class InvocationOutput implements AsyncIterable<OutputEvent> {
       a.provider.notify();
       for (;;) {
         if (options.signal?.aborted) throw options.signal.reason;
+        a.refreshAbort?.();
         const event = this.#take();
         if (event !== undefined) {
           const binding = a.framesRead === 0 ? a.selected : undefined;
@@ -778,10 +780,7 @@ export class Invocation {
       },
     });
     const begin = (): void => {
-      if (a.started) {
-        a.refreshAbort?.();
-        return;
-      }
+      if (a.started) return;
       a.started = true;
       // An earlier listener can request the first frame during abort
       // dispatch, before our listener observes the same signal.
