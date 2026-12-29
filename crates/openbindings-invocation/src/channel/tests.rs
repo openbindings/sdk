@@ -231,6 +231,40 @@ impl Wake for Count {
 }
 
 #[test]
+fn a_local_write_refusal_does_not_notify_the_caller_or_provider() {
+    let shared = Shared::new(InvocationLimits {
+        max_value_bytes: Some(1),
+        ..Default::default()
+    });
+    let mut input = InvocationInput {
+        shared: shared.clone(),
+    };
+    let count = Arc::new(Count::default());
+    let waker = Waker::from(count.clone());
+    let mut caller = Waiter::new(shared.signal.clone());
+    let mut provider = Waiter::new(shared.provider_read.clone());
+    caller.register(&waker);
+    provider.register(&waker);
+    assert_eq!(
+        poll(pin!(input.send(json("10")))),
+        Poll::Ready(Err(WriteError::ValueTooLarge))
+    );
+    assert_eq!(count.0.load(Ordering::Relaxed), 0);
+    assert_eq!(poll(pin!(input.send(json("7")))), Poll::Ready(Ok(())));
+    assert_eq!(count.0.load(Ordering::Relaxed), 2);
+    input.close();
+    count.0.store(0, Ordering::Relaxed);
+    for text in ["10", "0"] {
+        assert_eq!(
+            poll(pin!(input.send(json(text)))),
+            Poll::Ready(Err(WriteError::Closed))
+        );
+    }
+    assert_eq!(count.0.load(Ordering::Relaxed), 0);
+    assert_eq!(shared.state.lock().unwrap().undelivered_inputs, 1);
+}
+
+#[test]
 fn blocked_polls_do_not_spend_credits_or_create_a_busy_wake_loop() {
     let shared = Shared::new(InvocationLimits::default());
     let (mut reader, _writer) = ProviderIo::new(shared.clone()).split();

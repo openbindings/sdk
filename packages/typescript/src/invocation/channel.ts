@@ -3,7 +3,7 @@
  * single terminal. Mirrors the Rust `openbindings-invocation` channel lifecycle
  * with Web primitives only (Promise, AbortSignal, setTimeout).
  */
-import { bounds, delivery, terminalAction } from "./routing.js";
+import { bounds, delivery, terminalAction, writeRefusal } from "./routing.js";
 import { Json, utf8Exceeds } from "./json.js";
 import {
   failure,
@@ -508,10 +508,12 @@ export class InvocationInput {
       });
     if (signal?.aborted) throw signal.reason;
     a.refreshAbort?.();
-    // Already-closed input refuses before any size work.
-    if (a.callerClosed || a.providerClosed) return "closed";
     const max = a.limits.maxValueBytes;
-    if (max !== undefined && value.exceeds(max)) return "too-large";
+    const refusal = writeRefusal(
+      a.callerClosed || a.providerClosed,
+      () => max !== undefined && value.exceeds(max),
+    );
+    if (refusal !== undefined) return refusal;
     for (;;) {
       if (signal?.aborted) throw signal.reason;
       if (a.callerClosed || a.providerClosed) return "closed";

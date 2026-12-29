@@ -131,6 +131,7 @@ fn main() {
     envelopes();
     frames();
     bounds();
+    writes();
 }
 
 fn bounds() {
@@ -145,6 +146,37 @@ fn bounds() {
     println!("  minCapacity: {MIN_CAPACITY},");
     println!("  minErrorBytes: {MIN_ERROR_BYTES},");
     println!("}} as const);");
+}
+
+// Emit both the local result and whether the host has to inspect the token.
+fn writes() {
+    use policy::Write;
+    println!("const writes = [");
+    for closed in [false, true] {
+        let [(probe, small), (checked, large)] = [false, true].map(|oversized| {
+            let mut measured = false;
+            let result = policy::write(closed, || {
+                measured = true;
+                oversized
+            });
+            let refusal = match result {
+                Write::TryQueue => "undefined",
+                Write::Closed => r#""closed""#,
+                Write::TooLarge => r#""too-large""#,
+            };
+            (measured, refusal)
+        });
+        assert_eq!(probe, checked);
+        if !probe {
+            assert_eq!(small, large);
+        }
+        println!("  [{probe}, {small}, {large}],");
+    }
+    println!("] as const;");
+    println!("export function writeRefusal(closed: boolean, exceeds: () => boolean) {{");
+    println!("  const [measure, small, large] = writes[Number(closed)];");
+    println!("  return measure && exceeds() ? large : small;");
+    println!("}}");
 }
 
 fn responses() {
