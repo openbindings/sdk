@@ -4276,3 +4276,49 @@ test("aborting a blocked read or send releases only that waiter even if a listen
     equal(call.control.undeliveredInputs(), 1, "only first accepted");
   }
 });
+
+test("withdrawal during preflight subscription never enters the provider or carrier", async () => {
+  for (const after of [false, true]) {
+    let starts = 0;
+    const unexpected = (): never => {
+      starts++;
+      return syntheticFailure();
+    };
+    const invokers: OperationInvoker[] = [
+      new DefaultOperationInvoker({
+        canActOn: (kind) => kind === KIND,
+        handleInvoke: unexpected,
+        handlePreflight: unexpected,
+      }),
+      new RemoteOperationInvoker({
+        connect: unexpected,
+        preflight: unexpected,
+      }),
+    ];
+    for (const invoker of invokers) {
+      const controller = new AbortController();
+      const signal = controller.signal;
+      const add = signal.addEventListener.bind(signal);
+      Object.defineProperty(signal, "addEventListener", {
+        value: (
+          type: string,
+          handler: EventListener,
+          options?: AddEventListenerOptions,
+        ) => {
+          if (!after) controller.abort();
+          add(type, handler, options);
+          if (after) controller.abort();
+        },
+      });
+      const result = invoker.preflight(request(op("echo")), { signal });
+      assert(result.status === "admitted", "admitted");
+      const answer = await result.value;
+      equal(starts, 0, "starts during cancellation");
+      equal(
+        answer.kind === "error" ? answer.error.code : answer.kind,
+        "ERR_CANCELLED",
+        "caller outcome",
+      );
+    }
+  }
+});
