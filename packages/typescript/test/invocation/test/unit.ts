@@ -4482,3 +4482,44 @@ test("frame members belong to the declared direction and event", () => {
     "output",
   );
 });
+
+test("a call cancelled during final binding lookup never enters its provider", async () => {
+  for (const stop of ["caller", "control", "sibling"] as const) {
+    const owner = new AbortController();
+    const sibling = new AbortController();
+    const kind = new FixtureKind();
+    let call: Invocation | undefined;
+    let observed: string | undefined;
+    const view = {
+      text: VIEW.text,
+      operationBindings: (op: string) => VIEW.operationBindings(op),
+      operationIdentifiedBy: (name: string) => VIEW.operationIdentifiedBy(name),
+      binding(key: string) {
+        const record = VIEW.binding(key);
+        if (call !== undefined) {
+          if (stop === "caller") owner.abort();
+          else if (stop === "control") call.control.cancel();
+          else sibling.abort();
+          observed = codeOf(call);
+        }
+        return record;
+      },
+    };
+    const admitted = invokeBinding(
+      kind,
+      { interface: view, binding: "echo.b", context: undefined },
+      { signal: owner.signal },
+    );
+    assert(admitted.status === "admitted", "binding admitted");
+    call = admitted.value;
+    call.input.close();
+    equal(kind.calls, 0, "lazy until first read");
+    const terminal = await call.output.next();
+    const active = stop === "sibling";
+    equal(observed, active ? undefined : "ERR_CANCELLED", stop);
+    equal(kind.calls, active ? 1 : 0, stop);
+    equal(terminal?.event.kind, active ? "complete" : "error", stop);
+    equal(codeOf(call), active ? "complete" : "ERR_CANCELLED", stop);
+    equal(await call.output.next(), undefined, "one terminal");
+  }
+});
