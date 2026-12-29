@@ -4263,10 +4263,13 @@ test("aborting a blocked read or send releases only that waiter even if a listen
     await tick();
     const before = rejected;
     release();
+    // Drain even a broken pending send. Otherwise the lazy provider
+    // cannot reach its terminal and the regression could hang this test.
+    const end = reading ? undefined : call.output.next();
     await observed;
     assert(before, "withdrawal before provider release");
     equal(
-      (await call.output.next())?.event.kind,
+      (await (end ?? call.output.next()))?.event.kind,
       "complete",
       "call can finish",
     );
