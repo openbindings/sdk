@@ -2,7 +2,11 @@
 //! history of this attempt. A closed input is not an output. The caller
 //! cannot establish absence of effects from absence of output.
 pub(crate) fn forbidden_challenges(emitted: bool) -> &'static [&'static str] {
-    if emitted { &["CONTEXT_REQUIRED"] } else { &[] }
+    if emitted {
+        &[crate::roles::CHALLENGE]
+    } else {
+        &[]
+    }
 }
 
 #[cfg(test)]

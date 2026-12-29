@@ -195,10 +195,7 @@ impl InvocationError {
     // only call this on an error returned by a binding provider. Facade
     // selection errors legitimately use these reserved codes.
     pub(crate) fn admit_provider_code(self) -> Result<Self, BoundaryFailure> {
-        if matches!(
-            self.code(),
-            "ERR_OPERATION_NOT_FOUND" | "ERR_BINDING_SELECTION_REQUIRED"
-        ) {
+        if crate::roles::SELECTION_ERRORS.contains(&self.code()) {
             Err(failure(
                 BoundaryFailureKind::ReservedProviderCode,
                 "/error/code",

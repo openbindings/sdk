@@ -1,7 +1,6 @@
 //! A decoded response can confirm the peer's selection, never choose a local
 //! replacement. Membership is requested only when the name may be adopted.
-pub(crate) const SELECTION_ERRORS: [&str; 2] =
-    ["ERR_OPERATION_NOT_FOUND", "ERR_BINDING_SELECTION_REQUIRED"];
+pub(crate) use crate::roles::SELECTION_ERRORS;
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub(crate) enum Action {

@@ -70,3 +70,18 @@ const forbidden = [
 export function forbiddenChallenge(emitted: boolean, code: string) {
   return forbidden[Number(emitted)].has(code);
 }
+const excluded = {
+  binding: new Set([
+    "ERR_OPERATION_NOT_FOUND",
+    "ERR_BINDING_SELECTION_REQUIRED",
+  ]),
+  bindingPreflight: new Set([
+    "CONTEXT_REQUIRED",
+    "ERR_OPERATION_NOT_FOUND",
+    "ERR_BINDING_SELECTION_REQUIRED",
+  ]),
+  operationPreflight: new Set(["CONTEXT_REQUIRED"]),
+};
+export function forbiddenReport(role: keyof typeof excluded, code: string) {
+  return excluded[role].has(code);
+}

@@ -10,6 +10,7 @@ mod channel;
 mod erased;
 mod error;
 mod operation;
+mod roles;
 mod value;
 
 pub use binding::{BindingInvoker, BindingInvokerExt, CanActOnKind};

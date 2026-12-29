@@ -155,12 +155,10 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
     .await
     .map_err(|error| {
         // Requirements belong only to the successful advisory result.
-        if error.code() == "CONTEXT_REQUIRED" {
+        if crate::roles::preflight_exclusions(true).any(|code| code == error.code()) {
             InvocationError::execution_failed()
         } else {
             error
-                .admit_provider_code()
-                .unwrap_or_else(|_| InvocationError::execution_failed())
         }
     });
     let mut bounds = openbindings::JsonLimits::default();

@@ -38,7 +38,7 @@ import {
   encodeOpenInput,
   FRAME_SLACK,
 } from "./frames.js";
-import { responseStep } from "./routing.js";
+import { forbiddenReport, responseStep } from "./routing.js";
 import { utf8Exceeds } from "./json.js";
 import {
   admitOptions,
@@ -478,7 +478,7 @@ async function remotePreflight(
       // A challenge belongs only to a successful advisory result.
       if (
         !(error instanceof InvocationError) ||
-        error.code === "CONTEXT_REQUIRED"
+        forbiddenReport("operationPreflight", error.code)
       )
         return fail(InvocationError.executionFailed());
       return fail(error);

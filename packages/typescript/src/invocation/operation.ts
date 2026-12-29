@@ -14,7 +14,7 @@ import {
   type ProviderIo,
 } from "./channel.js";
 import type { BindingRecord, InterfaceView } from "./document.js";
-import { start, step } from "./routing.js";
+import { forbiddenReport, start, step } from "./routing.js";
 import {
   Context,
   ContextChallenge,
@@ -160,11 +160,6 @@ export interface OperationInvoker {
     options?: InvokeOptions,
   ): Admission<Promise<OperationPreflight>>;
 }
-
-const RESERVED_PROVIDER_CODES = new Set([
-  "ERR_OPERATION_NOT_FOUND",
-  "ERR_BINDING_SELECTION_REQUIRED",
-]);
 
 function admitted<T>(value: T): Admission<T> {
   return { status: "admitted", value };
@@ -508,7 +503,7 @@ function admitProviderOutcome(
   }
   if (
     outcome.kind === "error" &&
-    RESERVED_PROVIDER_CODES.has(outcome.error.code)
+    forbiddenReport("binding", outcome.error.code)
   ) {
     record(failure("reserved-provider-code", "/error/code"));
     return errorOutcome(InvocationError.executionFailed());
@@ -613,11 +608,7 @@ async function runPreflight(
   }
   if (answer.kind === "error") {
     // Requirements belong only to the successful advisory result.
-    if (
-      answer.error.code === "CONTEXT_REQUIRED" ||
-      RESERVED_PROVIDER_CODES.has(answer.error.code)
-    )
-      answer = failed;
+    if (forbiddenReport("bindingPreflight", answer.error.code)) answer = failed;
   }
   const encoded =
     answer.kind === "error"

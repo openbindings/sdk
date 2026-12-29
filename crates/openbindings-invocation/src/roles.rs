@@ -1,0 +1,32 @@
+//! An already selected binding cannot report failure to select the
+//! operation. A peer operation invoker can. ERR_BINDING_NOT_FOUND has
+//! meaning on both sides.
+pub(crate) const SELECTION_ERRORS: [&str; 2] =
+    ["ERR_OPERATION_NOT_FOUND", "ERR_BINDING_SELECTION_REQUIRED"];
+pub(crate) const CHALLENGE: &str = "CONTEXT_REQUIRED";
+
+/// Requirements belong only to a successful advisory result. A binding
+/// provider also remains subject to the operation's reserved errors.
+pub(crate) fn preflight_exclusions(binding: bool) -> impl Iterator<Item = &'static str> {
+    std::iter::once(CHALLENGE).chain(SELECTION_ERRORS.into_iter().filter(move |_| binding))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_operation_can_report_selection_failure() {
+        for binding in [false, true] {
+            let excluded = preflight_exclusions(binding).collect::<Vec<_>>();
+            assert!(excluded.contains(&"CONTEXT_REQUIRED"));
+            assert_eq!(excluded.contains(&"ERR_OPERATION_NOT_FOUND"), binding);
+            assert_eq!(
+                excluded.contains(&"ERR_BINDING_SELECTION_REQUIRED"),
+                binding
+            );
+            assert!(!excluded.contains(&"ERR_BINDING_NOT_FOUND"));
+            assert!(!excluded.contains(&"sample.failure"));
+        }
+    }
+}
