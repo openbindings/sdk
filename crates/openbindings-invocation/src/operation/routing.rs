@@ -33,32 +33,63 @@ where
     V: Routing,
     S: Iterator<Item = V::Key> + Clone,
 {
-    let (name, ordered) = match address {
-        Address::Binding(key) => return view.binding(key).ok_or(Refusal::NoBinding),
-        Address::Operation(name, ordered) => (name, ordered),
+    use program::{Action, START, STEPS};
+    let (direct, name, ordered) = match address {
+        Address::Binding(key) => (true, key, None),
+        Address::Operation(name, ordered) => (false, name, ordered),
     };
-    let op = view.operation(name).ok_or(Refusal::UnknownOperation)?;
-    if let Some(keys) = ordered {
-        // Inspect even the tail before requesting any support information.
-        for key in keys.clone() {
-            if !view.binding(key).is_some_and(|b| view.belongs(&b, &op)) {
-                return Err(Refusal::NoBinding);
+    let mut cursor = ordered.clone();
+    let operation = std::cell::OnceCell::new();
+    let op = || operation.get().expect("identified operation");
+    let mut candidates = None;
+    let mut current = None;
+    let mut saved = Vec::new();
+    let mut state = START;
+    loop {
+        let (action, yes, no) = STEPS[state as usize];
+        let observed = match action {
+            Action::Direct => direct,
+            Action::Lookup => {
+                current = view.binding(name);
+                current.is_some()
             }
-        }
-        for key in keys {
-            let binding = view.binding(key).ok_or(Refusal::NoBinding)?;
-            if view.supports(&binding) {
-                return Ok(binding);
+            Action::Identify => view
+                .operation(name)
+                .is_some_and(|v| operation.set(v).is_ok()),
+            Action::Ordered => ordered.is_some(),
+            Action::Advance => {
+                let key = cursor.as_mut().expect("ordered list").next();
+                current = key.and_then(|k| view.binding(k));
+                key.is_some()
             }
-        }
-        return Err(Refusal::NoBinding);
+            Action::Belongs => current.as_ref().is_some_and(|b| view.belongs(b, op())),
+            Action::Rewind => {
+                cursor = ordered.clone();
+                true
+            }
+            Action::Supports => view.supports(current.as_ref().expect("admitted binding")),
+            Action::Candidates => {
+                candidates = Some(view.candidates(op()));
+                true
+            }
+            Action::Next => {
+                current = candidates.as_mut().expect("enumeration").next();
+                current.is_some()
+            }
+            Action::Save => {
+                saved.push(current.take().expect("supported binding"));
+                true
+            }
+            Action::Empty => saved.is_empty(),
+            Action::Single => saved.len() == 1,
+            Action::Choose => return Ok(current.expect("selected binding")),
+            Action::Sole => return Ok(saved.pop().expect("sole binding")),
+            Action::Ambiguous => return Err(Refusal::Ambiguous(saved)),
+            Action::Unknown => return Err(Refusal::UnknownOperation),
+            Action::Missing => return Err(Refusal::NoBinding),
+        };
+        state = if observed { yes } else { no };
     }
-    let mut supported = view.candidates(&op).filter(|b| view.supports(b));
-    let first = supported.next().ok_or(Refusal::NoBinding)?;
-    if let Some(second) = supported.next() {
-        return Err(Refusal::Ambiguous(
-            [first, second].into_iter().chain(supported).collect(),
-        ));
-    }
-    Ok(first)
 }
+
+mod program;
