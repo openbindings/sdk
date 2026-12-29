@@ -7,6 +7,7 @@
 import {
   errorOutcome,
   preflightLifetime,
+  refreshOwner,
   Invocation,
   limitOverrides,
   type AttemptScope,
@@ -229,6 +230,7 @@ async function relay(
       // Nothing to retry: the exchange is over for this hop either way.
     }
   };
+  refreshOwner(io);
   if (signal.aborted) {
     seal();
     release();
@@ -238,20 +240,24 @@ async function relay(
   // Nothing reaches the carrier once this hop released it, and no write or read outlives the
   // release, even when a carrier honors neither the signal nor abort(). Each wait subscribes
   // to the release on its own and unsubscribes when it settles, so nothing accumulates per frame.
-  const write: Write = (frame) =>
-    unlessAborted(
+  const write: Write = (frame) => {
+    refreshOwner(io);
+    return unlessAborted(
       exchange.signal,
       "closed" as const,
       () => carrier.write(frame, exchange.signal),
       waits.signal,
     );
-  const read = (): Promise<string | undefined> =>
-    unlessAborted(
+  };
+  const read = (): Promise<string | undefined> => {
+    refreshOwner(io);
+    return unlessAborted(
       exchange.signal,
       undefined,
       () => carrier.read(exchange.signal),
       waits.signal,
     );
+  };
   const fail = (cause: unknown): void => {
     // Rejections after settlement or release are expected and carry no evidence.
     if (exchange.signal.aborted) return;
@@ -276,6 +282,8 @@ async function relay(
     pumpInput(io, write, count).catch(fail);
     for (let selected = false; ; ) {
       const text = await read();
+      refreshOwner(io);
+      if (signal.aborted) return errorOutcome(InvocationError.cancelled());
       if (text === undefined) return lost();
       if (
         maxFrame !== undefined &&

@@ -265,6 +265,8 @@ export type StartFn = (
 ) => Promise<Outcome>;
 
 // Handles are made only for an Attempt; each class's static block assigns its factory.
+/** @internal Check the attempt owner again just before a transport handoff. */
+export let refreshOwner: (io: ProviderIo) => void;
 let makeProviderIo: (attempt: Attempt) => ProviderIo;
 let makeInput: (attempt: Attempt) => InvocationInput;
 let makeControl: (attempt: Attempt) => InvocationControl;
@@ -292,6 +294,9 @@ class Attempt {
   reading = false;
   credits = POLL_CREDITS;
   yieldPending = false;
+  // A stopped event on a host without signal composition may never reach
+  // the listener. Recheck at the next handoff, including resumed waits.
+  refreshAbort: (() => void) | undefined;
   detach: (() => void) | undefined;
 
   constructor(limits: InvocationLimits) {
@@ -328,6 +333,7 @@ class Attempt {
     this.input = [];
     const detach = this.detach;
     this.detach = undefined;
+    this.refreshAbort = undefined;
     try {
       detach?.();
     } catch {
@@ -382,6 +388,7 @@ export class ProviderIo {
   }
 
   static {
+    refreshOwner = (io) => io.#a.refreshAbort?.();
     makeProviderIo = (attempt) => new ProviderIo(attempt);
   }
 
@@ -389,6 +396,7 @@ export class ProviderIo {
   async receive(): Promise<Json | undefined> {
     const a = this.#a;
     for (;;) {
+      a.refreshAbort?.();
       if (a.terminal?.kind === "error")
         throw new SettledError(a.terminal.error);
       const ready = a.input.length > 0 || a.providerClosed || a.callerClosed;
@@ -422,6 +430,7 @@ export class ProviderIo {
         refusal = failure("output-resource-limit", "/output");
     }
     for (;;) {
+      a.refreshAbort?.();
       if (a.terminal !== undefined) {
         throw new SettledError(
           a.terminal.kind === "error"
@@ -486,6 +495,7 @@ export class InvocationInput {
         code: "invalid-value",
       });
     if (signal?.aborted) throw signal.reason;
+    a.refreshAbort?.();
     // Already-closed input refuses before any size work.
     if (a.callerClosed || a.providerClosed) return "closed";
     const max = a.limits.maxValueBytes;
@@ -500,11 +510,13 @@ export class InvocationInput {
         return "accepted";
       }
       await a.caller.wait(signal);
+      a.refreshAbort?.();
     }
   }
 
   /** Half-close: no further values. Already accepted values still drain. Not cancellation. */
   close(): void {
+    this.#a.refreshAbort?.();
     this.#a.callerClosed = true;
     this.#a.notify();
   }
@@ -713,7 +725,6 @@ export class Invocation {
     }
     const a = new Attempt(admitted);
     if (selected !== undefined && validKey(selected)) a.selected = selected;
-    let refreshAbort: (() => void) | undefined;
     if (external !== undefined) {
       const onAbort = (): void => {
         a.settle(errorOutcome(InvocationError.cancelled()));
@@ -727,7 +738,7 @@ export class Invocation {
       try {
         if (external.aborted) onAbort();
         else {
-          refreshAbort = () => {
+          a.refreshAbort = () => {
             try {
               if (external.aborted) onAbort();
             } catch {
@@ -736,11 +747,7 @@ export class Invocation {
           };
           const detach = observeAbort(external, onAbort);
           if (a.terminal !== undefined) detach();
-          else
-            a.detach = () => {
-              refreshAbort = undefined;
-              detach();
-            };
+          else a.detach = detach;
         }
       } catch {
         unreadable();
@@ -771,11 +778,14 @@ export class Invocation {
       },
     });
     const begin = (): void => {
-      if (a.started) return;
+      if (a.started) {
+        a.refreshAbort?.();
+        return;
+      }
       a.started = true;
       // An earlier listener can request the first frame during abort
       // dispatch, before our listener observes the same signal.
-      refreshAbort?.();
+      a.refreshAbort?.();
       if (a.terminal !== undefined) return;
       let work: Promise<unknown>;
       try {
@@ -788,6 +798,7 @@ export class Invocation {
         (value) => {
           // Settle only ever sees a frozen snapshot, so it cannot throw and strand the attempt.
           const outcome = snapshotOutcome(value);
+          a.refreshAbort?.();
           if (outcome !== undefined) {
             a.settle(outcome);
           } else if (a.terminal === undefined) {
@@ -799,6 +810,7 @@ export class Invocation {
           }
         },
         (cause: unknown) => {
+          a.refreshAbort?.();
           if (a.terminal !== undefined) return;
           a.diagnostic = cause;
           a.settle(
