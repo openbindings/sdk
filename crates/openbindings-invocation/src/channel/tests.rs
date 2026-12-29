@@ -283,6 +283,59 @@ fn a_local_write_refusal_does_not_notify_the_caller_or_provider() {
     assert_eq!(shared.state.lock().unwrap().undelivered_inputs, 1);
 }
 
+/// The TypeScript package runs the same table. A public caller cannot close
+/// behind its own pending send, so that row closes the shared state instead.
+#[test]
+fn a_full_queue_refuses_large_writes_at_once_and_releases_a_waiting_one() {
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/support/full_queue_writes.json")).unwrap();
+    let cases = table["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 4);
+    let answer = |result| match result {
+        Poll::Pending => "waiting",
+        Poll::Ready(Ok(())) => "accepted",
+        Poll::Ready(Err(WriteError::Closed)) => "closed",
+        Poll::Ready(Err(WriteError::ValueTooLarge)) => "too-large",
+    };
+    for case in cases {
+        let event = case["event"].as_str().unwrap();
+        let shared = Shared::new(InvocationLimits {
+            input_capacity: 1,
+            max_value_bytes: Some(1),
+            ..Default::default()
+        });
+        let mut io = ProviderIo::new(shared.clone());
+        let mut input = InvocationInput {
+            shared: shared.clone(),
+        };
+        let control = InvocationControl {
+            shared: shared.clone(),
+        };
+        assert_eq!(answer(poll(pin!(input.send(json("1"))))), "accepted");
+        assert_eq!(answer(poll(pin!(input.send(json("10"))))), "too-large");
+        {
+            let count = Arc::new(Count::default());
+            let waker = Waker::from(count.clone());
+            let mut small = pin!(input.send(json("2")));
+            let blocked = small.as_mut().poll(&mut Context::from_waker(&waker));
+            assert_eq!(answer(blocked), "waiting", "{event}");
+            assert_eq!(count.0.load(Ordering::Relaxed), 0);
+            match event {
+                "room" => assert!(matches!(poll(pin!(io.next())), Poll::Ready(Some(_)))),
+                "caller-closes" => shared.close_input(Closer::Caller),
+                "provider-closes" => io.close_input(),
+                "cancelled" => control.cancel(),
+                other => panic!("unknown event {other}"),
+            }
+            assert!(count.0.load(Ordering::Relaxed) > 0, "{event} wakes it");
+            assert_eq!(answer(poll(small)), case["waiting"], "{event}");
+        }
+        let oversized = answer(poll(pin!(input.send(json("10")))));
+        assert_eq!(oversized, case["oversized"], "{event}");
+        assert_eq!(shared.state.lock().unwrap().undelivered_inputs, 1);
+    }
+}
+
 #[test]
 fn blocked_polls_do_not_spend_credits_or_create_a_busy_wake_loop() {
     let shared = Shared::new(InvocationLimits::default());

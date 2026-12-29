@@ -1,0 +1,9 @@
+{
+  "description": "Writes while the input queue is full, in Rust and TypeScript. The queue holds one value and each value may have one byte. Before the event an oversized write answers too-large at once and a small write waits. `waiting` is what that small write then answers, `oversized` what a new oversized write answers after the event. One accepted value stays undelivered in every case.",
+  "cases": [
+    { "event": "room", "waiting": "accepted", "oversized": "too-large" },
+    { "event": "caller-closes", "waiting": "closed", "oversized": "closed" },
+    { "event": "provider-closes", "waiting": "closed", "oversized": "closed" },
+    { "event": "cancelled", "waiting": "closed", "oversized": "closed" }
+  ]
+}
