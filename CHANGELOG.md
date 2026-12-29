@@ -19,6 +19,11 @@
   binding key. The first frame named an empty binding before. TypeScript already
   ignored it.
 
+- TypeScript: `offset` in the `ScanFailure` that `Json.parse` gives is the place
+  Rust's parser reports, the first character that does not fit. It was the start
+  of the number, literal or escape sequence before. A test now compares
+  both parsers on 20,000 fixed texts and on hard cases.
+
 - Schema comparison compares two referenced schemas once, however many paths
   bring them together. The work used to double with each level that named the
   one below it twice, so a legal document of 40 small schemas never finished
