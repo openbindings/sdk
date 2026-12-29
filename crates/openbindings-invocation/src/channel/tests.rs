@@ -409,3 +409,116 @@ fn external_cancellation_leaves_an_active_committed_prefix_to_drain() {
     );
     assert!(matches!(poll(pin!(output.next())), Poll::Ready(None)));
 }
+
+// A cancellation token notifies its waiters one at a time. A wake can
+// immediately run another task, including a sibling's first output poll.
+// Whichever waiter wakes first, poll a call whose relay has not run.
+fn first_poll_during_wake(same_parent: bool) {
+    use std::sync::{Mutex, mpsc};
+
+    struct First<F>(usize, Arc<Mutex<Option<F>>>);
+    impl<F: FnOnce(usize) + Send + 'static> Wake for First<F> {
+        fn wake(self: Arc<Self>) {
+            // A later wake can come from the poll itself.
+            let action = self.1.lock().unwrap().take();
+            if let Some(action) = action {
+                action(self.0);
+            }
+        }
+    }
+
+    let external = CancellationToken::new();
+    let parent = if same_parent {
+        external.clone()
+    } else {
+        CancellationToken::new()
+    };
+    let starts = Arc::new(AtomicUsize::new(0));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let make = || {
+        let starts = starts.clone();
+        let reads = reads.clone();
+        Invocation::new(
+            InvocationLimits::default(),
+            parent.clone(),
+            move |mut io, _| {
+                starts.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    assert_eq!(io.next().await.unwrap().text(), "1");
+                    reads.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+        )
+        .unwrap()
+        .split()
+    };
+    let (mut a, mut left) = make();
+    let (mut b, mut right) = make();
+    for input in [&mut a, &mut b] {
+        assert_eq!(poll(pin!(input.send(json("1")))), Poll::Ready(Ok(())));
+    }
+    let witness = external.clone();
+    let (send, receive) = mpsc::channel();
+    let first = Arc::new(Mutex::new(Some(move |id: usize| {
+        assert!(witness.is_cancelled());
+        let output = if id == 1 { &mut right } else { &mut left };
+        let first = poll(pin!(output.next()));
+        let count = output.control().undelivered_inputs();
+        let end = poll(pin!(output.next()));
+        send.send((first, count, end)).unwrap();
+    })));
+    let wake = |id| Waker::from(Arc::new(First(id, first.clone())));
+    // A plain caller waiter also makes the schedule work when the
+    // invocations have a different parent or register on first poll.
+    let mut witness = pin!(external.cancelled());
+    let mut wait_a = pin!(a.closed());
+    let mut wait_b = pin!(b.closed());
+    assert!(
+        witness
+            .as_mut()
+            .poll(&mut Context::from_waker(&wake(0)))
+            .is_pending()
+    );
+    assert!(
+        wait_a
+            .as_mut()
+            .poll(&mut Context::from_waker(&wake(1)))
+            .is_pending()
+    );
+    assert!(
+        wait_b
+            .as_mut()
+            .poll(&mut Context::from_waker(&wake(2)))
+            .is_pending()
+    );
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    external.cancel();
+    let (event, untaken, end) = receive.try_recv().unwrap();
+    assert_eq!(
+        starts.load(Ordering::SeqCst),
+        usize::from(!same_parent),
+        "{event:?} {untaken:?}"
+    );
+    assert_eq!(reads.load(Ordering::SeqCst), usize::from(!same_parent));
+    assert_eq!(untaken, Some(usize::from(same_parent)));
+    if same_parent {
+        assert!(
+            matches!(event,Poll::Ready(Some(OutputEvent::Error(error))) if error.code()=="ERR_CANCELLED")
+        );
+    } else {
+        assert!(matches!(event, Poll::Ready(Some(OutputEvent::Complete))));
+        assert!(!parent.is_cancelled());
+    }
+    assert!(matches!(end, Poll::Ready(None)));
+}
+
+#[test]
+fn first_poll_during_parent_wake_cannot_start_work() {
+    first_poll_during_wake(true);
+}
+
+#[test]
+fn first_poll_during_unrelated_wake_can_start_work() {
+    first_poll_during_wake(false);
+}
