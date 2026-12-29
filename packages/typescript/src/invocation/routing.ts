@@ -67,8 +67,20 @@ const forbidden = [
   new Set<string>([]),
   new Set<string>(["CONTEXT_REQUIRED"]),
 ] as const;
-export function forbiddenChallenge(emitted: boolean, code: string) {
-  return forbidden[Number(emitted)].has(code);
+const terminalActions = [
+  ["Pass", "RejectLateChallenge"],
+  ["RejectSize", "RejectSize"],
+  ["PreserveSettled", "PreserveSettled"],
+  ["PreserveSettled", "PreserveSettled"],
+] as const;
+export function terminalAction(
+  settled: boolean,
+  oversized: boolean,
+  emitted: boolean,
+  code: string | undefined,
+) {
+  const late = code !== undefined && forbidden[Number(emitted)].has(code);
+  return terminalActions[2 * Number(settled) + Number(oversized)][Number(late)];
 }
 const preflightStops = [
   [undefined, "ERR_EXECUTION_FAILED"],

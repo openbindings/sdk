@@ -3,7 +3,7 @@
  * single terminal. Mirrors the Rust `openbindings-invocation` channel lifecycle
  * with Web primitives only (Promise, AbortSignal, setTimeout).
  */
-import { forbiddenChallenge } from "./routing.js";
+import { terminalAction } from "./routing.js";
 import { Json, utf8Exceeds } from "./json.js";
 import {
   failure,
@@ -314,16 +314,26 @@ class Attempt {
 
   /** Select the terminal once. Committed outputs stay ahead of it. */
   settle(outcome: Outcome, finding?: BoundaryFailure): boolean {
-    if (this.terminal !== undefined) return false;
+    const settled = this.terminal !== undefined;
+    const error =
+      !settled && outcome.kind === "error" ? outcome.error : undefined;
+    const oversized =
+      error !== undefined &&
+      utf8Exceeds(error.toText(), this.limits.maxErrorBytes);
     let final = outcome;
-    if (final.kind === "error") {
-      if (utf8Exceeds(final.error.toText(), this.limits.maxErrorBytes)) {
+    switch (terminalAction(settled, oversized, this.emitted, error?.code)) {
+      case "PreserveSettled":
+        return false;
+      case "RejectSize":
         this.record(failure("terminal-resource-limit", "/error"));
         final = errorOutcome(InvocationError.executionFailed());
-      } else if (forbiddenChallenge(this.emitted, final.error.code)) {
+        break;
+      case "RejectLateChallenge":
         this.record(failure("challenge-after-output", "/error"));
         final = errorOutcome(InvocationError.executionFailed());
-      }
+        break;
+      case "Pass":
+        break;
     }
     if (finding !== undefined) this.record(finding);
     this.terminal = final;

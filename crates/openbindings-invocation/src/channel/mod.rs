@@ -201,37 +201,7 @@ impl Shared {
         self.provider_write.notify();
         self.signal.notify();
     }
-    fn normalize(&self, outcome: Outcome) -> (Outcome, Option<BoundaryFailure>) {
-        if outcome
-            .as_ref()
-            .is_err_and(|error| !error.fits_handoff(self.limits.max_error_bytes))
-        {
-            return (
-                Err(InvocationError::execution_failed()),
-                Some(failure(
-                    BoundaryFailureKind::TerminalResourceLimit,
-                    "/error",
-                )),
-            );
-        }
-        (outcome, None)
-    }
-    fn finish_locked(
-        state: &mut State,
-        mut outcome: Outcome,
-        finding: Option<BoundaryFailure>,
-    ) -> VecDeque<JsonValue> {
-        if outcome.as_ref().err().is_some_and(|error| {
-            terminal::forbidden_challenges(state.emitted).contains(&error.code())
-        }) {
-            state
-                .finding
-                .get_or_insert(failure(BoundaryFailureKind::ChallengeAfterOutput, "/error"));
-            outcome = Err(InvocationError::execution_failed());
-        }
-        if let Some(finding) = finding {
-            state.finding.get_or_insert(finding);
-        }
+    fn finish_locked(state: &mut State, outcome: Outcome) -> VecDeque<JsonValue> {
         state.terminal = Some(outcome);
         state.provider_closed = true;
         state.input_closed_event = false;
@@ -243,13 +213,27 @@ impl Shared {
         if self.state.lock().unwrap().terminal.is_some() {
             return false;
         }
-        let (outcome, finding) = self.normalize(outcome);
+        let error = outcome.as_ref().err();
+        let oversized = error.is_some_and(|error| !error.fits_handoff(self.limits.max_error_bytes));
         let released = {
+            use terminal::Action;
             let mut state = self.state.lock().unwrap();
-            if state.terminal.is_some() {
-                return false;
-            }
-            Self::finish_locked(&mut state, outcome, finding)
+            let late = error.is_some_and(|error| {
+                terminal::forbidden_challenges(state.emitted).contains(&error.code())
+            });
+            let rejection = match terminal::action(state.terminal.is_some(), oversized, late) {
+                Action::PreserveSettled => return false,
+                Action::RejectSize => Some(BoundaryFailureKind::TerminalResourceLimit),
+                Action::RejectLateChallenge => Some(BoundaryFailureKind::ChallengeAfterOutput),
+                Action::Pass => None,
+            };
+            let result = if let Some(reason) = rejection {
+                state.finding.get_or_insert(failure(reason, "/error"));
+                Err(InvocationError::execution_failed())
+            } else {
+                outcome
+            };
+            Self::finish_locked(&mut state, result)
         };
         self.announce_terminal(released);
         true
@@ -269,7 +253,7 @@ impl Shared {
             if state.caller_closed || state.provider_closed {
                 return;
             }
-            Self::finish_locked(&mut state, Err(InvocationError::cancelled()), None)
+            Self::finish_locked(&mut state, Err(InvocationError::cancelled()))
         };
         self.announce_terminal(released);
     }

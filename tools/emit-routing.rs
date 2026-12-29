@@ -169,8 +169,22 @@ fn terminals() {
         println!("  new Set<string>({codes:?}),");
     }
     println!("] as const;");
-    println!("export function forbiddenChallenge(emitted: boolean, code: string) {{");
-    println!("  return forbidden[Number(emitted)].has(code);");
+    println!("const terminalActions = [");
+    for settled in [false, true] {
+        for oversized in [false, true] {
+            let pair = [false, true].map(|late| terminal::action(settled, oversized, late));
+            println!(r#"  ["{:?}", "{:?}"],"#, pair[0], pair[1]);
+        }
+    }
+    println!("] as const;");
+    println!("export function terminalAction(");
+    println!("  settled: boolean,");
+    println!("  oversized: boolean,");
+    println!("  emitted: boolean,");
+    println!("  code: string | undefined,");
+    println!(") {{");
+    println!("  const late = code !== undefined && forbidden[Number(emitted)].has(code);");
+    println!("  return terminalActions[2 * Number(settled) + Number(oversized)][Number(late)];");
     println!("}}");
 }
 
