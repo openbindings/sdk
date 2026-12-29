@@ -334,16 +334,18 @@ class Attempt {
     const detach = this.detach;
     this.detach = undefined;
     this.refreshAbort = undefined;
-    try {
-      detach?.();
-    } catch {
-      // The parent signal's listener is not ours to keep; the terminal stands and waiters still wake.
-    }
+    // Publish final counts to the connected relay before removing the
+    // caller's listener. Its cleanup may read the terminal synchronously.
     this.local.abort(
       new SettledError(
         final.kind === "error" ? final.error : InvocationError.cancelled(),
       ),
     );
+    try {
+      detach?.();
+    } catch {
+      // The parent signal's listener is not ours to keep; the terminal stands and waiters still wake.
+    }
     this.notify();
     return true;
   }
