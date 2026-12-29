@@ -4360,3 +4360,44 @@ test("preflight cancellation during callback precedes an immediate reply or fail
     }
   }
 });
+
+test("preflight bounds a complete selection error and respects prior cancellation", async () => {
+  const left = "a".repeat(93);
+  const right = "b".repeat(93);
+  const binding = { operation: "o", source: "s" };
+  const view = admitInterface(
+    JSON.stringify({
+      openbindings: "0.2.0",
+      operations: { o: {} },
+      sources: { s: { kind: KIND } },
+      bindings: { [left]: binding, [right]: binding },
+    }),
+  );
+  assert(!isBoundaryFailure(view), "admitted interface");
+  for (const [maxErrorBytes, abort, expected] of [
+    [257, false, "ERR_BINDING_SELECTION_REQUIRED"],
+    [256, false, "ERR_EXECUTION_FAILED"],
+    [256, true, "ERR_CANCELLED"],
+    [257, true, "ERR_CANCELLED"],
+  ] as const) {
+    const { kind, invoker } = local({ maxErrorBytes });
+    const owner = new AbortController();
+    if (abort) owner.abort();
+    const admission = invoker.preflight(
+      { ...request(op("o")), interface: view },
+      { signal: owner.signal },
+    );
+    assert(admission.status === "admitted", "admitted preflight");
+    const result = await admission.value;
+    assert(result.kind === "error", "resolution error");
+    equal(result.error.code, expected, "code");
+    equal(
+      result.error.data?.text,
+      expected === "ERR_BINDING_SELECTION_REQUIRED"
+        ? JSON.stringify({ candidates: [left, right] })
+        : undefined,
+      "all candidates or none",
+    );
+    equal(kind.calls, 0, "no invocation");
+  }
+});

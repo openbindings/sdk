@@ -70,6 +70,13 @@ const forbidden = [
 export function forbiddenChallenge(emitted: boolean, code: string) {
   return forbidden[Number(emitted)].has(code);
 }
+const preflightStops = [
+  [undefined, "ERR_EXECUTION_FAILED"],
+  ["ERR_CANCELLED", "ERR_CANCELLED"],
+] as const;
+export function preflightStart(cancelled: boolean, oversized: boolean) {
+  return preflightStops[Number(cancelled)][Number(oversized)];
+}
 const excluded = {
   binding: new Set([
     "ERR_OPERATION_NOT_FOUND",

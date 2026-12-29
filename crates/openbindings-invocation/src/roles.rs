@@ -11,6 +11,18 @@ pub(crate) fn preflight_exclusions(binding: bool) -> impl Iterator<Item = &'stat
     std::iter::once(CHALLENGE).chain(SELECTION_ERRORS.into_iter().filter(move |_| binding))
 }
 
+/// Before starting a provider, an admitted cancellation takes precedence
+/// over a local resolution error. Never truncate a list of candidates.
+pub(crate) fn preflight_start(cancelled: bool, oversized: bool) -> Option<&'static str> {
+    if cancelled {
+        Some("ERR_CANCELLED")
+    } else if oversized {
+        Some("ERR_EXECUTION_FAILED")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

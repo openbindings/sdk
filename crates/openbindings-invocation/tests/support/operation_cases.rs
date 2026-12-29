@@ -801,3 +801,52 @@ async fn output_respects_committed_queue_capacity() {
 
 #[path = "native.rs"]
 mod native;
+
+#[tokio::test]
+async fn resolution_preflight_respects_cancellation_and_the_full_error_budget() {
+    let provider = Provider::new(Mode::Empty);
+    let left = "a".repeat(93);
+    let right = "b".repeat(93);
+    let text = format!(
+        r#"{{"openbindings":"0.2.0","operations":{{"o":{{}}}},"sources":{{"s":{{"kind":"fixture"}}}},"bindings":{{"{left}":{{"operation":"o","source":"s"}},"{right}":{{"operation":"o","source":"s"}}}}}}"#
+    );
+    let doc = Document::parse(text)
+        .unwrap()
+        .validate()
+        .unwrap()
+        .conformant()
+        .unwrap();
+    for (cap, abort, expected) in [
+        (257, false, "ERR_BINDING_SELECTION_REQUIRED"),
+        (256, false, "ERR_EXECUTION_FAILED"),
+        (256, true, "ERR_CANCELLED"),
+        (257, true, "ERR_CANCELLED"),
+    ] {
+        let mut limits = InvocationLimits::default();
+        limits.max_error_bytes = cap;
+        let client = DefaultOperationInvoker::new(&provider)
+            .with_limits(limits)
+            .unwrap();
+        let token = control();
+        if abort {
+            token.cancel();
+        }
+        let result = client
+            .preflight(OperationRequest::operation(doc.clone(), "o"), token)
+            .unwrap()
+            .await
+            .unwrap_err();
+        assert_eq!(result.code(), expected);
+        if expected == "ERR_BINDING_SELECTION_REQUIRED" {
+            assert_eq!(result.to_json().unwrap().text().len(), 257);
+            assert_eq!(
+                result.data().unwrap().text(),
+                format!(r#"{{"candidates":["{left}","{right}"]}}"#)
+            );
+        } else {
+            assert!(result.data().is_none());
+        }
+    }
+    assert_eq!(provider.calls.load(Ordering::Relaxed), 0);
+    assert_eq!(provider.preflights.load(Ordering::Relaxed), 0);
+}

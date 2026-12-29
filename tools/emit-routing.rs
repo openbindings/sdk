@@ -177,6 +177,18 @@ fn terminals() {
 fn reports() {
     use roles::{SELECTION_ERRORS, preflight_exclusions};
 
+    println!("const preflightStops = [");
+    for cancelled in [false, true] {
+        let codes = [false, true].map(|oversized| {
+            roles::preflight_start(cancelled, oversized)
+                .map_or_else(|| "undefined".to_owned(), |code| format!("{code:?}"))
+        });
+        println!("  [{}, {}],", codes[0], codes[1]);
+    }
+    println!("] as const;");
+    println!("export function preflightStart(cancelled: boolean, oversized: boolean) {{");
+    println!("  return preflightStops[Number(cancelled)][Number(oversized)];");
+    println!("}}");
     println!("const excluded = {{");
     println!("  binding: new Set([");
     for code in SELECTION_ERRORS {
