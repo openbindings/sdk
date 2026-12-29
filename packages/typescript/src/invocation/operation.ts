@@ -14,7 +14,13 @@ import {
   type ProviderIo,
 } from "./channel.js";
 import type { BindingRecord, InterfaceView } from "./document.js";
-import { forbiddenReport, start, step } from "./routing.js";
+import {
+  forbiddenReport,
+  preflightStart,
+  start,
+  step,
+  selectionAllowed,
+} from "./routing.js";
 import {
   Context,
   ContextChallenge,
@@ -168,6 +174,13 @@ function refused<T>(reason: BoundaryFailure): Admission<T> {
   return { status: "refused", failure: reason };
 }
 
+/** Observe supplied keys without sorting, deduplicating or resolving them. */
+export function admittedSelection(keys: readonly string[]): boolean {
+  const empty = keys.length === 0;
+  const blank = !empty && keys.some((key) => key.length === 0);
+  return selectionAllowed[(empty ? 2 : 0) + (blank ? 1 : 0)] === true;
+}
+
 /**
  * Address shape only (Rust `OperationRequest::admit`); missing names stay terminals.
  * Names are Unicode scalar strings, so a lone surrogate (escaped or not) is refused.
@@ -183,10 +196,7 @@ export function admitAddress(
   if (hasLoneSurrogate(address.name))
     return failure("unpaired-string", "/operation");
   if (address.selection !== undefined) {
-    if (
-      address.selection.length === 0 ||
-      address.selection.some((key) => key.length === 0)
-    ) {
+    if (!admittedSelection(address.selection)) {
       return failure("invalid-request", "/selection");
     }
     const at = address.selection.findIndex((key) => hasLoneSurrogate(key));
@@ -558,8 +568,6 @@ async function runPreflight(
     kind: "error",
     error: InvocationError.cancelled(),
   };
-  if (request instanceof InvocationError)
-    return { kind: "error", error: request };
   const lifetime = preflightLifetime(external, cancelled);
   const failed: PreflightAnswer = {
     kind: "error",
@@ -568,7 +576,16 @@ async function runPreflight(
   let answer: PreflightAnswer;
   try {
     // A signal that throws here, after admission, is ERR_EXECUTION_FAILED before any provider work.
-    if (external?.aborted) return cancelled;
+    const withdrawn = external?.aborted === true;
+    const oversized =
+      !withdrawn &&
+      request instanceof InvocationError &&
+      utf8Exceeds(request.toText(), limits.maxErrorBytes);
+    const stop = preflightStart(withdrawn, oversized);
+    if (stop !== undefined)
+      return { kind: "error", error: InvocationError.of(stop) };
+    if (request instanceof InvocationError)
+      return { kind: "error", error: request };
     if (request.interface.binding(request.binding) === undefined)
       return { kind: "error", error: InvocationError.bindingNotFound() };
     lifetime.listen();

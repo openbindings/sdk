@@ -5,6 +5,7 @@ import {
   CLOSE_FRAME,
   COMPLETE,
   Context,
+  ContextChallenge,
   decodeInputFrame,
   decodeOpenInput,
   decodeOutputFrame,
@@ -4359,4 +4360,87 @@ test("preflight cancellation during callback precedes an immediate reply or fail
       );
     }
   }
+});
+
+test("preflight bounds a complete selection error and respects prior cancellation", async () => {
+  const left = "a".repeat(93);
+  const right = "b".repeat(93);
+  const binding = { operation: "o", source: "s" };
+  const view = admitInterface(
+    JSON.stringify({
+      openbindings: "0.2.0",
+      operations: { o: {} },
+      sources: { s: { kind: KIND } },
+      bindings: { [left]: binding, [right]: binding },
+    }),
+  );
+  assert(!isBoundaryFailure(view), "admitted interface");
+  for (const [maxErrorBytes, abort, expected] of [
+    [257, false, "ERR_BINDING_SELECTION_REQUIRED"],
+    [256, false, "ERR_EXECUTION_FAILED"],
+    [256, true, "ERR_CANCELLED"],
+    [257, true, "ERR_CANCELLED"],
+  ] as const) {
+    const { kind, invoker } = local({ maxErrorBytes });
+    const owner = new AbortController();
+    if (abort) owner.abort();
+    const admission = invoker.preflight(
+      { ...request(op("o")), interface: view },
+      { signal: owner.signal },
+    );
+    assert(admission.status === "admitted", "admitted preflight");
+    const result = await admission.value;
+    assert(result.kind === "error", "resolution error");
+    equal(result.error.code, expected, "code");
+    equal(
+      result.error.data?.text,
+      expected === "ERR_BINDING_SELECTION_REQUIRED"
+        ? JSON.stringify({ candidates: [left, right] })
+        : undefined,
+      "all candidates or none",
+    );
+    equal(kind.calls, 0, "no invocation");
+  }
+});
+
+test("challenge diagnostics identify the first invalid member after checking the envelope", () => {
+  for (const [text, pointer] of [
+    ['{"schema":null,"message":""}', "/data/message"],
+    ['{"message":"why","schema":null}', "/data/schema"],
+    ['{"message":"why"}', "/data/schema"],
+    ['{"message":"why","message":"","schema":{}}', "/data"],
+    ['{"message":"","schema":{},"extra":1}', "/data"],
+  ] as const) {
+    const result = ContextChallenge.parse(Json.of(text));
+    assert(isBoundaryFailure(result), "invalid challenge");
+    equal(result.pointer, pointer, "local pointer");
+  }
+  const text = '{"message":"why","schema":{"const":9007199254740993}}';
+  const result = ContextChallenge.parse(Json.of(text));
+  assert(!isBoundaryFailure(result), "preserved schema");
+  equal(result.value.text, text, "no numeric conversion");
+});
+
+test("frame members belong to the declared direction and event", () => {
+  for (const text of [
+    '{"kind":"close","value":null}',
+    '{"kind":"input","value":null,"binding":"b"}',
+    '{"kind":"output","value":null}',
+  ]) {
+    assert(isBoundaryFailure(decodeInputFrame(text)), "invalid input frame");
+  }
+  for (const text of [
+    '{"kind":"output","value":null,"error":{}}',
+    '{"kind":"input_closed","value":null}',
+    '{"kind":"close"}',
+  ]) {
+    assert(isBoundaryFailure(decodeOutputFrame(text)), "invalid output frame");
+  }
+  assert(!isBoundaryFailure(decodeInputFrame('{"kind":"close"}')), "close");
+  assert(
+    !isBoundaryFailure(
+      decodeOutputFrame('{"kind":"output","binding":"b","value":null}'),
+    ),
+    "output",
+  );
 });

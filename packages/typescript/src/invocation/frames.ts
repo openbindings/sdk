@@ -5,6 +5,7 @@
  */
 import {
   checkJson,
+  closedMembers,
   isScanFailure,
   kindOf,
   objectMembers,
@@ -19,7 +20,13 @@ import {
   type BoundaryFailure,
 } from "./errors.js";
 import type { OutputEvent } from "./channel.js";
-import type { OperationAddress } from "./operation.js";
+import { admittedSelection, type OperationAddress } from "./operation.js";
+import {
+  addressByPresence,
+  operationEnvelope,
+  inputFrames,
+  outputFrames,
+} from "./routing.js";
 
 const str = (value: string): string => JSON.stringify(value);
 
@@ -81,19 +88,17 @@ export function encodeOutputFrame(
   }
 }
 
-const OUTPUT_MEMBERS: Record<string, readonly string[]> = {
-  output: ["kind", "binding", "value"],
-  input_closed: ["kind", "binding"],
-  complete: ["kind", "binding"],
-  error: ["kind", "binding", "error"],
-};
-
-function only(
+function frameKind(
   members: Map<string, string>,
-  allowed: readonly string[],
-): boolean {
-  for (const name of members.keys()) if (!allowed.includes(name)) return false;
-  return true;
+  shapes: ReadonlyMap<string, readonly string[]>,
+): string | undefined {
+  const kind = nonemptyString(members.get("kind"));
+  if (kind === undefined) return undefined;
+  const allowed = shapes.get(kind);
+  if (allowed === undefined) return undefined;
+  for (const name of members.keys())
+    if (!allowed.includes(name)) return undefined;
+  return kind;
 }
 
 function nonemptyString(raw: string | undefined): string | undefined {
@@ -115,20 +120,8 @@ export function decodeOutputFrame(
   if (typeof text !== "string") return failure("frame-protocol");
   const members = objectMembers(text, "none", ["error"]);
   if (isScanFailure(members)) return failure("frame-protocol");
-  const kindRaw = members.get("kind");
-  const kind =
-    kindRaw !== undefined && kindOf(kindRaw) === "string"
-      ? (JSON.parse(kindRaw) as string)
-      : undefined;
-  const allowed = kind === undefined ? undefined : OUTPUT_MEMBERS[kind];
-  if (
-    kind === undefined ||
-    allowed === undefined ||
-    !Object.hasOwn(OUTPUT_MEMBERS, kind) ||
-    !only(members, allowed)
-  ) {
-    return failure("frame-protocol", "/kind");
-  }
+  const kind = frameKind(members, outputFrames);
+  if (kind === undefined) return failure("frame-protocol", "/kind");
   let binding: string | undefined;
   if (members.has("binding")) {
     binding = nonemptyString(members.get("binding"));
@@ -144,7 +137,7 @@ export function decodeOutputFrame(
       return { binding, event: { kind: "input-closed" } };
     case "complete":
       return { binding, event: { kind: "complete" } };
-    default: {
+    case "error": {
       const raw = members.get("error");
       const error =
         raw === undefined ? undefined : InvocationError.fromText(raw);
@@ -152,6 +145,8 @@ export function decodeOutputFrame(
         return failure("frame-protocol", "/error");
       return { binding, event: { kind: "error", error } };
     }
+    default:
+      return failure("frame-protocol", "/kind");
   }
 }
 
@@ -162,19 +157,8 @@ export type InputFrame =
 
 /** Decode an OperationInvocationInput object, honoring its oneOf addressing forms. */
 export function decodeOpenInput(text: string): OpenInput | BoundaryFailure {
-  const members = objectMembers(text);
-  if (
-    isScanFailure(members) ||
-    !only(members, [
-      "interface",
-      "operation",
-      "binding",
-      "selection",
-      "context",
-    ])
-  ) {
-    return failure("frame-protocol", "/input");
-  }
+  const members = closedMembers(text, operationEnvelope);
+  if (!members) return failure("frame-protocol", "/input");
   const interfaceText = members.get("interface");
   if (interfaceText === undefined || kindOf(interfaceText) !== "object")
     return failure("frame-protocol", "/input/interface");
@@ -183,12 +167,20 @@ export function decodeOpenInput(text: string): OpenInput | BoundaryFailure {
   const selection = members.get("selection");
   // Address names are Unicode scalar strings: an escaped lone surrogate is exact JSON but no valid name.
   let address: OperationAddress;
-  if (binding !== undefined) {
-    if (
-      operation !== undefined ||
-      selection !== undefined ||
-      kindOf(binding) !== "string"
-    )
+  // Observe presence, including an explicit null. Rust decides which
+  // combinations are meaningful before we read the actual name.
+  const presence =
+    (operation === undefined ? 0 : 4) +
+    (binding === undefined ? 0 : 2) +
+    (selection === undefined ? 0 : 1);
+  const form = addressByPresence[presence];
+  if (!form)
+    return failure(
+      "frame-protocol",
+      binding === undefined ? "/input" : "/input/binding",
+    );
+  if (form === "binding") {
+    if (binding === undefined || kindOf(binding) !== "string")
       return failure("frame-protocol", "/input/binding");
     const key = JSON.parse(binding) as string;
     if (hasLoneSurrogate(key))
@@ -207,8 +199,8 @@ export function decodeOpenInput(text: string): OpenInput | BoundaryFailure {
       const parsed: unknown = flat ? JSON.parse(selection) : undefined;
       if (
         !Array.isArray(parsed) ||
-        parsed.length === 0 ||
-        !parsed.every((key) => typeof key === "string" && key.length > 0)
+        !parsed.every((key) => typeof key === "string") ||
+        !admittedSelection(parsed)
       ) {
         return failure("frame-protocol", "/input/selection");
       }
@@ -238,8 +230,8 @@ export function decodeInputFrame(text: string): InputFrame | BoundaryFailure {
   if (typeof text !== "string") return failure("frame-protocol");
   const members = objectMembers(text, "none", ["input"]);
   if (isScanFailure(members)) return failure("frame-protocol");
-  const kind = nonemptyString(members.get("kind"));
-  if (kind === "open" && only(members, ["kind", "input"])) {
+  const kind = frameKind(members, inputFrames);
+  if (kind === "open") {
     const input = members.get("input");
     if (input === undefined) return failure("frame-protocol", "/input");
     const decoded = decodeOpenInput(input);
@@ -247,13 +239,13 @@ export function decodeInputFrame(text: string): InputFrame | BoundaryFailure {
       ? decoded
       : { kind: "open", input: decoded };
   }
-  if (kind === "input" && only(members, ["kind", "value"])) {
+  if (kind === "input") {
     const value = members.get("value");
     return value === undefined
       ? failure("frame-protocol", "/value")
       : { kind: "input", value: scannedJson(value) };
   }
-  if (kind === "close" && only(members, ["kind"])) return { kind: "close" };
+  if (kind === "close") return { kind: "close" };
   return failure("frame-protocol", "/kind");
 }
 

@@ -68,7 +68,7 @@ impl InvocationError {
     /// # Errors
     /// Returns a boundary error for a malformed carrier: invalid field types, missing required fields, duplicate members, or unsupported fields. Opaque payloads are preserved.
     fn from_json_ref(value: JsonRef<'_>) -> Result<Self, BoundaryFailure> {
-        object(value, &["code", "data"], "")?;
+        object(value, crate::carrier::ERROR, "")?;
         let code = value
             .get("code")
             .ok_or_else(|| shape(CarrierErrorKind::MissingField("code"), "/code"))?;
@@ -113,6 +113,19 @@ impl InvocationError {
     /// Returns an error if the carrier cannot be serialized or its encoded JSON exceeds the admission limits.
     pub fn to_json_with_limits(&self, limits: JsonLimits) -> Result<JsonValue, BoundaryFailure> {
         encode(&ErrorFields(self), limits)
+    }
+
+    // Charge the entire encoded error against the handoff byte limit.
+    // Count data from its own root, just as for a standalone value. The
+    // envelope adds one object, two member names and the code string.
+    pub(crate) fn fits_handoff(&self, max_bytes: usize) -> bool {
+        let mut limits = JsonLimits::default();
+        limits.max_bytes = max_bytes;
+        if self.data.is_some() {
+            limits.max_depth += 1;
+            limits.max_nodes += 4;
+        }
+        self.to_json_with_limits(limits).is_ok()
     }
 
     /// Refuse before any observable effect of the requested operation.

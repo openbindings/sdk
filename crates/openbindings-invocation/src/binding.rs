@@ -107,11 +107,8 @@ pub(crate) fn preflight<
     let provider_control = local.clone();
     map_preflight(
         preflight_job(
-            move || {
-                let request = request?;
-                require_binding(&request)?;
-                Ok(provider.handle_preflight(request, provider_control))
-            },
+            request,
+            move |request| provider.handle_preflight(request, provider_control),
             limits,
             external,
             local,
@@ -127,18 +124,26 @@ async fn map_preflight<T, F: Future<Output = Result<Option<ContextChallenge>, In
 }
 
 async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, InvocationError>>>(
-    start: impl FnOnce() -> Result<F, InvocationError>,
+    request: Result<BindingRequest, InvocationError>,
+    start: impl FnOnce(BindingRequest) -> F,
     limits: InvocationLimits,
     external: CancellationToken,
     local: CancellationToken,
 ) -> Result<Option<ContextChallenge>, InvocationError> {
     let cancel_on_drop = CancelOnDrop(local.clone());
     let _relay = cancellation_relay(&external, &local);
-    if local.is_cancelled() {
-        return Err(InvocationError::cancelled());
+    let withdrawn = local.is_cancelled() || external.is_cancelled();
+    let oversized = !withdrawn
+        && request
+            .as_ref()
+            .is_err_and(|error| !error.fits_handoff(limits.max_error_bytes));
+    if let Some(code) = crate::roles::preflight_start(withdrawn, oversized) {
+        return Err(error(code));
     }
+    let request = request?;
+    require_binding(&request)?;
     let mut cancelled = pin!(local.cancelled());
-    let mut job = pin!(start()?);
+    let mut job = pin!(start(request));
     // Protect constructor panics, then cancel before the provider future drops.
     let _cancel_before_job_drop = cancel_on_drop;
     let result = poll_fn(|cx| {
@@ -163,12 +168,14 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
             error
         }
     });
-    let mut bounds = openbindings::JsonLimits::default();
-    bounds.max_bytes = limits.max_error_bytes;
     let bounded = match &result {
         Ok(None) => true,
-        Ok(Some(challenge)) => crate::boundary::encode(challenge.value().value(), bounds).is_ok(),
-        Err(error) => error.to_json_with_limits(bounds).is_ok(),
+        Ok(Some(challenge)) => {
+            let mut bounds = openbindings::JsonLimits::default();
+            bounds.max_bytes = limits.max_error_bytes;
+            crate::boundary::encode(challenge.value().value(), bounds).is_ok()
+        }
+        Err(error) => error.fits_handoff(limits.max_error_bytes),
     };
     if bounded {
         result

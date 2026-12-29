@@ -70,6 +70,13 @@ const forbidden = [
 export function forbiddenChallenge(emitted: boolean, code: string) {
   return forbidden[Number(emitted)].has(code);
 }
+const preflightStops = [
+  [undefined, "ERR_EXECUTION_FAILED"],
+  ["ERR_CANCELLED", "ERR_CANCELLED"],
+] as const;
+export function preflightStart(cancelled: boolean, oversized: boolean) {
+  return preflightStops[Number(cancelled)][Number(oversized)];
+}
 const excluded = {
   binding: new Set([
     "ERR_OPERATION_NOT_FOUND",
@@ -85,3 +92,68 @@ const excluded = {
 export function forbiddenReport(role: keyof typeof excluded, code: string) {
   return excluded[role].has(code);
 }
+export const uniqueContextMembers = true;
+export const challengeEnvelope = { closed: ["message", "schema"] } as const;
+export const challengeErrors = {
+  Missing: {
+    Missing: "/message",
+    EmptyString: "/message",
+    Text: "/message",
+    Object: "/message",
+    Other: "/message",
+  },
+  EmptyString: {
+    Missing: "/message",
+    EmptyString: "/message",
+    Text: "/message",
+    Object: "/message",
+    Other: "/message",
+  },
+  Text: {
+    Missing: "/schema",
+    EmptyString: "/schema",
+    Text: "/schema",
+    Object: null,
+    Other: "/schema",
+  },
+  Object: {
+    Missing: "/message",
+    EmptyString: "/message",
+    Text: "/message",
+    Object: "/message",
+    Other: "/message",
+  },
+  Other: {
+    Missing: "/message",
+    EmptyString: "/message",
+    Text: "/message",
+    Object: "/message",
+    Other: "/message",
+  },
+} as const;
+export const operationEnvelope = {
+  closed: ["interface", "operation", "binding", "selection", "context"],
+} as const;
+export const errorEnvelope = { closed: ["code", "data"] } as const;
+export const addressByPresence = [
+  null,
+  null,
+  "binding",
+  null,
+  "operation",
+  "operation",
+  null,
+  null,
+] as const;
+export const selectionAllowed = [true, false, false, false] as const;
+export const inputFrames = new Map<string, readonly string[]>([
+  ["open", ["kind", "input"]],
+  ["input", ["kind", "value"]],
+  ["close", ["kind"]],
+]);
+export const outputFrames = new Map<string, readonly string[]>([
+  ["output", ["kind", "binding", "value"]],
+  ["input_closed", ["kind", "binding"]],
+  ["complete", ["kind", "binding"]],
+  ["error", ["kind", "binding", "error"]],
+]);

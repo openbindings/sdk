@@ -4,6 +4,7 @@
 use openbindings::{JsonObject, JsonStringRef, JsonValue};
 use std::fmt;
 
+mod admission;
 mod carrier;
 pub use carrier::{CarrierError, CarrierErrorKind};
 
@@ -39,7 +40,7 @@ impl Context {
     /// would read the same bytes differently (the reason OBI-01 refuses them in
     /// documents).
     pub fn new(value: JsonObject) -> Result<Self, CarrierError> {
-        if value.value().has_duplicate_names() {
+        if admission::UNIQUE_CONTEXT_MEMBERS && value.value().has_duplicate_names() {
             return Err(at(CarrierErrorKind::DuplicateMember, ""));
         }
         Ok(Self(value))
@@ -67,6 +68,29 @@ impl fmt::Debug for Context {
     }
 }
 
+impl<const N: usize> admission::Closed<N> {
+    fn scan(&self, value: &JsonObject) -> Result<[admission::Fact; N], CarrierError> {
+        use admission::Fact;
+        let mut facts = [Fact::Missing; N];
+        for member in value.value().view().members().expect("object view") {
+            let name = member.name.as_str();
+            let Some(index) = self.0.iter().position(|key| name.as_deref() == Some(*key)) else {
+                return Err(at(CarrierErrorKind::UnexpectedMember, ""));
+            };
+            if facts[index] != Fact::Missing {
+                return Err(at(CarrierErrorKind::DuplicateMember, ""));
+            }
+            facts[index] = match member.value.as_string() {
+                Some(text) if text.utf16_units().next().is_none() => Fact::EmptyString,
+                Some(_) => Fact::Text,
+                None if member.value.members().is_some() => Fact::Object,
+                None => Fact::Other,
+            };
+        }
+        Ok(facts)
+    }
+}
+
 /// A producer's message and object-form schema of the context it requests.
 ///
 /// This proves the closed carrier shape only. It does not prove JSON Schema
@@ -83,36 +107,16 @@ impl ContextChallenge {
     /// labelled and located at `message` or `schema`, a repeated or unknown member
     /// at the challenge's root.
     pub fn from_json(value: JsonObject) -> Result<Self, CarrierError> {
-        let mut message = false;
-        let mut schema = false;
-        for member in value.value().view().members().expect("object view") {
-            let present = if member.name.as_str().as_deref() == Some("message") {
-                &mut message
-            } else if member.name.as_str().as_deref() == Some("schema") {
-                &mut schema
-            } else {
-                return Err(at(CarrierErrorKind::UnexpectedMember, ""));
+        use admission::Problem;
+        let facts = admission::CHALLENGE.scan(&value)?;
+        admission::challenge(facts).map_err(|(problem, key, location)| {
+            let kind = match problem {
+                Problem::Missing => CarrierErrorKind::MissingField(key),
+                Problem::Empty => CarrierErrorKind::EmptyString(key),
+                Problem::Type => CarrierErrorKind::FieldType(key),
             };
-            if std::mem::replace(present, true) {
-                return Err(at(CarrierErrorKind::DuplicateMember, ""));
-            }
-        }
-        let message = value
-            .value()
-            .get("message")
-            .ok_or_else(|| at(CarrierErrorKind::MissingField("message"), "/message"))?
-            .as_string()
-            .ok_or_else(|| at(CarrierErrorKind::FieldType("message"), "/message"))?;
-        if message.utf16_units().next().is_none() {
-            return Err(at(CarrierErrorKind::EmptyString("message"), "/message"));
-        }
-        value
-            .value()
-            .get("schema")
-            .ok_or_else(|| at(CarrierErrorKind::MissingField("schema"), "/schema"))?
-            .to_owned()
-            .as_object()
-            .map_err(|_| at(CarrierErrorKind::FieldType("schema"), "/schema"))?;
+            at(kind, location)
+        })?;
         Ok(Self(value))
     }
     /// Borrow the producer's exact message, including any unpaired UTF-16 units.

@@ -11,7 +11,7 @@ use crate::{
     boundary::{BoundaryFailure, BoundaryFailureKind, failure},
 };
 use futures_core::Stream;
-use openbindings::{JsonLimits, JsonValue};
+use openbindings::JsonValue;
 use std::{
     collections::VecDeque,
     error::Error,
@@ -202,18 +202,17 @@ impl Shared {
         self.signal.notify();
     }
     fn normalize(&self, outcome: Outcome) -> (Outcome, Option<BoundaryFailure>) {
-        if let Err(error) = &outcome {
-            let mut limits = JsonLimits::default();
-            limits.max_bytes = self.limits.max_error_bytes;
-            if error.to_json_with_limits(limits).is_err() {
-                return (
-                    Err(InvocationError::execution_failed()),
-                    Some(failure(
-                        BoundaryFailureKind::TerminalResourceLimit,
-                        "/error",
-                    )),
-                );
-            }
+        if outcome
+            .as_ref()
+            .is_err_and(|error| !error.fits_handoff(self.limits.max_error_bytes))
+        {
+            return (
+                Err(InvocationError::execution_failed()),
+                Some(failure(
+                    BoundaryFailureKind::TerminalResourceLimit,
+                    "/error",
+                )),
+            );
         }
         (outcome, None)
     }
