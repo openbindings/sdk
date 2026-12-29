@@ -25,3 +25,41 @@ const steps = [
 export function step(state: number) {
   return steps[state];
 }
+const exceptions = new Map([
+  ["ERR_OPERATION_NOT_FOUND", 2],
+  ["ERR_BINDING_SELECTION_REQUIRED", 3],
+]);
+const responses = [
+  [
+    [false, "RejectBinding", "RejectBinding"],
+    [true, "Bind", "RejectBinding"],
+    [false, "Relay", "Relay"],
+    [false, "RejectBinding", "RejectBinding"],
+  ],
+  [
+    [false, "Relay", "Relay"],
+    [true, "Bind", "RejectBinding"],
+    [false, "Relay", "Relay"],
+    [false, "RejectBinding", "RejectBinding"],
+  ],
+  [
+    [false, "Relay", "Relay"],
+    [false, "RejectCode", "RejectCode"],
+    [false, "RejectCode", "RejectCode"],
+    [false, "RejectCode", "RejectCode"],
+  ],
+  [
+    [false, "Relay", "Relay"],
+    [false, "RejectCode", "RejectCode"],
+    [false, "RejectCode", "RejectCode"],
+    [false, "RejectCode", "RejectCode"],
+  ],
+] as const;
+export function responseStep(
+  code: string | undefined,
+  selected: boolean,
+  named: boolean,
+) {
+  const group = code === undefined ? 0 : (exceptions.get(code) ?? 1);
+  return responses[group][2 * Number(selected) + Number(named)];
+}

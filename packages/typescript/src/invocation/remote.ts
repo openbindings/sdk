@@ -12,7 +12,6 @@ import {
   type AttemptScope,
   type InvocationLimits,
   type Outcome,
-  type OutputEvent,
   type ProviderIo,
 } from "./channel.js";
 import {
@@ -39,6 +38,7 @@ import {
   encodeOpenInput,
   FRAME_SLACK,
 } from "./frames.js";
+import { responseStep } from "./routing.js";
 import { utf8Exceeds } from "./json.js";
 import {
   admitOptions,
@@ -78,18 +78,6 @@ export interface RemoteOptions {
   /** Limits applied to every call before per-call overrides. */
   readonly limits?: Partial<InvocationLimits>;
 }
-
-/**
- * Failures of operation lookup and selection themselves. Neither can follow a
- * selection, so they are admissible only on a first frame that names no binding.
- */
-const SELECTION_FAILURE_CODES = new Set([
-  "ERR_OPERATION_NOT_FOUND",
-  "ERR_BINDING_SELECTION_REQUIRED",
-]);
-
-const selectionFailure = (event: OutputEvent): boolean =>
-  event.kind === "error" && SELECTION_FAILURE_CODES.has(event.error.code);
 
 /**
  * Whether a remotely named binding is one this request could select: it is in
@@ -266,7 +254,7 @@ async function relay(
     if ((await write(open)) !== "accepted") return lost();
     // A failed input write is an outer failure: it releases the exchange and so ends a pending read.
     pumpInput(io, write, count).catch(fail);
-    for (let first = true; ; first = false) {
+    for (let selected = false; ; ) {
       const text = await read();
       if (text === undefined) return lost();
       if (
@@ -280,23 +268,27 @@ async function relay(
       const frame = decodeOutputFrame(text);
       if (isBoundaryFailure(frame)) return protocol(frame);
       const { binding, event } = frame;
-      // Checked before the name is adopted, so a refused frame never fixes the attempt's identity.
-      if (selectionFailure(event) && (!first || binding !== undefined)) {
-        return protocol(failure("frame-protocol", "/error/code"));
-      }
-      if (binding !== undefined) {
-        if (
-          !first ||
-          !consistent(request, binding) ||
-          !scope.selectBinding(binding)
-        ) {
+      const [probe, yes, no] = responseStep(
+        event.kind === "error" ? event.error.code : undefined,
+        selected,
+        binding !== undefined,
+      );
+      const action =
+        probe && (binding === undefined || !consistent(request, binding))
+          ? no
+          : yes;
+      switch (action) {
+        case "Bind":
+          if (binding === undefined || !scope.selectBinding(binding))
+            return protocol(failure("frame-protocol", "/binding"));
+          selected = true;
+          break;
+        case "Relay":
+          break;
+        case "RejectCode":
+          return protocol(failure("frame-protocol", "/error/code"));
+        case "RejectBinding":
           return protocol(failure("frame-protocol", "/binding"));
-        }
-      } else if (first && event.kind !== "error") {
-        // A value, closure or completion follows a selection, which the first frame must name.
-        // An attempt that ends before selecting names none, so an unnamed first error of any
-        // code, a valid challenge included, is relayed as it came and selects nothing here.
-        return protocol(failure("frame-protocol", "/binding"));
       }
       switch (event.kind) {
         case "output":

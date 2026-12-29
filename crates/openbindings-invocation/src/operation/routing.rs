@@ -93,3 +93,8 @@ where
 }
 
 mod program;
+
+// The native SDK does not yet have a peer carrier. Its build-time generator
+// exercises the response policy directly, without a public SDK entry point.
+#[cfg(test)]
+mod identity;
