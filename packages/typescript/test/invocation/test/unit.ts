@@ -3382,6 +3382,46 @@ test("signals: a preflight abort whose reason getter throws still cancels, local
   );
 });
 
+test("serve: a preflight answer must be possible for the admitted request", async () => {
+  const challenge = ContextChallenge.parse(Json.of(CHALLENGE_TEXT));
+  if (isBoundaryFailure(challenge)) throw new Error("challenge fixture");
+  const required = InvocationError.challenge(challenge);
+  const selection = InvocationError.of("ERR_OPERATION_NOT_FOUND");
+  const failed = { kind: "error", text: '{"code":"ERR_EXECUTION_FAILED"}' };
+  let admissions = 0;
+  for (const [operation, report, expected] of [
+    [
+      "missing",
+      { kind: "error", error: selection },
+      { kind: "error", text: selection.toText() },
+    ],
+    ["repeat", { kind: "error", error: required }, failed],
+    ["repeat", { kind: "answer", binding: "null.b", challenge }, failed],
+    ["repeat", { kind: "answer", binding: "missing", challenge: null }, failed],
+    [
+      "repeat",
+      { kind: "answer", binding: "echo.b", challenge: null },
+      { kind: "result", text: '{"binding":"echo.b","challenge":null}' },
+    ],
+  ] as const) {
+    const invoker: OperationInvoker = {
+      invoke: () => {
+        throw new Error("unexpected invocation");
+      },
+      preflight: () => {
+        admissions++;
+        return { status: "admitted", value: Promise.resolve(report) };
+      },
+    };
+    const reply = await servePreflight(invoker, HOST)(
+      `{"interface":${DOCUMENT_TEXT},"operation":"${operation}"}`,
+      new AbortController().signal,
+    );
+    equal(reply, expected, "wire answer");
+  }
+  equal(admissions, 5, "one attempt per request");
+});
+
 test("serve: an admit callback that throws is the host's ERR_EXECUTION_FAILED, and the serving call resolves", async () => {
   const { kind, invoker } = local();
   const admit = (): never => syntheticFailure();
