@@ -350,7 +350,7 @@ export function servePreflight(
       };
       // The input decoded and its document was admitted: a refusal is this host's, not the peer's.
       if (status !== "admitted") return failed;
-      result = snapshotPreflight(await value);
+      result = snapshotPreflight(admittedRequest, await value);
     } catch {
       // A rejecting invoker is this host's execution failure, not a lost carrier.
       return failed;

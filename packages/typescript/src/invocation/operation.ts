@@ -17,6 +17,7 @@ import {
 import type { BindingRecord, InterfaceView } from "./document.js";
 import {
   forbiddenReport,
+  permitsReported,
   preflightStart,
   start,
   step,
@@ -383,8 +384,52 @@ function snapshotAnswer(value: unknown): PreflightAnswer | undefined {
   }
 }
 
+/**
+ * Whether a reported binding is one this request could select: it is in
+ * the interface and matches the explicit binding, or belongs to the addressed
+ * operation. An ordered selection must contain it and every listed binding
+ * must belong to that operation. Only the provider knows what it can act on.
+ */
+export function consistent(
+  request: OperationRequest,
+  binding: string,
+): boolean {
+  const record = request.interface.binding(binding);
+  const address = request.address;
+  const direct = address.kind === "binding";
+  const key = direct ? address.binding : address.name;
+  const selection = direct ? undefined : address.selection;
+  let index = 0;
+  return permitsReported((probe) => {
+    switch (probe) {
+      case "Known":
+        return record !== undefined;
+      case "Direct":
+        return direct;
+      case "SameKey":
+        return key === binding;
+      case "Belongs":
+        return (
+          record!.operation === request.interface.operationIdentifiedBy(key)
+        );
+      case "Ordered":
+        return selection !== undefined;
+      case "Listed":
+        return selection!.includes(binding);
+      case "Advance":
+        return index < selection!.length;
+      case "Candidate":
+        return (
+          request.interface.binding(selection![index++])?.operation ===
+          record!.operation
+        );
+    }
+  });
+}
+
 /** Read an operation preflight result once into a frozen copy, or undefined if it is not one. */
 export function snapshotPreflight(
+  request: OperationRequest,
   value: unknown,
 ): OperationPreflight | undefined {
   try {
@@ -392,7 +437,8 @@ export function snapshotPreflight(
     const { kind } = value as { kind?: unknown };
     if (kind === "error") {
       const { error } = value as { error?: unknown };
-      return InvocationError.is(error)
+      return InvocationError.is(error) &&
+        !forbiddenReport("operationPreflight", error.code)
         ? Object.freeze({ kind, error })
         : undefined;
     }
@@ -403,7 +449,8 @@ export function snapshotPreflight(
     };
     if (
       typeof binding !== "string" ||
-      isBoundaryFailure(admitBindingKey(binding))
+      isBoundaryFailure(admitBindingKey(binding)) ||
+      !consistent(request, binding)
     )
       return undefined;
     return challenge === null || ContextChallenge.is(challenge)
