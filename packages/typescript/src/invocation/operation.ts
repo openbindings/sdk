@@ -606,9 +606,12 @@ async function runPreflight(
     // Read once: later checks never re-read a provider getter.
     let reply: PreflightAnswer;
     try {
-      reply = await lifetime.wait((signal) =>
-        provider.handlePreflight(request, signal),
-      );
+      reply = await lifetime.wait((signal) => {
+        const advise = provider.handlePreflight;
+        if (signal.aborted || lifetime.missed())
+          return Promise.resolve(cancelled);
+        return Reflect.apply(advise, provider, [request, signal]);
+      });
     } catch {
       reply = failed;
     }
