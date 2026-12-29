@@ -107,8 +107,8 @@ export type PreflightCarrier = (
  * Bound one carrier wait by `signal`: settle as `start()` does, or resolve with
  * `fallback` once `signal` aborts, whichever comes first. Used instead of racing a
  * shared lifetime promise, whose reactions (and the values they settle) would
- * accumulate with every wait until the lifetime ends. Each wait subscribes once
- * and unsubscribes when it settles.
+ * accumulate with every wait until the lifetime ends. Each wait unsubscribes when it settles. A private
+ * backup also wakes waits if a carrier stops the public abort event.
  *
  * `start` is not called if `signal` has already aborted. A synchronous throw is
  * a rejection. A settlement after the abort is ignored; a rejection then is
@@ -118,17 +118,20 @@ export function unlessAborted<T, F>(
   signal: AbortSignal,
   fallback: F,
   start: () => Promise<T>,
+  backup?: AbortSignal,
 ): Promise<T | F> {
-  if (signal.aborted) return Promise.resolve(fallback);
+  if (signal.aborted || backup?.aborted) return Promise.resolve(fallback);
   return new Promise<T | F>((resolve, reject) => {
-    const onAbort = (): void => resolve(fallback);
-    signal.addEventListener("abort", onAbort, { once: true });
     const settle =
       <V>(finish: (value: V) => void) =>
       (value: V): void => {
         signal.removeEventListener("abort", onAbort);
+        backup?.removeEventListener("abort", onAbort);
         finish(value);
       };
+    const onAbort = (): void => settle(resolve)(fallback);
+    signal.addEventListener("abort", onAbort, { once: true });
+    backup?.addEventListener("abort", onAbort, { once: true });
     let work: Promise<T>;
     try {
       work = Promise.resolve(start());

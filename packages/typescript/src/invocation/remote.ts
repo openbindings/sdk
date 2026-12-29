@@ -214,15 +214,15 @@ async function relay(
     return lost();
   }
   io.reportDiagnostic(evidence);
-  // The carrier and our pending waits have separate signals so a carrier
-  // listener cannot prevent the waits from finishing. Local settlement or cancellation, an outer
+  // Use a private backup if the carrier stops the abort event.
+  // Local settlement or cancellation, an outer
   // failure and this hop's own terminal all end it; there is no cancel frame.
   const exchange = new AbortController();
   const waits = new AbortController();
   const release = (): void => {
     if (exchange.signal.aborted) return;
-    waits.abort();
     exchange.abort();
+    waits.abort();
     try {
       carrier.abort();
     } catch {
@@ -239,11 +239,19 @@ async function relay(
   // release, even when a carrier honors neither the signal nor abort(). Each wait subscribes
   // to the release on its own and unsubscribes when it settles, so nothing accumulates per frame.
   const write: Write = (frame) =>
-    unlessAborted(waits.signal, "closed" as const, () =>
-      carrier.write(frame, exchange.signal),
+    unlessAborted(
+      exchange.signal,
+      "closed" as const,
+      () => carrier.write(frame, exchange.signal),
+      waits.signal,
     );
   const read = (): Promise<string | undefined> =>
-    unlessAborted(waits.signal, undefined, () => carrier.read(exchange.signal));
+    unlessAborted(
+      exchange.signal,
+      undefined,
+      () => carrier.read(exchange.signal),
+      waits.signal,
+    );
   const fail = (cause: unknown): void => {
     // Rejections after settlement or release are expected and carry no evidence.
     if (exchange.signal.aborted) return;
