@@ -3,7 +3,7 @@
  * single terminal. Mirrors the Rust `openbindings-invocation` channel lifecycle
  * with Web primitives only (Promise, AbortSignal, setTimeout).
  */
-import { bounds, terminalAction } from "./routing.js";
+import { bounds, delivery, terminalAction } from "./routing.js";
 import { Json, utf8Exceeds } from "./json.js";
 import {
   failure,
@@ -246,10 +246,6 @@ class Signal {
   }
 }
 
-/** Marks the provider's input closure at its position among committed outputs. */
-const INPUT_CLOSED = Symbol("input-closed");
-type Queued = Json | typeof INPUT_CLOSED;
-
 /** Operation-level hooks given to `Invocation.create` start functions. */
 export interface AttemptScope {
   /** Name the selected binding once, before the caller has read any frame. */
@@ -284,8 +280,9 @@ class Attempt {
   input: Json[] = [];
   undelivered = 0;
   received = 0;
-  queue: Queued[] = [];
-  committed = 0;
+  queue: Json[] = [];
+  // Values still ahead of the pending notice. A notice costs no output slot.
+  beforeInputClosed: number | undefined;
   callerClosed = false;
   providerClosed = false;
   terminal: Outcome | undefined;
@@ -342,8 +339,6 @@ class Attempt {
     if (finding !== undefined) this.record(finding);
     this.terminal = final;
     this.providerClosed = true;
-    // Terminal settlement suppresses an undelivered closure notice.
-    this.queue = this.queue.filter((item) => item !== INPUT_CLOSED);
     this.input = [];
     const detach = this.detach;
     this.detach = undefined;
@@ -388,7 +383,8 @@ class Attempt {
     this.refreshAbort?.();
     if (!this.providerClosed) {
       this.providerClosed = true;
-      if (this.terminal === undefined) this.queue.push(INPUT_CLOSED);
+      if (this.terminal === undefined)
+        this.beforeInputClosed = this.queue.length;
     }
     this.input = [];
     this.notify();
@@ -456,7 +452,7 @@ export class ProviderIo {
         );
       }
       if (
-        (refusal !== undefined || a.committed < a.limits.outputCapacity) &&
+        (refusal !== undefined || a.queue.length < a.limits.outputCapacity) &&
         a.credit()
       ) {
         if (refusal !== undefined) {
@@ -464,7 +460,6 @@ export class ProviderIo {
           continue;
         }
         a.queue.push(value);
-        a.committed++;
         a.emitted = true;
         a.caller.notify();
         return;
@@ -644,25 +639,34 @@ export class InvocationOutput implements AsyncIterable<OutputEvent> {
 
   #take(): OutputEvent | undefined {
     const a = this.#a;
-    const item = a.queue.shift();
-    if (item === INPUT_CLOSED) return { kind: "input-closed" };
-    if (item !== undefined) {
-      a.committed--;
-      a.provider.notify();
-      return { kind: "output", value: item };
+    switch (
+      delivery(
+        a.terminal !== undefined,
+        a.queue.length > 0,
+        a.beforeInputClosed === 0,
+      )
+    ) {
+      case "InputClosed":
+        a.beforeInputClosed = undefined;
+        return { kind: "input-closed" };
+      case "Output": {
+        const value = a.queue.shift()!;
+        if (a.beforeInputClosed) a.beforeInputClosed--;
+        a.provider.notify();
+        return { kind: "output", value };
+      }
+      case "Terminal":
+        this.#exhausted = true;
+        return a.terminal;
+      case "Wait":
+        return undefined;
     }
-    if (a.terminal !== undefined) {
-      this.#exhausted = true;
-      return a.terminal;
-    }
-    return undefined;
   }
 
   /** Abandon: cancel if unsettled and release unread outputs (Rust's drop). */
   abandon(): void {
     this.#a.settle(errorOutcome(InvocationError.cancelled()));
     this.#a.queue = [];
-    this.#a.committed = 0;
     this.#exhausted = true;
   }
 

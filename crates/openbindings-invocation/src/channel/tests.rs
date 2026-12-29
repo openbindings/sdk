@@ -522,3 +522,34 @@ fn first_poll_during_parent_wake_cannot_start_work() {
 fn first_poll_during_unrelated_wake_can_start_work() {
     first_poll_during_wake(false);
 }
+
+#[test]
+fn later_output_cannot_overtake_a_pending_input_closure() {
+    for capacity in [1, 4] {
+        let limits = InvocationLimits {
+            output_capacity: capacity,
+            ..InvocationLimits::default()
+        };
+        let call = Invocation::new(limits, CancellationToken::new(), |mut io, _| async move {
+            io.send(json("1")).await?;
+            io.close_input();
+            io.send(json("2")).await?;
+            io.close_input();
+            io.send(json("3")).await?;
+            pending().await
+        })
+        .unwrap();
+        let (_input, mut output) = call.split();
+        let mut read = || match poll(pin!(output.next())) {
+            Poll::Ready(Some(OutputEvent::Output(value))) => Some(value.text().into_owned()),
+            Poll::Ready(Some(OutputEvent::InputClosed)) => Some("closed".to_owned()),
+            Poll::Pending => None,
+            _ => panic!("unexpected terminal"),
+        };
+        assert_eq!(read().as_deref(), Some("1"));
+        assert_eq!(read().as_deref(), Some("closed"));
+        assert_eq!(read().as_deref(), Some("2"));
+        assert_eq!(read().as_deref(), Some("3"));
+        assert_eq!(read(), None);
+    }
+}

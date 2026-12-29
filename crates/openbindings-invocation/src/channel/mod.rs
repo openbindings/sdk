@@ -133,7 +133,8 @@ struct State {
     output: VecDeque<JsonValue>,
     caller_closed: bool,
     provider_closed: bool,
-    input_closed_event: bool,
+    // Number of earlier values still ahead of the one pending notice.
+    before_input_closed: Option<usize>,
     terminal: Option<Outcome>,
     diagnostic: Option<Arc<dyn Error + Send + Sync + 'static>>,
     finding: Option<BoundaryFailure>,
@@ -165,7 +166,7 @@ impl Shared {
                 output: VecDeque::new(),
                 caller_closed: false,
                 provider_closed: false,
-                input_closed_event: false,
+                before_input_closed: None,
                 terminal: None,
                 diagnostic: None,
                 finding: None,
@@ -212,7 +213,6 @@ impl Shared {
     fn finish_locked(state: &mut State, outcome: Outcome) -> VecDeque<JsonValue> {
         state.terminal = Some(outcome);
         state.provider_closed = true;
-        state.input_closed_event = false;
         std::mem::take(&mut state.input)
     }
     pub(crate) fn settle(&self, outcome: Outcome) -> bool {
@@ -271,7 +271,9 @@ impl Shared {
             if provider {
                 let newly_closed = !state.provider_closed;
                 state.provider_closed = true;
-                state.input_closed_event |= newly_closed && state.terminal.is_none();
+                if newly_closed && state.terminal.is_none() {
+                    state.before_input_closed = Some(state.output.len());
+                }
                 std::mem::take(&mut state.input)
             } else {
                 state.caller_closed = true;
@@ -630,18 +632,31 @@ impl<F: Future<Output = Outcome>> InvocationOutput<F> {
         }
         let result = {
             let mut state = self.shared.state.lock().unwrap();
-            if let Some(value) = state.output.pop_front() {
-                Poll::Ready(Some(OutputEvent::Output(value)))
-            } else if let Some(outcome) = &state.terminal {
-                self.exhausted = true;
-                Poll::Ready(Some(match outcome {
-                    Ok(()) => OutputEvent::Complete,
-                    Err(error) => OutputEvent::Error(error.clone()),
-                }))
-            } else if std::mem::take(&mut state.input_closed_event) {
-                Poll::Ready(Some(OutputEvent::InputClosed))
-            } else {
-                Poll::Pending
+            use terminal::Delivery;
+            match terminal::delivery(
+                state.terminal.is_some(),
+                !state.output.is_empty(),
+                state.before_input_closed == Some(0),
+            ) {
+                Delivery::InputClosed => {
+                    state.before_input_closed = None;
+                    Poll::Ready(Some(OutputEvent::InputClosed))
+                }
+                Delivery::Output => {
+                    if let Some(ahead) = &mut state.before_input_closed {
+                        *ahead = ahead.saturating_sub(1);
+                    }
+                    let value = state.output.pop_front().expect("committed output");
+                    Poll::Ready(Some(OutputEvent::Output(value)))
+                }
+                Delivery::Terminal => {
+                    self.exhausted = true;
+                    Poll::Ready(Some(match state.terminal.as_ref().expect("settled") {
+                        Ok(()) => OutputEvent::Complete,
+                        Err(error) => OutputEvent::Error(error.clone()),
+                    }))
+                }
+                Delivery::Wait => Poll::Pending,
             }
         };
         if result.is_ready() {
