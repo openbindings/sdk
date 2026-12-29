@@ -33,7 +33,10 @@ pub(crate) fn drive<F: Future<Output = Result<(), InvocationError>>>(
             if let Some(outcome) = shared.outcome() {
                 return Poll::Ready(outcome);
             }
-            if cancelled.as_mut().poll(cx).is_ready() {
+            // As on first entry, an earlier sibling wake can drive this
+            // call before our own relay fires. Observe the parent again
+            // before giving the provider another poll.
+            if cancelled.as_mut().poll(cx).is_ready() || external.is_cancelled() {
                 return Poll::Ready(Err(InvocationError::cancelled()));
             }
             let result = job.as_mut().poll(cx);
