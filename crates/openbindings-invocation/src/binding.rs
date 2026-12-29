@@ -173,7 +173,10 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
         Ok(Some(challenge)) => {
             let mut bounds = openbindings::JsonLimits::default();
             bounds.max_bytes = limits.max_error_bytes;
-            crate::boundary::encode(challenge.value().value(), bounds).is_ok()
+            crate::boundary::encode_with(bounds, |mut writer| {
+                challenge.value().value().write_json(&mut writer)
+            })
+            .is_ok()
         }
         Err(error) => error.fits_handoff(limits.max_error_bytes),
     };

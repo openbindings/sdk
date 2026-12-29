@@ -6,7 +6,7 @@ use crate::boundary::{
 };
 use openbindings::{Binding, JsonLimits, JsonRef, JsonValue};
 use openbindings_context::ContextChallenge;
-use serde::{Serialize, Serializer, ser::SerializeMap};
+use serde::{Serialize, Serializer};
 use std::fmt;
 
 /// An immutable portable unsuccessful-completion record: code and optional data.
@@ -112,7 +112,17 @@ impl InvocationError {
     /// # Errors
     /// Returns an error if the carrier cannot be serialized or its encoded JSON exceeds the admission limits.
     pub fn to_json_with_limits(&self, limits: JsonLimits) -> Result<JsonValue, BoundaryFailure> {
-        encode(&ErrorFields(self), limits)
+        crate::boundary::encode_with(limits, |mut writer| {
+            writer.write_all(b"{\"code\":")?;
+            serde_json::to_writer(&mut writer, &self.code).map_err(std::io::Error::other)?;
+            if let Some(data) = &self.data {
+                writer.write_all(b",\"data\":")?;
+                // An admitted application object may use any member name.
+                // Its exact export needs no second generic Serde conversion.
+                data.write_json(&mut writer)?;
+            }
+            writer.write_all(b"}")
+        })
     }
 
     // Charge the entire encoded error against the handoff byte limit.
@@ -264,18 +274,5 @@ impl Serialize for InvocationError {
         self.to_json()
             .map_err(serde::ser::Error::custom)?
             .serialize(serializer)
-    }
-}
-
-struct ErrorFields<'a>(&'a InvocationError);
-
-impl Serialize for ErrorFields<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("code", &self.0.code)?;
-        if let Some(data) = &self.0.data {
-            map.serialize_entry("data", data)?;
-        }
-        map.end()
     }
 }

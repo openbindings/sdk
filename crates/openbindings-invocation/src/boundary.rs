@@ -144,6 +144,17 @@ pub(crate) fn encode<T: Serialize>(
     value: &T,
     limits: JsonLimits,
 ) -> Result<JsonValue, BoundaryFailure> {
+    encode_with(limits, |writer| {
+        serde_json::to_writer(writer, value).map_err(std::io::Error::other)
+    })
+}
+
+/// Bound the bytes while writing and validate the entire resulting document
+/// against exactly the caller's parser limits.
+pub(crate) fn encode_with(
+    limits: JsonLimits,
+    write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
+) -> Result<JsonValue, BoundaryFailure> {
     struct Output {
         bytes: Vec<u8>,
         maximum: usize,
@@ -164,8 +175,7 @@ pub(crate) fn encode<T: Serialize>(
         bytes: Vec::new(),
         maximum: limits.max_bytes,
     };
-    serde_json::to_writer(&mut output, value)
-        .map_err(|_| failure(BoundaryFailureKind::EncodingLimit, ""))?;
+    write(&mut output).map_err(|_| failure(BoundaryFailureKind::EncodingLimit, ""))?;
     JsonValue::parse_owned_with_limits(output.bytes, limits)
         .map_err(|_| failure(BoundaryFailureKind::EncodingLimit, ""))
 }
