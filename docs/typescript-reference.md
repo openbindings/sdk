@@ -632,10 +632,13 @@ never sent to a peer, is in `control.boundaryFailure()` and
 
 `InvocationInput.send` resolving `"accepted"` means the attempt's bounded
 queue took the value, and a carrier's `"accepted"` means the carrier took the
-frame; neither is delivery. A delegated attempt's diagnostic is
-`RemoteInputEvidence`, frozen at settlement: `written` counts input values the
-carrier accepted and `unwritten` the others this hop received, and the frame
+frame. Neither establishes delivery. A delegated attempt reports a frozen
+`RemoteInputEvidence` view. Its counts stay live until `control.outcome()`
+returns a terminal outcome. At that point `written` counts input values the
+carrier accepted and `unwritten` counts the others this hop received. The frame
 contract cannot show which reached the remote provider.
+Inspect `hasCause` and `cause` directly. Both are non-enumerable. A rejected
+carrier operation sets `hasCause` even if the rejection value is `undefined`.
 `control.undeliveredInputs()` counts accepted values no local `receive`
 returned; for a delegate that provider is the relay. Preflight answers are
 advisory, and `null` is no prediction, not a promise.

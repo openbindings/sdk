@@ -68,6 +68,34 @@ export interface RemoteInputEvidence {
   readonly unwritten: number;
   /** What a rejecting carrier reported when the outer exchange failed. May hold private data. */
   readonly cause?: unknown;
+  /** True for a rejected carrier operation even when it rejected with undefined. */
+  readonly hasCause?: boolean;
+}
+
+interface InputCounts {
+  written: number;
+  unwritten: number;
+  cause?: unknown;
+}
+
+// Keep the live view separate from the relay closure. Retaining it should
+// retain only the counts and any reported cause, never an entire exchange.
+function inputEvidence(counts: InputCounts): RemoteInputEvidence {
+  const view: RemoteInputEvidence = {
+    kind: "remote-input-evidence",
+    get written() {
+      return counts.written;
+    },
+    get unwritten() {
+      return counts.unwritten;
+    },
+  };
+  // Causes may hold private data. Inspect them directly, outside enumeration.
+  Object.defineProperties(view, {
+    cause: { get: () => counts.cause },
+    hasCause: { get: () => Object.hasOwn(counts, "cause") },
+  });
+  return Object.freeze(view);
 }
 
 /** Carriers and default limits of a RemoteOperationInvoker, read once at construction. */
@@ -178,34 +206,19 @@ async function relay(
     scope.recordFinding(failure("outer-transport-loss"));
     return errorOutcome(InvocationError.transportClosed());
   };
-  // A host may retain or freeze the live view. Only this attempt can
-  // change the counts. Host inspection must never interrupt release.
-  let written = 0;
-  let unwritten = 0;
-  let failureCause: unknown;
-  const evidence: RemoteInputEvidence = Object.freeze({
-    kind: "remote-input-evidence",
-    get written() {
-      return written;
-    },
-    get unwritten() {
-      return unwritten;
-    },
-    get cause() {
-      return failureCause;
-    },
-  });
+  const counts: InputCounts = { written: 0, unwritten: 0 };
+  const evidence = inputEvidence(counts);
   let sealed = false;
   const seal = (): void => {
     if (sealed) return;
     sealed = true;
     // Every received value the carrier had not accepted by settlement is unwritten, including one in flight.
-    unwritten = io.received - written;
+    counts.unwritten = io.received - counts.written;
   };
   const count = (result: "accepted" | "closed"): void => {
     if (sealed) return;
-    if (result === "accepted") written++;
-    else unwritten++;
+    if (result === "accepted") counts.written++;
+    else counts.unwritten++;
   };
   // A connector may stop propagation even during event capture. Notify
   // it on its own signal, keeping the attempt's settlement private.
@@ -274,7 +287,7 @@ async function relay(
   const fail = (cause: unknown): void => {
     // Rejections after settlement or release are expected and carry no evidence.
     if (exchange.signal.aborted) return;
-    if (!sealed) failureCause = cause;
+    if (!sealed) counts.cause = cause;
     release();
   };
   const protocol = (finding: BoundaryFailure): Outcome => {
