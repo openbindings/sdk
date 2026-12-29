@@ -5132,8 +5132,12 @@ test("challenge diagnostics identify the first invalid member after checking the
 });
 
 test("the resolution error constructors use the shared codes", () => {
-  equal(InvocationError.operationNotFound().code, unresolved.Unknown);
-  equal(InvocationError.bindingNotFound().code, unresolved.Missing);
+  equal(
+    InvocationError.operationNotFound().code,
+    unresolved.Unknown,
+    "operation",
+  );
+  equal(InvocationError.bindingNotFound().code, unresolved.Missing, "binding");
 });
 
 test("frame members belong to the declared direction and event", () => {
