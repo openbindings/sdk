@@ -223,11 +223,15 @@ async function relay(
   // A connector may stop propagation even during event capture. Notify
   // it on its own signal, keeping the attempt's settlement private.
   const connection = new AbortController();
+  let endInput: (() => void) | undefined;
   let releaseConnected: (() => void) | undefined;
   signal.addEventListener(
     "abort",
     () => {
       seal();
+      // The attempt has published its outcome. Carrier callbacks may now
+      // observe it or re-enter cancellation without changing it.
+      endInput?.();
       connection.abort(signal.reason);
       releaseConnected?.();
     },
@@ -286,9 +290,10 @@ async function relay(
   };
   const fail = (cause: unknown): void => {
     // Rejections after settlement or release are expected and carry no evidence.
-    if (exchange.signal.aborted) return;
+    if (waits.signal.aborted) return;
     if (!sealed) counts.cause = cause;
-    release();
+    // Wake a pending read on write failure without releasing the carrier yet.
+    waits.abort();
   };
   const protocol = (finding: BoundaryFailure): Outcome => {
     scope.recordFinding(finding);
@@ -352,12 +357,13 @@ async function relay(
           io.closeInput();
           break;
         default:
-          // The terminal is decided; ending input and releasing below cannot turn it into cancellation or loss.
-          try {
-            carrier.end();
-          } catch {
-            // Released below either way.
-          }
+          endInput = () => {
+            try {
+              carrier.end();
+            } catch {
+              // The exchange is released either way.
+            }
+          };
           return event;
       }
     }
@@ -367,8 +373,8 @@ async function relay(
     fail(cause);
     return lost();
   } finally {
-    releaseConnected = undefined;
-    release();
+    // Stop the pump here. Settlement owns all host-visible cleanup.
+    waits.abort();
   }
 }
 

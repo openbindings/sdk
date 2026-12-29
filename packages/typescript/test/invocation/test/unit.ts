@@ -744,6 +744,44 @@ test("delegate: a rejecting carrier read or open write is an outer loss, not an 
   }
 });
 
+test("delegate settles before carrier cleanup can re-enter cancellation", async () => {
+  for (const [reply, expected] of [
+    ['{"kind":"complete"}', "complete"],
+    ['{"kind":"error","error":{"code":"example.failed"}}', "example.failed"],
+    [undefined, "ERR_TRANSPORT_CLOSED"],
+  ] as const) {
+    const cleanup: string[] = [];
+    let reads = 0;
+    let call: Invocation;
+    const observe = (name: string): void => {
+      cleanup.push(name, codeOf(call) ?? "pending");
+      call.control.cancel();
+      throw new Error("cleanup failed");
+    };
+    const connect: Connect = () => ({
+      write: async () => "accepted",
+      read: async () => (reads++ === 0 ? OUT1 : reply),
+      end: () => observe("end"),
+      abort: () => observe("abort"),
+    });
+    call = invoke(new RemoteOperationInvoker({ connect }), request(op("echo")));
+    const last = expected === "complete" ? expected : `error:${expected}`;
+    equal(
+      await transcript(call, [], false),
+      ["binding:echo.b", "output:1", last],
+      "the committed output precedes the outcome",
+    );
+    equal(
+      cleanup,
+      reply === undefined
+        ? ["abort", expected]
+        : ["end", expected, "abort", expected],
+      "each cleanup callback sees the settled outcome",
+    );
+    equal(reads, 2, "a single relay reads the output and the terminal or loss");
+  }
+});
+
 test("delegate releases the carrier after a terminal and after loss, without cancelling a success", async () => {
   const kind = new FixtureKind();
   const hop = loopback((end) =>
