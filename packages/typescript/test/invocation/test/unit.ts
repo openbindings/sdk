@@ -3422,6 +3422,39 @@ test("serve: a preflight answer must be possible for the admitted request", asyn
   equal(admissions, 5, "one attempt per request");
 });
 
+test("serve: later address edits cannot change which binding a prediction concerns", async () => {
+  for (const replace of [false, true]) {
+    const invoker: OperationInvoker = {
+      invoke: () => {
+        throw new Error("unexpected invocation");
+      },
+      preflight: (input) => ({
+        status: "admitted",
+        value: Promise.resolve().then(() => {
+          if (replace) Object.assign(input, { address: bind("pair.b") });
+          else if (input.address.kind === "operation") {
+            Object.assign(input.address.selection!, { 0: "pair.b" });
+          }
+          return {
+            kind: "answer",
+            binding: "pair.b",
+            challenge: null,
+          } as const;
+        }),
+      }),
+    };
+    const reply = await servePreflight(invoker, HOST)(
+      `{"interface":${DOCUMENT_TEXT},"operation":"pair","selection":["pair.a"]}`,
+      new AbortController().signal,
+    );
+    equal(
+      reply,
+      { kind: "error", text: '{"code":"ERR_EXECUTION_FAILED"}' },
+      "the original request only permits pair.a",
+    );
+  }
+});
+
 test("serve: an admit callback that throws is the host's ERR_EXECUTION_FAILED, and the serving call resolves", async () => {
   const { kind, invoker } = local();
   const admit = (): never => syntheticFailure();
