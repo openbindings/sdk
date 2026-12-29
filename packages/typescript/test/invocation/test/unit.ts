@@ -4230,3 +4230,46 @@ test("a private abort notification survives another listener stopping propagatio
   equal(codeOf(active), "ERR_CANCELLED", "active call cancelled");
   equal(starts, 1, "no second start");
 });
+
+test("aborting a blocked read or send releases only that waiter even if a listener stops propagation", async () => {
+  if (typeof AbortSignal.any !== "function") return;
+  const bounds = invocationLimits({ inputCapacity: 1 });
+  assert(!isBoundaryFailure(bounds), "limits");
+  for (const reading of [false, true]) {
+    const abort = new AbortController();
+    abort.signal.addEventListener(
+      "abort",
+      (e) => e.stopImmediatePropagation(),
+      { once: true },
+    );
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const call = Invocation.create(bounds, undefined, async () => {
+      await gate;
+      return COMPLETE;
+    });
+    equal(await call.input.send(Json.of("1")), "accepted", "queued");
+    const options = { signal: abort.signal };
+    const reason = new Error("withdraw");
+    const pending = reading
+      ? call.output.next(options)
+      : call.input.send(Json.of("2"), options);
+    let rejected = false;
+    const observed = pending.catch((err: unknown) => {
+      rejected = err === reason;
+    });
+    await tick();
+    abort.abort(reason);
+    await tick();
+    const before = rejected;
+    release();
+    await observed;
+    assert(before, "withdrawal before provider release");
+    equal(
+      (await call.output.next())?.event.kind,
+      "complete",
+      "call can finish",
+    );
+    equal(call.control.undeliveredInputs(), 1, "only first accepted");
+  }
+});
