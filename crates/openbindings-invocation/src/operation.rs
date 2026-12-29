@@ -1,5 +1,6 @@
 //! Operation addressing and caller-owned binding selection.
 mod request;
+mod routing;
 use crate::{
     BindingRequest, BoundaryFailure, CancellationToken, ContextChallenge, Invocation,
     InvocationError, InvocationLimits, LimitError,
@@ -144,53 +145,46 @@ fn resolve<P: CanActOnKind>(
         context,
     })
 }
+struct LocalView<'a, P>(&'a ConformantDocument, &'a P);
+impl<'a, P: CanActOnKind> routing::Routing for LocalView<'a, P> {
+    type Key = &'a str;
+    type Operation = openbindings::Operation;
+    type Binding = Binding;
+    fn operation(&self, name: &str) -> Option<Self::Operation> {
+        self.0.operation_identified_by(name)
+    }
+    fn binding(&self, key: &str) -> Option<Binding> {
+        self.0.binding(key)
+    }
+    fn belongs(&self, binding: &Binding, operation: &Self::Operation) -> bool {
+        binding.operation_key() == operation.key()
+    }
+    fn candidates(&self, operation: &Self::Operation) -> impl Iterator<Item = Binding> {
+        operation.bindings().into_iter()
+    }
+    fn supports(&self, binding: &Binding) -> bool {
+        self.1.can_act_on(&binding.source().kind())
+    }
+}
+
 fn select<P: CanActOnKind>(
     provider: &P,
     interface: &ConformantDocument,
     address: &OperationAddress,
 ) -> Result<Binding, InvocationError> {
-    match address {
-        // Explicit addressing bypasses binding selection, including for providers
-        // whose optional routing knowledge cannot describe this binding.
-        OperationAddress::Binding(key) => interface
-            .binding(key)
-            .ok_or_else(InvocationError::binding_not_found),
-        OperationAddress::Operation { name, selection } => {
-            let operation = interface
-                .operation_identified_by(name)
-                .ok_or_else(|| error("ERR_OPERATION_NOT_FOUND"))?;
-            let binding = match selection {
-                Some(keys) => {
-                    // Admit the entire list before any support query or prefix choice.
-                    for key in keys {
-                        if !interface
-                            .binding(key)
-                            .is_some_and(|binding| binding.operation_key() == operation.key())
-                        {
-                            return Err(InvocationError::binding_not_found());
-                        }
-                    }
-                    keys.iter()
-                        .map(|key| interface.binding(key).expect("candidate key established"))
-                        .find(|binding| provider.can_act_on(&binding.source().kind()))
-                }
-                None => {
-                    let mut supported = operation
-                        .bindings()
-                        .into_iter()
-                        .filter(|binding| provider.can_act_on(&binding.source().kind()));
-                    let first = supported.next();
-                    if let Some(second) = supported.next() {
-                        return Err(InvocationError::binding_selection_required(
-                            first.into_iter().chain([second]).chain(supported),
-                        ));
-                    }
-                    first
-                }
-            };
-            binding.ok_or_else(InvocationError::binding_not_found)
-        }
-    }
+    use routing::{Address, Refusal};
+    let request = match address {
+        OperationAddress::Binding(key) => Address::Binding(key.as_str()),
+        OperationAddress::Operation { name, selection } => Address::Operation(
+            name.as_str(),
+            selection.as_ref().map(|s| s.iter().map(String::as_str)),
+        ),
+    };
+    routing::route(&LocalView(interface, provider), request).map_err(|why| match why {
+        Refusal::NoBinding => InvocationError::binding_not_found(),
+        Refusal::UnknownOperation => error("ERR_OPERATION_NOT_FOUND"),
+        Refusal::Ambiguous(items) => InvocationError::binding_selection_required(items.into_iter()),
+    })
 }
 /// Identify an operation, select a binding and relay its values and outcome.
 /// Implementers return the full lazy invocation and own these interface semantics.
