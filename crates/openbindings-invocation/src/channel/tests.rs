@@ -283,6 +283,24 @@ fn a_local_write_refusal_does_not_notify_the_caller_or_provider() {
     assert_eq!(shared.state.lock().unwrap().undelivered_inputs, 1);
 }
 
+#[test]
+fn an_empty_key_names_no_binding() {
+    for (key, named) in [("b", Some("b")), ("", None)] {
+        let call = Invocation::new(
+            InvocationLimits::default(),
+            CancellationToken::new(),
+            |_, _| async { Ok(()) },
+        )
+        .unwrap()
+        .with_selected_binding(key.into());
+        let (_input, mut output) = call.split();
+        let Poll::Ready(Some(frame)) = poll(pin!(output.next_frame())) else {
+            panic!("a completed attempt has a frame");
+        };
+        assert_eq!(frame.binding.as_deref(), named);
+    }
+}
+
 /// The TypeScript package runs the same table. A public caller cannot close
 /// behind its own pending send, so that row closes the shared state instead.
 #[test]

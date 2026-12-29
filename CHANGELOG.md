@@ -15,6 +15,10 @@
   many there are. A list beyond the default JSON input limits became
   `ERR_EXECUTION_FAILED` before. TypeScript already listed them all.
 
+- Rust: `Invocation::with_selected_binding` ignores an empty string, which is no
+  binding key. The first frame named an empty binding before. TypeScript already
+  ignored it.
+
 - Schema comparison compares two referenced schemas once, however many paths
   bring them together. The work used to double with each level that named the
   one below it twice, so a legal document of 40 small schemas never finished

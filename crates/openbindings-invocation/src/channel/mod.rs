@@ -399,9 +399,12 @@ impl<F: Future<Output = Outcome>> Invocation<F> {
         Ok(Invocation::from_parts(shared, future))
     }
     /// Name the binding a third-party operation invoker selected for this attempt.
-    /// The key is delivered once, on the first output frame.
+    /// The key is delivered once, on the first output frame. An empty string is
+    /// no binding key and names nothing.
     pub fn with_selected_binding(mut self, binding: String) -> Self {
-        self.output.selected_binding = Some(binding);
+        if !binding.is_empty() {
+            self.output.selected_binding = Some(binding);
+        }
         self
     }
     /// Split the bounded input owner from the provider-driving output owner.
