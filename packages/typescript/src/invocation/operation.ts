@@ -6,6 +6,7 @@ import {
   errorOutcome,
   preflightLifetime,
   refreshOwner,
+  refused as refusedHandoff,
   Invocation,
   invocationLimits,
   limitOverrides,
@@ -679,8 +680,9 @@ function admitProviderOutcome(
     outcome.kind === "error" &&
     forbiddenReport("binding", outcome.error.code)
   ) {
-    record(failure("reserved-provider-code", "/error/code"));
-    return errorOutcome(InvocationError.executionFailed());
+    const refusal = refusedHandoff("ReservedProviderCode");
+    record(refusal.finding);
+    return refusal.outcome;
   }
   return outcome;
 }

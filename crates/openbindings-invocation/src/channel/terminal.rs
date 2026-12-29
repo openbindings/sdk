@@ -9,13 +9,35 @@ pub(crate) fn forbidden_challenges(emitted: bool) -> &'static [&'static str] {
     }
 }
 
+/// A provider handoff the SDK does not pass on. Each host keeps the finding
+/// for its own caller. The name and location never enter a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    TerminalResourceLimit,
+    ChallengeAfterOutput,
+    OutputResourceLimit,
+    ReservedProviderCode,
+}
+
+impl Refusal {
+    /// Where the refused part is, and the code the caller sees in its place.
+    /// Effects remain possible, so that code claims nothing about them.
+    pub(crate) fn report(self) -> (&'static str, &'static str) {
+        let path = match self {
+            Self::TerminalResourceLimit | Self::ChallengeAfterOutput => "/error",
+            Self::OutputResourceLimit => "/output",
+            Self::ReservedProviderCode => "/error/code",
+        };
+        (path, "ERR_EXECUTION_FAILED")
+    }
+}
+
 /// Priority of competing terminal facts. Hosts measure error size and
 /// supply the committed output history at the point of settlement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     PreserveSettled,
-    RejectSize,
-    RejectLateChallenge,
+    Refuse(Refusal),
     Pass,
 }
 
@@ -23,9 +45,9 @@ pub(crate) fn action(settled: bool, oversized: bool, late_challenge: bool) -> Ac
     if settled {
         Action::PreserveSettled
     } else if oversized {
-        Action::RejectSize
+        Action::Refuse(Refusal::TerminalResourceLimit)
     } else if late_challenge {
-        Action::RejectLateChallenge
+        Action::Refuse(Refusal::ChallengeAfterOutput)
     } else {
         Action::Pass
     }
@@ -67,14 +89,31 @@ mod tests {
     #[test]
     fn settlement_then_size_then_challenge() {
         use Action::*;
+        let (size, challenge) = (
+            Refuse(Refusal::TerminalResourceLimit),
+            Refuse(Refusal::ChallengeAfterOutput),
+        );
         for (oversized, late, expected) in [
             (false, false, Pass),
-            (false, true, RejectLateChallenge),
-            (true, false, RejectSize),
-            (true, true, RejectSize),
+            (false, true, challenge),
+            (true, false, size),
+            (true, true, size),
         ] {
             assert_eq!(action(false, oversized, late), expected);
             assert_eq!(action(true, oversized, late), PreserveSettled);
+        }
+    }
+
+    #[test]
+    fn a_refused_handoff_names_its_place_and_claims_no_cause() {
+        use Refusal::*;
+        for (refusal, path) in [
+            (TerminalResourceLimit, "/error"),
+            (ChallengeAfterOutput, "/error"),
+            (OutputResourceLimit, "/output"),
+            (ReservedProviderCode, "/error/code"),
+        ] {
+            assert_eq!(refusal.report(), (path, "ERR_EXECUTION_FAILED"));
         }
     }
 }

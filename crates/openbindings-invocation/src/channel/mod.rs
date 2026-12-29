@@ -3,14 +3,14 @@
 pub(crate) mod driver;
 mod policy;
 mod signal;
-mod terminal;
+pub(crate) mod terminal;
 #[cfg(test)]
 mod tests;
 use self::policy::POLL_CREDITS;
 use self::signal::{Signal, Waiter};
 use crate::{
     CancellationToken, InvocationError,
-    boundary::{BoundaryFailure, BoundaryFailureKind, failure},
+    boundary::{BoundaryFailure, refused},
 };
 use futures_core::Stream;
 use openbindings::JsonValue;
@@ -229,17 +229,14 @@ impl Shared {
             let late = error.is_some_and(|error| {
                 terminal::forbidden_challenges(state.emitted).contains(&error.code())
             });
-            let rejection = match terminal::action(state.terminal.is_some(), oversized, late) {
+            let result = match terminal::action(state.terminal.is_some(), oversized, late) {
                 Action::PreserveSettled => return false,
-                Action::RejectSize => Some(BoundaryFailureKind::TerminalResourceLimit),
-                Action::RejectLateChallenge => Some(BoundaryFailureKind::ChallengeAfterOutput),
-                Action::Pass => None,
-            };
-            let result = if let Some(reason) = rejection {
-                state.finding.get_or_insert(failure(reason, "/error"));
-                Err(InvocationError::execution_failed())
-            } else {
-                outcome
+                Action::Refuse(refusal) => {
+                    let (finding, error) = refused(refusal);
+                    state.finding.get_or_insert(finding);
+                    Err(error)
+                }
+                Action::Pass => outcome,
             };
             Self::finish_locked(&mut state, result)
         };
@@ -887,9 +884,9 @@ impl ProviderOutput {
                 }
             };
             if invalid {
-                self.shared
-                    .record_finding(failure(BoundaryFailureKind::OutputResourceLimit, "/output"));
-                self.shared.settle(Err(InvocationError::execution_failed()));
+                let (finding, error) = refused(terminal::Refusal::OutputResourceLimit);
+                self.shared.record_finding(finding);
+                self.shared.settle(Err(error));
             }
             if notify || result.is_ready() {
                 self.shared.signal.notify();

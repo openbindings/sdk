@@ -409,10 +409,12 @@ async fn only_current_operation_owned_codes_are_reserved_at_provider_boundary() 
         let (mut input, mut output) = call.split();
         input.close();
         assert_eq!(terminal(output.next().await).code(), "ERR_EXECUTION_FAILED");
+        let finding = evidence.boundary_failure().unwrap();
         assert_eq!(
-            evidence.boundary_failure().unwrap().kind(),
+            finding.kind(),
             openbindings_invocation::BoundaryFailureKind::ReservedProviderCode
         );
+        assert_eq!(finding.path(), "/error/code");
         let (mut input, mut output) = operation
             .invoke(OperationRequest::binding(doc("{}"), "b"), cancel())
             .unwrap()

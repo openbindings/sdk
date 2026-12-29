@@ -1,7 +1,9 @@
 //! Binding invocation and advisory preflight over an explicitly supplied provider.
 use crate::{
     BindingRequest, BoundaryFailure, CancellationToken, ContextChallenge, Invocation,
-    InvocationError, InvocationLimits, ProviderIo, channel::Shared,
+    InvocationError, InvocationLimits, ProviderIo,
+    boundary::refused,
+    channel::{Shared, terminal::Refusal},
 };
 use std::{
     future::{Future, poll_fn},
@@ -85,10 +87,13 @@ pub(crate) fn provider_result(
     shared: &Shared,
 ) -> Result<(), InvocationError> {
     result.map_err(|error| {
-        error.admit_provider_code().unwrap_or_else(|finding| {
-            shared.record_finding(finding);
-            InvocationError::execution_failed()
-        })
+        // Only the operation layer can fail to select. Its own errors never pass here.
+        if !crate::roles::SELECTION_ERRORS.contains(&error.code()) {
+            return error;
+        }
+        let (finding, error) = refused(Refusal::ReservedProviderCode);
+        shared.record_finding(finding);
+        error
     })
 }
 pub(crate) fn preflight<

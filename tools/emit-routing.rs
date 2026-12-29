@@ -125,6 +125,7 @@ fn main() {
     membership();
     kind_checks();
     terminals();
+    refusals();
     error_codes();
     reports();
     context();
@@ -332,8 +333,11 @@ fn terminals() {
     println!("const terminalActions = [");
     for settled in [false, true] {
         for oversized in [false, true] {
-            let pair = [false, true].map(|late| terminal::action(settled, oversized, late));
-            println!(r#"  ["{:?}", "{:?}"],"#, pair[0], pair[1]);
+            let pair = [false, true].map(|late| match terminal::action(settled, oversized, late) {
+                terminal::Action::Refuse(refusal) => format!("{refusal:?}"),
+                action => format!("{action:?}"),
+            });
+            println!(r#"  [{:?}, {:?}],"#, pair[0], pair[1]);
         }
     }
     println!("] as const;");
@@ -346,6 +350,34 @@ fn terminals() {
     println!("  const late = code !== undefined && forbidden[Number(emitted)].has(code);");
     println!("  return terminalActions[2 * Number(settled) + Number(oversized)][Number(late)];");
     println!("}}");
+}
+
+/// Findings are the TypeScript BoundaryFailureKind of the same name.
+fn refusals() {
+    use terminal::Refusal::*;
+    println!("export const refusals = {{");
+    for refusal in [
+        TerminalResourceLimit,
+        ChallengeAfterOutput,
+        OutputResourceLimit,
+        ReservedProviderCode,
+    ] {
+        let name = format!("{refusal:?}");
+        let mut finding = String::new();
+        for letter in name.chars() {
+            if letter.is_uppercase() && !finding.is_empty() {
+                finding.push('-');
+            }
+            finding.extend(letter.to_lowercase());
+        }
+        let (path, code) = refusal.report();
+        println!("  {name}: [");
+        println!("    {finding:?},");
+        println!("    {path:?},");
+        println!("    {code:?},");
+        println!("  ],");
+    }
+    println!("}} as const;");
 }
 
 fn error_codes() {

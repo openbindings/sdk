@@ -3,7 +3,13 @@
  * single terminal. Mirrors the Rust `openbindings-invocation` channel lifecycle
  * with Web primitives only (Promise, AbortSignal, setTimeout).
  */
-import { bounds, delivery, terminalAction, writeRefusal } from "./routing.js";
+import {
+  bounds,
+  delivery,
+  refusals,
+  terminalAction,
+  writeRefusal,
+} from "./routing.js";
 import { Json, utf8Exceeds } from "./json.js";
 import {
   failure,
@@ -173,6 +179,21 @@ export function errorOutcome(error: InvocationError): Outcome {
   return Object.freeze({ kind: "error", error });
 }
 
+/** @internal A handoff not passed on: local evidence, and the terminal the caller sees. */
+export interface Refused {
+  readonly finding: BoundaryFailure;
+  readonly outcome: Outcome;
+}
+
+/** @internal Report a refusal as the shared policy states it. */
+export function refused(refusal: keyof typeof refusals): Refused {
+  const [kind, pointer, code] = refusals[refusal];
+  return {
+    finding: failure(kind, pointer),
+    outcome: errorOutcome(InvocationError.of(code)),
+  };
+}
+
 /**
  * Read a provider's resolved value once and rebuild it as a frozen Outcome, or
  * undefined if it is not one. Nothing later re-reads a provider getter, so an
@@ -321,20 +342,18 @@ class Attempt {
     const oversized =
       error !== undefined &&
       utf8Exceeds(error.toText(), this.limits.maxErrorBytes);
+    const action = terminalAction(
+      settled,
+      oversized,
+      this.emitted,
+      error?.code,
+    );
+    if (action === "PreserveSettled") return false;
     let final = outcome;
-    switch (terminalAction(settled, oversized, this.emitted, error?.code)) {
-      case "PreserveSettled":
-        return false;
-      case "RejectSize":
-        this.record(failure("terminal-resource-limit", "/error"));
-        final = errorOutcome(InvocationError.executionFailed());
-        break;
-      case "RejectLateChallenge":
-        this.record(failure("challenge-after-output", "/error"));
-        final = errorOutcome(InvocationError.executionFailed());
-        break;
-      case "Pass":
-        break;
+    if (action !== "Pass") {
+      const refusal = refused(action);
+      this.record(refusal.finding);
+      final = refusal.outcome;
     }
     if (finding !== undefined) this.record(finding);
     this.terminal = final;
@@ -435,12 +454,16 @@ export class ProviderIo {
   async send(value: Json): Promise<void> {
     const a = this.#a;
     // Checked once and only while unsettled: a settled attempt costs no size work.
-    let refusal: BoundaryFailure | undefined;
+    let refusal: Refused | undefined;
     if (a.terminal === undefined) {
       const max = a.limits.maxValueBytes;
-      if (!Json.is(value)) refusal = failure("invalid-value", "/output");
+      if (!Json.is(value))
+        refusal = {
+          finding: failure("invalid-value", "/output"),
+          outcome: errorOutcome(InvocationError.executionFailed()),
+        };
       else if (max !== undefined && value.exceeds(max))
-        refusal = failure("output-resource-limit", "/output");
+        refusal = refused("OutputResourceLimit");
     }
     for (;;) {
       a.refreshAbort?.();
@@ -456,7 +479,7 @@ export class ProviderIo {
         a.credit()
       ) {
         if (refusal !== undefined) {
-          a.settle(errorOutcome(InvocationError.executionFailed()), refusal);
+          a.settle(refusal.outcome, refusal.finding);
           continue;
         }
         a.queue.push(value);

@@ -450,10 +450,9 @@ async fn challenge_boundary_is_checked_without_inventing_retry_or_effect_guarant
             Mode::OutputChallenge => {
                 assert_eq!(error.code(), "ERR_EXECUTION_FAILED");
                 assert!(error.context_required().is_none());
-                assert_eq!(
-                    control.boundary_failure().unwrap().kind(),
-                    BoundaryFailureKind::ChallengeAfterOutput
-                );
+                let finding = control.boundary_failure().unwrap();
+                assert_eq!(finding.kind(), BoundaryFailureKind::ChallengeAfterOutput);
+                assert_eq!(finding.path(), "/error");
             }
             Mode::AuthFailure => {
                 assert_eq!(error.code(), "custom.auth");
@@ -544,10 +543,9 @@ async fn delivery_limits_are_local_on_input_and_terminal_on_bad_provider_output(
     let (mut input, mut output) = call.split();
     input.close();
     assert_eq!(code(output.next().await), "ERR_EXECUTION_FAILED");
-    assert_eq!(
-        control.boundary_failure().unwrap().kind(),
-        BoundaryFailureKind::OutputResourceLimit
-    );
+    let finding = control.boundary_failure().unwrap();
+    assert_eq!(finding.kind(), BoundaryFailureKind::OutputResourceLimit);
+    assert_eq!(finding.path(), "/output");
     assert!(
         provider
             .invoke_with_limits(request(), cancel(), {

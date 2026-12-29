@@ -391,27 +391,31 @@ test("value policy refuses large input locally and large output terminally", asy
     "oversized output",
   );
   equal(
-    big.control.boundaryFailure()?.kind,
-    "output-resource-limit",
+    big.control.boundaryFailure(),
+    { kind: "output-resource-limit", pointer: "/output" },
     "local evidence",
   );
 });
 
 test("terminal budget, reserved codes and exceptions become value-free failures", async () => {
   const { invoker } = local({ maxErrorBytes: 256 });
-  const cases: [string, string][] = [
-    ["big-error", "terminal-resource-limit"],
-    ["reserved", "reserved-provider-code"],
-    ["throw", "provider-exception"],
+  const cases: [string, string, string][] = [
+    ["big-error", "terminal-resource-limit", "/error"],
+    ["reserved", "reserved-provider-code", "/error/code"],
+    ["throw", "provider-exception", ""],
   ];
-  for (const [mode, finding] of cases) {
+  for (const [mode, kind, pointer] of cases) {
     const call = invoke(invoker, request(op(mode)));
     equal(
       await transcript(call),
       [`binding:${mode}.b`, "error:ERR_EXECUTION_FAILED"],
       mode,
     );
-    equal(call.control.boundaryFailure()?.kind, finding, `${mode} evidence`);
+    equal(
+      call.control.boundaryFailure(),
+      { kind, pointer },
+      `${mode} evidence`,
+    );
   }
   const thrown = invoke(invoker, request(op("throw")));
   await transcript(thrown);
@@ -590,13 +594,14 @@ function scripted(frames: readonly string[]): {
 async function remoteRun(
   frames: readonly string[],
   address: OperationAddress = op("echo"),
-): Promise<{ events: string[]; finding: string | undefined }> {
+): Promise<{ events: string[]; finding?: string; pointer?: string }> {
   const call = invoke(
     new RemoteOperationInvoker(scripted(frames)),
     request(address),
   );
   const events = await transcript(call);
-  return { events, finding: call.control.boundaryFailure()?.kind };
+  const evidence = call.control.boundaryFailure();
+  return { events, finding: evidence?.kind, pointer: evidence?.pointer };
 }
 
 test("delegate refuses frame-protocol violations and keeps the prefix", async () => {
@@ -664,6 +669,7 @@ test("delegate relays exact error data and checks challenges after output", asyn
     "converted",
   );
   equal(late.finding, "challenge-after-output", "evidence");
+  equal(late.pointer, "/error", "the whole error is refused");
 });
 
 test("delegate writes the open frame by exact splice and never connects twice", async () => {
@@ -4359,6 +4365,7 @@ test("depth: a 10,000-level value crosses local and remote lanes exactly; 10,001
       {
         events: ["error:ERR_EXECUTION_FAILED"],
         finding: "frame-resource-limit",
+        pointer: "",
       },
       "delegate refuses 10,001",
     );
@@ -4418,6 +4425,7 @@ test("depth: a 10,000-level value crosses local and remote lanes exactly; 10,001
       {
         events: ["binding:echo.b", "output:1", `error:${code}`],
         finding: reason,
+        pointer: "",
       },
       "keep committed output and only report what the scanner could check",
     );

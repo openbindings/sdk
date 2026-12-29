@@ -1,9 +1,7 @@
 //! Portable failures and value-free local boundary diagnostics.
 
 use crate::CarrierErrorKind;
-use crate::boundary::{
-    BoundaryFailure, BoundaryFailureKind, encode, failure, nested_shape, object, shape, string,
-};
+use crate::boundary::{BoundaryFailure, encode, nested_shape, object, shape, string};
 use crate::carrier::{DIAGNOSTIC_CODES, ErrorRule, error_rule};
 use openbindings::{Binding, JsonLimits, JsonRef, JsonValue};
 use openbindings_context::ContextChallenge;
@@ -226,19 +224,6 @@ impl InvocationError {
         Self {
             code: code.into(),
             data: None,
-        }
-    }
-
-    // only call this on an error returned by a binding provider. Facade
-    // selection errors legitimately use these reserved codes.
-    pub(crate) fn admit_provider_code(self) -> Result<Self, BoundaryFailure> {
-        if crate::roles::SELECTION_ERRORS.contains(&self.code()) {
-            Err(failure(
-                BoundaryFailureKind::ReservedProviderCode,
-                "/error/code",
-            ))
-        } else {
-            Ok(self)
         }
     }
 }
