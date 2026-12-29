@@ -654,7 +654,11 @@ export class DefaultOperationInvoker implements OperationInvoker {
   /** Read once at construction; a refusal here refuses every call. */
   readonly #limits: Partial<InvocationLimits> | BoundaryFailure;
 
-  /** Never throws: unreadable or invalid `limits` refuse every later call with `invalid-limits`. */
+  /**
+   * Construction never throws. If the limits object or its members cannot be
+   * read, every call refuses with `invalid-limits`. Otherwise each call can
+   * override individual limits before the resulting values are checked.
+   */
   constructor(
     provider: BindingInvoker & CanActOnKind,
     limits?: Partial<InvocationLimits>,
