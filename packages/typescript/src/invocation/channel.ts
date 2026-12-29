@@ -704,18 +704,20 @@ export class Invocation {
       try {
         if (external.aborted) onAbort();
         else {
-          // On hosts supporting dependent signals, listen on one that
-          // other listeners cannot silence during abort dispatch.
-          // Check the original flag at first start in either case.
-          let notice = external;
+          // Preserve normal listener ordering and subscription errors.
+          // A private dependent signal can also notify us if an earlier
+          // listener stops propagation, including across browser realms.
+          let notice: AbortSignal | undefined;
           if (
             typeof AbortSignal !== "undefined" &&
-            typeof AbortSignal.any === "function" &&
-            external instanceof AbortSignal
+            typeof AbortSignal.any === "function"
           ) {
-            notice = AbortSignal.any([external]);
+            try {
+              notice = AbortSignal.any([external]);
+            } catch {
+              // Some hosts accept a signal for events but not composition.
+            }
           }
-          notice.addEventListener("abort", onAbort, { once: true });
           refreshAbort = () => {
             try {
               if (external.aborted) onAbort();
@@ -725,8 +727,11 @@ export class Invocation {
           };
           a.detach = () => {
             refreshAbort = undefined;
-            notice.removeEventListener("abort", onAbort);
+            notice?.removeEventListener("abort", onAbort);
+            external.removeEventListener("abort", onAbort);
           };
+          notice?.addEventListener("abort", onAbort, { once: true });
+          external.addEventListener("abort", onAbort, { once: true });
         }
       } catch {
         unreadable();
