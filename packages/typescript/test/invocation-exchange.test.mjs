@@ -372,3 +372,36 @@ test("a connector cannot suppress settlement of a pending input write", async ()
   assert.equal(evidence.written, 0);
   assert.equal(evidence.unwritten, 1);
 });
+
+test("serve never answers a late frame after the connection has gone", async () => {
+  const owner = new AbortController();
+  owner.signal.addEventListener("abort", (event) =>
+    event.stopImmediatePropagation(),
+  );
+  let ends = 0,
+    writes = 0,
+    deliver;
+  const pending = new Promise((resolve) => {
+    deliver = resolve;
+  });
+  const serving = serveOperationInvoker(
+    { invoke: () => assert.fail("not admitted") },
+    {
+      signal: owner.signal,
+      read: () => pending,
+      async write() {
+        writes++;
+        return "accepted";
+      },
+      end() {
+        ends++;
+      },
+    },
+    { admit: () => assert.fail("not an open frame") },
+  );
+  owner.abort();
+  deliver('{"kind":"close"}');
+  await serving;
+  assert.equal(writes, 0);
+  assert.equal(ends, 1);
+});
