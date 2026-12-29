@@ -276,3 +276,11 @@ export const bounds = Object.freeze({
   minCapacity: 1,
   minErrorBytes: 256,
 } as const);
+const writes = [
+  [true, undefined, "too-large"],
+  [false, "closed", "closed"],
+] as const;
+export function writeRefusal(closed: boolean, exceeds: () => boolean) {
+  const [measure, small, large] = writes[Number(closed)];
+  return measure && exceeds() ? large : small;
+}

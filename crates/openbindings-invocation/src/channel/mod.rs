@@ -500,18 +500,18 @@ impl InvocationInput {
     /// accepted values that were never returned to the provider by a receive.
     ///
     /// # Errors
-    /// Returns Closed after either input half closes, or ValueTooLarge for an
-    /// oversized submission that was not accepted. A size rejection does not
-    /// close input. After the last value, call [`close`](Self::close) so a
+    /// Returns Closed after either input half closes, even for an oversized value.
+    /// While input is open, ValueTooLarge rejects that value without closing
+    /// input. After the last value, call [`close`](Self::close) so a
     /// provider waiting for end of input can finish.
     pub async fn send(&mut self, value: JsonValue) -> Result<(), WriteError> {
-        if self
-            .shared
-            .limits
-            .max_value_bytes
-            .is_some_and(|maximum| value.encoded_len() > maximum)
-        {
-            return Err(WriteError::ValueTooLarge);
+        let max = self.shared.limits.max_value_bytes;
+        match policy::write(self.is_closed(), || {
+            max.is_some_and(|limit| value.encoded_len() > limit)
+        }) {
+            policy::Write::Closed => return Err(WriteError::Closed),
+            policy::Write::TooLarge => return Err(WriteError::ValueTooLarge),
+            policy::Write::TryQueue => {}
         }
         let mut value = Some(value);
         let mut waiter = Waiter::new(self.shared.signal.clone());

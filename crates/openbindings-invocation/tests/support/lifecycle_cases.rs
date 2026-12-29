@@ -1179,3 +1179,46 @@ async fn an_external_stop_wakes_a_blocked_binding_sender_without_starting_work()
     assert!(output.next().await.is_none());
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn a_smaller_value_cannot_reopen_closed_input() {
+    for caller_closes in [true, false] {
+        let provider = Fixture::new(if caller_closes {
+            Mode::Echo
+        } else {
+            Mode::EarlyClose
+        });
+        let client = &provider;
+        let mut limits = InvocationLimits::default();
+        limits.max_value_bytes = Some(1);
+        let (mut input, mut output) = client
+            .invoke_with_limits(request(), cancel(), limits)
+            .unwrap()
+            .split();
+        assert_eq!(input.send(json("10")).await, Err(WriteError::ValueTooLarge));
+        assert!(!input.is_closed());
+        if caller_closes {
+            input.send(json("7")).await.unwrap();
+            input.close();
+        } else {
+            assert!(matches!(
+                output.next().await,
+                Some(OutputEvent::InputClosed)
+            ));
+        }
+        assert!(input.is_closed());
+        assert_eq!(input.send(json("10")).await, Err(WriteError::Closed));
+        assert_eq!(input.send(json("0")).await, Err(WriteError::Closed));
+        assert_eq!(
+            provider.calls.load(Ordering::SeqCst),
+            usize::from(!caller_closes)
+        );
+        provider.gate.cancel();
+        assert_eq!(collect(&mut output).await.unwrap(), ["7"]);
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            provider.effects.load(Ordering::SeqCst),
+            usize::from(caller_closes)
+        );
+    }
+}

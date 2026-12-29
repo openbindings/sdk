@@ -1747,6 +1747,13 @@ test("closed input refuses before any size check, locally and at a serving host"
     "closed",
     "closure wins over the size policy",
   );
+  const unmeasured = Json.of("123");
+  Object.defineProperty(unmeasured, "exceeds", {
+    value() {
+      throw new Error("size probe on closed input");
+    },
+  });
+  equal(await call.input.send(unmeasured), "closed", "no size probe");
   equal(
     await transcript(call, [], false),
     ["binding:echo.b", "complete"],
