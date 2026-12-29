@@ -319,7 +319,11 @@ test("freezing a live diagnostic cannot suppress release or change the final cou
   await pendingWrite(true);
 });
 
-async function pendingWrite(freezeDiagnostic) {
+test("removing the caller listener observes the same final counts as the terminal", async () => {
+  await pendingWrite(false, true);
+});
+
+async function pendingWrite(freezeDiagnostic, observeRemoval = false) {
   let started, accept;
   const writing = new Promise((resolve) => {
     started = resolve;
@@ -357,10 +361,26 @@ async function pendingWrite(freezeDiagnostic) {
     sources: { api: { kind: KIND } },
     bindings: { run: { operation: "work", source: "api" } },
   };
-  const admission = invoker.invoke({
-    interface: admitInterface(JSON.stringify(document)),
-    address: { kind: "binding", binding: "run" },
-  });
+  const owner = new AbortController();
+  const snapshots = [];
+  if (observeRemoval) {
+    const remove = owner.signal.removeEventListener.bind(owner.signal);
+    owner.signal.removeEventListener = (...args) => {
+      remove(...args);
+      snapshots.push([
+        call.control.outcome()?.error?.code,
+        evidence.written,
+        evidence.unwritten,
+      ]);
+    };
+  }
+  const admission = invoker.invoke(
+    {
+      interface: admitInterface(JSON.stringify(document)),
+      address: { kind: "binding", binding: "run" },
+    },
+    observeRemoval ? { signal: owner.signal } : undefined,
+  );
   assert.equal(admission.status, "admitted");
   const call = admission.value;
   await call.input.send(Json.parse("17"));
@@ -375,6 +395,7 @@ async function pendingWrite(freezeDiagnostic) {
   assert.ok(Object.isFrozen(evidence));
   assert.equal(evidence.written, 0);
   assert.equal(evidence.unwritten, 1);
+  if (observeRemoval) assert.deepEqual(snapshots, [["ERR_CANCELLED", 0, 1]]);
   accept();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(releases, 1);
