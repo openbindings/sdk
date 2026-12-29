@@ -414,3 +414,43 @@ test("serve never answers a late frame after the connection has gone", async () 
   assert.equal(writes, 0);
   assert.equal(ends, 1);
 });
+
+test("carrier EOF and rejection with undefined retain distinct local evidence", async () => {
+  const document = {
+    openbindings: "0.2.0",
+    operations: { work: {} },
+    sources: { api: { kind: KIND } },
+    bindings: { run: { operation: "work", source: "api" } },
+  };
+  for (const rejected of [false, true]) {
+    let releases = 0;
+    const invoker = new RemoteOperationInvoker({
+      connect: () => ({
+        write: async () => "accepted",
+        read: () =>
+          rejected ? Promise.reject(undefined) : Promise.resolve(undefined),
+        end() {},
+        abort() {
+          releases++;
+        },
+      }),
+    });
+    const admission = invoker.invoke({
+      interface: admitInterface(JSON.stringify(document)),
+      address: { kind: "binding", binding: "run" },
+    });
+    assert.equal(admission.status, "admitted");
+    const call = admission.value;
+    const terminal = await call.output.next();
+    assert.equal(terminal.event.error.code, "ERR_TRANSPORT_CLOSED");
+    const evidence = call.control.diagnostic();
+    assert.deepEqual(evidence, {
+      kind: "remote-input-evidence",
+      written: 0,
+      unwritten: 0,
+    });
+    assert.equal(evidence.cause, undefined);
+    assert.equal(evidence.hasCause, rejected);
+    assert.equal(releases, 1);
+  }
+});
