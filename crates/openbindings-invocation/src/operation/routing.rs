@@ -20,7 +20,8 @@ pub(super) trait Routing {
     fn binding(&self, key: Self::Key) -> Option<Self::Binding>;
     fn belongs(&self, binding: &Self::Binding, operation: &Self::Operation) -> bool;
     fn candidates(&self, operation: &Self::Operation) -> impl Iterator<Item = Self::Binding>;
-    fn supports(&self, binding: &Self::Binding) -> bool;
+    fn kind(binding: &Self::Binding) -> String;
+    fn supports(&self, kind: &str) -> bool;
 }
 
 // Ordered selections use an immutable snapshot. Cloned cursors must replay
@@ -44,6 +45,7 @@ where
     let mut candidates = None;
     let mut current = None;
     let mut saved = Vec::new();
+    let mut support = std::collections::HashMap::new();
     let mut state = START;
     loop {
         let (action, yes, no) = STEPS[state as usize];
@@ -67,7 +69,12 @@ where
                 cursor = ordered.clone();
                 true
             }
-            Action::Supports => view.supports(current.as_ref().expect("admitted binding")),
+            Action::SupportsKindOnce => {
+                let kind = V::kind(current.as_ref().expect("admitted binding"));
+                *support
+                    .entry(kind)
+                    .or_insert_with_key(|key| view.supports(key))
+            }
             Action::Candidates => {
                 candidates = Some(view.candidates(op()));
                 true

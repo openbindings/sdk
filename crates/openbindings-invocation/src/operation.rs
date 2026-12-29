@@ -162,8 +162,11 @@ impl<'a, P: CanActOnKind> routing::Routing for LocalView<'a, P> {
     fn candidates(&self, operation: &Self::Operation) -> impl Iterator<Item = Binding> {
         operation.bindings().into_iter()
     }
-    fn supports(&self, binding: &Binding) -> bool {
-        self.1.can_act_on(&binding.source().kind())
+    fn kind(binding: &Binding) -> String {
+        binding.source().kind().into_owned()
+    }
+    fn supports(&self, kind: &str) -> bool {
+        self.1.can_act_on(kind)
     }
 }
 

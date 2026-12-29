@@ -875,7 +875,8 @@ test("delegate checks a named binding against the addressed operation and the in
 });
 
 test("error size refusal precedes reading selection advice", async () => {
-  const base = '{"code":"ERR_BINDING_SELECTION_REQUIRED","data":{"candidates":["echo.b","pair.b"],"more":""}}';
+  const base =
+    '{"code":"ERR_BINDING_SELECTION_REQUIRED","data":{"candidates":["echo.b","pair.b"],"more":""}}';
   for (const size of [256, 257]) {
     const text = base.replace('""', '"' + "x".repeat(size - base.length) + '"');
     equal(utf8Length(text), size, "exact boundary");
@@ -889,7 +890,9 @@ test("error size refusal precedes reading selection advice", async () => {
     );
     equal(
       await transcript(call),
-      size === 256 ? ["error:ERR_FRAME_PROTOCOL"] : ["error:ERR_EXECUTION_FAILED"],
+      size === 256
+        ? ["error:ERR_FRAME_PROTOCOL"]
+        : ["error:ERR_EXECUTION_FAILED"],
       "only an admissible terminal is examined for candidates",
     );
     equal(
@@ -904,6 +907,31 @@ test("selection advice can only offer alternatives for the addressed operation",
   const both = '{"candidates":["pair.b","pair.a"],"extra":9007199254740993}';
   for (const [address, data, valid] of [
     [op("pair"), both, true],
+    // Extensions are opaque, including repeated names. Require a single
+    // candidates member after decoding the name, wherever it appears.
+    [
+      op("pair"),
+      '{"extra":9007199254740993.00,"cand\\u0069dates":[ "pair.b", "pair.a" ],"extr\\u0061":null}',
+      true,
+    ],
+    [
+      op("pair"),
+      '{"other":{"candidates":null},"candidates":["pair.b","pair.a"]}',
+      true,
+    ],
+    [op("pair"), '{"other":{"candidates":["pair.b","pair.a"]}}', false],
+    [
+      op("pair"),
+      '{"candidates":null,"cand\\u0069dates":["pair.b","pair.a"]}',
+      false,
+    ],
+    [op("pair"), '{"candidates":["pair.b","pair.a"],"candidates":null}', false],
+    [
+      op("pair"),
+      '{"candidates":["pair.a","pair.b"],"candidates":["pair.a","pair.b"]}',
+      false,
+    ],
+    [op("pair"), '{"candidates":["pair.a","pair.\\u0061"]}', false],
     [bind("pair.a"), both, false],
     [op("pair", ["pair.a", "pair.b"]), both, false],
     [op("missing"), both, false],
@@ -917,7 +945,10 @@ test("selection advice can only offer alternatives for the addressed operation",
     [op("pair"), "null", false],
   ] as const) {
     const label = JSON.stringify(address) + " " + data;
-    const error = InvocationError.of("ERR_BINDING_SELECTION_REQUIRED", Json.of(data));
+    const error = InvocationError.of(
+      "ERR_BINDING_SELECTION_REQUIRED",
+      Json.of(data),
+    );
     const text = error.toText();
     const { events, finding } = await remoteRun(
       [`{"kind":"error","error":${text}}`],
@@ -948,7 +979,7 @@ test("selection advice can only offer alternatives for the addressed operation",
     const expected = valid ? text : '{"code":"ERR_EXECUTION_FAILED"}';
     for (const preflight of [
       served,
-      async () => ({ kind: "error", text } as const),
+      async () => ({ kind: "error", text }) as const,
     ]) {
       let sends = 0;
       const replies: unknown[] = [];
@@ -964,7 +995,11 @@ test("selection advice can only offer alternatives for the addressed operation",
       const advice = remote.preflight(request(address));
       if (advice.status === "refused") throw new Error(label);
       const response = await advice.value;
-      equal(response.kind === "error" && response.error.toText(), expected, label);
+      equal(
+        response.kind === "error" && response.error.toText(),
+        expected,
+        label,
+      );
       if (preflight === served)
         equal(replies, [{ kind: "error", text: expected }], label);
       equal(sends, 1, "one question to the peer");
@@ -1793,6 +1828,88 @@ test("frames past the size bound are refused before parsing", async () => {
   );
 });
 
+test("a missing operation report requires a name that identifies no operation", async () => {
+  const missing = "ERR_OPERATION_NOT_FOUND";
+  for (const [address, code, valid] of [
+    [op("missing"), missing, true],
+    [op("missing", ["echo.b"]), missing, true],
+    [op("echo"), missing, false],
+    [op("pair"), missing, false],
+    [op("repeat"), missing, false],
+    [op("repeat", ["echo.b"]), missing, false],
+    [op("pair", ["pair.a", "pair.b"]), missing, false],
+    [op("foreign"), missing, false],
+    [bind("echo.b"), missing, false],
+    [bind("missing"), missing, false],
+    [bind("missing"), "ERR_BINDING_NOT_FOUND", true],
+    [op("foreign"), "ERR_BINDING_NOT_FOUND", true],
+    [op("echo"), "app.failed", true],
+  ] as const) {
+    const label = code + " " + JSON.stringify(address);
+    const error = InvocationError.of(code);
+    const text = error.toText();
+    const peer = scripted([`{"kind":"error","error":${text}}`]);
+    const call = invoke(new RemoteOperationInvoker(peer), request(address));
+    equal(
+      await transcript(call),
+      valid ? [`error:${code}`] : ["error:ERR_FRAME_PROTOCOL"],
+      label,
+    );
+    equal(
+      call.control.boundaryFailure(),
+      valid ? undefined : { kind: "frame-protocol", pointer: "/error/code" },
+      label,
+    );
+
+    let calls = 0;
+    let starts = 0;
+    const provider: OperationInvoker = {
+      invoke: () => {
+        starts++;
+        throw new Error("unexpected invocation");
+      },
+      preflight: () => {
+        calls++;
+        return {
+          status: "admitted",
+          value: Promise.resolve({ kind: "error", error } as const),
+        };
+      },
+    };
+    const served = servePreflight(provider, HOST);
+    const expected = valid ? text : '{"code":"ERR_EXECUTION_FAILED"}';
+    for (const preflight of [
+      served,
+      async () => ({ kind: "error", text }) as const,
+    ]) {
+      const replies: unknown[] = [];
+      const remote = new RemoteOperationInvoker({
+        ...scripted([]),
+        preflight: async (input, signal) => {
+          const reply = await preflight(input, signal);
+          replies.push(reply);
+          return reply;
+        },
+      });
+      const advice = remote.preflight(request(address));
+      if (advice.status === "refused") throw new Error(label);
+      const response = await advice.value;
+      equal(
+        response.kind === "error" && response.error.toText(),
+        expected,
+        label,
+      );
+      equal(
+        replies,
+        [{ kind: "error", text: preflight === served ? expected : text }],
+        label,
+      );
+    }
+    equal(calls, 1, label);
+    equal(starts, 0, label);
+  }
+});
+
 test("delegate: an unnamed first error of any code ends before selection; a first success, value or closure must name one", async () => {
   // Each of these follows a selection, which the first frame must name.
   const implied = [
@@ -1828,7 +1945,12 @@ test("delegate: an unnamed first error of any code ends before selection; a firs
     ['{"code":"app.failed","data":null}', "error:app.failed:null"],
   ];
   for (const [error, expected] of preselection) {
-    for (const address of [op("echo"), op("pair")]) {
+    // A missing operation must be asked for by an unresolved name.
+    const addresses =
+      expected === "error:ERR_OPERATION_NOT_FOUND"
+        ? [op("missing"), op("missing", ["echo.b"])]
+        : [op("echo"), op("pair")];
+    for (const address of addresses) {
       const { events, finding } = await remoteRun(
         [`{"kind":"error","error":${error}}`],
         address,

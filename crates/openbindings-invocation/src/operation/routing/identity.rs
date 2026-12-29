@@ -46,6 +46,8 @@ pub(crate) enum Member {
     Belongs,
     Ordered,
     Listed,
+    SoleForKind,
+    FirstForKind,
     Advance,
     Candidate,
     Confirm,
@@ -61,9 +63,11 @@ pub(crate) const MEMBERSHIP: &[(Member, Member, Member)] = {
         (Direct, SameKey, Belongs),
         (SameKey, Confirm, Reject),
         (Belongs, Ordered, Reject),
-        (Ordered, Listed, Confirm),
+        (Ordered, Listed, SoleForKind),
         (Listed, Advance, Reject),
-        (Advance, Candidate, Confirm),
+        (SoleForKind, Confirm, Reject),
+        (FirstForKind, Confirm, Reject),
+        (Advance, Candidate, FirstForKind),
         (Candidate, Advance, Reject),
     ]
 };
@@ -74,14 +78,19 @@ pub(crate) const MEMBERSHIP: &[(Member, Member, Member)] = {
 pub(crate) enum ChoiceFact {
     OperationAddress,
     NoSelection,
+    UnknownName,
     Identified,
     MultipleKeys,
     Distinct,
     AllBelong,
+    WholeKinds,
 }
 
 pub(crate) fn permits_advice(code: &str, ask: impl FnMut(ChoiceFact) -> bool) -> bool {
     use ChoiceFact::*;
+    if code == crate::roles::UNKNOWN {
+        return [OperationAddress, UnknownName].into_iter().all(ask);
+    }
     code != crate::roles::CHOICE
         || [
             OperationAddress,
@@ -90,6 +99,7 @@ pub(crate) fn permits_advice(code: &str, ask: impl FnMut(ChoiceFact) -> bool) ->
             MultipleKeys,
             Distinct,
             AllBelong,
+            WholeKinds,
         ]
         .into_iter()
         .all(ask)
@@ -98,6 +108,16 @@ pub(crate) fn permits_advice(code: &str, ask: impl FnMut(ChoiceFact) -> bool) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_operation_requires_an_unresolved_name() {
+        use crate::roles::UNKNOWN;
+        use ChoiceFact::*;
+        assert!(permits_advice(UNKNOWN, |_| true));
+        for absent in [OperationAddress, UnknownName] {
+            assert!(!permits_advice(UNKNOWN, |fact| fact != absent));
+        }
+    }
 
     #[test]
     fn advice_only_concerns_an_unresolved_choice() {
@@ -113,6 +133,7 @@ mod tests {
             MultipleKeys,
             Distinct,
             AllBelong,
+            WholeKinds,
         ] {
             let mut stopped = false;
             assert!(!permits_advice(CHOICE, |fact| {
@@ -176,6 +197,7 @@ mod tests {
                     (Direct, false),
                     (Belongs, true),
                     (Ordered, false),
+                    (SoleForKind, true),
                 ],
                 Confirm,
             ),
@@ -199,6 +221,7 @@ mod tests {
                     (Advance, true),
                     (Candidate, true),
                     (Advance, false),
+                    (FirstForKind, true),
                 ],
                 Confirm,
             ),

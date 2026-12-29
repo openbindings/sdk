@@ -14,7 +14,7 @@ import {
   type Outcome,
   type ProviderIo,
 } from "./channel.js";
-import { checkJson, isScanFailure, objectMembers } from "./exact-json.js";
+import { checkJson, uniqueMember } from "./exact-json.js";
 import type { BindingRecord, InterfaceView } from "./document.js";
 import {
   forbiddenReport,
@@ -416,6 +416,16 @@ export function consistent(
         );
       case "Ordered":
         return selection !== undefined;
+      case "SoleForKind":
+        return request.interface
+          .operationBindings(record!.operation)
+          .every((b) => b.key === binding || b.kind !== record!.kind);
+      case "FirstForKind":
+        return (
+          selection!.find(
+            (k) => request.interface.binding(k)?.kind === record!.kind,
+          ) === binding
+        );
       case "Listed":
         return selection!.includes(binding);
       case "Advance":
@@ -429,7 +439,7 @@ export function consistent(
   });
 }
 
-/** Inspect just the candidate keys. Relay the original error and exact data. */
+/** Check selection errors against the request. Keep admissible errors and data intact. */
 export function consistentAdvice(
   request: OperationRequest,
   error: InvocationError,
@@ -441,6 +451,11 @@ export function consistentAdvice(
     switch (fact) {
       case "OperationAddress":
         return address.kind === "operation";
+      case "UnknownName":
+        return (
+          address.kind === "operation" &&
+          request.interface.operationIdentifiedBy(address.name) === undefined
+        );
       case "NoSelection":
         return address.kind === "operation" && address.selection === undefined;
       case "Identified":
@@ -449,9 +464,7 @@ export function consistentAdvice(
         return operation !== undefined;
       case "MultipleKeys": {
         if (error.data === undefined) return false;
-        const members = objectMembers(error.data.text);
-        if (isScanFailure(members)) return false;
-        const raw = members.get("candidates");
+        const raw = uniqueMember(error.data.text, "candidates");
         if (raw === undefined || checkJson(raw, "none", 1)) return false;
         const parsed: unknown = JSON.parse(raw);
         if (
@@ -464,6 +477,15 @@ export function consistentAdvice(
       }
       case "Distinct":
         return new Set(keys).size === keys.length;
+      case "WholeKinds": {
+        const reported = new Set(keys);
+        const kinds = new Set(
+          keys.map((k) => request.interface.binding(k)!.kind),
+        );
+        return request.interface
+          .operationBindings(operation!)
+          .every((b) => !kinds.has(b.kind) || reported.has(b.key));
+      }
       case "AllBelong":
         return keys.every(
           (key) => request.interface.binding(key)?.operation === operation,
@@ -519,6 +541,7 @@ export function select(
   const selection = direct ? undefined : address.selection;
   const keys = selection === undefined ? undefined : [...selection];
   const saved: BindingRecord[] = [];
+  const support = new Map<string, boolean>();
   let operation: string | undefined;
   let current: BindingRecord | undefined;
   let candidates: Iterator<BindingRecord> | undefined;
@@ -552,9 +575,12 @@ export function select(
       case "Rewind":
         index = 0;
         break;
-      case "Supports":
-        observed = router.canActOn(current!.kind);
+      case "SupportsKindOnce": {
+        const kind = current!.kind;
+        if (!support.has(kind)) support.set(kind, router.canActOn(kind));
+        observed = support.get(kind)!;
         break;
+      }
       case "Candidates":
         candidates = view.operationBindings(operation!)[Symbol.iterator]();
         break;

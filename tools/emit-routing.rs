@@ -182,24 +182,43 @@ fn responses() {
 }
 
 fn membership() {
-    println!("const choiceChecks = [");
-    let mut checks = Vec::new();
-    assert!(identity::permits_advice(roles::CHOICE, |fact| {
-        checks.push(fact);
-        true
-    }));
-    for fact in checks {
-        assert!(!identity::permits_advice(roles::CHOICE, |f| f != fact));
-        println!(r#"  "{fact:?}","#);
+    for (code, key) in [(roles::CHOICE, "choice"), (roles::UNKNOWN, "unknown")] {
+        let mut checks = Vec::new();
+        assert!(identity::permits_advice(code, |fact| {
+            checks.push(fact);
+            true
+        }));
+        for &fact in &checks {
+            assert!(!identity::permits_advice(code, |f| f != fact));
+        }
+        if checks.len() == 2 {
+            println!(
+                r#"const {key}Checks = ["{:?}", "{:?}"] as const;"#,
+                checks[0], checks[1]
+            );
+        } else {
+            println!("const {key}Checks = [");
+            for fact in checks {
+                println!(r#"  "{fact:?}","#);
+            }
+            println!("] as const;");
+        }
     }
-    println!("] as const;");
-    println!("export function permitsAdvice(");
-    println!("  code: string,");
-    println!("  ask: (fact: (typeof choiceChecks)[number]) => boolean,");
-    println!(") {{");
+    println!("type Fact = (typeof choiceChecks)[number] | (typeof unknownChecks)[number];");
+    println!("export function permitsAdvice(code: string, ask: (fact: Fact) => boolean) {{");
+    println!(
+        "  if (code === {:?}) return unknownChecks.every(ask);",
+        roles::UNKNOWN
+    );
     println!(
         "  return code !== {:?} || choiceChecks.every(ask);",
         roles::CHOICE
+    );
+    println!("}}");
+    println!("export function advicePointer(code: string) {{");
+    println!(
+        r#"  return code === {:?} ? "/error/code" : "/error/data";"#,
+        roles::UNKNOWN
     );
     println!("}}");
     use identity::MEMBERSHIP;

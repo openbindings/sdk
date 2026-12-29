@@ -9,7 +9,9 @@ pub enum Action {
     Advance,
     Belongs,
     Rewind,
-    Supports,
+    /// Ask once per exact kind in this selection, including negative answers.
+    /// Preflight and a later invocation each make their own observations.
+    SupportsKindOnce,
     Candidates,
     Next,
     Save,
@@ -42,10 +44,10 @@ program! {
     Check: Belongs => Validate, Unavailable;
     Restart: Rewind => Scan, Scan;
     Scan: Advance => Probe, Unavailable;
-    Probe: Supports => Pick, Scan;
+    Probe: SupportsKindOnce => Pick, Scan;
     Gather: Candidates => Read, Read;
     Read: Next => Ask, Count;
-    Ask: Supports => Remember, Read;
+    Ask: SupportsKindOnce => Remember, Read;
     Remember: Save => Read, Read;
     Count: Empty => Unavailable, Unique;
     Unique: Single => ReturnOne, Alternatives;

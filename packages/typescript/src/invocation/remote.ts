@@ -39,7 +39,7 @@ import {
   encodeOpenInput,
   FRAME_SLACK,
 } from "./frames.js";
-import { forbiddenReport, responseStep } from "./routing.js";
+import { advicePointer, forbiddenReport, responseStep } from "./routing.js";
 import { utf8Exceeds } from "./json.js";
 import {
   admitOptions,
@@ -335,7 +335,9 @@ async function relay(
             !utf8Exceeds(event.error.toText(), limits.maxErrorBytes) &&
             !consistentAdvice(request, event.error)
           )
-            return protocol(failure("frame-protocol", "/error/data"));
+            return protocol(
+              failure("frame-protocol", advicePointer(event.error.code)),
+            );
           break;
         case "RejectCode":
           return protocol(failure("frame-protocol", "/error/code"));

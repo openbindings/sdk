@@ -73,6 +73,8 @@ interface Open {
 interface ScanOptions {
   readonly duplicates: Duplicates;
   readonly maxDepth: number;
+  /** Read one unique member of an ordinary value without making it an envelope. */
+  readonly member?: { readonly name: string; raw?: string };
   /** Collect the root object's members; the root is then an envelope. */
   readonly members?: Map<string, string>;
   /** Root members whose object values are envelopes too. */
@@ -81,7 +83,7 @@ interface ScanOptions {
 
 function scan(
   text: string,
-  { duplicates, maxDepth, members, envelopes = [] }: ScanOptions,
+  { duplicates, maxDepth, member, members, envelopes = [] }: ScanOptions,
 ): ScanFailure | undefined {
   let i = 0;
   const fail = (reason: ScanFailure["reason"], offset = i): never => {
@@ -199,8 +201,13 @@ function scan(
           if (i !== text.length) fail("syntax");
           return undefined;
         }
-        if (members !== undefined && stack.length === 1 && open.close === 0x7d)
-          members.set(open.key, text.slice(open.at, i));
+        if (stack.length === 1 && open.close === 0x7d) {
+          members?.set(open.key, text.slice(open.at, i));
+          if (member !== undefined && open.key === member.name) {
+            if (member.raw !== undefined) fail("duplicate-member", open.at);
+            member.raw = text.slice(open.at, i);
+          }
+        }
         ws();
         const d = text.charCodeAt(i);
         if (d === 0x2c) {
@@ -226,6 +233,14 @@ export function checkJson(
   maxDepth = MAX_DEPTH,
 ): ScanFailure | undefined {
   return scan(text, { duplicates, maxDepth });
+}
+
+/** The exact value of a single top-level occurrence. Other names may repeat. */
+export function uniqueMember(text: string, name: string): string | undefined {
+  const member: { name: string; raw?: string } = { name };
+  if (scan(text, { duplicates: "none", maxDepth: MAX_DEPTH, member }))
+    return undefined;
+  return member.raw;
 }
 
 /**

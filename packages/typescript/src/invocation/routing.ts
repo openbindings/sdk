@@ -9,10 +9,10 @@ const steps = [
   ["Belongs", 4, 19],
   ["Rewind", 7, 7],
   ["Advance", 8, 19],
-  ["Supports", 15, 7],
+  ["SupportsKindOnce", 15, 7],
   ["Candidates", 10, 10],
   ["Next", 11, 13],
-  ["Supports", 12, 10],
+  ["SupportsKindOnce", 12, 10],
   ["Save", 10, 10],
   ["Empty", 19, 14],
   ["Single", 16, 17],
@@ -70,21 +70,27 @@ const choiceChecks = [
   "MultipleKeys",
   "Distinct",
   "AllBelong",
+  "WholeKinds",
 ] as const;
-export function permitsAdvice(
-  code: string,
-  ask: (fact: (typeof choiceChecks)[number]) => boolean,
-) {
+const unknownChecks = ["OperationAddress", "UnknownName"] as const;
+type Fact = (typeof choiceChecks)[number] | (typeof unknownChecks)[number];
+export function permitsAdvice(code: string, ask: (fact: Fact) => boolean) {
+  if (code === "ERR_OPERATION_NOT_FOUND") return unknownChecks.every(ask);
   return code !== "ERR_BINDING_SELECTION_REQUIRED" || choiceChecks.every(ask);
+}
+export function advicePointer(code: string) {
+  return code === "ERR_OPERATION_NOT_FOUND" ? "/error/code" : "/error/data";
 }
 const membership = {
   Known: ["Direct", "Reject"],
   Direct: ["SameKey", "Belongs"],
   SameKey: ["Confirm", "Reject"],
   Belongs: ["Ordered", "Reject"],
-  Ordered: ["Listed", "Confirm"],
+  Ordered: ["Listed", "SoleForKind"],
   Listed: ["Advance", "Reject"],
-  Advance: ["Candidate", "Confirm"],
+  SoleForKind: ["Confirm", "Reject"],
+  FirstForKind: ["Confirm", "Reject"],
+  Advance: ["Candidate", "FirstForKind"],
   Candidate: ["Advance", "Reject"],
 } as const;
 type Probe = keyof typeof membership;
