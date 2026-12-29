@@ -4,6 +4,7 @@
  */
 import {
   errorOutcome,
+  observeAbort,
   Invocation,
   invocationLimits,
   limitOverrides,
@@ -579,12 +580,14 @@ async function runPreflight(
     error: InvocationError.executionFailed(),
   };
   let answer: PreflightAnswer;
+  let detach: (() => void) | undefined;
   try {
     // A signal that throws here, after admission, is ERR_EXECUTION_FAILED before any provider work.
     if (external?.aborted) return cancelled;
     if (request.interface.binding(request.binding) === undefined)
       return { kind: "error", error: InvocationError.bindingNotFound() };
-    external?.addEventListener("abort", onAbort, { once: true });
+    if (external) detach = observeAbort(external, onAbort);
+    if (local.signal.aborted) return cancelled;
     const abandoned = new Promise<PreflightAnswer>((resolve) => {
       local.signal.addEventListener("abort", () => resolve(cancelled), {
         once: true,
@@ -602,7 +605,7 @@ async function runPreflight(
     answer = failed;
   } finally {
     try {
-      external?.removeEventListener("abort", onAbort);
+      detach?.();
     } catch {
       // As at settlement: the caller's listener is not ours to keep, and the answer stands.
     }

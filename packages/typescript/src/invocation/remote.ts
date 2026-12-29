@@ -6,6 +6,7 @@
  */
 import {
   errorOutcome,
+  observeAbort,
   Invocation,
   limitOverrides,
   type AttemptScope,
@@ -450,10 +451,12 @@ async function remotePreflight(
     }
     local.abort(reason);
   };
+  let detach: (() => void) | undefined;
   try {
     // A signal that throws here, after admission, is ERR_EXECUTION_FAILED before any carrier work.
     if (external?.aborted) return fail(InvocationError.cancelled());
-    external?.addEventListener("abort", onAbort, { once: true });
+    if (external) detach = observeAbort(external, onAbort);
+    if (local.signal.aborted) return fail(InvocationError.cancelled());
     const abandoned = new Promise<"abandoned">((resolve) => {
       local.signal.addEventListener("abort", () => resolve("abandoned"), {
         once: true,
@@ -520,7 +523,7 @@ async function remotePreflight(
     );
   } finally {
     try {
-      external?.removeEventListener("abort", onAbort);
+      detach?.();
     } catch {
       // As at settlement: the caller's listener is not ours to keep, and the answer stands.
     }

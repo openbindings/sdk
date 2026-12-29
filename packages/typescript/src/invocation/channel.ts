@@ -704,20 +704,6 @@ export class Invocation {
       try {
         if (external.aborted) onAbort();
         else {
-          // Preserve normal listener ordering and subscription errors.
-          // A private dependent signal can also notify us if an earlier
-          // listener stops propagation, including across browser realms.
-          let notice: AbortSignal | undefined;
-          if (
-            typeof AbortSignal !== "undefined" &&
-            typeof AbortSignal.any === "function"
-          ) {
-            try {
-              notice = AbortSignal.any([external]);
-            } catch {
-              // Some hosts accept a signal for events but not composition.
-            }
-          }
           refreshAbort = () => {
             try {
               if (external.aborted) onAbort();
@@ -725,13 +711,13 @@ export class Invocation {
               unreadable();
             }
           };
-          a.detach = () => {
-            refreshAbort = undefined;
-            notice?.removeEventListener("abort", onAbort);
-            external.removeEventListener("abort", onAbort);
-          };
-          notice?.addEventListener("abort", onAbort, { once: true });
-          external.addEventListener("abort", onAbort, { once: true });
+          const detach = observeAbort(external, onAbort);
+          if (a.terminal !== undefined) detach();
+          else
+            a.detach = () => {
+              refreshAbort = undefined;
+              detach();
+            };
         }
       } catch {
         unreadable();
@@ -806,4 +792,46 @@ export class Invocation {
 /** A nonempty Unicode scalar string, as every binding key is. */
 function validKey(key: unknown): key is string {
   return typeof key === "string" && key.length > 0 && !hasLoneSurrogate(key);
+}
+
+/** @internal Preserve caller listener order. Also listen on a dependent signal
+ * when available, so another listener stopping propagation cannot hide abort. */
+export function observeAbort(
+  external: AbortSignal,
+  onAbort: () => void,
+): () => void {
+  let notice: AbortSignal | undefined;
+  if (
+    typeof AbortSignal !== "undefined" &&
+    typeof AbortSignal.any === "function"
+  ) {
+    try {
+      notice = AbortSignal.any([external]);
+    } catch {
+      // A host can accept a signal for events without supporting composition.
+    }
+  }
+  const detach = (): void => {
+    try {
+      notice?.removeEventListener("abort", notify);
+    } finally {
+      external.removeEventListener("abort", notify);
+    }
+  };
+  let delivered = false;
+  function notify(): void {
+    if (!delivered) {
+      delivered = true;
+      onAbort();
+    }
+  }
+  try {
+    notice?.addEventListener("abort", notify, { once: true });
+    external.addEventListener("abort", notify, { once: true });
+    if (external.aborted) notify();
+  } catch (error) {
+    detach();
+    throw error;
+  }
+  return detach;
 }
