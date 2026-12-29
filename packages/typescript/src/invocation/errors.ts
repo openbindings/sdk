@@ -7,6 +7,7 @@ import {
   errorEnvelope,
   errorRule,
   uniqueContextMembers,
+  unresolved,
 } from "./routing.js";
 
 /** Local, value-free evidence. It never enters a frame or a portable error. */
@@ -292,7 +293,7 @@ export class InvocationError {
    */
   static selectionRequired(candidates: readonly string[]): InvocationError {
     return new InvocationError(
-      "ERR_BINDING_SELECTION_REQUIRED",
+      unresolved.Ambiguous,
       Json.of(JSON.stringify({ candidates })),
     );
   }

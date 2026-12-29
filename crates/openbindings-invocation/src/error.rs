@@ -3,6 +3,7 @@
 use crate::CarrierErrorKind;
 use crate::boundary::{BoundaryFailure, encode, nested_shape, object, shape, string};
 use crate::carrier::{DIAGNOSTIC_CODES, ErrorRule, error_rule};
+use crate::roles::{Unresolved, unresolved};
 use openbindings::{Binding, JsonLimits, JsonRef, JsonValue};
 use openbindings_context::ContextChallenge;
 use serde::{Serialize, Serializer};
@@ -173,7 +174,7 @@ impl InvocationError {
         };
         match encode(&details, JsonLimits::default()) {
             Ok(data) => Self {
-                code: "ERR_BINDING_SELECTION_REQUIRED".into(),
+                code: unresolved(Unresolved::Ambiguous).into(),
                 data: Some(data),
             },
             Err(_) => Self::execution_failed(),

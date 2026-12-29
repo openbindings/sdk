@@ -175,6 +175,7 @@ fn select<P: CanActOnKind>(
     interface: &ConformantDocument,
     address: &OperationAddress,
 ) -> Result<Binding, InvocationError> {
+    use crate::roles::{Unresolved, unresolved};
     use routing::{Address, Refusal};
     let request = match address {
         OperationAddress::Binding(key) => Address::Binding(key.as_str()),
@@ -184,8 +185,8 @@ fn select<P: CanActOnKind>(
         ),
     };
     routing::route(&LocalView(interface, provider), request).map_err(|why| match why {
-        Refusal::NoBinding => InvocationError::binding_not_found(),
-        Refusal::UnknownOperation => error("ERR_OPERATION_NOT_FOUND"),
+        Refusal::NoBinding => error(unresolved(Unresolved::Missing)),
+        Refusal::UnknownOperation => error(unresolved(Unresolved::Unknown)),
         Refusal::Ambiguous(items) => InvocationError::binding_selection_required(items.into_iter()),
     })
 }

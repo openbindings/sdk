@@ -422,8 +422,18 @@ fn error_codes() {
 }
 
 fn reports() {
-    use roles::{SELECTION_ERRORS, preflight_exclusions};
+    use roles::{SELECTION_ERRORS, Unresolved, preflight_exclusions};
 
+    // Named like the selection program's final steps.
+    println!("export const unresolved = {{");
+    for why in [
+        Unresolved::Unknown,
+        Unresolved::Missing,
+        Unresolved::Ambiguous,
+    ] {
+        println!("  {why:?}: {:?},", roles::unresolved(why));
+    }
+    println!("}} as const;");
     println!("const preflightStops = [");
     for cancelled in [false, true] {
         let codes = [false, true].map(|oversized| {

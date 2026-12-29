@@ -35,7 +35,7 @@ pub(crate) const DIAGNOSTIC_CODES: &[&str] = &[
     "ERR_TRANSPORT_CLOSED",
     "ERR_FRAME_PROTOCOL",
     crate::roles::UNKNOWN,
-    "ERR_BINDING_NOT_FOUND",
+    crate::roles::MISSING,
     crate::roles::CHOICE,
 ];
 

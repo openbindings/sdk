@@ -27,6 +27,7 @@ import {
   step,
   supportAction,
   selectionAllowed,
+  unresolved,
 } from "./routing.js";
 import {
   Context,
@@ -651,9 +652,8 @@ export function select(
       case "Ambiguous":
         return InvocationError.selectionRequired(saved.map((b) => b.key));
       case "Unknown":
-        return InvocationError.operationNotFound();
       case "Missing":
-        return InvocationError.bindingNotFound();
+        return InvocationError.of(unresolved[action]);
       default: {
         const unknown: never = action;
         throw new Error(String(unknown));
@@ -701,7 +701,7 @@ function attempt(
       // Selection failures belong to the invocation and are not provider codes.
       if (resolved instanceof InvocationError) return errorOutcome(resolved);
       if (resolved.interface.binding(resolved.binding) === undefined)
-        return errorOutcome(InvocationError.bindingNotFound());
+        return errorOutcome(InvocationError.of(unresolved.Missing));
       // The view and the provider are host objects. Either lookup can
       // synchronously cancel this call. Respect the already settled result
       // before entering the next host callback.
@@ -765,7 +765,7 @@ async function runPreflight(
     if (request instanceof InvocationError)
       return { kind: "error", error: request };
     if (request.interface.binding(request.binding) === undefined)
-      return { kind: "error", error: InvocationError.bindingNotFound() };
+      return { kind: "error", error: InvocationError.of(unresolved.Missing) };
     lifetime.listen();
     if (lifetime.signal.aborted) return cancelled;
     // Read once: later checks never re-read a provider getter.

@@ -4,6 +4,7 @@ use crate::{
     InvocationError, InvocationLimits, ProviderIo,
     boundary::refused,
     channel::{Shared, terminal::Refusal},
+    roles::{Unresolved, unresolved},
 };
 use std::{
     future::{Future, poll_fn},
@@ -76,7 +77,7 @@ pub(crate) fn require_binding(request: &BindingRequest) -> Result<(), Invocation
     if request.interface.binding(&request.binding).is_some() {
         Ok(())
     } else {
-        Err(InvocationError::binding_not_found())
+        Err(error(unresolved(Unresolved::Missing)))
     }
 }
 pub(crate) fn error(code: &str) -> InvocationError {

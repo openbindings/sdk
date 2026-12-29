@@ -220,6 +220,11 @@ const diagnosticCodes = new Set([
 export function diagnosticCode(code: string) {
   return diagnosticCodes.has(code) ? code : "<redacted>";
 }
+export const unresolved = {
+  Unknown: "ERR_OPERATION_NOT_FOUND",
+  Missing: "ERR_BINDING_NOT_FOUND",
+  Ambiguous: "ERR_BINDING_SELECTION_REQUIRED",
+} as const;
 const preflightStops = [
   [undefined, "ERR_EXECUTION_FAILED"],
   ["ERR_CANCELLED", "ERR_CANCELLED"],
