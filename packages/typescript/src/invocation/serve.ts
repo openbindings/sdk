@@ -161,13 +161,10 @@ export async function serveOperationInvoker(
     if (signal.aborted) stop();
     return lifetime.signal.aborted;
   };
-  const read: Read = async () => {
-    if (gone()) return undefined;
-    const frame = await unlessAborted(lifetime.signal, undefined, () =>
-      end.read(),
-    );
-    return gone() ? undefined : frame;
-  };
+  const read: Read = () =>
+    gone()
+      ? Promise.resolve(undefined)
+      : unlessAborted(lifetime.signal, undefined, () => end.read());
   const write: Write = async (frame) => {
     if (gone()) return "closed";
     try {
@@ -255,17 +252,17 @@ async function relay(
       try {
         text = await read();
       } catch {
-        // The carrier failed to deliver input: transport loss, which is not the caller's cancellation.
+        if (lost.aborted) return call.control.cancel();
+        // A read failure on a live exchange indicates transport loss.
         return fail(InvocationError.transportClosed());
       }
       // After settlement no further frame is acted on, and reading stops.
       if (call.control.outcome() !== undefined) return;
+      if (lost.aborted) return call.control.cancel();
       if (text === undefined) {
-        // An aborted exchange is cancellation (FrameServerEnd.signal).
-        if (lost.aborted) call.control.cancel();
         // Undefined is no evidence that the caller finished: a dead peer's connection can end like a finished
         // one, and a carrier that saw the caller finish returned a close frame. After either closure it says nothing.
-        else if (!call.input.isClosed) fail(InvocationError.transportClosed());
+        if (!call.input.isClosed) fail(InvocationError.transportClosed());
         return;
       }
       if (
@@ -297,6 +294,9 @@ async function relay(
 
   try {
     for (;;) {
+      // The connection may have gone away during a pending write. Reading
+      // another output would allow the provider to resume doing work.
+      if (lost.aborted) return;
       const next = await call.output.next();
       if (next === undefined) return;
       const event =
