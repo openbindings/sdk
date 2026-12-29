@@ -193,20 +193,22 @@ async function relay(
     if (result === "accepted") evidence.written++;
     else evidence.unwritten++;
   };
-  // Install settlement before the connector sees the signal. A listener
-  // installed by the connector may stop propagation of the abort event.
+  // A connector may stop propagation even during event capture. Notify
+  // it on its own signal, keeping the attempt's settlement private.
+  const connection = new AbortController();
   let releaseConnected: (() => void) | undefined;
   signal.addEventListener(
     "abort",
     () => {
       seal();
+      connection.abort(signal.reason);
       releaseConnected?.();
     },
     { once: true },
   );
   let carrier: FrameCarrier;
   try {
-    carrier = await connect(signal);
+    carrier = await connect(connection.signal);
   } catch (cause) {
     io.reportDiagnostic(cause);
     return lost();
