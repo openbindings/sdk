@@ -79,6 +79,15 @@ export function permitsReported(ask: (probe: Probe) => boolean) {
   }
   return next === "Confirm";
 }
+const deliveries = [
+  ["Wait", "InputClosed"],
+  ["Output", "InputClosed"],
+  ["Terminal", "Terminal"],
+  ["Output", "Output"],
+] as const;
+export function delivery(settled: boolean, value: boolean, due: boolean) {
+  return deliveries[2 * Number(settled) + Number(value)][Number(due)];
+}
 const forbidden = [
   new Set<string>([]),
   new Set<string>(["CONTEXT_REQUIRED"]),

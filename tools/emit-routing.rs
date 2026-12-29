@@ -202,6 +202,17 @@ fn membership() {
 }
 
 fn terminals() {
+    println!("const deliveries = [");
+    for settled in [false, true] {
+        for value in [false, true] {
+            let pair = [false, true].map(|due| terminal::delivery(settled, value, due));
+            println!(r#"  ["{:?}", "{:?}"],"#, pair[0], pair[1]);
+        }
+    }
+    println!("] as const;");
+    println!("export function delivery(settled: boolean, value: boolean, due: boolean) {{");
+    println!("  return deliveries[2 * Number(settled) + Number(value)][Number(due)];");
+    println!("}}");
     println!("const forbidden = [");
     for emitted in [false, true] {
         let codes = terminal::forbidden_challenges(emitted);

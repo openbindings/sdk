@@ -55,3 +55,26 @@ mod tests {
         }
     }
 }
+
+/// A provider can decline further input and continue producing output.
+/// A pending notice keeps its position until settlement suppresses it.
+/// It never consumes output capacity or counts as a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Delivery {
+    InputClosed,
+    Output,
+    Terminal,
+    Wait,
+}
+
+pub(crate) fn delivery(settled: bool, value: bool, notice_due: bool) -> Delivery {
+    if notice_due && !settled {
+        Delivery::InputClosed
+    } else if value {
+        Delivery::Output
+    } else if settled {
+        Delivery::Terminal
+    } else {
+        Delivery::Wait
+    }
+}
