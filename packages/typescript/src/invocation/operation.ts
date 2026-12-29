@@ -414,19 +414,25 @@ export function select(
 ): { readonly binding: string } | InvocationError {
   if (address.kind === "binding") {
     // Explicit addressing bypasses binding selection and routing knowledge.
-    return view.binding(address.binding) !== undefined
-      ? { binding: address.binding }
+    const binding = address.binding;
+    return view.binding(binding) !== undefined
+      ? { binding }
       : InvocationError.bindingNotFound();
   }
-  const operation = view.operationIdentifiedBy(address.name);
+  // Both lookup and support callbacks can select again using the caller's
+  // array. Check and choose from the same keys even if that array is reused.
+  const { name, selection } = address;
+  const keys =
+    selection === undefined ? undefined : Object.freeze([...selection]);
+  const operation = view.operationIdentifiedBy(name);
   if (operation === undefined) return InvocationError.operationNotFound();
-  if (address.selection !== undefined) {
+  if (keys !== undefined) {
     // Admit the entire list before any support query or prefix choice.
-    for (const key of address.selection) {
+    for (const key of keys) {
       if (view.binding(key)?.operation !== operation)
         return InvocationError.bindingNotFound();
     }
-    const chosen = address.selection.find((key) =>
+    const chosen = keys.find((key) =>
       router.canActOn(view.binding(key)?.kind ?? ""),
     );
     return chosen !== undefined
@@ -610,7 +616,8 @@ export class DefaultOperationInvoker implements OperationInvoker {
 
   /**
    * Select without context, schema work or provider work other than canActOn.
-   * The request is used as given: unlike invoke and preflight, this admits nothing.
+   * Capture the address before consulting the view or provider. Unlike
+   * invoke and preflight, this performs no request admission.
    */
   select(request: OperationRequest):
     | {

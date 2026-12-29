@@ -1,5 +1,6 @@
 /** Lifecycle, carrier and frame cases that need a specific lane or a scripted peer. */
 import {
+  admitInterface,
   checkJson,
   CLOSE_FRAME,
   COMPLETE,
@@ -2357,6 +2358,112 @@ function lateReader(): {
   };
   return { provider, seen };
 }
+
+test("selection: the key checked is the key returned, including through getters", () => {
+  const { invoker } = local();
+  let explicit = 0;
+  let ordered = 0;
+  let item = 0;
+  const keys = ["pair.a"];
+  Object.defineProperty(keys, 0, {
+    get: () => (++item === 1 ? "pair.a" : "null.b"),
+  });
+  const direct = invoker.select(
+    request({
+      kind: "binding",
+      get binding() {
+        return ++explicit === 1 ? "echo.b" : "null.b";
+      },
+    }),
+  );
+  const chosen = invoker.select(
+    request({
+      kind: "operation",
+      name: "pair",
+      get selection() {
+        return ++ordered === 1 ? keys : ["null.b"];
+      },
+    }),
+  );
+  equal(
+    [direct, chosen, explicit, ordered, item],
+    [{ binding: "echo.b" }, { binding: "pair.a" }, 1, 1, 1],
+    "read each key once",
+  );
+});
+
+test("selection: capture the list before lookup and check the entire tail before support", () => {
+  const keys = ["pair.a", "pair.b"];
+  let queries = 0;
+  const invoker = new DefaultOperationInvoker({
+    ...lateReader().provider,
+    canActOn() {
+      queries++;
+      return true;
+    },
+  });
+  const chosen = invoker.select({
+    ...request(op("pair", keys)),
+    interface: {
+      ...VIEW,
+      operationIdentifiedBy(name) {
+        keys.reverse();
+        return VIEW.operationIdentifiedBy(name);
+      },
+    },
+  });
+  equal(chosen, { binding: "pair.a" }, "original order");
+  for (const tail of ["null.b", "missing"]) {
+    const error = invoker.select(request(op("pair", ["pair.a", tail])));
+    assert(error instanceof InvocationError, "invalid tail");
+    equal(error.code, "ERR_BINDING_NOT_FOUND", tail);
+  }
+  equal(queries, 1, "only the valid first call queried support");
+});
+
+test("selection: a nested choice may reuse the caller's array without changing the outer choice", async () => {
+  const view = admitInterface(`{
+    "openbindings":"0.2.0","operations":{"one":{},"two":{}},
+    "sources":{"x":{"kind":"X"},"y":{"kind":"Y"}},
+    "bindings":{"a":{"operation":"one","source":"x"},
+                "b":{"operation":"one","source":"y"},
+                "c":{"operation":"two","source":"y"}}}`);
+  assert(!isBoundaryFailure(view), "test view");
+  const keys = ["a", "b"];
+  const { provider, seen } = lateReader();
+  const invoker = new DefaultOperationInvoker({
+    ...provider,
+    canActOn(kind) {
+      if (kind === "Y") return true;
+      keys.splice(0, keys.length, "c", "c");
+      const inner = invoker.select({
+        ...request(op("two", keys)),
+        interface: view,
+      });
+      equal(inner, { binding: "c" }, "nested choice");
+      return false;
+    },
+  });
+  const outer = { ...request(op("one", keys)), interface: view };
+  equal(invoker.select(outer), { binding: "b" }, "outer choice");
+  keys.splice(0, keys.length, "a", "b");
+  const advisory = invoker.preflight(outer);
+  assert(advisory.status === "admitted", "preflight admitted");
+  const answer = await advisory.value;
+  assert(
+    answer.kind === "answer" && answer.binding === "b",
+    "preflight choice",
+  );
+  keys.splice(0, keys.length, "a", "b");
+  const call = invoker.invoke(outer);
+  assert(call.status === "admitted", "call admitted");
+  equal((await call.value.output.next())?.binding, "b", "invocation choice");
+  equal(
+    seen,
+    ["b:no context", "b:no context"],
+    "only the selected provider calls",
+  );
+});
 
 test("admission: throwing or null limits are refused, never thrown, by every invoker and before any work", () => {
   const throwingMember: Partial<InvocationLimits> = {
