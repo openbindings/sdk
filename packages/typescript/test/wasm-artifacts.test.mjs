@@ -34,7 +34,11 @@ test("build record includes nested modules and rejects missing or altered snippe
     await cp(path.join(repository, name), destination);
   }
   const fixturePackage = path.join(fixture, "packages/typescript");
-  for (const name of ["scripts", "src/wasm-module.d.ts"])
+  for (const name of [
+    "scripts",
+    "src/wasm-module.d.ts",
+    "src/invocation/routing.ts",
+  ])
     await cp(path.join(packageRoot, name), path.join(fixturePackage, name), {
       recursive: true,
     });
@@ -68,4 +72,15 @@ test("build record includes nested modules and rejects missing or altered snippe
     assert.match(altered.stderr, /Generated Wasm artifact changed/);
     await writeFile(snippet, bytes);
   }
+  const program = path.join(fixturePackage, "src/invocation/routing.ts");
+  const original = await readFile(program);
+  await writeFile(
+    program,
+    Buffer.concat([original, Buffer.from("\n// stale\n")]),
+  );
+  const stale = check();
+  assert.notEqual(stale.status, 0);
+  assert.match(stale.stderr, /Invocation routing changed/);
+  await writeFile(program, original);
+  assert.equal(check().status, 0, "the restored program is accepted");
 });

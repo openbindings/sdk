@@ -23,3 +23,5 @@
 # The fuzz seed test replays these inputs byte for byte, and the carriers target
 # picks its decoder from the first byte, which can be a line feed.
 /fuzz/corpus/** -text
+# The TypeScript selection program must match Rust's byte-for-byte on every host.
+/packages/typescript/src/invocation/routing.ts -text
