@@ -270,6 +270,11 @@ impl Serialize for InvocationError {
 mod candidate_probe {
     use super::*;
     #[test]
+    fn a_missing_binding_has_the_shared_code() {
+        let error = InvocationError::binding_not_found();
+        assert_eq!(error.code(), unresolved(Unresolved::Missing));
+    }
+    #[test]
     fn a_choice_beyond_the_default_input_limits_stays_complete() {
         let count = JsonLimits::default().max_nodes + 1;
         let error = InvocationError::binding_selection_required(std::iter::repeat_n("b", count));

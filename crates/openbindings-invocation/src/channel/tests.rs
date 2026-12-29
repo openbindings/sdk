@@ -285,14 +285,22 @@ fn a_local_write_refusal_does_not_notify_the_caller_or_provider() {
 
 #[test]
 fn an_empty_key_names_no_binding() {
-    for (key, named) in [("b", Some("b")), ("", None)] {
+    // An empty key after a real one keeps the real one.
+    for (keys, named) in [
+        (&["b"][..], Some("b")),
+        (&[""], None),
+        (&["b", ""], Some("b")),
+        (&["a", "b"], Some("b")),
+    ] {
         let call = Invocation::new(
             InvocationLimits::default(),
             CancellationToken::new(),
             |_, _| async { Ok(()) },
         )
-        .unwrap()
-        .with_selected_binding(key.into());
+        .unwrap();
+        let call = keys
+            .iter()
+            .fold(call, |call, key| call.with_selected_binding((*key).into()));
         let (_input, mut output) = call.split();
         let Poll::Ready(Some(frame)) = poll(pin!(output.next_frame())) else {
             panic!("a completed attempt has a frame");

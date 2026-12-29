@@ -402,7 +402,7 @@ impl<F: Future<Output = Outcome>> Invocation<F> {
     }
     /// Name the binding a third-party operation invoker selected for this attempt.
     /// The key is delivered once, on the first output frame. An empty string is
-    /// no binding key and names nothing.
+    /// no binding key: it is ignored and keeps a key named before.
     pub fn with_selected_binding(mut self, binding: String) -> Self {
         if !binding.is_empty() {
             self.output.selected_binding = Some(binding);

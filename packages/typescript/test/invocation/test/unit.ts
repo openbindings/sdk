@@ -27,6 +27,7 @@ import {
   serveOperationInvoker,
   servePreflight,
   unlessAborted,
+  unresolved,
   utf8Length,
   type Admission,
   type BindingInvoker,
@@ -5128,6 +5129,11 @@ test("challenge diagnostics identify the first invalid member after checking the
   const result = ContextChallenge.parse(Json.of(text));
   assert(!isBoundaryFailure(result), "preserved schema");
   equal(result.value.text, text, "no numeric conversion");
+});
+
+test("the resolution error constructors use the shared codes", () => {
+  equal(InvocationError.operationNotFound().code, unresolved.Unknown);
+  equal(InvocationError.bindingNotFound().code, unresolved.Missing);
 });
 
 test("frame members belong to the declared direction and event", () => {
