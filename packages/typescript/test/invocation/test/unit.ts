@@ -874,6 +874,50 @@ test("delegate checks a named binding against the addressed operation and the in
   );
 });
 
+test("a reported binding must be possible for the entire ordered selection", async () => {
+  for (const [keys, valid] of [
+    [["echo.b", "missing"], false],
+    [["missing", "echo.b"], false],
+    [["echo.b", "null.b"], false],
+    [["null.b", "echo.b"], false],
+    [["echo.b", "echo.b"], true],
+    [["echo.b"], true],
+  ] as const) {
+    const address = op("repeat", [...keys]);
+    const label = keys.join(",");
+    const { events, finding } = await remoteRun(
+      ['{"kind":"complete","binding":"echo.b"}'],
+      address,
+    );
+    equal(
+      events,
+      valid ? ["binding:echo.b", "complete"] : ["error:ERR_FRAME_PROTOCOL"],
+      label,
+    );
+    equal(finding, valid ? undefined : "frame-protocol", label);
+    let attempts = 0;
+    const remote = new RemoteOperationInvoker({
+      ...scripted([]),
+      preflight: async () => {
+        attempts++;
+        return {
+          kind: "result",
+          text: '{"binding":"echo.b","challenge":null}',
+        };
+      },
+    });
+    const advice = remote.preflight(request(address));
+    if (advice.status === "refused") throw new Error(label);
+    const answer = await advice.value;
+    equal(attempts, 1, label);
+    equal(
+      answer.kind === "error" ? answer.error.code : answer.binding,
+      valid ? "echo.b" : "ERR_EXECUTION_FAILED",
+      label,
+    );
+  }
+});
+
 test("remote preflight checks the answered binding and classifies carrier failures", async () => {
   const answer = async (preflight: PreflightCarrier): Promise<string> => {
     const invoker = new RemoteOperationInvoker({
