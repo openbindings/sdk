@@ -336,3 +336,76 @@ fn epoch_entry_waker_panic_clears_active_flag() {
         "epoch never constructed before external wake callback"
     );
 }
+
+#[test]
+fn the_parent_token_does_not_retain_a_released_attempt() {
+    let external = CancellationToken::new();
+    for mode in ["unread", "active", "cancelled", "completed"] {
+        let starts = Cell::new(0);
+        let call = Invocation::new(InvocationLimits::default(), external.clone(), |io, _| {
+            starts.set(starts.get() + 1);
+            async move {
+                if mode != "completed" {
+                    pending::<()>().await;
+                }
+                drop(io);
+                Ok(())
+            }
+        })
+        .unwrap();
+        let weak = Arc::downgrade(&call.output.shared);
+        let (input, mut output) = call.split();
+        match mode {
+            "unread" => {}
+            "active" => assert!(poll(pin!(output.next())).is_pending()),
+            "cancelled" => output.control().cancel(),
+            "completed" => assert!(matches!(
+                poll(pin!(output.next())),
+                Poll::Ready(Some(OutputEvent::Complete))
+            )),
+            _ => unreachable!(),
+        }
+        drop(output);
+        assert!(input.is_closed());
+        drop(input);
+        assert!(weak.upgrade().is_none(), "parent retained {mode}");
+        assert_eq!(
+            starts.get(),
+            usize::from(matches!(mode, "active" | "completed"))
+        );
+        assert!(!external.is_cancelled());
+    }
+}
+
+#[test]
+fn external_cancellation_leaves_an_active_committed_prefix_to_drain() {
+    let external = CancellationToken::new();
+    let call = Invocation::new(
+        InvocationLimits {
+            output_capacity: 2,
+            ..Default::default()
+        },
+        external.clone(),
+        |mut io, _| async move {
+            for value in ["1", "2", "3"] {
+                io.send(json(value)).await?;
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    let (mut input, mut output) = call.split();
+    input.close();
+    assert!(
+        matches!(poll(pin!(output.next())), Poll::Ready(Some(OutputEvent::Output(v))) if v.text() == "1")
+    );
+    assert!(output.control().outcome().is_none());
+    external.cancel();
+    assert!(
+        matches!(poll(pin!(output.next())), Poll::Ready(Some(OutputEvent::Output(v))) if v.text() == "2")
+    );
+    assert!(
+        matches!(poll(pin!(output.next())), Poll::Ready(Some(OutputEvent::Error(e))) if e.code() == "ERR_CANCELLED")
+    );
+    assert!(matches!(poll(pin!(output.next())), Poll::Ready(None)));
+}

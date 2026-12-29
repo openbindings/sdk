@@ -862,3 +862,36 @@ async fn dropped_and_cancelled_attempts_preserve_live_siblings_and_other_parents
     drop(c);
     assert_eq!(provider.live.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn an_external_stop_wakes_a_blocked_binding_sender_without_starting_work() {
+    let provider = Fixture::new(Mode::Park);
+    let parent = cancel();
+    let abandoned = provider.invoke(request(), parent.clone()).unwrap();
+    let sibling = provider.invoke(request(), parent.clone()).unwrap();
+    drop(abandoned);
+    let control = sibling.control();
+    assert!(control.outcome().is_none());
+    assert!(!parent.is_cancelled());
+    let (mut input, mut output) = sibling.split();
+    input.send(json("1")).await.unwrap();
+    let counter = Arc::new(Counter::default());
+    let waker = Waker::from(counter.clone());
+    {
+        let mut blocked = pin!(input.send(json("2")));
+        assert!(
+            blocked
+                .as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        let before = counter.0.load(Ordering::SeqCst);
+        parent.cancel();
+        assert!(counter.0.load(Ordering::SeqCst) > before);
+        assert_eq!(poll(blocked.as_mut()), Poll::Ready(Err(WriteError::Closed)));
+    }
+    assert_eq!(control.undelivered_inputs(), Some(1));
+    assert_eq!(code(output.next().await), "ERR_CANCELLED");
+    assert!(output.next().await.is_none());
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+}
