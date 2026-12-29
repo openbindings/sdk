@@ -252,6 +252,19 @@ export function objectMembers(
   return members;
 }
 
+/** Scan a closed envelope with unique outer names. Its values remain opaque. */
+export function closedMembers(
+  text: string,
+  rule: { readonly closed: readonly string[] },
+): Map<string, string> | undefined {
+  const members = objectMembers(text);
+  if (isScanFailure(members)) return undefined;
+  for (const name of members.keys()) {
+    if (!rule.closed.includes(name)) return undefined;
+  }
+  return members;
+}
+
 /** A scanned JSON text without its surrounding JSON whitespace: the exact token text, as the SDK reports it. */
 export function tokenText(text: string): string {
   let start = 0;

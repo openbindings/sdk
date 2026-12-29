@@ -2,9 +2,15 @@ import {
   checkJson,
   isScanFailure,
   kindOf,
+  closedMembers,
   objectMembers,
 } from "./exact-json.js";
 import { Json, scannedJson } from "./json.js";
+import {
+  challengeErrors,
+  challengeEnvelope,
+  uniqueContextMembers,
+} from "./routing.js";
 
 /** Local, value-free evidence. It never enters a frame or a portable error. */
 export type BoundaryFailureKind =
@@ -63,6 +69,22 @@ export function hasLoneSurrogate(value: string): boolean {
   return LONE_SURROGATE.test(value);
 }
 
+// Only classify the already scanned token. An empty JSON string has
+// exactly one spelling, and member values exclude outer whitespace.
+function challengeFact(
+  field: string | undefined,
+): keyof typeof challengeErrors {
+  if (field === undefined) return "Missing";
+  switch (kindOf(field)) {
+    case "object":
+      return "Object";
+    case "string":
+      return field === '""' ? "EmptyString" : "Text";
+    default:
+      return "Other";
+  }
+}
+
 /** The shared `{message, schema}` challenge. Neither a trust verdict nor permission to disclose. */
 export class ContextChallenge {
   readonly #genuine = true;
@@ -89,20 +111,14 @@ export class ContextChallenge {
    */
   static parse(value: Json): ContextChallenge | BoundaryFailure {
     if (!Json.is(value)) return failure("invalid-carrier", "/data");
-    const members = objectMembers(value.text);
-    if (isScanFailure(members)) return failure("invalid-carrier", "/data");
-    for (const name of members.keys()) {
-      if (name !== "message" && name !== "schema")
-        return failure("invalid-carrier", "/data");
-    }
-    const message = members.get("message");
-    const schema = members.get("schema");
-    if (message === undefined || kindOf(message) !== "string")
-      return failure("invalid-carrier", "/data/message");
-    if (schema === undefined || kindOf(schema) !== "object")
-      return failure("invalid-carrier", "/data/schema");
-    const text = JSON.parse(message) as string;
-    if (text.length === 0) return failure("invalid-carrier", "/data/message");
+    const members = closedMembers(value.text, challengeEnvelope);
+    if (!members) return failure("invalid-carrier", "/data");
+    const [message, schema] = challengeEnvelope.closed;
+    const raw = members.get(message);
+    const pointer =
+      challengeErrors[challengeFact(raw)][challengeFact(members.get(schema))];
+    if (pointer !== null) return failure("invalid-carrier", "/data" + pointer);
+    const text = JSON.parse(raw!) as string;
     return new ContextChallenge(value, text);
   }
 
@@ -139,7 +155,7 @@ export class Context {
   static parse(value: Json): Context | BoundaryFailure {
     if (!Json.is(value) || value.kind !== "object")
       return failure("invalid-request", "/context");
-    if (checkJson(value.text, "all") !== undefined)
+    if (uniqueContextMembers && checkJson(value.text, "all") !== undefined)
       return failure("invalid-request", "/context");
     return new Context(value);
   }

@@ -85,3 +85,42 @@ const excluded = {
 export function forbiddenReport(role: keyof typeof excluded, code: string) {
   return excluded[role].has(code);
 }
+export const uniqueContextMembers = true;
+export const challengeEnvelope = { closed: ["message", "schema"] } as const;
+export const challengeErrors = {
+  Missing: {
+    Missing: "/message",
+    EmptyString: "/message",
+    Text: "/message",
+    Object: "/message",
+    Other: "/message",
+  },
+  EmptyString: {
+    Missing: "/message",
+    EmptyString: "/message",
+    Text: "/message",
+    Object: "/message",
+    Other: "/message",
+  },
+  Text: {
+    Missing: "/schema",
+    EmptyString: "/schema",
+    Text: "/schema",
+    Object: null,
+    Other: "/schema",
+  },
+  Object: {
+    Missing: "/message",
+    EmptyString: "/message",
+    Text: "/message",
+    Object: "/message",
+    Other: "/message",
+  },
+  Other: {
+    Missing: "/message",
+    EmptyString: "/message",
+    Text: "/message",
+    Object: "/message",
+    Other: "/message",
+  },
+} as const;
