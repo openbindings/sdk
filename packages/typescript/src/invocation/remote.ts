@@ -175,13 +175,6 @@ async function relay(
     scope.recordFinding(failure("outer-transport-loss"));
     return errorOutcome(InvocationError.transportClosed());
   };
-  let carrier: FrameCarrier;
-  try {
-    carrier = await connect(signal);
-  } catch (cause) {
-    io.reportDiagnostic(cause);
-    return lost();
-  }
   const evidence: RemoteInputEvidence = {
     kind: "remote-input-evidence",
     written: 0,
@@ -200,15 +193,33 @@ async function relay(
     if (result === "accepted") evidence.written++;
     else evidence.unwritten++;
   };
+  // Install settlement before the connector sees the signal. A listener
+  // installed by the connector may stop propagation of the abort event.
+  let releaseConnected: (() => void) | undefined;
+  signal.addEventListener(
+    "abort",
+    () => {
+      seal();
+      releaseConnected?.();
+    },
+    { once: true },
+  );
+  let carrier: FrameCarrier;
+  try {
+    carrier = await connect(signal);
+  } catch (cause) {
+    io.reportDiagnostic(cause);
+    return lost();
+  }
   io.reportDiagnostic(evidence);
-  // `signal` aborts exactly when the attempt settles: the evidence is fixed from then on.
-  if (signal.aborted) seal();
-  else signal.addEventListener("abort", seal, { once: true });
-  // One controller bounds the exchange. Local settlement or cancellation, an outer
+  // The carrier and our pending waits have separate signals so a carrier
+  // listener cannot prevent the waits from finishing. Local settlement or cancellation, an outer
   // failure and this hop's own terminal all end it; there is no cancel frame.
   const exchange = new AbortController();
+  const waits = new AbortController();
   const release = (): void => {
     if (exchange.signal.aborted) return;
+    waits.abort();
     exchange.abort();
     try {
       carrier.abort();
@@ -217,21 +228,20 @@ async function relay(
     }
   };
   if (signal.aborted) {
+    seal();
     release();
     return errorOutcome(InvocationError.cancelled());
   }
-  signal.addEventListener("abort", release, { once: true });
+  releaseConnected = release;
   // Nothing reaches the carrier once this hop released it, and no write or read outlives the
   // release, even when a carrier honors neither the signal nor abort(). Each wait subscribes
   // to the release on its own and unsubscribes when it settles, so nothing accumulates per frame.
   const write: Write = (frame) =>
-    unlessAborted(exchange.signal, "closed" as const, () =>
+    unlessAborted(waits.signal, "closed" as const, () =>
       carrier.write(frame, exchange.signal),
     );
   const read = (): Promise<string | undefined> =>
-    unlessAborted(exchange.signal, undefined, () =>
-      carrier.read(exchange.signal),
-    );
+    unlessAborted(waits.signal, undefined, () => carrier.read(exchange.signal));
   const fail = (cause: unknown): void => {
     // Rejections after settlement or release are expected and carry no evidence.
     if (exchange.signal.aborted) return;
@@ -313,7 +323,7 @@ async function relay(
     fail(cause);
     return lost();
   } finally {
-    signal.removeEventListener("abort", release);
+    releaseConnected = undefined;
     release();
   }
 }
