@@ -63,7 +63,10 @@ impl<P: CanActOnKind> DefaultOperationInvoker<P> {
     /// Returns invocation's resolution terminals: `ERR_OPERATION_NOT_FOUND`,
     /// `ERR_BINDING_NOT_FOUND` or `ERR_BINDING_SELECTION_REQUIRED`. Every ordered
     /// selection key is checked before any support query. Explicit bindings
-    /// bypass binding selection.
+    /// bypass binding selection. An ambiguous choice lists every candidate. If
+    /// that list exceeds the default JSON limits, encode the error with
+    /// [`InvocationError::to_json_with_limits`]. Invocation and preflight also
+    /// apply [`InvocationLimits::max_error_bytes`] to it.
     /// This method does not admit the address: an empty ordered list or an empty
     /// key in that list returns `ERR_BINDING_NOT_FOUND`. Invocation and preflight instead
     /// reject those malformed lists with a [`BoundaryFailure`].

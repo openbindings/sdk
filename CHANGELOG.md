@@ -11,9 +11,11 @@
   entry for invocation, `./invocation`, and it includes no provider for any kind,
   such as OpenAPI or Usage, and no transport.
 
-- Rust: an ambiguous operation always reports every candidate binding, however
-  many there are. A list beyond the default JSON input limits became
-  `ERR_EXECUTION_FAILED` before. TypeScript already listed them all.
+- Rust: `DefaultOperationInvoker::select` lists every candidate of an ambiguous
+  operation, as in TypeScript. A list beyond the default JSON input limits became
+  `ERR_EXECUTION_FAILED` before. It now needs `to_json_with_limits` to encode.
+  A call or preflight in either language still ends with `ERR_EXECUTION_FAILED`
+  when the encoded error exceeds the error limit, 64 KiB by default.
 
 - Rust: `Invocation::with_selected_binding` ignores an empty string, which is no
   binding key. The first frame named an empty binding before. TypeScript already

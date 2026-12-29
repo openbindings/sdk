@@ -837,7 +837,8 @@ export class DefaultOperationInvoker implements OperationInvoker {
   /**
    * Select without context, schema work or provider work other than canActOn.
    * Capture the address before consulting the view or provider. Unlike
-   * invoke and preflight, this performs no request admission.
+   * invoke and preflight, this performs no request admission, and an ambiguous
+   * choice lists every candidate however long the list, past `maxErrorBytes`.
    */
   select(request: OperationRequest):
     | {
