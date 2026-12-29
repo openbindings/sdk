@@ -2,6 +2,7 @@
 //! exchange exact values with the caller.
 pub(crate) mod driver;
 mod signal;
+mod terminal;
 #[cfg(test)]
 mod tests;
 use self::signal::{Signal, Waiter};
@@ -221,12 +222,9 @@ impl Shared {
         mut outcome: Outcome,
         finding: Option<BoundaryFailure>,
     ) -> VecDeque<JsonValue> {
-        if state.emitted
-            && outcome
-                .as_ref()
-                .err()
-                .is_some_and(|error| error.code() == "CONTEXT_REQUIRED")
-        {
+        if outcome.as_ref().err().is_some_and(|error| {
+            terminal::forbidden_challenges(state.emitted).contains(&error.code())
+        }) {
             state
                 .finding
                 .get_or_insert(failure(BoundaryFailureKind::ChallengeAfterOutput, "/error"));

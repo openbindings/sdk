@@ -63,3 +63,10 @@ export function responseStep(
   const group = code === undefined ? 0 : (exceptions.get(code) ?? 1);
   return responses[group][2 * Number(selected) + Number(named)];
 }
+const forbidden = [
+  new Set<string>([]),
+  new Set<string>(["CONTEXT_REQUIRED"]),
+] as const;
+export function forbiddenChallenge(emitted: boolean, code: string) {
+  return forbidden[Number(emitted)].has(code);
+}

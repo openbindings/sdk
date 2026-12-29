@@ -3,6 +3,7 @@
  * single terminal. Mirrors the Rust `openbindings-invocation` channel lifecycle
  * with Web primitives only (Promise, AbortSignal, setTimeout).
  */
+import { forbiddenChallenge } from "./routing.js";
 import { Json, utf8Exceeds } from "./json.js";
 import {
   failure,
@@ -314,7 +315,7 @@ class Attempt {
       if (utf8Exceeds(final.error.toText(), this.limits.maxErrorBytes)) {
         this.record(failure("terminal-resource-limit", "/error"));
         final = errorOutcome(InvocationError.executionFailed());
-      } else if (this.emitted && final.error.code === "CONTEXT_REQUIRED") {
+      } else if (forbiddenChallenge(this.emitted, final.error.code)) {
         this.record(failure("challenge-after-output", "/error"));
         final = errorOutcome(InvocationError.executionFailed());
       }
