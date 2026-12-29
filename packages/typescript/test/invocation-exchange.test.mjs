@@ -310,3 +310,65 @@ test("every published case ran", () => {
   assert.equal(files.length, 14);
   assert.equal(ran, 49);
 });
+
+test("a connector cannot suppress settlement of a pending input write", async () => {
+  let started, accept;
+  const writing = new Promise((resolve) => {
+    started = resolve;
+  });
+  const pending = new Promise((resolve) => {
+    accept = resolve;
+  });
+  let releases = 0,
+    exchange;
+  const invoker = new RemoteOperationInvoker({
+    connect(signal) {
+      signal.addEventListener("abort", (event) =>
+        event.stopImmediatePropagation(),
+      );
+      return {
+        async write(frame, local) {
+          if (JSON.parse(frame).kind === "input") {
+            exchange = local;
+            started();
+            await pending;
+          }
+          return "accepted";
+        },
+        read: () => new Promise(() => {}),
+        end() {},
+        abort() {
+          releases++;
+        },
+      };
+    },
+  });
+  const document = {
+    openbindings: "0.2.0",
+    operations: { work: {} },
+    sources: { api: { kind: KIND } },
+    bindings: { run: { operation: "work", source: "api" } },
+  };
+  const admission = invoker.invoke({
+    interface: admitInterface(JSON.stringify(document)),
+    address: { kind: "binding", binding: "run" },
+  });
+  assert.equal(admission.status, "admitted");
+  const call = admission.value;
+  await call.input.send(Json.parse("17"));
+  const next = call.output.next();
+  await writing;
+  const evidence = call.control.diagnostic();
+  call.control.cancel();
+  assert.equal((await next).event.error.code, "ERR_CANCELLED");
+  assert.equal(exchange.aborted, true);
+  assert.equal(releases, 1);
+  assert.ok(Object.isFrozen(evidence));
+  assert.equal(evidence.written, 0);
+  assert.equal(evidence.unwritten, 1);
+  accept();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(releases, 1);
+  assert.equal(evidence.written, 0);
+  assert.equal(evidence.unwritten, 1);
+});
