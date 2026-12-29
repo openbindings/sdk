@@ -434,6 +434,7 @@ fn reports() {
         println!("  {why:?}: {:?},", roles::unresolved(why));
     }
     println!("}} as const;");
+    println!("export const candidatesMember = {:?};", roles::CANDIDATES);
     println!("const preflightStops = [");
     for cancelled in [false, true] {
         let codes = [false, true].map(|oversized| {

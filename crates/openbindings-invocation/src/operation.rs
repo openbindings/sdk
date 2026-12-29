@@ -187,7 +187,9 @@ fn select<P: CanActOnKind>(
     routing::route(&LocalView(interface, provider), request).map_err(|why| match why {
         Refusal::NoBinding => error(unresolved(Unresolved::Missing)),
         Refusal::UnknownOperation => error(unresolved(Unresolved::Unknown)),
-        Refusal::Ambiguous(items) => InvocationError::binding_selection_required(items.into_iter()),
+        Refusal::Ambiguous(items) => {
+            InvocationError::binding_selection_required(items.iter().map(Binding::key))
+        }
     })
 }
 /// Identify an operation, select a binding and relay its values and outcome.

@@ -3,8 +3,8 @@
 use crate::CarrierErrorKind;
 use crate::boundary::{BoundaryFailure, encode, nested_shape, object, shape, string};
 use crate::carrier::{DIAGNOSTIC_CODES, ErrorRule, error_rule};
-use crate::roles::{Unresolved, unresolved};
-use openbindings::{Binding, JsonLimits, JsonRef, JsonValue};
+use crate::roles::{CANDIDATES, Unresolved, unresolved};
+use openbindings::{JsonLimits, JsonRef, JsonValue};
 use openbindings_context::ContextChallenge;
 use serde::{Serialize, Serializer};
 use std::fmt;
@@ -163,16 +163,9 @@ impl InvocationError {
         Self::without_data("ERR_BINDING_NOT_FOUND")
     }
 
-    pub(crate) fn binding_selection_required(candidates: impl Iterator<Item = Binding>) -> Self {
-        #[derive(Serialize)]
-        struct Details<'a> {
-            candidates: Vec<&'a str>,
-        }
-        let candidates: Vec<_> = candidates.collect();
-        let details = Details {
-            candidates: candidates.iter().map(Binding::key).collect(),
-        };
-        match encode(&details, JsonLimits::default()) {
+    pub(crate) fn binding_selection_required<'a>(keys: impl Iterator<Item = &'a str>) -> Self {
+        let data = std::collections::BTreeMap::from([(CANDIDATES, keys.collect::<Vec<_>>())]);
+        match encode(&data, JsonLimits::default()) {
             Ok(data) => Self {
                 code: unresolved(Unresolved::Ambiguous).into(),
                 data: Some(data),

@@ -18,6 +18,7 @@ import {
 import { checkJson, uniqueMember } from "./exact-json.js";
 import type { BindingRecord, InterfaceView } from "./document.js";
 import {
+  candidatesMember,
   checkKinds,
   forbiddenReport,
   permitsAdvice,
@@ -505,7 +506,7 @@ export function consistentAdvice(
         return operation !== undefined;
       case "MultipleKeys": {
         if (error.data === undefined) return false;
-        const raw = uniqueMember(error.data.text, "candidates");
+        const raw = uniqueMember(error.data.text, candidatesMember);
         if (raw === undefined || checkJson(raw, "none", 1)) return false;
         const parsed: unknown = JSON.parse(raw);
         if (

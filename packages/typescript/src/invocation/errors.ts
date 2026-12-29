@@ -1,6 +1,7 @@
 import { checkJson, kindOf, closedMembers } from "./exact-json.js";
 import { Json, scannedJson } from "./json.js";
 import {
+  candidatesMember,
   challengeErrors,
   challengeEnvelope,
   diagnosticCode,
@@ -294,7 +295,7 @@ export class InvocationError {
   static selectionRequired(candidates: readonly string[]): InvocationError {
     return new InvocationError(
       unresolved.Ambiguous,
-      Json.of(JSON.stringify({ candidates })),
+      Json.of(JSON.stringify({ [candidatesMember]: candidates })),
     );
   }
 

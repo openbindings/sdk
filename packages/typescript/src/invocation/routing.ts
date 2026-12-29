@@ -225,6 +225,7 @@ export const unresolved = {
   Missing: "ERR_BINDING_NOT_FOUND",
   Ambiguous: "ERR_BINDING_SELECTION_REQUIRED",
 } as const;
+export const candidatesMember = "candidates";
 const preflightStops = [
   [undefined, "ERR_EXECUTION_FAILED"],
   ["ERR_CANCELLED", "ERR_CANCELLED"],

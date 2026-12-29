@@ -7,6 +7,9 @@ pub(crate) const MISSING: &str = "ERR_BINDING_NOT_FOUND";
 pub(crate) const SELECTION_ERRORS: [&str; 2] = [UNKNOWN, CHOICE];
 pub(crate) const CHALLENGE: &str = "CONTEXT_REQUIRED";
 
+/// The member of an ambiguous choice's data that lists every possible key.
+pub(crate) const CANDIDATES: &str = "candidates";
+
 /// Why no binding was selected. An explicitly addressed binding that the
 /// interface does not have is Missing too, before any provider work.
 #[derive(Clone, Copy, Debug)]
