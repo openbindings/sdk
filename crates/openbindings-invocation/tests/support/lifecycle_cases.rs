@@ -350,6 +350,11 @@ async fn cancellation_full_queues_preserves_committed_output_order_and_releases_
     let control = call.control();
     let (mut input, mut output) = call.split();
     input.close();
+    // The server declines input before committing its first output.
+    assert!(matches!(
+        output.next().await,
+        Some(OutputEvent::InputClosed)
+    ));
     assert!(matches!(output.next().await, Some(OutputEvent::Output(v)) if v.text()=="0"));
     control.cancel();
     assert_eq!(
@@ -363,6 +368,29 @@ async fn cancellation_full_queues_preserves_committed_output_order_and_releases_
     }
     assert_eq!(code(output.next().await), "ERR_CANCELLED");
     assert!(output.next().await.is_none());
+    assert_eq!(provider.live.load(Ordering::SeqCst), 0);
+}
+#[tokio::test]
+async fn cancellation_at_the_notice_drains_the_full_queue_before_the_error() {
+    let provider = Fixture::new(Mode::Server(23));
+    let call = provider.invoke(request(), cancel()).unwrap();
+    let control = call.control();
+    let (mut input, mut output) = call.split();
+    input.close();
+    assert!(matches!(
+        output.next().await,
+        Some(OutputEvent::InputClosed)
+    ));
+    assert!(control.outcome().is_none());
+    control.cancel();
+    for i in 0..4 {
+        assert!(
+            matches!(output.next().await, Some(OutputEvent::Output(v)) if v.text()==i.to_string())
+        );
+    }
+    assert_eq!(code(output.next().await), "ERR_CANCELLED");
+    assert!(output.next().await.is_none());
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
     assert_eq!(provider.live.load(Ordering::SeqCst), 0);
 }
 #[tokio::test]
