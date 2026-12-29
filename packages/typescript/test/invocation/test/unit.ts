@@ -4161,3 +4161,39 @@ test("serve: a synchronously throwing end is transport loss, and settlements aft
     );
   }
 });
+
+test("a first read during an earlier abort listener observes the caller signal", async () => {
+  const bounds = invocationLimits();
+  assert(!isBoundaryFailure(bounds), "limits");
+  for (const shared of [true, false]) {
+    const parent = new AbortController();
+    const source = shared ? parent : new AbortController();
+    let starts = 0;
+    let first: ReturnType<Invocation["output"]["next"]> | undefined;
+    parent.signal.addEventListener("abort", () => {
+      first = call.output.next();
+    });
+    const call = Invocation.create(
+      bounds,
+      source.signal,
+      async () => {
+        starts++;
+        return COMPLETE;
+      },
+      "chosen",
+    );
+    equal(await call.input.send(Json.of("1")), "accepted", "queued");
+    parent.abort();
+    const frame = await first;
+    assert(frame !== undefined, "earlier listener read a terminal");
+    equal(frame.binding, "chosen", "selected binding");
+    equal(starts, shared ? 0 : 1, "provider starts");
+    equal(
+      describe(frame.event),
+      shared ? "error:ERR_CANCELLED" : "complete",
+      "outcome",
+    );
+    equal(call.control.undeliveredInputs(), 1, "provider never took input");
+    equal(await call.output.next(), undefined, "one terminal");
+  }
+});
