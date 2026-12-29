@@ -574,10 +574,14 @@ async function runPreflight(
     lifetime.listen();
     if (lifetime.signal.aborted) return cancelled;
     // Read once: later checks never re-read a provider getter.
-    const reply = await Promise.race([
-      provider.handlePreflight(request, lifetime.signal),
-      lifetime.abandoned,
-    ]);
+    let reply: PreflightAnswer;
+    try {
+      reply = await lifetime.wait((signal) =>
+        provider.handlePreflight(request, signal),
+      );
+    } catch {
+      reply = failed;
+    }
     answer = lifetime.missed() ? cancelled : (snapshotAnswer(reply) ?? failed);
   } catch {
     answer = failed;

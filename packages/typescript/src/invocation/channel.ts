@@ -853,7 +853,17 @@ export function preflightLifetime<T>(
   let detach: (() => void) | undefined;
   return {
     signal: local.signal,
-    abandoned,
+    wait<R>(start: (signal: AbortSignal) => Promise<R>): Promise<R | T> {
+      let work: Promise<R>;
+      try {
+        work = start(local.signal);
+      } catch (cause) {
+        work = Promise.reject(cause);
+      }
+      // Withdrawal inside start precedes its return. Subscribe to both,
+      // even when cancellation won, so later failures are observed.
+      return Promise.race([abandoned, work]);
+    },
     listen(): void {
       if (external) detach = observeAbort(external, onAbort);
     },

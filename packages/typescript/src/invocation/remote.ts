@@ -469,10 +469,7 @@ async function remotePreflight(
     if (lifetime.signal.aborted) return fail(InvocationError.cancelled());
     let reply: unknown;
     try {
-      reply = await Promise.race([
-        carrier(input, lifetime.signal),
-        lifetime.abandoned,
-      ]);
+      reply = await lifetime.wait((signal) => carrier(input, signal));
     } catch {
       // The carrier failed instead of answering: an outer delivery failure, not a remote result.
       return fail(
