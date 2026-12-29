@@ -189,6 +189,28 @@ test("errors preserve absent versus null data and redact application codes", () 
 
 // ---- admission
 
+test("only absent or undefined limits use defaults", () => {
+  const { kind, invoker } = local();
+  const binding = { interface: VIEW, binding: "echo.b", context: undefined };
+  for (const key of [
+    "inputCapacity",
+    "outputCapacity",
+    "maxErrorBytes",
+    "maxValueBytes",
+  ]) {
+    const missing = { [key]: undefined };
+    assert(!isBoundaryFailure(invocationLimits(missing)), key);
+    const limits = { [key]: null } as unknown as Partial<InvocationLimits>;
+    assert(isBoundaryFailure(invocationLimits(limits)), key);
+    const options = { limits };
+    equal(invokeBinding(kind, binding, options).status, "refused", key);
+    equal(preflightBinding(kind, binding, options).status, "refused", key);
+    equal(invoker.invoke(request(op("echo")), options).status, "refused", key);
+    equal(invoker.preflight(request(op("echo")), options).status, "refused", key);
+  }
+  equal(kind.calls, 0, "no provider work");
+});
+
 test("invalid limits and malformed addresses are local refusals", () => {
   assert(
     isBoundaryFailure(invocationLimits({ inputCapacity: 0 })),
