@@ -4523,3 +4523,65 @@ test("a call cancelled during final binding lookup never enters its provider", a
     equal(await call.output.next(), undefined, "one terminal");
   }
 });
+
+test("a cancelled provider lookup starts neither the call nor its preflight", async () => {
+  for (const cancel of [true, false]) {
+    for (const advisory of [true, false]) {
+      const owner = new AbortController();
+      let lookups = 0;
+      let entries = 0;
+      function read() {
+        lookups++;
+        if (cancel) owner.abort();
+      }
+      const provider: BindingInvoker = {
+        get handleInvoke() {
+          read();
+          return async function (this: BindingInvoker) {
+            assert(this === provider, "invocation receiver preserved");
+            entries++;
+            return COMPLETE;
+          };
+        },
+        get handlePreflight() {
+          read();
+          return async function (this: BindingInvoker) {
+            assert(this === provider, "preflight receiver preserved");
+            entries++;
+            return { kind: "answer" as const, challenge: null };
+          };
+        },
+      };
+      const binding = {
+        interface: VIEW,
+        binding: "echo.b",
+        context: undefined,
+      };
+      const options = { signal: owner.signal };
+      if (advisory) {
+        const check = preflightBinding(provider, binding, options);
+        assert(check.status === "admitted", "advice admitted");
+        const answer = await check.value;
+        equal(
+          answer.kind === "error" ? answer.error.code : answer.kind,
+          cancel ? "ERR_CANCELLED" : "answer",
+          "advice",
+        );
+      } else {
+        const opened = invokeBinding(provider, binding, options);
+        assert(opened.status === "admitted", "call admitted");
+        await opened.value.output.next();
+        equal(
+          codeOf(opened.value),
+          cancel ? "ERR_CANCELLED" : "complete",
+          "call",
+        );
+      }
+      equal(
+        [lookups, entries],
+        [1, cancel ? 0 : 1],
+        "one lookup, no late start",
+      );
+    }
+  }
+});
