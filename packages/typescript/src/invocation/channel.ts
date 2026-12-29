@@ -690,22 +690,35 @@ export class Invocation {
     }
     const a = new Attempt(admitted);
     if (selected !== undefined && validKey(selected)) a.selected = selected;
+    let refreshAbort: (() => void) | undefined;
     if (external !== undefined) {
       const onAbort = (): void => {
         a.settle(errorOutcome(InvocationError.cancelled()));
+      };
+      const unreadable = (): void => {
+        a.settle(
+          errorOutcome(InvocationError.executionFailed()),
+          failure("invalid-request"),
+        );
       };
       try {
         if (external.aborted) onAbort();
         else {
           external.addEventListener("abort", onAbort, { once: true });
-          a.detach = () => external.removeEventListener("abort", onAbort);
+          refreshAbort = () => {
+            try {
+              if (external.aborted) onAbort();
+            } catch {
+              unreadable();
+            }
+          };
+          a.detach = () => {
+            refreshAbort = undefined;
+            external.removeEventListener("abort", onAbort);
+          };
         }
       } catch {
-        // A signal that cannot be observed could not cancel the attempt, so it ends before any provider work.
-        a.settle(
-          errorOutcome(InvocationError.executionFailed()),
-          failure("invalid-request"),
-        );
+        unreadable();
       }
     }
     const io = makeProviderIo(a);
@@ -735,6 +748,9 @@ export class Invocation {
     const begin = (): void => {
       if (a.started) return;
       a.started = true;
+      // An earlier listener can request the first frame during abort
+      // dispatch, before our listener observes the same signal.
+      refreshAbort?.();
       if (a.terminal !== undefined) return;
       let work: Promise<unknown>;
       try {
