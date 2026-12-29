@@ -704,7 +704,18 @@ export class Invocation {
       try {
         if (external.aborted) onAbort();
         else {
-          external.addEventListener("abort", onAbort, { once: true });
+          // On hosts supporting dependent signals, listen on one that
+          // other listeners cannot silence during abort dispatch.
+          // Check the original flag at first start in either case.
+          let notice = external;
+          if (
+            typeof AbortSignal !== "undefined" &&
+            typeof AbortSignal.any === "function" &&
+            external instanceof AbortSignal
+          ) {
+            notice = AbortSignal.any([external]);
+          }
+          notice.addEventListener("abort", onAbort, { once: true });
           refreshAbort = () => {
             try {
               if (external.aborted) onAbort();
@@ -714,7 +725,7 @@ export class Invocation {
           };
           a.detach = () => {
             refreshAbort = undefined;
-            external.removeEventListener("abort", onAbort);
+            notice.removeEventListener("abort", onAbort);
           };
         }
       } catch {
