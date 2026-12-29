@@ -53,6 +53,32 @@ pub(crate) fn action(settled: bool, oversized: bool, late_challenge: bool) -> Ac
     }
 }
 
+/// Who ends an invocation's input. Settlement ends it for the provider too.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Closer {
+    Caller,
+    Provider,
+    Settlement,
+}
+
+/// What ending input does to accepted values the provider has not received,
+/// and whether the caller gets a notice behind the outputs committed so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Closing {
+    pub(crate) discard: bool,
+    pub(crate) notice: bool,
+}
+
+/// `closed` tells whether the provider's side had already ended. Accepted
+/// values still drain after the caller finishes. Values the provider has not
+/// taken when it stops, or when the invocation ends, are discarded.
+pub(crate) fn close(by: Closer, closed: bool) -> Closing {
+    Closing {
+        discard: !matches!(by, Closer::Caller),
+        notice: matches!(by, Closer::Provider) && !closed,
+    }
+}
+
 /// A provider can decline further input and continue producing output.
 /// A pending notice keeps its position until settlement suppresses it.
 /// It never consumes output capacity or counts as a value.
@@ -84,6 +110,20 @@ mod tests {
     fn only_a_challenge_requires_no_committed_output() {
         assert!(forbidden_challenges(false).is_empty());
         assert_eq!(forbidden_challenges(true), &["CONTEXT_REQUIRED"]);
+    }
+
+    #[test]
+    fn only_a_providers_first_closure_is_an_event() {
+        for (by, discard) in [
+            (Closer::Caller, false),
+            (Closer::Provider, true),
+            (Closer::Settlement, true),
+        ] {
+            for closed in [false, true] {
+                let notice = matches!(by, Closer::Provider) && !closed;
+                assert_eq!(close(by, closed), Closing { discard, notice });
+            }
+        }
     }
 
     #[test]

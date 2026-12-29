@@ -178,6 +178,24 @@ export const refusals = {
     "ERR_EXECUTION_FAILED",
   ],
 } as const;
+const closings = {
+  Caller: [
+    { discard: false, notice: false },
+    { discard: false, notice: false },
+  ],
+  Provider: [
+    { discard: true, notice: true },
+    { discard: true, notice: false },
+  ],
+  Settlement: [
+    { discard: true, notice: false },
+    { discard: true, notice: false },
+  ],
+} as const;
+export type Closer = keyof typeof closings;
+export function closing(by: Closer, closed: boolean) {
+  return closings[by][Number(closed)];
+}
 export function errorRule(code: string) {
   switch (code) {
     case "":

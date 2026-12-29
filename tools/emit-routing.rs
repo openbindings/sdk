@@ -126,6 +126,7 @@ fn main() {
     kind_checks();
     terminals();
     refusals();
+    closings();
     error_codes();
     reports();
     context();
@@ -378,6 +379,24 @@ fn refusals() {
         println!("  ],");
     }
     println!("}} as const;");
+}
+
+fn closings() {
+    use terminal::Closer::*;
+    println!("const closings = {{");
+    for by in [Caller, Provider, Settlement] {
+        println!("  {by:?}: [");
+        for closed in [false, true] {
+            let terminal::Closing { discard, notice } = terminal::close(by, closed);
+            println!("    {{ discard: {discard}, notice: {notice} }},");
+        }
+        println!("  ],");
+    }
+    println!("}} as const;");
+    println!("export type Closer = keyof typeof closings;");
+    println!("export function closing(by: Closer, closed: boolean) {{");
+    println!("  return closings[by][Number(closed)];");
+    println!("}}");
 }
 
 fn error_codes() {

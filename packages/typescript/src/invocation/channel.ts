@@ -5,10 +5,12 @@
  */
 import {
   bounds,
+  closing,
   delivery,
   refusals,
   terminalAction,
   writeRefusal,
+  type Closer,
 } from "./routing.js";
 import { Json, utf8Exceeds } from "./json.js";
 import {
@@ -357,8 +359,7 @@ class Attempt {
     }
     if (finding !== undefined) this.record(finding);
     this.terminal = final;
-    this.providerClosed = true;
-    this.input = [];
+    this.endInput("Settlement");
     const detach = this.detach;
     this.detach = undefined;
     this.refreshAbort = undefined;
@@ -398,14 +399,18 @@ class Attempt {
     return false;
   }
 
-  closeProviderInput(): void {
+  /** Store what the shared rule says this closure does. */
+  private endInput(by: Closer): void {
+    const { discard, notice } = closing(by, this.providerClosed);
+    if (by === "Caller") this.callerClosed = true;
+    else this.providerClosed = true;
+    if (notice) this.beforeInputClosed = this.queue.length;
+    if (discard) this.input = [];
+  }
+
+  closeInput(by: Closer): void {
     this.refreshAbort?.();
-    if (!this.providerClosed) {
-      this.providerClosed = true;
-      if (this.terminal === undefined)
-        this.beforeInputClosed = this.queue.length;
-    }
-    this.input = [];
+    this.endInput(by);
     this.notify();
   }
 }
@@ -493,7 +498,7 @@ export class ProviderIo {
 
   /** Decline further input, release unread values and schedule InputClosed after committed outputs. */
   closeInput(): void {
-    this.#a.closeProviderInput();
+    this.#a.closeInput("Provider");
   }
 
   /** Local diagnostic for the host. Never enters a frame or outcome. */
@@ -553,9 +558,7 @@ export class InvocationInput {
 
   /** Half-close: no further values. Already accepted values still drain. Not cancellation. */
   close(): void {
-    this.#a.refreshAbort?.();
-    this.#a.callerClosed = true;
-    this.#a.notify();
+    this.#a.closeInput("Caller");
   }
 
   /** Whether either side has closed input, so `send` answers "closed". */

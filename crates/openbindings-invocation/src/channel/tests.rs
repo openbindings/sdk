@@ -43,6 +43,25 @@ fn ended_control_counts_only_accepted_inputs_not_delivered_to_the_provider() {
 }
 
 #[test]
+fn an_untaken_value_is_discarded_once_the_provider_stops_or_succeeds() {
+    for settles in [false, true] {
+        let shared = Shared::new(InvocationLimits::default());
+        let mut io = ProviderIo::new(shared.clone());
+        let mut input = InvocationInput {
+            shared: shared.clone(),
+        };
+        assert_eq!(poll(pin!(input.send(json("1")))), Poll::Ready(Ok(())));
+        if settles {
+            shared.settle(Ok(()));
+        } else {
+            io.close_input();
+        }
+        assert!(matches!(poll(pin!(io.next())), Poll::Ready(None)));
+        assert_eq!(shared.state.lock().unwrap().undelivered_inputs, 1);
+    }
+}
+
+#[test]
 fn cancellation_counts_queued_inputs() {
     let shared = Shared::new(InvocationLimits {
         input_capacity: 2,
@@ -288,7 +307,7 @@ fn blocked_polls_do_not_spend_credits_or_create_a_busy_wake_loop() {
 fn ready_input_and_graceful_eof_yield_but_post_terminal_output_cleanup_resolves() {
     let shared = Shared::new(InvocationLimits::default());
     let (mut reader, mut writer) = ProviderIo::new(shared.clone()).split();
-    shared.close_input(false);
+    shared.close_input(Closer::Caller);
     let epoch = shared.begin_poll();
     for _ in 0..POLL_CREDITS {
         assert!(matches!(poll(pin!(reader.next())), Poll::Ready(None)));

@@ -502,6 +502,42 @@ test("third-party construction: terminal suppresses an undelivered closure notic
 
 type StartFn = Parameters<typeof Invocation.create>[2];
 
+test("input a provider never took is discarded, and only its first closure is reported", async () => {
+  const limits = invocationLimits();
+  assert(!isBoundaryFailure(limits), "limits");
+  for (const settles of [false, true]) {
+    let start = (): void => undefined;
+    const queued = new Promise<void>((resolve) => (start = resolve));
+    let late: Promise<Json | undefined> | undefined;
+    const call = Invocation.create(limits, undefined, async (io) => {
+      await queued;
+      if (settles) {
+        // A provider may keep its handle after it reported success.
+        late = ticks(2).then(() => io.receive());
+        return COMPLETE;
+      }
+      io.closeInput();
+      late = io.receive();
+      await io.send(Json.of("1"));
+      io.closeInput();
+      await io.send(Json.of("2"));
+      return COMPLETE;
+    });
+    equal(await call.input.send(Json.of("7")), "accepted", "queued");
+    start();
+    equal(
+      await transcript(call, [], false),
+      settles
+        ? ["complete"]
+        : ["input-closed", "output:1", "output:2", "complete"],
+      "events",
+    );
+    assert(late !== undefined, "the provider read again");
+    equal(await late, undefined, "the untaken value is gone");
+    equal(call.control.undeliveredInputs(), 1, "and stays counted");
+  }
+});
+
 test("an invalid provider outcome settles ERR_EXECUTION_FAILED instead of stranding the attempt", async () => {
   const limits = invocationLimits();
   assert(!isBoundaryFailure(limits), "limits");

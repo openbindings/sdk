@@ -8,6 +8,7 @@ pub(crate) mod terminal;
 mod tests;
 use self::policy::POLL_CREDITS;
 use self::signal::{Signal, Waiter};
+use self::terminal::Closer;
 use crate::{
     CancellationToken, InvocationError,
     boundary::{BoundaryFailure, refused},
@@ -212,8 +213,23 @@ impl Shared {
     }
     fn finish_locked(state: &mut State, outcome: Outcome) -> VecDeque<JsonValue> {
         state.terminal = Some(outcome);
-        state.provider_closed = true;
-        std::mem::take(&mut state.input)
+        Self::close_locked(state, Closer::Settlement)
+    }
+    /// Returns the discarded values, so they are dropped outside the lock.
+    fn close_locked(state: &mut State, by: Closer) -> VecDeque<JsonValue> {
+        let closing = terminal::close(by, state.provider_closed);
+        match by {
+            Closer::Caller => state.caller_closed = true,
+            Closer::Provider | Closer::Settlement => state.provider_closed = true,
+        }
+        if closing.notice {
+            state.before_input_closed = Some(state.output.len());
+        }
+        if closing.discard {
+            std::mem::take(&mut state.input)
+        } else {
+            VecDeque::new()
+        }
     }
     pub(crate) fn settle(&self, outcome: Outcome) -> bool {
         // A settled invocation keeps its terminal. Dropping a completed
@@ -262,21 +278,8 @@ impl Shared {
         };
         self.announce_terminal(released);
     }
-    fn close_input(&self, provider: bool) {
-        let released = {
-            let mut state = self.state.lock().unwrap();
-            if provider {
-                let newly_closed = !state.provider_closed;
-                state.provider_closed = true;
-                if newly_closed && state.terminal.is_none() {
-                    state.before_input_closed = Some(state.output.len());
-                }
-                std::mem::take(&mut state.input)
-            } else {
-                state.caller_closed = true;
-                VecDeque::new()
-            }
-        };
+    fn close_input(&self, by: Closer) {
+        let released = Self::close_locked(&mut self.state.lock().unwrap(), by);
         drop(released);
         self.notify();
     }
@@ -539,7 +542,7 @@ impl InvocationInput {
     /// Finish input. Idempotently stops new submissions; already accepted input
     /// still drains.
     pub fn close(&mut self) {
-        self.shared.close_input(false);
+        self.shared.close_input(Closer::Caller);
     }
     /// Whether caller or provider has stopped accepting further input.
     pub fn is_closed(&self) -> bool {
@@ -801,7 +804,7 @@ impl ProviderInput {
     /// Decline further input, release unread values, and schedule InputClosed.
     pub fn close(&mut self) {
         self.waiter.clear();
-        self.shared.close_input(true);
+        self.shared.close_input(Closer::Provider);
     }
 }
 impl Stream for ProviderInput {
