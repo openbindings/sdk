@@ -69,7 +69,9 @@ const membership = {
   SameKey: ["Confirm", "Reject"],
   Belongs: ["Ordered", "Reject"],
   Ordered: ["Listed", "Confirm"],
-  Listed: ["Confirm", "Reject"],
+  Listed: ["Advance", "Reject"],
+  Advance: ["Candidate", "Confirm"],
+  Candidate: ["Advance", "Reject"],
 } as const;
 type Probe = keyof typeof membership;
 export function permitsReported(ask: (probe: Probe) => boolean) {

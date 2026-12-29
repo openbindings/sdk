@@ -39,11 +39,12 @@ import {
   encodeOpenInput,
   FRAME_SLACK,
 } from "./frames.js";
-import { forbiddenReport, permitsReported, responseStep } from "./routing.js";
+import { forbiddenReport, responseStep } from "./routing.js";
 import { utf8Exceeds } from "./json.js";
 import {
   admitOptions,
   admitRequest,
+  consistent,
   type Admission,
   type InvokeOptions,
   type OperationInvoker,
@@ -106,37 +107,6 @@ export interface RemoteOptions {
   readonly preflight?: PreflightCarrier;
   /** Limits applied to every call before per-call overrides. */
   readonly limits?: Partial<InvocationLimits>;
-}
-
-/**
- * Whether a remotely named binding is one this request could select: it is in
- * the interface and matches the explicit binding, or belongs to the addressed
- * operation and, with a selection, is listed in it.
- */
-function consistent(request: OperationRequest, binding: string): boolean {
-  const record = request.interface.binding(binding);
-  const address = request.address;
-  const direct = address.kind === "binding";
-  const key = direct ? address.binding : address.name;
-  const selection = direct ? undefined : address.selection;
-  return permitsReported((probe) => {
-    switch (probe) {
-      case "Known":
-        return record !== undefined;
-      case "Direct":
-        return direct;
-      case "SameKey":
-        return key === binding;
-      case "Belongs":
-        return (
-          record!.operation === request.interface.operationIdentifiedBy(key)
-        );
-      case "Ordered":
-        return selection !== undefined;
-      case "Listed":
-        return selection!.includes(binding);
-    }
-  });
 }
 
 /** Every key `consistent` could accept, to bound the binding member of a frame. */

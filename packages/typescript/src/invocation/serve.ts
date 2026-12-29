@@ -32,6 +32,7 @@ import {
 } from "./frames.js";
 import { utf8Exceeds } from "./json.js";
 import {
+  admitRequest,
   snapshotPreflight,
   type OperationInvoker,
   type OperationPreflight,
@@ -342,6 +343,10 @@ export function servePreflight(
     if (isBoundaryFailure(admittedRequest)) return protocol;
     let result: OperationPreflight | undefined;
     try {
+      // Keep the admitted address and view independently of the object passed
+      // to a custom invoker, including the entries in an ordered selection.
+      const original = admitRequest(admittedRequest);
+      if (isBoundaryFailure(original)) return protocol;
       const admission = invoker.preflight(admittedRequest, { signal });
       // Read once, like every other value this adapter relays.
       const { status, value } = admission as {
@@ -350,7 +355,7 @@ export function servePreflight(
       };
       // The input decoded and its document was admitted: a refusal is this host's, not the peer's.
       if (status !== "admitted") return failed;
-      result = snapshotPreflight(await value);
+      result = snapshotPreflight(original, await value);
     } catch {
       // A rejecting invoker is this host's execution failure, not a lost carrier.
       return failed;

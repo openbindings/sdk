@@ -874,6 +874,50 @@ test("delegate checks a named binding against the addressed operation and the in
   );
 });
 
+test("a reported binding must be possible for the entire ordered selection", async () => {
+  for (const [keys, valid] of [
+    [["echo.b", "missing"], false],
+    [["missing", "echo.b"], false],
+    [["echo.b", "null.b"], false],
+    [["null.b", "echo.b"], false],
+    [["echo.b", "echo.b"], true],
+    [["echo.b"], true],
+  ] as const) {
+    const address = op("repeat", [...keys]);
+    const label = keys.join(",");
+    const { events, finding } = await remoteRun(
+      ['{"kind":"complete","binding":"echo.b"}'],
+      address,
+    );
+    equal(
+      events,
+      valid ? ["binding:echo.b", "complete"] : ["error:ERR_FRAME_PROTOCOL"],
+      label,
+    );
+    equal(finding, valid ? undefined : "frame-protocol", label);
+    let attempts = 0;
+    const remote = new RemoteOperationInvoker({
+      ...scripted([]),
+      preflight: async () => {
+        attempts++;
+        return {
+          kind: "result",
+          text: '{"binding":"echo.b","challenge":null}',
+        };
+      },
+    });
+    const advice = remote.preflight(request(address));
+    if (advice.status === "refused") throw new Error(label);
+    const answer = await advice.value;
+    equal(attempts, 1, label);
+    equal(
+      answer.kind === "error" ? answer.error.code : answer.binding,
+      valid ? "echo.b" : "ERR_EXECUTION_FAILED",
+      label,
+    );
+  }
+});
+
 test("remote preflight checks the answered binding and classifies carrier failures", async () => {
   const answer = async (preflight: PreflightCarrier): Promise<string> => {
     const invoker = new RemoteOperationInvoker({
@@ -3336,6 +3380,79 @@ test("signals: a preflight abort whose reason getter throws still cancels, local
     ]),
     "cancelled, never stranded; the caller's reason is forwarded only when it can be read",
   );
+});
+
+test("serve: a preflight answer must be possible for the admitted request", async () => {
+  const challenge = ContextChallenge.parse(Json.of(CHALLENGE_TEXT));
+  if (isBoundaryFailure(challenge)) throw new Error("challenge fixture");
+  const required = InvocationError.challenge(challenge);
+  const selection = InvocationError.of("ERR_OPERATION_NOT_FOUND");
+  const failed = { kind: "error", text: '{"code":"ERR_EXECUTION_FAILED"}' };
+  let admissions = 0;
+  for (const [operation, report, expected] of [
+    [
+      "missing",
+      { kind: "error", error: selection },
+      { kind: "error", text: selection.toText() },
+    ],
+    ["repeat", { kind: "error", error: required }, failed],
+    ["repeat", { kind: "answer", binding: "null.b", challenge }, failed],
+    ["repeat", { kind: "answer", binding: "missing", challenge: null }, failed],
+    [
+      "repeat",
+      { kind: "answer", binding: "echo.b", challenge: null },
+      { kind: "result", text: '{"binding":"echo.b","challenge":null}' },
+    ],
+  ] as const) {
+    const invoker: OperationInvoker = {
+      invoke: () => {
+        throw new Error("unexpected invocation");
+      },
+      preflight: () => {
+        admissions++;
+        return { status: "admitted", value: Promise.resolve(report) };
+      },
+    };
+    const reply = await servePreflight(invoker, HOST)(
+      `{"interface":${DOCUMENT_TEXT},"operation":"${operation}"}`,
+      new AbortController().signal,
+    );
+    equal(reply, expected, "wire answer");
+  }
+  equal(admissions, 5, "one attempt per request");
+});
+
+test("serve: later address edits cannot change which binding a prediction concerns", async () => {
+  for (const replace of [false, true]) {
+    const invoker: OperationInvoker = {
+      invoke: () => {
+        throw new Error("unexpected invocation");
+      },
+      preflight: (input) => ({
+        status: "admitted",
+        value: Promise.resolve().then(() => {
+          if (replace) Object.assign(input, { address: bind("pair.b") });
+          else if (input.address.kind === "operation") {
+            Object.assign(input.address.selection!, { 0: "pair.b" });
+          }
+          return {
+            kind: "answer",
+            binding: "pair.b",
+            challenge: null,
+          } as const;
+        }),
+      }),
+    };
+    const reply = await servePreflight(invoker, HOST)(
+      `{"interface":${DOCUMENT_TEXT},"operation":"pair","selection":["pair.a"]}`,
+      new AbortController().signal,
+    );
+    equal(
+      reply,
+      { kind: "error", text: '{"code":"ERR_EXECUTION_FAILED"}' },
+      "the original request only permits pair.a",
+    );
+  }
 });
 
 test("serve: an admit callback that throws is the host's ERR_EXECUTION_FAILED, and the serving call resolves", async () => {

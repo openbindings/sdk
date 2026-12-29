@@ -35,7 +35,7 @@ pub(crate) fn response(
     }
 }
 
-/// Check only the peer's reported key against the viewer's request.
+/// Check the reported key and the structural validity of any ordered list.
 /// A delegate cannot choose on the peer's behalf or infer its supported
 /// kinds. Both advisory answers and invocation replies use this check.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
@@ -46,6 +46,8 @@ pub(crate) enum Member {
     Belongs,
     Ordered,
     Listed,
+    Advance,
+    Candidate,
     Confirm,
     Reject,
 }
@@ -60,7 +62,9 @@ pub(crate) const MEMBERSHIP: &[(Member, Member, Member)] = {
         (SameKey, Confirm, Reject),
         (Belongs, Ordered, Reject),
         (Ordered, Listed, Confirm),
-        (Listed, Confirm, Reject),
+        (Listed, Advance, Reject),
+        (Advance, Candidate, Confirm),
+        (Candidate, Advance, Reject),
     ]
 };
 
@@ -141,8 +145,25 @@ mod tests {
                     (Belongs, true),
                     (Ordered, true),
                     (Listed, true),
+                    (Advance, true),
+                    (Candidate, true),
+                    (Advance, false),
                 ],
                 Confirm,
+            ),
+            (
+                &[
+                    (Known, true),
+                    (Direct, false),
+                    (Belongs, true),
+                    (Ordered, true),
+                    (Listed, true),
+                    (Advance, true),
+                    (Candidate, true),
+                    (Advance, true),
+                    (Candidate, false),
+                ],
+                Reject,
             ),
         ] {
             let mut next = MEMBERSHIP[0].0;
