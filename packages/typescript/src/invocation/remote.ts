@@ -111,7 +111,8 @@ export interface RemoteOptions {
 /**
  * Whether a remotely named binding is one this request could select: it is in
  * the interface and matches the explicit binding, or belongs to the addressed
- * operation and, with a selection, is listed in it.
+ * operation. An ordered selection must contain it and every listed binding
+ * must belong to that operation. Only the peer knows what it can act on.
  */
 function consistent(request: OperationRequest, binding: string): boolean {
   const record = request.interface.binding(binding);
@@ -119,6 +120,7 @@ function consistent(request: OperationRequest, binding: string): boolean {
   const direct = address.kind === "binding";
   const key = direct ? address.binding : address.name;
   const selection = direct ? undefined : address.selection;
+  let index = 0;
   return permitsReported((probe) => {
     switch (probe) {
       case "Known":
@@ -135,6 +137,13 @@ function consistent(request: OperationRequest, binding: string): boolean {
         return selection !== undefined;
       case "Listed":
         return selection!.includes(binding);
+      case "Advance":
+        return index < selection!.length;
+      case "Candidate":
+        return (
+          request.interface.binding(selection![index++])?.operation ===
+          record!.operation
+        );
     }
   });
 }
