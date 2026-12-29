@@ -5,6 +5,7 @@
 #[doc(hidden)]
 pub mod allocation;
 pub mod backend;
+mod depth;
 #[warn(missing_docs)]
 mod export;
 #[warn(missing_docs)]

@@ -168,7 +168,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            max_depth: 10_000,
+            max_depth: crate::depth::DEFAULT_MAX_DEPTH,
             max_nodes: 1_000_000,
         }
     }

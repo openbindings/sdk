@@ -140,6 +140,49 @@ test("scanner duplicate policy and unpaired surrogates", () => {
 
 // ---- portable errors and context
 
+test("error admission and diagnostic visibility are distinct", () => {
+  const data = Json.of('{"message":"private-note","schema":{}}');
+  assert(isBoundaryFailure(InvocationError.create("", data)), "empty code");
+  for (const code of [
+    "CONTEXT_REQUIRED",
+    "ERR_REFUSED",
+    "ERR_CANCELLED",
+    "ERR_EXECUTION_FAILED",
+    "ERR_TRANSPORT_CLOSED",
+    "ERR_FRAME_PROTOCOL",
+    "ERR_OPERATION_NOT_FOUND",
+    "ERR_BINDING_NOT_FOUND",
+    "ERR_BINDING_SELECTION_REQUIRED",
+  ]) {
+    const payload =
+      code === "ERR_BINDING_SELECTION_REQUIRED"
+        ? Json.of('{"candidates":["private-note","other"]}')
+        : data;
+    const error = InvocationError.of(code, payload);
+    equal(
+      error.contextRequired() !== undefined,
+      code === "CONTEXT_REQUIRED",
+      code,
+    );
+    equal(error.data?.text, payload.text, code);
+    equal(String(error), "InvocationError(" + code + ")", code);
+  }
+  for (const code of [
+    "context_required",
+    "CONTEXT_REQUIRED ",
+    "ERR_REFUSED!",
+    "__proto__",
+  ]) {
+    const error = InvocationError.of(code, Json.of("null"));
+    equal(error.code, code, "exact code");
+    equal(error.data?.text, "null", code);
+    equal(error.contextRequired(), undefined, code);
+    equal(String(error), "InvocationError(<redacted>)", code);
+  }
+  const escaped = '{"code":"CONTEX\\u0054_REQUIRED","data":null}';
+  assert(isBoundaryFailure(InvocationError.fromText(escaped)), "escaped code");
+});
+
 test("errors preserve absent versus null data and redact application codes", () => {
   equal(InvocationError.refused().toText(), '{"code":"ERR_REFUSED"}', "absent");
   equal(

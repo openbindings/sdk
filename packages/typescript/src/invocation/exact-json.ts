@@ -4,6 +4,8 @@
  * It is iterative: nesting costs one small heap record per open container, never host stack.
  */
 
+import { defaultJsonDepth } from "./routing.js";
+
 export type JsonKind =
   | "null"
   | "boolean"
@@ -37,7 +39,7 @@ export interface ScanFailure {
  * admitted and 10,001 are not. A frame or error object wrapping a value is an
  * envelope and spends none of it.
  */
-export const MAX_DEPTH = 10_000;
+export const MAX_DEPTH = defaultJsonDepth;
 
 const NUMBER = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
 const HEX4 = /^[0-9a-fA-F]{4}$/;

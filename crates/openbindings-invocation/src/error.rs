@@ -4,6 +4,7 @@ use crate::CarrierErrorKind;
 use crate::boundary::{
     BoundaryFailure, BoundaryFailureKind, encode, failure, nested_shape, object, shape, string,
 };
+use crate::carrier::{DIAGNOSTIC_CODES, ErrorRule, error_rule};
 use openbindings::{Binding, JsonLimits, JsonRef, JsonValue};
 use openbindings_context::ContextChallenge;
 use serde::{Serialize, Serializer};
@@ -39,10 +40,11 @@ impl InvocationError {
     /// Returns a boundary error for a malformed carrier: invalid field types, missing required fields, duplicate members, or unsupported fields. Opaque payloads are preserved.
     pub fn new(code: impl Into<String>, data: Option<JsonValue>) -> Result<Self, BoundaryFailure> {
         let code = code.into();
-        if code.is_empty() {
+        let rule = error_rule(&code);
+        if rule == ErrorRule::Empty {
             return Err(shape(CarrierErrorKind::EmptyString("code"), "/code"));
         }
-        if code == "CONTEXT_REQUIRED" {
+        if rule == ErrorRule::Challenge {
             let value = data
                 .as_ref()
                 .ok_or_else(|| shape(CarrierErrorKind::MissingField("data"), "/data"))?;
@@ -93,7 +95,7 @@ impl InvocationError {
     /// This cheap clone retains the backing arena. It is neither a trust verdict
     /// on the asserted target nor permission to resolve or release credentials.
     pub fn context_required(&self) -> Option<ContextChallenge> {
-        (self.code == "CONTEXT_REQUIRED").then(|| {
+        (error_rule(&self.code) == ErrorRule::Challenge).then(|| {
             ContextChallenge::try_from(self.data.as_ref().expect("checked challenge data").clone())
                 .expect("admitted challenge")
         })
@@ -243,19 +245,11 @@ impl InvocationError {
 
 impl InvocationError {
     fn diagnostic_code(&self) -> &'static str {
-        // Known protocol codes are safe; application-defined codes are opaque.
-        match self.code.as_str() {
-            "CONTEXT_REQUIRED" => "CONTEXT_REQUIRED",
-            "ERR_REFUSED" => "ERR_REFUSED",
-            "ERR_CANCELLED" => "ERR_CANCELLED",
-            "ERR_EXECUTION_FAILED" => "ERR_EXECUTION_FAILED",
-            "ERR_TRANSPORT_CLOSED" => "ERR_TRANSPORT_CLOSED",
-            "ERR_FRAME_PROTOCOL" => "ERR_FRAME_PROTOCOL",
-            "ERR_OPERATION_NOT_FOUND" => "ERR_OPERATION_NOT_FOUND",
-            "ERR_BINDING_NOT_FOUND" => "ERR_BINDING_NOT_FOUND",
-            "ERR_BINDING_SELECTION_REQUIRED" => "ERR_BINDING_SELECTION_REQUIRED",
-            _ => "<redacted>",
-        }
+        DIAGNOSTIC_CODES
+            .iter()
+            .copied()
+            .find(|&code| code == self.code())
+            .unwrap_or("<redacted>")
     }
 }
 

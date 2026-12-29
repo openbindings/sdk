@@ -147,6 +147,74 @@ fn current_challenges_use_only_message_and_object_schema() {
     }
 }
 #[test]
+fn error_admission_and_diagnostic_visibility_are_distinct() {
+    let data = json(r#"{"message":"private-note","schema":{}}"#);
+    assert!(InvocationError::new("", Some(data.clone())).is_err());
+    for code in [
+        "CONTEXT_REQUIRED",
+        "ERR_REFUSED",
+        "ERR_CANCELLED",
+        "ERR_EXECUTION_FAILED",
+        "ERR_TRANSPORT_CLOSED",
+        "ERR_FRAME_PROTOCOL",
+        "ERR_OPERATION_NOT_FOUND",
+        "ERR_BINDING_NOT_FOUND",
+        "ERR_BINDING_SELECTION_REQUIRED",
+    ] {
+        let payload = if code == "ERR_BINDING_SELECTION_REQUIRED" {
+            json(r#"{"candidates":["private-note","other"]}"#)
+        } else {
+            data.clone()
+        };
+        let error = InvocationError::new(code, Some(payload.clone())).unwrap();
+        assert_eq!(
+            error.context_required().is_some(),
+            code == "CONTEXT_REQUIRED"
+        );
+        assert_eq!(error.data().unwrap().text(), payload.text());
+        for text in [error.to_string(), format!("{error:?}")] {
+            assert!(text.contains(code));
+            assert!(!text.contains("private-note"));
+        }
+    }
+    for code in [
+        "context_required",
+        "CONTEXT_REQUIRED ",
+        "ERR_REFUSED!",
+        "__proto__",
+    ] {
+        let error = InvocationError::new(code, Some(json("null"))).unwrap();
+        assert_eq!(error.code(), code);
+        assert_eq!(error.data().unwrap().text(), "null");
+        assert!(error.context_required().is_none());
+        for text in [error.to_string(), format!("{error:?}")] {
+            assert!(text.contains("<redacted>"));
+            assert!(!text.contains(code));
+        }
+    }
+    let escaped = json(r#"{"code":"CONTEX\u0054_REQUIRED","data":null}"#);
+    assert!(InvocationError::from_json(&escaped).is_err());
+}
+
+#[test]
+fn application_depth_is_distinct_from_an_encoded_envelope() {
+    assert_eq!(JsonLimits::default().max_depth, 10_000);
+    let deep = format!(
+        "{}9007199254740993{}",
+        "[".repeat(10_000),
+        "]".repeat(10_000)
+    );
+    let value = json(&deep);
+    assert!(JsonValue::parse(format!("[{deep}]")).is_err());
+    let error = InvocationError::new("opaque", Some(value)).unwrap();
+    assert!(error.to_json().is_err());
+    let mut limits = JsonLimits::default();
+    limits.max_depth += 1;
+    let encoded = error.to_json_with_limits(limits).unwrap();
+    assert_eq!(encoded.get("data").unwrap().text(), deep.as_str());
+}
+
+#[test]
 fn portable_errors_preserve_unknown_codes_and_absent_null_exact_data() {
     for data in [
         None,

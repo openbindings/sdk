@@ -21,7 +21,7 @@ impl Default for JsonLimits {
     fn default() -> Self {
         Self {
             max_bytes: 32 * 1024 * 1024,
-            max_depth: 10_000,
+            max_depth: crate::depth::DEFAULT_MAX_DEPTH,
             max_nodes: 1_000_000,
         }
     }
