@@ -3,7 +3,7 @@
  * single terminal. Mirrors the Rust `openbindings-invocation` channel lifecycle
  * with Web primitives only (Promise, AbortSignal, setTimeout).
  */
-import { forbiddenChallenge } from "./routing.js";
+import { bounds, terminalAction } from "./routing.js";
 import { Json, utf8Exceeds } from "./json.js";
 import {
   failure,
@@ -27,7 +27,7 @@ export interface InvocationLimits {
 }
 
 /** SDK I/O credits granted to the provider per caller output read. */
-export const POLL_CREDITS = 64;
+export const POLL_CREDITS = bounds.credits;
 
 const count = (n: unknown, min: number): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= min;
@@ -49,10 +49,14 @@ function admitLimits(
       value as Partial<Record<keyof InvocationLimits, unknown>>;
     read = defaults
       ? {
-          inputCapacity: inputCapacity ?? 1,
-          outputCapacity: outputCapacity ?? 4,
-          maxValueBytes,
-          maxErrorBytes: maxErrorBytes ?? 64 * 1024,
+          inputCapacity:
+            inputCapacity === undefined ? bounds.input : inputCapacity,
+          outputCapacity:
+            outputCapacity === undefined ? bounds.output : outputCapacity,
+          maxValueBytes:
+            maxValueBytes === undefined ? bounds.valueBytes : maxValueBytes,
+          maxErrorBytes:
+            maxErrorBytes === undefined ? bounds.errorBytes : maxErrorBytes,
         }
       : { inputCapacity, outputCapacity, maxValueBytes, maxErrorBytes };
   } catch {
@@ -61,9 +65,9 @@ function admitLimits(
   }
   const { inputCapacity, outputCapacity, maxValueBytes, maxErrorBytes } = read;
   if (
-    !count(inputCapacity, 1) ||
-    !count(outputCapacity, 1) ||
-    !count(maxErrorBytes, 256)
+    !count(inputCapacity, bounds.minCapacity) ||
+    !count(outputCapacity, bounds.minCapacity) ||
+    !count(maxErrorBytes, bounds.minErrorBytes)
   )
     return failure("invalid-limits");
   if (maxValueBytes !== undefined && !count(maxValueBytes, 0))
@@ -314,16 +318,26 @@ class Attempt {
 
   /** Select the terminal once. Committed outputs stay ahead of it. */
   settle(outcome: Outcome, finding?: BoundaryFailure): boolean {
-    if (this.terminal !== undefined) return false;
+    const settled = this.terminal !== undefined;
+    const error =
+      !settled && outcome.kind === "error" ? outcome.error : undefined;
+    const oversized =
+      error !== undefined &&
+      utf8Exceeds(error.toText(), this.limits.maxErrorBytes);
     let final = outcome;
-    if (final.kind === "error") {
-      if (utf8Exceeds(final.error.toText(), this.limits.maxErrorBytes)) {
+    switch (terminalAction(settled, oversized, this.emitted, error?.code)) {
+      case "PreserveSettled":
+        return false;
+      case "RejectSize":
         this.record(failure("terminal-resource-limit", "/error"));
         final = errorOutcome(InvocationError.executionFailed());
-      } else if (forbiddenChallenge(this.emitted, final.error.code)) {
+        break;
+      case "RejectLateChallenge":
         this.record(failure("challenge-after-output", "/error"));
         final = errorOutcome(InvocationError.executionFailed());
-      }
+        break;
+      case "Pass":
+        break;
     }
     if (finding !== undefined) this.record(finding);
     this.terminal = final;

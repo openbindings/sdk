@@ -5,6 +5,9 @@ mod program;
 #[path = "../crates/openbindings-invocation/src/operation/routing/identity.rs"]
 mod identity;
 
+#[path = "../crates/openbindings-invocation/src/channel/policy.rs"]
+mod policy;
+
 #[path = "../crates/openbindings-invocation/src/channel/terminal.rs"]
 mod terminal;
 
@@ -109,11 +112,27 @@ fn main() {
     println!("  return steps[state];");
     println!("}}");
     responses();
+    membership();
     terminals();
     reports();
     context();
     envelopes();
     frames();
+    bounds();
+}
+
+fn bounds() {
+    use policy::*;
+    let value = VALUE_BYTES.map_or_else(|| "undefined".to_string(), |n| n.to_string());
+    println!("export const bounds = Object.freeze({{");
+    println!("  credits: {POLL_CREDITS},");
+    println!("  input: {INPUT_CAPACITY},");
+    println!("  output: {OUTPUT_CAPACITY},");
+    println!("  valueBytes: {value},");
+    println!("  errorBytes: {ERROR_BYTES},");
+    println!("  minCapacity: {MIN_CAPACITY},");
+    println!("  minErrorBytes: {MIN_ERROR_BYTES},");
+    println!("}} as const);");
 }
 
 fn responses() {
@@ -162,6 +181,26 @@ fn responses() {
     println!("}}");
 }
 
+fn membership() {
+    use identity::MEMBERSHIP;
+    println!("const membership = {{");
+    for (probe, yes, no) in MEMBERSHIP {
+        println!(r#"  {probe:?}: ["{yes:?}", "{no:?}"],"#);
+    }
+    println!("}} as const;");
+    println!("type Probe = keyof typeof membership;");
+    println!("export function permitsReported(ask: (probe: Probe) => boolean) {{");
+    println!(
+        r#"  let next = "{:?}" as Probe | "Confirm" | "Reject";"#,
+        MEMBERSHIP[0].0
+    );
+    println!(r#"  while (next !== "Confirm" && next !== "Reject") {{"#);
+    println!("    next = membership[next][ask(next) ? 0 : 1];");
+    println!("  }}");
+    println!(r#"  return next === "Confirm";"#);
+    println!("}}");
+}
+
 fn terminals() {
     println!("const forbidden = [");
     for emitted in [false, true] {
@@ -169,8 +208,22 @@ fn terminals() {
         println!("  new Set<string>({codes:?}),");
     }
     println!("] as const;");
-    println!("export function forbiddenChallenge(emitted: boolean, code: string) {{");
-    println!("  return forbidden[Number(emitted)].has(code);");
+    println!("const terminalActions = [");
+    for settled in [false, true] {
+        for oversized in [false, true] {
+            let pair = [false, true].map(|late| terminal::action(settled, oversized, late));
+            println!(r#"  ["{:?}", "{:?}"],"#, pair[0], pair[1]);
+        }
+    }
+    println!("] as const;");
+    println!("export function terminalAction(");
+    println!("  settled: boolean,");
+    println!("  oversized: boolean,");
+    println!("  emitted: boolean,");
+    println!("  code: string | undefined,");
+    println!(") {{");
+    println!("  const late = code !== undefined && forbidden[Number(emitted)].has(code);");
+    println!("  return terminalActions[2 * Number(settled) + Number(oversized)][Number(late)];");
     println!("}}");
 }
 

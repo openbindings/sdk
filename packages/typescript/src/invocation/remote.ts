@@ -39,7 +39,7 @@ import {
   encodeOpenInput,
   FRAME_SLACK,
 } from "./frames.js";
-import { forbiddenReport, responseStep } from "./routing.js";
+import { forbiddenReport, permitsReported, responseStep } from "./routing.js";
 import { utf8Exceeds } from "./json.js";
 import {
   admitOptions,
@@ -115,14 +115,28 @@ export interface RemoteOptions {
  */
 function consistent(request: OperationRequest, binding: string): boolean {
   const record = request.interface.binding(binding);
-  if (record === undefined) return false;
   const address = request.address;
-  if (address.kind === "binding") return address.binding === binding;
-  if (
-    record.operation !== request.interface.operationIdentifiedBy(address.name)
-  )
-    return false;
-  return address.selection === undefined || address.selection.includes(binding);
+  const direct = address.kind === "binding";
+  const key = direct ? address.binding : address.name;
+  const selection = direct ? undefined : address.selection;
+  return permitsReported((probe) => {
+    switch (probe) {
+      case "Known":
+        return record !== undefined;
+      case "Direct":
+        return direct;
+      case "SameKey":
+        return key === binding;
+      case "Belongs":
+        return (
+          record!.operation === request.interface.operationIdentifiedBy(key)
+        );
+      case "Ordered":
+        return selection !== undefined;
+      case "Listed":
+        return selection!.includes(binding);
+    }
+  });
 }
 
 /** Every key `consistent` could accept, to bound the binding member of a frame. */
@@ -223,11 +237,15 @@ async function relay(
   // A connector may stop propagation even during event capture. Notify
   // it on its own signal, keeping the attempt's settlement private.
   const connection = new AbortController();
+  let endInput: (() => void) | undefined;
   let releaseConnected: (() => void) | undefined;
   signal.addEventListener(
     "abort",
     () => {
       seal();
+      // The attempt has published its outcome. Carrier callbacks may now
+      // observe it or re-enter cancellation without changing it.
+      endInput?.();
       connection.abort(signal.reason);
       releaseConnected?.();
     },
@@ -286,9 +304,10 @@ async function relay(
   };
   const fail = (cause: unknown): void => {
     // Rejections after settlement or release are expected and carry no evidence.
-    if (exchange.signal.aborted) return;
+    if (waits.signal.aborted) return;
     if (!sealed) counts.cause = cause;
-    release();
+    // Wake a pending read on write failure without releasing the carrier yet.
+    waits.abort();
   };
   const protocol = (finding: BoundaryFailure): Outcome => {
     scope.recordFinding(finding);
@@ -352,12 +371,13 @@ async function relay(
           io.closeInput();
           break;
         default:
-          // The terminal is decided; ending input and releasing below cannot turn it into cancellation or loss.
-          try {
-            carrier.end();
-          } catch {
-            // Released below either way.
-          }
+          endInput = () => {
+            try {
+              carrier.end();
+            } catch {
+              // The exchange is released either way.
+            }
+          };
           return event;
       }
     }
@@ -367,8 +387,8 @@ async function relay(
     fail(cause);
     return lost();
   } finally {
-    releaseConnected = undefined;
-    release();
+    // Stop the pump here. Settlement owns all host-visible cleanup.
+    waits.abort();
   }
 }
 

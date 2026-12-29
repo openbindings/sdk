@@ -5,6 +5,7 @@
 import {
   errorOutcome,
   preflightLifetime,
+  refreshOwner,
   Invocation,
   invocationLimits,
   limitOverrides,
@@ -536,7 +537,19 @@ function attempt(
       if (resolved instanceof InvocationError) return errorOutcome(resolved);
       if (resolved.interface.binding(resolved.binding) === undefined)
         return errorOutcome(InvocationError.bindingNotFound());
-      const outcome: unknown = await provider.handleInvoke(resolved, io, local);
+      // The view and the provider are host objects. Either lookup can
+      // synchronously cancel this call. Respect the already settled result
+      // before entering the next host callback.
+      refreshOwner(io);
+      if (local.aborted) return errorOutcome(InvocationError.cancelled());
+      const invoke = provider.handleInvoke;
+      refreshOwner(io);
+      if (local.aborted) return errorOutcome(InvocationError.cancelled());
+      const outcome: unknown = await Reflect.apply(invoke, provider, [
+        resolved,
+        io,
+        local,
+      ]);
       return admitProviderOutcome(outcome, io, (finding) =>
         scope.recordFinding(finding),
       );
@@ -593,9 +606,12 @@ async function runPreflight(
     // Read once: later checks never re-read a provider getter.
     let reply: PreflightAnswer;
     try {
-      reply = await lifetime.wait((signal) =>
-        provider.handlePreflight(request, signal),
-      );
+      reply = await lifetime.wait((signal) => {
+        const advise = provider.handlePreflight;
+        if (signal.aborted || lifetime.missed())
+          return Promise.resolve(cancelled);
+        return Reflect.apply(advise, provider, [request, signal]);
+      });
     } catch {
       reply = failed;
     }
@@ -638,7 +654,11 @@ export class DefaultOperationInvoker implements OperationInvoker {
   /** Read once at construction; a refusal here refuses every call. */
   readonly #limits: Partial<InvocationLimits> | BoundaryFailure;
 
-  /** Never throws: unreadable or invalid `limits` refuse every later call with `invalid-limits`. */
+  /**
+   * Construction never throws. If the limits object or its members cannot be
+   * read, every call refuses with `invalid-limits`. Otherwise each call can
+   * override individual limits before the resulting values are checked.
+   */
   constructor(
     provider: BindingInvoker & CanActOnKind,
     limits?: Partial<InvocationLimits>,

@@ -63,12 +63,40 @@ export function responseStep(
   const group = code === undefined ? 0 : (exceptions.get(code) ?? 1);
   return responses[group][2 * Number(selected) + Number(named)];
 }
+const membership = {
+  Known: ["Direct", "Reject"],
+  Direct: ["SameKey", "Belongs"],
+  SameKey: ["Confirm", "Reject"],
+  Belongs: ["Ordered", "Reject"],
+  Ordered: ["Listed", "Confirm"],
+  Listed: ["Confirm", "Reject"],
+} as const;
+type Probe = keyof typeof membership;
+export function permitsReported(ask: (probe: Probe) => boolean) {
+  let next = "Known" as Probe | "Confirm" | "Reject";
+  while (next !== "Confirm" && next !== "Reject") {
+    next = membership[next][ask(next) ? 0 : 1];
+  }
+  return next === "Confirm";
+}
 const forbidden = [
   new Set<string>([]),
   new Set<string>(["CONTEXT_REQUIRED"]),
 ] as const;
-export function forbiddenChallenge(emitted: boolean, code: string) {
-  return forbidden[Number(emitted)].has(code);
+const terminalActions = [
+  ["Pass", "RejectLateChallenge"],
+  ["RejectSize", "RejectSize"],
+  ["PreserveSettled", "PreserveSettled"],
+  ["PreserveSettled", "PreserveSettled"],
+] as const;
+export function terminalAction(
+  settled: boolean,
+  oversized: boolean,
+  emitted: boolean,
+  code: string | undefined,
+) {
+  const late = code !== undefined && forbidden[Number(emitted)].has(code);
+  return terminalActions[2 * Number(settled) + Number(oversized)][Number(late)];
 }
 const preflightStops = [
   [undefined, "ERR_EXECUTION_FAILED"],
@@ -157,3 +185,12 @@ export const outputFrames = new Map<string, readonly string[]>([
   ["complete", ["kind", "binding"]],
   ["error", ["kind", "binding", "error"]],
 ]);
+export const bounds = Object.freeze({
+  credits: 64,
+  input: 1,
+  output: 4,
+  valueBytes: undefined,
+  errorBytes: 65536,
+  minCapacity: 1,
+  minErrorBytes: 256,
+} as const);

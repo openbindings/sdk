@@ -189,6 +189,32 @@ test("errors preserve absent versus null data and redact application codes", () 
 
 // ---- admission
 
+test("only absent or undefined limits use defaults", () => {
+  const { kind, invoker } = local();
+  const binding = { interface: VIEW, binding: "echo.b", context: undefined };
+  for (const key of [
+    "inputCapacity",
+    "outputCapacity",
+    "maxErrorBytes",
+    "maxValueBytes",
+  ]) {
+    const missing = { [key]: undefined };
+    assert(!isBoundaryFailure(invocationLimits(missing)), key);
+    const limits = { [key]: null } as unknown as Partial<InvocationLimits>;
+    assert(isBoundaryFailure(invocationLimits(limits)), key);
+    const options = { limits };
+    equal(invokeBinding(kind, binding, options).status, "refused", key);
+    equal(preflightBinding(kind, binding, options).status, "refused", key);
+    equal(invoker.invoke(request(op("echo")), options).status, "refused", key);
+    equal(
+      invoker.preflight(request(op("echo")), options).status,
+      "refused",
+      key,
+    );
+  }
+  equal(kind.calls, 0, "no provider work");
+});
+
 test("invalid limits and malformed addresses are local refusals", () => {
   assert(
     isBoundaryFailure(invocationLimits({ inputCapacity: 0 })),
@@ -741,6 +767,44 @@ test("delegate: a rejecting carrier read or open write is an outer loss, not an 
       `${name}: cause kept locally`,
     );
     equal(carrier.counts.aborts, 1, `${name}: carrier released`);
+  }
+});
+
+test("delegate settles before carrier cleanup can re-enter cancellation", async () => {
+  for (const [reply, expected] of [
+    ['{"kind":"complete"}', "complete"],
+    ['{"kind":"error","error":{"code":"example.failed"}}', "example.failed"],
+    [undefined, "ERR_TRANSPORT_CLOSED"],
+  ] as const) {
+    const cleanup: string[] = [];
+    let reads = 0;
+    let call: Invocation;
+    const observe = (name: string): void => {
+      cleanup.push(name, codeOf(call) ?? "pending");
+      call.control.cancel();
+      throw new Error("cleanup failed");
+    };
+    const connect: Connect = () => ({
+      write: async () => "accepted",
+      read: async () => (reads++ === 0 ? OUT1 : reply),
+      end: () => observe("end"),
+      abort: () => observe("abort"),
+    });
+    call = invoke(new RemoteOperationInvoker({ connect }), request(op("echo")));
+    const last = expected === "complete" ? expected : `error:${expected}`;
+    equal(
+      await transcript(call, [], false),
+      ["binding:echo.b", "output:1", last],
+      "the committed output precedes the outcome",
+    );
+    equal(
+      cleanup,
+      reply === undefined
+        ? ["abort", expected]
+        : ["end", expected, "abort", expected],
+      "each cleanup callback sees the settled outcome",
+    );
+    equal(reads, 2, "a single relay reads the output and the terminal or loss");
   }
 });
 
@@ -4443,4 +4507,107 @@ test("frame members belong to the declared direction and event", () => {
     ),
     "output",
   );
+});
+
+test("a call cancelled during final binding lookup never enters its provider", async () => {
+  for (const stop of ["caller", "control", "sibling"] as const) {
+    const owner = new AbortController();
+    const sibling = new AbortController();
+    const kind = new FixtureKind();
+    let call: Invocation | undefined;
+    let observed: string | undefined;
+    const view = {
+      text: VIEW.text,
+      operationBindings: (op: string) => VIEW.operationBindings(op),
+      operationIdentifiedBy: (name: string) => VIEW.operationIdentifiedBy(name),
+      binding(key: string) {
+        const record = VIEW.binding(key);
+        if (call !== undefined) {
+          if (stop === "caller") owner.abort();
+          else if (stop === "control") call.control.cancel();
+          else sibling.abort();
+          observed = codeOf(call);
+        }
+        return record;
+      },
+    };
+    const admitted = invokeBinding(
+      kind,
+      { interface: view, binding: "echo.b", context: undefined },
+      { signal: owner.signal },
+    );
+    assert(admitted.status === "admitted", "binding admitted");
+    call = admitted.value;
+    call.input.close();
+    equal(kind.calls, 0, "lazy until first read");
+    const terminal = await call.output.next();
+    const active = stop === "sibling";
+    equal(observed, active ? undefined : "ERR_CANCELLED", stop);
+    equal(kind.calls, active ? 1 : 0, stop);
+    equal(terminal?.event.kind, active ? "complete" : "error", stop);
+    equal(codeOf(call), active ? "complete" : "ERR_CANCELLED", stop);
+    equal(await call.output.next(), undefined, "one terminal");
+  }
+});
+
+test("a cancelled provider lookup starts neither the call nor its preflight", async () => {
+  for (const cancel of [true, false]) {
+    for (const advisory of [true, false]) {
+      const owner = new AbortController();
+      let lookups = 0;
+      let entries = 0;
+      function read() {
+        lookups++;
+        if (cancel) owner.abort();
+      }
+      const provider: BindingInvoker = {
+        get handleInvoke() {
+          read();
+          return async function (this: BindingInvoker) {
+            assert(this === provider, "invocation receiver preserved");
+            entries++;
+            return COMPLETE;
+          };
+        },
+        get handlePreflight() {
+          read();
+          return async function (this: BindingInvoker) {
+            assert(this === provider, "preflight receiver preserved");
+            entries++;
+            return { kind: "answer" as const, challenge: null };
+          };
+        },
+      };
+      const binding = {
+        interface: VIEW,
+        binding: "echo.b",
+        context: undefined,
+      };
+      const options = { signal: owner.signal };
+      if (advisory) {
+        const check = preflightBinding(provider, binding, options);
+        assert(check.status === "admitted", "advice admitted");
+        const answer = await check.value;
+        equal(
+          answer.kind === "error" ? answer.error.code : answer.kind,
+          cancel ? "ERR_CANCELLED" : "answer",
+          "advice",
+        );
+      } else {
+        const opened = invokeBinding(provider, binding, options);
+        assert(opened.status === "admitted", "call admitted");
+        await opened.value.output.next();
+        equal(
+          codeOf(opened.value),
+          cancel ? "ERR_CANCELLED" : "complete",
+          "call",
+        );
+      }
+      equal(
+        [lookups, entries],
+        [1, cancel ? 0 : 1],
+        "one lookup, no late start",
+      );
+    }
+  }
 });

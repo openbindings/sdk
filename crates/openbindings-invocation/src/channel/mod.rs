@@ -1,10 +1,12 @@
 //! Bounded channels with a single caller-owned output driver. Provider handles
 //! exchange exact values with the caller.
 pub(crate) mod driver;
+mod policy;
 mod signal;
 mod terminal;
 #[cfg(test)]
 mod tests;
+use self::policy::POLL_CREDITS;
 use self::signal::{Signal, Waiter};
 use crate::{
     CancellationToken, InvocationError,
@@ -23,7 +25,6 @@ use std::{
 };
 
 type Outcome = Result<(), InvocationError>;
-const POLL_CREDITS: usize = 64;
 
 /// Queue capacities, optional value admission policy and error encoding budget.
 /// Start from `Default` and set the fields to change; later versions may add limits.
@@ -44,10 +45,10 @@ pub struct InvocationLimits {
 impl Default for InvocationLimits {
     fn default() -> Self {
         Self {
-            input_capacity: 1,
-            output_capacity: 4,
-            max_value_bytes: None,
-            max_error_bytes: 64 * 1024,
+            input_capacity: policy::INPUT_CAPACITY,
+            output_capacity: policy::OUTPUT_CAPACITY,
+            max_value_bytes: policy::VALUE_BYTES,
+            max_error_bytes: policy::ERROR_BYTES,
         }
     }
 }
@@ -56,13 +57,20 @@ impl Default for InvocationLimits {
 pub struct LimitError;
 impl fmt::Display for LimitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("capacities must be positive; terminal limit must be at least 256 bytes")
+        write!(
+            f,
+            "capacities must be positive; terminal limit must be at least {} bytes",
+            policy::MIN_ERROR_BYTES
+        )
     }
 }
 impl std::error::Error for LimitError {}
 impl InvocationLimits {
     pub(crate) fn validate(self) -> Result<Self, LimitError> {
-        if self.input_capacity == 0 || self.output_capacity == 0 || self.max_error_bytes < 256 {
+        if self.input_capacity < policy::MIN_CAPACITY
+            || self.output_capacity < policy::MIN_CAPACITY
+            || self.max_error_bytes < policy::MIN_ERROR_BYTES
+        {
             Err(LimitError)
         } else {
             Ok(self)
@@ -201,37 +209,7 @@ impl Shared {
         self.provider_write.notify();
         self.signal.notify();
     }
-    fn normalize(&self, outcome: Outcome) -> (Outcome, Option<BoundaryFailure>) {
-        if outcome
-            .as_ref()
-            .is_err_and(|error| !error.fits_handoff(self.limits.max_error_bytes))
-        {
-            return (
-                Err(InvocationError::execution_failed()),
-                Some(failure(
-                    BoundaryFailureKind::TerminalResourceLimit,
-                    "/error",
-                )),
-            );
-        }
-        (outcome, None)
-    }
-    fn finish_locked(
-        state: &mut State,
-        mut outcome: Outcome,
-        finding: Option<BoundaryFailure>,
-    ) -> VecDeque<JsonValue> {
-        if outcome.as_ref().err().is_some_and(|error| {
-            terminal::forbidden_challenges(state.emitted).contains(&error.code())
-        }) {
-            state
-                .finding
-                .get_or_insert(failure(BoundaryFailureKind::ChallengeAfterOutput, "/error"));
-            outcome = Err(InvocationError::execution_failed());
-        }
-        if let Some(finding) = finding {
-            state.finding.get_or_insert(finding);
-        }
+    fn finish_locked(state: &mut State, outcome: Outcome) -> VecDeque<JsonValue> {
         state.terminal = Some(outcome);
         state.provider_closed = true;
         state.input_closed_event = false;
@@ -243,13 +221,27 @@ impl Shared {
         if self.state.lock().unwrap().terminal.is_some() {
             return false;
         }
-        let (outcome, finding) = self.normalize(outcome);
+        let error = outcome.as_ref().err();
+        let oversized = error.is_some_and(|error| !error.fits_handoff(self.limits.max_error_bytes));
         let released = {
+            use terminal::Action;
             let mut state = self.state.lock().unwrap();
-            if state.terminal.is_some() {
-                return false;
-            }
-            Self::finish_locked(&mut state, outcome, finding)
+            let late = error.is_some_and(|error| {
+                terminal::forbidden_challenges(state.emitted).contains(&error.code())
+            });
+            let rejection = match terminal::action(state.terminal.is_some(), oversized, late) {
+                Action::PreserveSettled => return false,
+                Action::RejectSize => Some(BoundaryFailureKind::TerminalResourceLimit),
+                Action::RejectLateChallenge => Some(BoundaryFailureKind::ChallengeAfterOutput),
+                Action::Pass => None,
+            };
+            let result = if let Some(reason) = rejection {
+                state.finding.get_or_insert(failure(reason, "/error"));
+                Err(InvocationError::execution_failed())
+            } else {
+                outcome
+            };
+            Self::finish_locked(&mut state, result)
         };
         self.announce_terminal(released);
         true
@@ -269,7 +261,7 @@ impl Shared {
             if state.caller_closed || state.provider_closed {
                 return;
             }
-            Self::finish_locked(&mut state, Err(InvocationError::cancelled()), None)
+            Self::finish_locked(&mut state, Err(InvocationError::cancelled()))
         };
         self.announce_terminal(released);
     }
