@@ -15,6 +15,15 @@ try {
     throw new Error(
       "Generated Wasm is stale. Run npm run build:wasm before building this package.",
     );
+  if (
+    info.routingSha256 !==
+    sha256(
+      await readFile(new URL("../src/invocation/routing.ts", import.meta.url)),
+    )
+  )
+    throw new Error(
+      "Invocation routing changed. Run npm run build:wasm before building this package.",
+    );
   for (const [name, hash] of Object.entries(info.artifacts))
     if (
       sha256(
