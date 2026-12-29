@@ -177,6 +177,8 @@ unchanged.
 1,000,000 nodes and 10,000 container levels by default. Pass
 `{ limits: { maxBytes, maxNodes, maxDepth } }` to admit larger or smaller input,
 as Rust's `JsonLimits` does; unspecified entries keep those defaults.
+`Json.parse` of `./invocation` is separate: it bounds only the depth, at the same
+10,000 levels, and has no byte or node limit, so bound untrusted text before it.
 Past the depth cap, `validateDocument` is undetermined with `depth-limit`;
 raise `maxDepth` to validate deeper documents. Validation memory
 grows with the document, so raise them only where the process has the memory.

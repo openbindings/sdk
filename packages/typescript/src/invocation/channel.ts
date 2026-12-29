@@ -30,7 +30,11 @@ export interface InvocationLimits {
   readonly outputCapacity: number;
   /** Optional per-value UTF-8 byte policy; no cap when undefined. */
   readonly maxValueBytes: number | undefined;
-  /** Maximum encoded terminal error or advisory challenge bytes. */
+  /**
+   * Maximum encoded terminal error or advisory challenge bytes. An error over
+   * this limit becomes `ERR_EXECUTION_FAILED`, so a refusal that large no longer
+   * tells the caller that nothing was done.
+   */
   readonly maxErrorBytes: number;
 }
 

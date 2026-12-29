@@ -129,8 +129,10 @@ through the bridge. TypeScript has invocation in the separate entry
 pulling. Rules that both languages apply there, such as selection, error codes,
 limits and what closing input does, are Rust functions. `tools/emit-routing.rs`
 evaluates them into `routing.ts`. Queues, promises, cancellation signals and the
-JSON scanner of that entry are TypeScript, and so is the frame exchange, which
-Rust does not have. External source/archive consumers and actual host
+JSON scanner of that entry are TypeScript. A test compares the scanner with the
+Rust parser. Serving calls to a peer and delegating them, over frames, exist only
+in TypeScript, because Rust has no carrier for frames yet. When it has one, the
+rules that both languages then need move to Rust too. External source/archive consumers and actual host
 probes qualify their stated scope; fixture bridges are not new public SDK APIs.
 
 kind implementations, protocol clients and applications remain independent.

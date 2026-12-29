@@ -40,7 +40,9 @@ pub struct InvocationLimits {
     /// Values are already parsed when this is checked. This policy does not bound
     /// parsing allocations or retained parent arenas; JSON parsing has its own limits.
     pub max_value_bytes: Option<usize>,
-    /// Maximum encoded terminal error or advisory challenge bytes.
+    /// Maximum encoded terminal error or advisory challenge bytes. An error over
+    /// this limit becomes `ERR_EXECUTION_FAILED`, so a refusal that large no longer
+    /// tells the caller that nothing was done.
     pub max_error_bytes: usize,
 }
 impl Default for InvocationLimits {
