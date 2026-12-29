@@ -24,6 +24,7 @@ import {
 } from "./errors.js";
 import {
   decodeInputFrame,
+  frameError,
   decodeOpenInput,
   encodeOutputFrame,
   encodePreflightResult,
@@ -191,7 +192,8 @@ export async function serveOperationInvoker(
     if (first === undefined || gone()) return;
     // The open frame carries the whole interface, which no invocation limit bounds.
     const frame = decodeInputFrame(first);
-    if (isBoundaryFailure(frame) || frame.kind !== "open")
+    if (isBoundaryFailure(frame)) return await refuse(frameError(frame));
+    if (frame.kind !== "open")
       return await refuse(InvocationError.frameProtocol());
     // Unreadable host configuration is this host's failure, not the peer's.
     if (config === undefined)
@@ -279,8 +281,8 @@ async function relay(
       // After either closure, a text the frame scanner refuses as a whole is dropped, as a late value is.
       if (isBoundaryFailure(next) && next.pointer === "" && call.input.isClosed)
         continue;
-      if (isBoundaryFailure(next) || next.kind === "open")
-        return fail(InvocationError.frameProtocol());
+      if (isBoundaryFailure(next)) return fail(frameError(next));
+      if (next.kind === "open") return fail(InvocationError.frameProtocol());
       if (next.kind === "close") {
         call.input.close();
       } else if ((await call.input.send(next.value)) === "too-large") {
@@ -336,7 +338,8 @@ export function servePreflight(
       text: InvocationError.executionFailed().toText(),
     } as const;
     const open = decodeOpenInput(input);
-    if (isBoundaryFailure(open)) return protocol;
+    if (isBoundaryFailure(open))
+      return { kind: "error", text: frameError(open).toText() };
     if (config === undefined) return failed;
     const admittedRequest = request(open, config.admit);
     if (admittedRequest === undefined) return failed;

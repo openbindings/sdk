@@ -4,6 +4,8 @@
  * It is iterative: nesting costs one small heap record per open container, never host stack.
  */
 
+import { defaultJsonDepth } from "./routing.js";
+
 export type JsonKind =
   | "null"
   | "boolean"
@@ -37,7 +39,7 @@ export interface ScanFailure {
  * admitted and 10,001 are not. A frame or error object wrapping a value is an
  * envelope and spends none of it.
  */
-export const MAX_DEPTH = 10_000;
+export const MAX_DEPTH = defaultJsonDepth;
 
 const NUMBER = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
 const HEX4 = /^[0-9a-fA-F]{4}$/;
@@ -73,6 +75,8 @@ interface Open {
 interface ScanOptions {
   readonly duplicates: Duplicates;
   readonly maxDepth: number;
+  /** Read one unique member of an ordinary value without making it an envelope. */
+  readonly member?: { readonly name: string; raw?: string };
   /** Collect the root object's members; the root is then an envelope. */
   readonly members?: Map<string, string>;
   /** Root members whose object values are envelopes too. */
@@ -81,7 +85,7 @@ interface ScanOptions {
 
 function scan(
   text: string,
-  { duplicates, maxDepth, members, envelopes = [] }: ScanOptions,
+  { duplicates, maxDepth, member, members, envelopes = [] }: ScanOptions,
 ): ScanFailure | undefined {
   let i = 0;
   const fail = (reason: ScanFailure["reason"], offset = i): never => {
@@ -199,8 +203,13 @@ function scan(
           if (i !== text.length) fail("syntax");
           return undefined;
         }
-        if (members !== undefined && stack.length === 1 && open.close === 0x7d)
-          members.set(open.key, text.slice(open.at, i));
+        if (stack.length === 1 && open.close === 0x7d) {
+          members?.set(open.key, text.slice(open.at, i));
+          if (member !== undefined && open.key === member.name) {
+            if (member.raw !== undefined) fail("duplicate-member", open.at);
+            member.raw = text.slice(open.at, i);
+          }
+        }
         ws();
         const d = text.charCodeAt(i);
         if (d === 0x2c) {
@@ -226,6 +235,14 @@ export function checkJson(
   maxDepth = MAX_DEPTH,
 ): ScanFailure | undefined {
   return scan(text, { duplicates, maxDepth });
+}
+
+/** The exact value of a single top-level occurrence. Other names may repeat. */
+export function uniqueMember(text: string, name: string): string | undefined {
+  const member: { name: string; raw?: string } = { name };
+  if (scan(text, { duplicates: "none", maxDepth: MAX_DEPTH, member }))
+    return undefined;
+  return member.raw;
 }
 
 /**
@@ -257,8 +274,17 @@ export function closedMembers(
   text: string,
   rule: { readonly closed: readonly string[] },
 ): Map<string, string> | undefined {
+  const result = scanClosedMembers(text, rule);
+  return isScanFailure(result) ? undefined : result;
+}
+
+/** A frame receiver needs to distinguish a local scan limit from a malformed request. */
+export function scanClosedMembers(
+  text: string,
+  rule: { readonly closed: readonly string[] },
+): Map<string, string> | ScanFailure | undefined {
   const members = objectMembers(text);
-  if (isScanFailure(members)) return undefined;
+  if (isScanFailure(members)) return members;
   for (const name of members.keys()) {
     if (!rule.closed.includes(name)) return undefined;
   }

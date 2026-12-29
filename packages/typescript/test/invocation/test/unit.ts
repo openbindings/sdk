@@ -140,6 +140,49 @@ test("scanner duplicate policy and unpaired surrogates", () => {
 
 // ---- portable errors and context
 
+test("error admission and diagnostic visibility are distinct", () => {
+  const data = Json.of('{"message":"private-note","schema":{}}');
+  assert(isBoundaryFailure(InvocationError.create("", data)), "empty code");
+  for (const code of [
+    "CONTEXT_REQUIRED",
+    "ERR_REFUSED",
+    "ERR_CANCELLED",
+    "ERR_EXECUTION_FAILED",
+    "ERR_TRANSPORT_CLOSED",
+    "ERR_FRAME_PROTOCOL",
+    "ERR_OPERATION_NOT_FOUND",
+    "ERR_BINDING_NOT_FOUND",
+    "ERR_BINDING_SELECTION_REQUIRED",
+  ]) {
+    const payload =
+      code === "ERR_BINDING_SELECTION_REQUIRED"
+        ? Json.of('{"candidates":["private-note","other"]}')
+        : data;
+    const error = InvocationError.of(code, payload);
+    equal(
+      error.contextRequired() !== undefined,
+      code === "CONTEXT_REQUIRED",
+      code,
+    );
+    equal(error.data?.text, payload.text, code);
+    equal(String(error), "InvocationError(" + code + ")", code);
+  }
+  for (const code of [
+    "context_required",
+    "CONTEXT_REQUIRED ",
+    "ERR_REFUSED!",
+    "__proto__",
+  ]) {
+    const error = InvocationError.of(code, Json.of("null"));
+    equal(error.code, code, "exact code");
+    equal(error.data?.text, "null", code);
+    equal(error.contextRequired(), undefined, code);
+    equal(String(error), "InvocationError(<redacted>)", code);
+  }
+  const escaped = '{"code":"CONTEX\\u0054_REQUIRED","data":null}';
+  assert(isBoundaryFailure(InvocationError.fromText(escaped)), "escaped code");
+});
+
 test("errors preserve absent versus null data and redact application codes", () => {
   equal(InvocationError.refused().toText(), '{"code":"ERR_REFUSED"}', "absent");
   equal(
@@ -872,6 +915,140 @@ test("delegate checks a named binding against the addressed operation and the in
     ["binding:echo.b", "complete"],
     "an alias names its operation's binding",
   );
+});
+
+test("error size refusal precedes reading selection advice", async () => {
+  const base =
+    '{"code":"ERR_BINDING_SELECTION_REQUIRED","data":{"candidates":["echo.b","pair.b"],"more":""}}';
+  for (const size of [256, 257]) {
+    const text = base.replace('""', '"' + "x".repeat(size - base.length) + '"');
+    equal(utf8Length(text), size, "exact boundary");
+    const peer = scripted([`{"kind":"error","error":${text}}`]);
+    const call = invoke(
+      new RemoteOperationInvoker({
+        connect: peer.connect,
+        limits: { maxErrorBytes: 256 },
+      }),
+      request(op("pair")),
+    );
+    equal(
+      await transcript(call),
+      size === 256
+        ? ["error:ERR_FRAME_PROTOCOL"]
+        : ["error:ERR_EXECUTION_FAILED"],
+      "only an admissible terminal is examined for candidates",
+    );
+    equal(
+      call.control.boundaryFailure()?.kind,
+      size === 256 ? "frame-protocol" : "terminal-resource-limit",
+      "keep the host's size finding",
+    );
+  }
+});
+
+test("selection advice can only offer alternatives for the addressed operation", async () => {
+  const both = '{"candidates":["pair.b","pair.a"],"extra":9007199254740993}';
+  for (const [address, data, valid] of [
+    [op("pair"), both, true],
+    // Extensions are opaque, including repeated names. Require a single
+    // candidates member after decoding the name, wherever it appears.
+    [
+      op("pair"),
+      '{"extra":9007199254740993.00,"cand\\u0069dates":[ "pair.b", "pair.a" ],"extr\\u0061":null}',
+      true,
+    ],
+    [
+      op("pair"),
+      '{"other":{"candidates":null},"candidates":["pair.b","pair.a"]}',
+      true,
+    ],
+    [op("pair"), '{"other":{"candidates":["pair.b","pair.a"]}}', false],
+    [
+      op("pair"),
+      '{"candidates":null,"cand\\u0069dates":["pair.b","pair.a"]}',
+      false,
+    ],
+    [op("pair"), '{"candidates":["pair.b","pair.a"],"candidates":null}', false],
+    [
+      op("pair"),
+      '{"candidates":["pair.a","pair.b"],"candidates":["pair.a","pair.b"]}',
+      false,
+    ],
+    [op("pair"), '{"candidates":["pair.a","pair.\\u0061"]}', false],
+    [bind("pair.a"), both, false],
+    [op("pair", ["pair.a", "pair.b"]), both, false],
+    [op("missing"), both, false],
+    [op("repeat"), both, false],
+    [op("pair"), '{"candidates":["pair.a","echo.b"]}', false],
+    [op("pair"), '{"candidates":["pair.a","missing"]}', false],
+    [op("pair"), '{"candidates":["pair.a","pair.a"]}', false],
+    [op("pair"), '{"candidates":["pair.a"]}', false],
+    [op("pair"), '{"candidates":[["pair.a"],"pair.b"]}', false],
+    [op("pair"), '{"candidates":[null,"pair.b"]}', false],
+    [op("pair"), "null", false],
+  ] as const) {
+    const label = JSON.stringify(address) + " " + data;
+    const error = InvocationError.of(
+      "ERR_BINDING_SELECTION_REQUIRED",
+      Json.of(data),
+    );
+    const text = error.toText();
+    const { events, finding } = await remoteRun(
+      [`{"kind":"error","error":${text}}`],
+      address,
+    );
+    equal(
+      events,
+      valid
+        ? [`error:ERR_BINDING_SELECTION_REQUIRED:${data}`]
+        : ["error:ERR_FRAME_PROTOCOL"],
+      label,
+    );
+    equal(finding, valid ? undefined : "frame-protocol", label);
+    let calls = 0;
+    const provider: OperationInvoker = {
+      invoke: () => {
+        throw new Error("unexpected invocation");
+      },
+      preflight: () => {
+        calls++;
+        return {
+          status: "admitted",
+          value: Promise.resolve({ kind: "error", error } as const),
+        };
+      },
+    };
+    const served = servePreflight(provider, HOST);
+    const expected = valid ? text : '{"code":"ERR_EXECUTION_FAILED"}';
+    for (const preflight of [
+      served,
+      async () => ({ kind: "error", text }) as const,
+    ]) {
+      let sends = 0;
+      const replies: unknown[] = [];
+      const remote = new RemoteOperationInvoker({
+        ...scripted([]),
+        preflight: async (input, signal) => {
+          sends++;
+          const reply = await preflight(input, signal);
+          if (preflight === served) replies.push(reply);
+          return reply;
+        },
+      });
+      const advice = remote.preflight(request(address));
+      if (advice.status === "refused") throw new Error(label);
+      const response = await advice.value;
+      equal(
+        response.kind === "error" && response.error.toText(),
+        expected,
+        label,
+      );
+      if (preflight === served)
+        equal(replies, [{ kind: "error", text: expected }], label);
+      equal(sends, 1, "one question to the peer");
+    }
+    equal(calls, 1, "one call to the custom provider");
+  }
 });
 
 test("a reported binding must be possible for the entire ordered selection", async () => {
@@ -1694,6 +1871,88 @@ test("frames past the size bound are refused before parsing", async () => {
   );
 });
 
+test("a missing operation report requires a name that identifies no operation", async () => {
+  const missing = "ERR_OPERATION_NOT_FOUND";
+  for (const [address, code, valid] of [
+    [op("missing"), missing, true],
+    [op("missing", ["echo.b"]), missing, true],
+    [op("echo"), missing, false],
+    [op("pair"), missing, false],
+    [op("repeat"), missing, false],
+    [op("repeat", ["echo.b"]), missing, false],
+    [op("pair", ["pair.a", "pair.b"]), missing, false],
+    [op("foreign"), missing, false],
+    [bind("echo.b"), missing, false],
+    [bind("missing"), missing, false],
+    [bind("missing"), "ERR_BINDING_NOT_FOUND", true],
+    [op("foreign"), "ERR_BINDING_NOT_FOUND", true],
+    [op("echo"), "app.failed", true],
+  ] as const) {
+    const label = code + " " + JSON.stringify(address);
+    const error = InvocationError.of(code);
+    const text = error.toText();
+    const peer = scripted([`{"kind":"error","error":${text}}`]);
+    const call = invoke(new RemoteOperationInvoker(peer), request(address));
+    equal(
+      await transcript(call),
+      valid ? [`error:${code}`] : ["error:ERR_FRAME_PROTOCOL"],
+      label,
+    );
+    equal(
+      call.control.boundaryFailure(),
+      valid ? undefined : { kind: "frame-protocol", pointer: "/error/code" },
+      label,
+    );
+
+    let calls = 0;
+    let starts = 0;
+    const provider: OperationInvoker = {
+      invoke: () => {
+        starts++;
+        throw new Error("unexpected invocation");
+      },
+      preflight: () => {
+        calls++;
+        return {
+          status: "admitted",
+          value: Promise.resolve({ kind: "error", error } as const),
+        };
+      },
+    };
+    const served = servePreflight(provider, HOST);
+    const expected = valid ? text : '{"code":"ERR_EXECUTION_FAILED"}';
+    for (const preflight of [
+      served,
+      async () => ({ kind: "error", text }) as const,
+    ]) {
+      const replies: unknown[] = [];
+      const remote = new RemoteOperationInvoker({
+        ...scripted([]),
+        preflight: async (input, signal) => {
+          const reply = await preflight(input, signal);
+          replies.push(reply);
+          return reply;
+        },
+      });
+      const advice = remote.preflight(request(address));
+      if (advice.status === "refused") throw new Error(label);
+      const response = await advice.value;
+      equal(
+        response.kind === "error" && response.error.toText(),
+        expected,
+        label,
+      );
+      equal(
+        replies,
+        [{ kind: "error", text: preflight === served ? expected : text }],
+        label,
+      );
+    }
+    equal(calls, 1, label);
+    equal(starts, 0, label);
+  }
+});
+
 test("delegate: an unnamed first error of any code ends before selection; a first success, value or closure must name one", async () => {
   // Each of these follows a selection, which the first frame must name.
   const implied = [
@@ -1729,7 +1988,12 @@ test("delegate: an unnamed first error of any code ends before selection; a firs
     ['{"code":"app.failed","data":null}', "error:app.failed:null"],
   ];
   for (const [error, expected] of preselection) {
-    for (const address of [op("echo"), op("pair")]) {
+    // A missing operation must be asked for by an unresolved name.
+    const addresses =
+      expected === "error:ERR_OPERATION_NOT_FOUND"
+        ? [op("missing"), op("missing", ["echo.b"])]
+        : [op("echo"), op("pair")];
+    for (const address of addresses) {
       const { events, finding } = await remoteRun(
         [`{"kind":"error","error":${error}}`],
         address,
@@ -2528,6 +2792,192 @@ test("selection: capture the list before lookup and check the entire tail before
     equal(error.code, "ERR_BINDING_NOT_FOUND", tail);
   }
   equal(queries, 1, "only the valid first call queried support");
+});
+
+test("selection and peer claims use whole kinds and the first listed sibling", async () => {
+  const view = admitInterface(
+    '{"openbindings":"0.2.0","operations":{"run":{}},"sources":{"a":{"kind":"X"},"b":{"kind":"Y"},"c":{"kind":"X"}},"bindings":{"u":{"operation":"run","source":"a"},"v":{"operation":"run","source":"b"},"w":{"operation":"run","source":"c"}}}',
+  );
+  assert(!isBoundaryFailure(view), "test view");
+  const asked: string[] = [];
+  const { provider, seen } = lateReader();
+  let supported = "Y";
+  const local = new DefaultOperationInvoker({
+    ...provider,
+    canActOn(kind) {
+      const repeated = asked.includes(kind);
+      asked.push(kind);
+      return (kind === supported) !== repeated;
+    },
+  });
+  const automatic = { interface: view, context: undefined, address: op("run") };
+  const advisory = local.preflight(automatic);
+  assert(advisory.status === "admitted", "preflight admitted");
+  const answer = await advisory.value;
+  assert(answer.kind === "answer" && answer.binding === "v", "only Y");
+  equal(asked.splice(0), ["X", "Y"], "negative support reused");
+  supported = "X";
+  equal(
+    await transcript(invoke(local, automatic)),
+    ['error:ERR_BINDING_SELECTION_REQUIRED:{"candidates":["u","w"]}'],
+    "positive support reused, preflight is separate",
+  );
+  equal(asked.splice(0), ["X", "Y"], "invocation asked again");
+  equal(seen, ["v:no context"], "preflight alone reached a binding");
+
+  for (const [address, binding, valid] of [
+    [op("run"), "u", false],
+    [op("run"), "v", true],
+    [op("run", ["u", "v", "w"]), "w", false],
+    [op("run", ["u", "u", "v"]), "v", true],
+    [op("run", ["w", "w", "u"]), "w", true],
+    [op("run", ["w", "missing"]), "w", false],
+    [bind("w"), "w", true],
+  ] as const) {
+    const frame = JSON.stringify({ kind: "complete", binding });
+    const call = invoke(new RemoteOperationInvoker(scripted([frame])), {
+      interface: view,
+      context: undefined,
+      address,
+    });
+    equal(
+      await transcript(call),
+      valid ? ["binding:" + binding, "complete"] : ["error:ERR_FRAME_PROTOCOL"],
+      frame,
+    );
+  }
+  for (const [candidates, valid] of [
+    [["w", "u"], true],
+    [["v", "u", "w"], true],
+    [["u", "v"], false],
+    [["v", "w"], false],
+  ] as const) {
+    const code = "ERR_BINDING_SELECTION_REQUIRED";
+    const data = { candidates };
+    const frame = JSON.stringify({ kind: "error", error: { code, data } });
+    const call = invoke(
+      new RemoteOperationInvoker(scripted([frame])),
+      automatic,
+    );
+    equal(
+      await transcript(call),
+      valid
+        ? ["error:" + code + ":" + JSON.stringify(data)]
+        : ["error:ERR_FRAME_PROTOCOL"],
+      frame,
+    );
+  }
+});
+
+test("a gap in a custom view cannot hide a sibling from preflight", async () => {
+  const source = admitInterface(`{
+    "openbindings":"0.2.0","operations":{"run":{}},
+    "sources":{"x":{"kind":"X"},"y":{"kind":"Y"}},
+    "bindings":{
+      "u":{"operation":"run","source":"x"},
+      "v":{"operation":"run","source":"y"},
+      "w":{"operation":"run","source":"x"}
+    }
+  }`);
+  assert(!isBoundaryFailure(source), "test view");
+  const rows = [...source.operationBindings("run")];
+  rows[3] = rows[2];
+  delete rows[2];
+  const view: OperationRequest["interface"] = {
+    text: source.text,
+    binding: (key) => source.binding(key),
+    operationIdentifiedBy: (name) => source.operationIdentifiedBy(name),
+    operationBindings: () => rows,
+  };
+  const remote = new RemoteOperationInvoker({
+    ...scripted([]),
+    preflight: async () => ({
+      kind: "error" as const,
+      text: '{"code":"ERR_BINDING_SELECTION_REQUIRED","data":{"candidates":["u","v"]}}',
+    }),
+  });
+  const result = remote.preflight({
+    interface: view,
+    context: undefined,
+    address: op("run"),
+  });
+  assert(result.status === "admitted", "admitted");
+  const reply = await result.value;
+  equal(
+    reply.kind === "error" && reply.error.code,
+    "ERR_EXECUTION_FAILED",
+    "the incomplete set cannot justify a choice",
+  );
+});
+
+test("peer checks stop at the end of the addressed operation's bindings", async () => {
+  const source = admitInterface(`{
+    "openbindings":"0.2.0","operations":{"one":{},"two":{},"other":{}},
+    "sources":{"s":{"kind":"X"}},
+    "bindings":{
+      "a":{"operation":"one","source":"s"},
+      "b":{"operation":"two","source":"s"},
+      "c":{"operation":"two","source":"s"},
+      "d":{"operation":"other","source":"s"}
+    }
+  }`);
+  assert(!isBoundaryFailure(source), "test view");
+  const foreign = source.binding("d");
+  assert(foreign !== undefined, "other operation's binding");
+  let overreads = 0;
+  const view: OperationRequest["interface"] = {
+    text: source.text,
+    binding: (key) => source.binding(key),
+    operationIdentifiedBy: (name) => source.operationIdentifiedBy(name),
+    operationBindings(operation) {
+      const rows = [...source.operationBindings(operation)];
+      // Only this array inherits a record outside its length. It is not
+      // part of the operation, even though it has the same kind.
+      const proto = Object.create(Array.prototype);
+      Object.defineProperty(proto, rows.length, {
+        get() {
+          overreads++;
+          return foreign;
+        },
+      });
+      Object.setPrototypeOf(rows, Object.freeze(proto));
+      return Object.freeze(rows);
+    },
+  };
+  const observe = (name: string, frame: string) =>
+    transcript(
+      invoke(new RemoteOperationInvoker(scripted([frame])), {
+        interface: view,
+        context: undefined,
+        address: op(name),
+      }),
+    );
+  const complete = (binding: string) =>
+    JSON.stringify({ kind: "complete", binding });
+  const code = "ERR_BINDING_SELECTION_REQUIRED";
+  const choice = (candidates: string[]) =>
+    JSON.stringify({ kind: "error", error: { code, data: { candidates } } });
+  equal(
+    await observe("one", complete("a")),
+    ["binding:a", "complete"],
+    "the sole candidate is still possible",
+  );
+  equal(
+    await observe("two", choice(["b", "c"])),
+    ['error:ERR_BINDING_SELECTION_REQUIRED:{"candidates":["b","c"]}'],
+    "both siblings account for the whole kind",
+  );
+  equal(
+    await observe("two", complete("b")),
+    ["error:ERR_FRAME_PROTOCOL"],
+    "a real sibling prevents automatic selection",
+  );
+  equal(
+    await observe("two", choice(["b", "d"])),
+    ["error:ERR_FRAME_PROTOCOL"],
+    "a foreign binding cannot substitute for the sibling",
+  );
+  equal(overreads, 0, "no record beyond the operation's bindings was read");
 });
 
 test("selection: a nested choice may reuse the caller's array without changing the outer choice", async () => {
@@ -3687,7 +4137,7 @@ test("frames: wrapping spends no value depth, and 10,001 is refused in every slo
   );
   equal(
     inputOf(`{"kind":"input","value":${deep}}`),
-    "refused:frame-protocol",
+    "refused:frame-resource-limit",
     "input value at 10,001",
   );
   equal(
@@ -3698,12 +4148,12 @@ test("frames: wrapping spends no value depth, and 10,001 is refused in every slo
   );
   equal(
     inputOf(open(iface(MAX_DEPTH + 1), nestObject(MAX_DEPTH))),
-    "refused:frame-protocol",
+    "refused:frame-resource-limit",
     "interface at 10,001",
   );
   equal(
     inputOf(open(iface(MAX_DEPTH), nestObject(MAX_DEPTH + 1))),
-    "refused:frame-protocol",
+    "refused:frame-resource-limit",
     "context at 10,001",
   );
   equal(
@@ -3744,7 +4194,7 @@ test("frames: wrapping spends no value depth, and 10,001 is refused in every slo
   );
   equal(
     outputOf(`{"kind":"output","binding":"echo.b","value":${deep}}`),
-    "refused:frame-protocol",
+    "refused:frame-resource-limit",
     "output value at 10,001",
   );
   equal(
@@ -3758,7 +4208,7 @@ test("frames: wrapping spends no value depth, and 10,001 is refused in every slo
     outputOf(
       `{"kind":"error","binding":"echo.b","error":{"code":"app.x","data":${deep}}}`,
     ),
-    "refused:frame-protocol",
+    "refused:frame-resource-limit",
     "error data at 10,001",
   );
   const fromText = InvocationError.fromText(`{"code":"app.x","data":${ok}}`);
@@ -3892,14 +4342,17 @@ test("depth: a 10,000-level value crosses local and remote lanes exactly; 10,001
     "remote echo with a 10,000-level context",
   );
 
-  // A peer's 10,001 levels are a frame violation, at the delegate and at the serving host.
+  // This host stops at its own depth limit and cannot judge the remaining bytes.
   for (const frame of [
     `{"kind":"output","binding":"echo.b","value":${deep}}`,
     `{"kind":"error","binding":"echo.b","error":{"code":"app.x","data":${deep}}}`,
   ]) {
     equal(
       await remoteRun([frame]),
-      { events: ["error:ERR_FRAME_PROTOCOL"], finding: "frame-protocol" },
+      {
+        events: ["error:ERR_EXECUTION_FAILED"],
+        finding: "frame-resource-limit",
+      },
       "delegate refuses 10,001",
     );
   }
@@ -3921,7 +4374,7 @@ test("depth: a 10,000-level value crosses local and remote lanes exactly; 10,001
   await serveOperationInvoker(local().invoker, stub.end, HOST);
   equal(
     stub.written.length === 1 &&
-      stub.written[0]?.endsWith('"error":{"code":"ERR_FRAME_PROTOCOL"}}'),
+      stub.written[0]?.endsWith('"error":{"code":"ERR_EXECUTION_FAILED"}}'),
     true,
     `serving host refuses 10,001: ${stub.written.join(" ")}`,
   );
@@ -3935,9 +4388,33 @@ test("depth: a 10,000-level value crosses local and remote lanes exactly; 10,001
   await serveOperationInvoker(local().invoker, deepOpen.end, HOST);
   equal(
     deepOpen.written,
-    ['{"kind":"error","error":{"code":"ERR_FRAME_PROTOCOL"}}'],
+    ['{"kind":"error","error":{"code":"ERR_EXECUTION_FAILED"}}'],
     "serving host refuses a 10,001-level context",
   );
+  equal(
+    await servePreflight(local().invoker, HOST)(
+      `{"interface":${DOCUMENT_TEXT},"operation":"echo","context":${nestObject(MAX_DEPTH + 1)}}`,
+      new AbortController().signal,
+    ),
+    { kind: "error", text: '{"code":"ERR_EXECUTION_FAILED"}' },
+    "preflight declines the same over-depth context",
+  );
+
+  const prior = '{"kind":"output","binding":"echo.b","value":1}';
+  for (const [token, reason, code] of [
+    [deep, "frame-resource-limit", "ERR_EXECUTION_FAILED"],
+    [`${deep}!`, "frame-resource-limit", "ERR_EXECUTION_FAILED"],
+    [`[!${deep}]`, "frame-protocol", "ERR_FRAME_PROTOCOL"],
+  ] as const) {
+    equal(
+      await remoteRun([prior, `{"kind":"output","value":${token}}`]),
+      {
+        events: ["binding:echo.b", "output:1", `error:${code}`],
+        finding: reason,
+      },
+      "keep committed output and only report what the scanner could check",
+    );
+  }
 });
 
 test("delegate: interface text is spliced as its exact token, at the full depth", () => {

@@ -46,6 +46,8 @@ pub(crate) enum Member {
     Belongs,
     Ordered,
     Listed,
+    SoleForKind,
+    FirstForKind,
     Advance,
     Candidate,
     Confirm,
@@ -61,16 +63,86 @@ pub(crate) const MEMBERSHIP: &[(Member, Member, Member)] = {
         (Direct, SameKey, Belongs),
         (SameKey, Confirm, Reject),
         (Belongs, Ordered, Reject),
-        (Ordered, Listed, Confirm),
+        (Ordered, Listed, SoleForKind),
         (Listed, Advance, Reject),
-        (Advance, Candidate, Confirm),
+        (SoleForKind, Confirm, Reject),
+        (FirstForKind, Confirm, Reject),
+        (Advance, Candidate, FirstForKind),
         (Candidate, Advance, Reject),
     ]
 };
 
+/// A peer can act on a different subset of the operation's bindings.
+/// Verify necessary facts only. The caller owns the choice and any retry.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(crate) enum ChoiceFact {
+    OperationAddress,
+    NoSelection,
+    UnknownName,
+    Identified,
+    MultipleKeys,
+    Distinct,
+    AllBelong,
+    WholeKinds,
+}
+
+pub(crate) fn permits_advice(code: &str, ask: impl FnMut(ChoiceFact) -> bool) -> bool {
+    use ChoiceFact::*;
+    if code == crate::roles::UNKNOWN {
+        return [OperationAddress, UnknownName].into_iter().all(ask);
+    }
+    code != crate::roles::CHOICE
+        || [
+            OperationAddress,
+            NoSelection,
+            Identified,
+            MultipleKeys,
+            Distinct,
+            AllBelong,
+            WholeKinds,
+        ]
+        .into_iter()
+        .all(ask)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_operation_requires_an_unresolved_name() {
+        use crate::roles::UNKNOWN;
+        use ChoiceFact::*;
+        assert!(permits_advice(UNKNOWN, |_| true));
+        for absent in [OperationAddress, UnknownName] {
+            assert!(!permits_advice(UNKNOWN, |fact| fact != absent));
+        }
+    }
+
+    #[test]
+    fn advice_only_concerns_an_unresolved_choice() {
+        use crate::roles::CHOICE;
+        use ChoiceFact::*;
+        assert!(permits_advice("ERR_BINDING_NOT_FOUND", |_| unreachable!()));
+        assert!(permits_advice("app.failed", |_| unreachable!()));
+        assert!(permits_advice(CHOICE, |_| true));
+        for absent in [
+            OperationAddress,
+            NoSelection,
+            Identified,
+            MultipleKeys,
+            Distinct,
+            AllBelong,
+            WholeKinds,
+        ] {
+            let mut stopped = false;
+            assert!(!permits_advice(CHOICE, |fact| {
+                assert!(!stopped);
+                stopped = fact == absent;
+                !stopped
+            }));
+        }
+    }
 
     #[test]
     fn only_an_admissible_first_name_needs_membership() {
@@ -125,6 +197,7 @@ mod tests {
                     (Direct, false),
                     (Belongs, true),
                     (Ordered, false),
+                    (SoleForKind, true),
                 ],
                 Confirm,
             ),
@@ -148,6 +221,7 @@ mod tests {
                     (Advance, true),
                     (Candidate, true),
                     (Advance, false),
+                    (FirstForKind, true),
                 ],
                 Confirm,
             ),

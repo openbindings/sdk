@@ -3,7 +3,9 @@ import { Json, scannedJson } from "./json.js";
 import {
   challengeErrors,
   challengeEnvelope,
+  diagnosticCode,
   errorEnvelope,
+  errorRule,
   uniqueContextMembers,
 } from "./routing.js";
 
@@ -161,19 +163,6 @@ export class Context {
   }
 }
 
-/** Codes the invocation interfaces govern; only these are shown by toString. */
-const GOVERNED = new Set([
-  "CONTEXT_REQUIRED",
-  "ERR_REFUSED",
-  "ERR_CANCELLED",
-  "ERR_EXECUTION_FAILED",
-  "ERR_TRANSPORT_CLOSED",
-  "ERR_FRAME_PROTOCOL",
-  "ERR_OPERATION_NOT_FOUND",
-  "ERR_BINDING_NOT_FOUND",
-  "ERR_BINDING_SELECTION_REQUIRED",
-]);
-
 /** Portable unsuccessful completion: a code and optional exact data, absence distinct from null. */
 export class InvocationError {
   readonly #genuine = true;
@@ -201,12 +190,13 @@ export class InvocationError {
 
   /** Check a nonempty scalar-value code and, for CONTEXT_REQUIRED, its challenge. */
   static create(code: string, data?: Json): InvocationError | BoundaryFailure {
-    if (typeof code !== "string" || code.length === 0)
-      return failure("invalid-carrier", "/code");
+    if (typeof code !== "string") return failure("invalid-carrier", "/code");
+    const rule = errorRule(code);
+    if (rule === "Empty") return failure("invalid-carrier", "/code");
     if (hasLoneSurrogate(code)) return failure("unpaired-string", "/code");
     if (data !== undefined && !Json.is(data))
       return failure("invalid-carrier", "/data");
-    if (code === "CONTEXT_REQUIRED") {
+    if (rule === "Challenge") {
       if (data === undefined) return failure("invalid-carrier", "/data");
       const challenge = ContextChallenge.parse(data);
       if (isBoundaryFailure(challenge)) return challenge;
@@ -278,7 +268,7 @@ export class InvocationError {
   static transportClosed(): InvocationError {
     return new InvocationError("ERR_TRANSPORT_CLOSED", undefined);
   }
-  /** ERR_FRAME_PROTOCOL, a hop received a frame, document or admission it could not accept. The exchange ends and is not retried. */
+  /** ERR_FRAME_PROTOCOL reports that the caller or peer violated the frame protocol. */
   static frameProtocol(): InvocationError {
     return new InvocationError("ERR_FRAME_PROTOCOL", undefined);
   }
@@ -309,7 +299,7 @@ export class InvocationError {
 
   /** The validated challenge of CONTEXT_REQUIRED; not permission to resolve credentials. */
   contextRequired(): ContextChallenge | undefined {
-    if (this.code !== "CONTEXT_REQUIRED" || this.data === undefined)
+    if (errorRule(this.code) !== "Challenge" || this.data === undefined)
       return undefined;
     const challenge = ContextChallenge.parse(this.data);
     return challenge instanceof ContextChallenge ? challenge : undefined;
@@ -325,7 +315,7 @@ export class InvocationError {
 
   /** Value-free: governed codes only, never application codes or data. */
   toString(): string {
-    return `InvocationError(${GOVERNED.has(this.code) ? this.code : "<redacted>"})`;
+    return `InvocationError(${diagnosticCode(this.code)})`;
   }
 }
 

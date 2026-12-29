@@ -3,6 +3,42 @@
 pub(crate) const OPEN: &[&str] = &["interface", "operation", "binding", "selection", "context"];
 pub(crate) const ERROR: &[&str] = &["code", "data"];
 
+/// Interpreting an admitted scalar code is separate from recognizing
+/// provider roles or checking recovery advice for a particular request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ErrorRule {
+    Empty,
+    Challenge,
+    Opaque,
+}
+
+pub(crate) const ERROR_RULES: &[(&str, ErrorRule)] = &[
+    ("", ErrorRule::Empty),
+    (crate::roles::CHALLENGE, ErrorRule::Challenge),
+];
+pub(crate) const OTHER_ERROR: ErrorRule = ErrorRule::Opaque;
+
+pub(crate) fn error_rule(code: &str) -> ErrorRule {
+    ERROR_RULES
+        .iter()
+        .find_map(|&(name, rule)| (name == code).then_some(rule))
+        .unwrap_or(OTHER_ERROR)
+}
+
+/// Only these invocation-interface codes may appear in SDK diagnostics.
+/// Data and arbitrary application codes stay private.
+pub(crate) const DIAGNOSTIC_CODES: &[&str] = &[
+    crate::roles::CHALLENGE,
+    "ERR_REFUSED",
+    "ERR_CANCELLED",
+    "ERR_EXECUTION_FAILED",
+    "ERR_TRANSPORT_CLOSED",
+    "ERR_FRAME_PROTOCOL",
+    crate::roles::UNKNOWN,
+    "ERR_BINDING_NOT_FOUND",
+    crate::roles::CHOICE,
+];
+
 pub(crate) enum Address<T> {
     Operation(T),
     Binding(T),

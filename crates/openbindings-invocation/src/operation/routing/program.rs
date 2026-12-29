@@ -9,7 +9,9 @@ pub enum Action {
     Advance,
     Belongs,
     Rewind,
-    Supports,
+    /// Ask once per exact kind in this selection, including negative answers.
+    /// Preflight and a later invocation each make their own observations.
+    SupportsKindOnce,
     Candidates,
     Next,
     Save,
@@ -20,6 +22,22 @@ pub enum Action {
     Ambiguous,
     Unknown,
     Missing,
+}
+
+/// A lookup is scoped to one selection and keyed by the exact kind.
+/// A negative answer is as conclusive for its siblings as a positive one.
+#[derive(Clone, Copy, Debug)]
+pub enum Support {
+    QueryAndStore,
+    Recall,
+}
+
+pub fn support(cached: bool) -> Support {
+    if cached {
+        Support::Recall
+    } else {
+        Support::QueryAndStore
+    }
 }
 
 macro_rules! program {
@@ -42,10 +60,10 @@ program! {
     Check: Belongs => Validate, Unavailable;
     Restart: Rewind => Scan, Scan;
     Scan: Advance => Probe, Unavailable;
-    Probe: Supports => Pick, Scan;
+    Probe: SupportsKindOnce => Pick, Scan;
     Gather: Candidates => Read, Read;
     Read: Next => Ask, Count;
-    Ask: Supports => Remember, Read;
+    Ask: SupportsKindOnce => Remember, Read;
     Remember: Save => Read, Read;
     Count: Empty => Unavailable, Unique;
     Unique: Single => ReturnOne, Alternatives;

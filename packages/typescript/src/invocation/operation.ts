@@ -14,13 +14,17 @@ import {
   type Outcome,
   type ProviderIo,
 } from "./channel.js";
+import { checkJson, uniqueMember } from "./exact-json.js";
 import type { BindingRecord, InterfaceView } from "./document.js";
 import {
+  checkKinds,
   forbiddenReport,
+  permitsAdvice,
   permitsReported,
   preflightStart,
   start,
   step,
+  supportAction,
   selectionAllowed,
 } from "./routing.js";
 import {
@@ -384,6 +388,42 @@ function snapshotAnswer(value: unknown): PreflightAnswer | undefined {
   }
 }
 
+/** Supply one row or one set membership observation when requested by the
+ * generated program. An ordered check uses the original keys, including repeats. */
+function scanKinds(
+  rule: Parameters<typeof checkKinds>[0],
+  view: InterfaceView,
+  operation: string,
+  selection: readonly string[] | undefined,
+  hasKey: (key: string) => boolean,
+  hasKind: (kind: string) => boolean,
+): boolean {
+  let rows: readonly BindingRecord[] | undefined;
+  let at = 0;
+  let listed: string | undefined;
+  let row: BindingRecord | undefined;
+  return checkKinds(rule, (fact) => {
+    switch (fact) {
+      case "NextBinding":
+        rows ??= view.operationBindings(operation);
+        if (at >= rows.length) return false;
+        row = rows[at++];
+        if (row === undefined) throw new TypeError("Missing binding record");
+        return true;
+      case "NextListed":
+        if (at >= selection!.length) return false;
+        listed = selection![at++];
+        if (listed === undefined) return false;
+        row = view.binding(listed);
+        return true;
+      case "Key":
+        return hasKey(listed ?? row!.key);
+      case "Kind":
+        return row !== undefined && hasKind(row.kind);
+    }
+  });
+}
+
 /**
  * Whether a reported binding is one this request could select: it is in
  * the interface and matches the explicit binding, or belongs to the addressed
@@ -414,6 +454,16 @@ export function consistent(
         );
       case "Ordered":
         return selection !== undefined;
+      case "SoleForKind":
+      case "FirstForKind":
+        return scanKinds(
+          probe,
+          request.interface,
+          record!.operation,
+          selection,
+          (key) => key === binding,
+          (kind) => kind === record!.kind,
+        );
       case "Listed":
         return selection!.includes(binding);
       case "Advance":
@@ -422,6 +472,66 @@ export function consistent(
         return (
           request.interface.binding(selection![index++])?.operation ===
           record!.operation
+        );
+    }
+  });
+}
+
+/** Check selection errors against the request. Keep admissible errors and data intact. */
+export function consistentAdvice(
+  request: OperationRequest,
+  error: InvocationError,
+): boolean {
+  const address = request.address;
+  let operation: string | undefined;
+  let keys: string[] = [];
+  return permitsAdvice(error.code, (fact) => {
+    switch (fact) {
+      case "OperationAddress":
+        return address.kind === "operation";
+      case "UnknownName":
+        return (
+          address.kind === "operation" &&
+          request.interface.operationIdentifiedBy(address.name) === undefined
+        );
+      case "NoSelection":
+        return address.kind === "operation" && address.selection === undefined;
+      case "Identified":
+        if (address.kind !== "operation") return false;
+        operation = request.interface.operationIdentifiedBy(address.name);
+        return operation !== undefined;
+      case "MultipleKeys": {
+        if (error.data === undefined) return false;
+        const raw = uniqueMember(error.data.text, "candidates");
+        if (raw === undefined || checkJson(raw, "none", 1)) return false;
+        const parsed: unknown = JSON.parse(raw);
+        if (
+          !Array.isArray(parsed) ||
+          !parsed.every((key) => typeof key === "string")
+        )
+          return false;
+        keys = parsed;
+        return keys.length > 1;
+      }
+      case "Distinct":
+        return new Set(keys).size === keys.length;
+      case "WholeKinds": {
+        const reported = new Set(keys);
+        const kinds = new Set(
+          keys.map((k) => request.interface.binding(k)!.kind),
+        );
+        return scanKinds(
+          fact,
+          request.interface,
+          operation!,
+          undefined,
+          (key) => reported.has(key),
+          (kind) => kinds.has(kind),
+        );
+      }
+      case "AllBelong":
+        return keys.every(
+          (key) => request.interface.binding(key)?.operation === operation,
         );
     }
   });
@@ -438,7 +548,8 @@ export function snapshotPreflight(
     if (kind === "error") {
       const { error } = value as { error?: unknown };
       return InvocationError.is(error) &&
-        !forbiddenReport("operationPreflight", error.code)
+        !forbiddenReport("operationPreflight", error.code) &&
+        consistentAdvice(request, error)
         ? Object.freeze({ kind, error })
         : undefined;
     }
@@ -473,6 +584,7 @@ export function select(
   const selection = direct ? undefined : address.selection;
   const keys = selection === undefined ? undefined : [...selection];
   const saved: BindingRecord[] = [];
+  const support = new Map<string, boolean>();
   let operation: string | undefined;
   let current: BindingRecord | undefined;
   let candidates: Iterator<BindingRecord> | undefined;
@@ -506,9 +618,13 @@ export function select(
       case "Rewind":
         index = 0;
         break;
-      case "Supports":
-        observed = router.canActOn(current!.kind);
+      case "SupportsKindOnce": {
+        const kind = current!.kind;
+        if (supportAction(support.has(kind)) === "QueryAndStore")
+          support.set(kind, router.canActOn(kind));
+        observed = support.get(kind)!;
         break;
+      }
       case "Candidates":
         candidates = view.operationBindings(operation!)[Symbol.iterator]();
         break;

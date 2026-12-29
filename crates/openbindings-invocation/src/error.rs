@@ -4,9 +4,10 @@ use crate::CarrierErrorKind;
 use crate::boundary::{
     BoundaryFailure, BoundaryFailureKind, encode, failure, nested_shape, object, shape, string,
 };
+use crate::carrier::{DIAGNOSTIC_CODES, ErrorRule, error_rule};
 use openbindings::{Binding, JsonLimits, JsonRef, JsonValue};
 use openbindings_context::ContextChallenge;
-use serde::{Serialize, Serializer, ser::SerializeMap};
+use serde::{Serialize, Serializer};
 use std::fmt;
 
 /// An immutable portable unsuccessful-completion record: code and optional data.
@@ -39,10 +40,11 @@ impl InvocationError {
     /// Returns a boundary error for a malformed carrier: invalid field types, missing required fields, duplicate members, or unsupported fields. Opaque payloads are preserved.
     pub fn new(code: impl Into<String>, data: Option<JsonValue>) -> Result<Self, BoundaryFailure> {
         let code = code.into();
-        if code.is_empty() {
+        let rule = error_rule(&code);
+        if rule == ErrorRule::Empty {
             return Err(shape(CarrierErrorKind::EmptyString("code"), "/code"));
         }
-        if code == "CONTEXT_REQUIRED" {
+        if rule == ErrorRule::Challenge {
             let value = data
                 .as_ref()
                 .ok_or_else(|| shape(CarrierErrorKind::MissingField("data"), "/data"))?;
@@ -93,7 +95,7 @@ impl InvocationError {
     /// This cheap clone retains the backing arena. It is neither a trust verdict
     /// on the asserted target nor permission to resolve or release credentials.
     pub fn context_required(&self) -> Option<ContextChallenge> {
-        (self.code == "CONTEXT_REQUIRED").then(|| {
+        (error_rule(&self.code) == ErrorRule::Challenge).then(|| {
             ContextChallenge::try_from(self.data.as_ref().expect("checked challenge data").clone())
                 .expect("admitted challenge")
         })
@@ -112,20 +114,42 @@ impl InvocationError {
     /// # Errors
     /// Returns an error if the carrier cannot be serialized or its encoded JSON exceeds the admission limits.
     pub fn to_json_with_limits(&self, limits: JsonLimits) -> Result<JsonValue, BoundaryFailure> {
-        encode(&ErrorFields(self), limits)
+        crate::boundary::encode_with(limits, |writer| self.write_envelope(writer))
     }
 
-    // Charge the entire encoded error against the handoff byte limit.
-    // Count data from its own root, just as for a standalone value. The
-    // envelope adds one object, two member names and the code string.
-    pub(crate) fn fits_handoff(&self, max_bytes: usize) -> bool {
-        let mut limits = JsonLimits::default();
-        limits.max_bytes = max_bytes;
-        if self.data.is_some() {
-            limits.max_depth += 1;
-            limits.max_nodes += 4;
+    fn write_envelope(&self, mut writer: impl std::io::Write) -> std::io::Result<()> {
+        writer.write_all(b"{\"code\":")?;
+        serde_json::to_writer(&mut writer, &self.code).map_err(std::io::Error::other)?;
+        if let Some(data) = &self.data {
+            writer.write_all(b",\"data\":")?;
+            // An admitted application object may use any member name.
+            // Its exact export needs no second generic Serde conversion.
+            data.write_json(&mut writer)?;
         }
-        self.to_json_with_limits(limits).is_ok()
+        writer.write_all(b"}")
+    }
+
+    // Both sides of a local handoff already have the admitted value. Charge
+    // precisely the same bytes as public encoding, without imposing a new
+    // parser budget on that value. A wire consumer still has its own limits.
+    pub(crate) fn fits_handoff(&self, max_bytes: usize) -> bool {
+        struct Remaining(usize);
+
+        impl std::io::Write for Remaining {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0 = self
+                    .0
+                    .checked_sub(bytes.len())
+                    .ok_or_else(|| std::io::Error::other("invocation error byte limit"))?;
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        self.write_envelope(Remaining(max_bytes)).is_ok()
     }
 
     /// Refuse before any observable effect of the requested operation.
@@ -221,19 +245,11 @@ impl InvocationError {
 
 impl InvocationError {
     fn diagnostic_code(&self) -> &'static str {
-        // Known protocol codes are safe; application-defined codes are opaque.
-        match self.code.as_str() {
-            "CONTEXT_REQUIRED" => "CONTEXT_REQUIRED",
-            "ERR_REFUSED" => "ERR_REFUSED",
-            "ERR_CANCELLED" => "ERR_CANCELLED",
-            "ERR_EXECUTION_FAILED" => "ERR_EXECUTION_FAILED",
-            "ERR_TRANSPORT_CLOSED" => "ERR_TRANSPORT_CLOSED",
-            "ERR_FRAME_PROTOCOL" => "ERR_FRAME_PROTOCOL",
-            "ERR_OPERATION_NOT_FOUND" => "ERR_OPERATION_NOT_FOUND",
-            "ERR_BINDING_NOT_FOUND" => "ERR_BINDING_NOT_FOUND",
-            "ERR_BINDING_SELECTION_REQUIRED" => "ERR_BINDING_SELECTION_REQUIRED",
-            _ => "<redacted>",
-        }
+        DIAGNOSTIC_CODES
+            .iter()
+            .copied()
+            .find(|&code| code == self.code())
+            .unwrap_or("<redacted>")
     }
 }
 
@@ -267,15 +283,27 @@ impl Serialize for InvocationError {
     }
 }
 
-struct ErrorFields<'a>(&'a InvocationError);
-
-impl Serialize for ErrorFields<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("code", &self.0.code)?;
-        if let Some(data) = &self.0.data {
-            map.serialize_entry("data", data)?;
+#[cfg(test)]
+mod budget_probe {
+    use super::*;
+    #[test]
+    fn compare_to_exact_encoded_bytes() {
+        for code in ["app", "🔥", "\t\0\n\"\\"] {
+            for data in [
+                None,
+                Some(JsonValue::string("𝄞\r").unwrap()),
+                Some(JsonValue::parse(r#"{"$serde_json::private::RawValue":1}"#).unwrap()),
+                Some(JsonValue::parse("null").unwrap()),
+                Some(JsonValue::parse("0").unwrap()),
+                Some(JsonValue::parse(" [ 1.0,   9007199254740993 ] ").unwrap()),
+                Some(JsonValue::parse(r#"{"deep":[1,2]}"#).unwrap()),
+            ] {
+                let err = InvocationError::new(code, data).unwrap();
+                let size = err.to_json().unwrap().encoded_len();
+                for bound in [0, 1, size - 1, size, size + 1, usize::MAX] {
+                    assert_eq!(err.fits_handoff(bound), bound >= size);
+                }
+            }
         }
-        map.end()
     }
 }

@@ -1,13 +1,12 @@
 //! Closed operation opening payload with one explicit addressing form.
 use crate::{
     BoundaryFailure, CarrierErrorKind,
-    boundary::{encode, object, shape, string},
+    boundary::{object, shape, string},
     carrier::{self, Address, SelectionError},
     value,
 };
 use openbindings::{ConformantDocument, JsonLimits, JsonRef, JsonValue};
 use openbindings_context::Context;
-use serde::{Serialize, Serializer, ser::SerializeMap};
 use std::borrow::Cow;
 
 /// One operation address. Binding selection is caller policy, never context.
@@ -160,7 +159,19 @@ impl OperationRequest {
     pub fn to_json_with_limits(&self, limits: JsonLimits) -> Result<JsonValue, BoundaryFailure> {
         self.admit()?;
         value::transferable(&self.interface)?;
-        encode(&Fields(self), limits)
+        let (address, selection) = match &self.address {
+            OperationAddress::Binding(key) => (Address::Binding(key.as_str()), None),
+            OperationAddress::Operation { name, selection } => {
+                (Address::Operation(name.as_str()), selection.as_deref())
+            }
+        };
+        value::encode_opening(
+            &self.interface,
+            address,
+            selection,
+            self.context.as_ref(),
+            limits,
+        )
     }
 }
 impl std::fmt::Debug for OperationRequest {
@@ -168,28 +179,6 @@ impl std::fmt::Debug for OperationRequest {
         f.debug_struct("OperationRequest").finish_non_exhaustive()
     }
 }
-struct Fields<'a>(&'a OperationRequest);
-impl Serialize for Fields<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let request = self.0;
-        let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("interface", &request.interface.value().to_owned())?;
-        match &request.address {
-            OperationAddress::Binding(key) => map.serialize_entry("binding", key)?,
-            OperationAddress::Operation { name, selection } => {
-                map.serialize_entry("operation", name)?;
-                if let Some(selection) = selection {
-                    map.serialize_entry("selection", selection)?;
-                }
-            }
-        }
-        if let Some(context) = &request.context {
-            map.serialize_entry("context", context.value().value())?;
-        }
-        map.end()
-    }
-}
-
 impl std::fmt::Debug for OperationAddress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

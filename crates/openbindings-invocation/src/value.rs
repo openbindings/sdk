@@ -1,7 +1,8 @@
 //! Owned original-document requests; no source/binding copying or slicing.
 use crate::boundary::{
-    BoundaryFailure, BoundaryFailureKind, encode, failure, nonempty, object, required, string,
+    BoundaryFailure, BoundaryFailureKind, failure, nonempty, object, required, string,
 };
+use crate::carrier::Address;
 use openbindings::{ConformantDocument, Document, JsonLimits, JsonRef, JsonValue};
 use openbindings_context::Context;
 use serde::{Serialize, Serializer, ser::SerializeMap};
@@ -84,7 +85,13 @@ impl BindingRequest {
     pub fn to_json_with_limits(&self, limits: JsonLimits) -> Result<JsonValue, BoundaryFailure> {
         self.admit()?;
         transferable(&self.interface)?;
-        encode(&Fields(self), limits)
+        encode_opening(
+            &self.interface,
+            Address::Binding(&self.binding),
+            None,
+            self.context.as_ref(),
+            limits,
+        )
     }
 }
 impl fmt::Debug for BindingRequest {
@@ -112,6 +119,41 @@ impl Serialize for Fields<'_> {
         }
         map.end()
     }
+}
+
+/// Write only after the caller has admitted its address and checked transfer.
+/// Leave interface and context values in their admitted JSON representation.
+pub(crate) fn encode_opening(
+    interface: &ConformantDocument,
+    address: Address<&str>,
+    selection: Option<&[String]>,
+    context: Option<&Context>,
+    limits: JsonLimits,
+) -> Result<JsonValue, BoundaryFailure> {
+    crate::boundary::encode_with(limits, |mut writer| {
+        writer.write_all(b"{\"interface\":")?;
+        interface.value().to_owned().write_json(&mut writer)?;
+        let name = match address {
+            Address::Binding(key) => {
+                writer.write_all(b",\"binding\":")?;
+                key
+            }
+            Address::Operation(name) => {
+                writer.write_all(b",\"operation\":")?;
+                name
+            }
+        };
+        serde_json::to_writer(&mut writer, name).map_err(std::io::Error::other)?;
+        if let Some(keys) = selection {
+            writer.write_all(b",\"selection\":")?;
+            serde_json::to_writer(&mut writer, keys).map_err(std::io::Error::other)?;
+        }
+        if let Some(context) = context {
+            writer.write_all(b",\"context\":")?;
+            context.value().value().write_json(&mut writer)?;
+        }
+        writer.write_all(b"}")
+    })
 }
 
 // The transfer profile excludes even local native hops. Keep this check

@@ -33,18 +33,20 @@ import {
   bindingBytes,
   CLOSE_FRAME,
   decodeOutputFrame,
+  frameError,
   decodePreflightResult,
   encodeInput,
   encodeOpen,
   encodeOpenInput,
   FRAME_SLACK,
 } from "./frames.js";
-import { forbiddenReport, responseStep } from "./routing.js";
+import { advicePointer, forbiddenReport, responseStep } from "./routing.js";
 import { utf8Exceeds } from "./json.js";
 import {
   admitOptions,
   admitRequest,
   consistent,
+  consistentAdvice,
   type Admission,
   type InvokeOptions,
   type OperationInvoker,
@@ -279,9 +281,9 @@ async function relay(
     // Wake a pending read on write failure without releasing the carrier yet.
     waits.abort();
   };
-  const protocol = (finding: BoundaryFailure): Outcome => {
+  const rejectFrame = (finding: BoundaryFailure): Outcome => {
     scope.recordFinding(finding);
-    return errorOutcome(InvocationError.frameProtocol());
+    return errorOutcome(frameError(finding));
   };
   try {
     // With a value policy, no admissible frame is larger: a bigger one is refused before parsing.
@@ -309,7 +311,7 @@ async function relay(
         return errorOutcome(InvocationError.executionFailed());
       }
       const frame = decodeOutputFrame(text);
-      if (isBoundaryFailure(frame)) return protocol(frame);
+      if (isBoundaryFailure(frame)) return rejectFrame(frame);
       const { binding, event } = frame;
       const [probe, yes, no] = responseStep(
         event.kind === "error" ? event.error.code : undefined,
@@ -323,15 +325,25 @@ async function relay(
       switch (action) {
         case "Bind":
           if (binding === undefined || !scope.selectBinding(binding))
-            return protocol(failure("frame-protocol", "/binding"));
+            return rejectFrame(failure("frame-protocol", "/binding"));
           selected = true;
           break;
         case "Relay":
+          // Leave oversized terminals to the channel's existing size refusal.
+          // Never look up recovery choices the caller cannot receive.
+          if (
+            event.kind === "error" &&
+            !utf8Exceeds(event.error.toText(), limits.maxErrorBytes) &&
+            !consistentAdvice(request, event.error)
+          )
+            return rejectFrame(
+              failure("frame-protocol", advicePointer(event.error.code)),
+            );
           break;
         case "RejectCode":
-          return protocol(failure("frame-protocol", "/error/code"));
+          return rejectFrame(failure("frame-protocol", "/error/code"));
         case "RejectBinding":
-          return protocol(failure("frame-protocol", "/binding"));
+          return rejectFrame(failure("frame-protocol", "/binding"));
       }
       switch (event.kind) {
         case "output":
@@ -508,7 +520,8 @@ async function remotePreflight(
       // A challenge belongs only to a successful advisory result.
       if (
         !(error instanceof InvocationError) ||
-        forbiddenReport("operationPreflight", error.code)
+        forbiddenReport("operationPreflight", error.code) ||
+        !consistentAdvice(request, error)
       )
         return fail(InvocationError.executionFailed());
       return fail(error);

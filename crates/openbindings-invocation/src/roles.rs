@@ -1,8 +1,9 @@
 //! An already selected binding cannot report failure to select the
 //! operation. A peer operation invoker can. ERR_BINDING_NOT_FOUND has
 //! meaning on both sides.
-pub(crate) const SELECTION_ERRORS: [&str; 2] =
-    ["ERR_OPERATION_NOT_FOUND", "ERR_BINDING_SELECTION_REQUIRED"];
+pub(crate) const CHOICE: &str = "ERR_BINDING_SELECTION_REQUIRED";
+pub(crate) const UNKNOWN: &str = "ERR_OPERATION_NOT_FOUND";
+pub(crate) const SELECTION_ERRORS: [&str; 2] = [UNKNOWN, CHOICE];
 pub(crate) const CHALLENGE: &str = "CONTEXT_REQUIRED";
 
 /// Requirements belong only to a successful advisory result. A binding
