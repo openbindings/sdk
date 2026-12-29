@@ -1,0 +1,13 @@
+{
+  "description": "Where a context challenge is refused, in Rust and TypeScript. `place` is a JSON Pointer from the challenge, whose record in the invoker interfaces has `message` and `schema` at its root. In the data of an error the same place follows /data.",
+  "cases": [
+    { "challenge": {}, "place": "/message" },
+    { "challenge": { "schema": {} }, "place": "/message" },
+    { "challenge": { "message": "", "schema": null }, "place": "/message" },
+    { "challenge": { "message": 1, "schema": {} }, "place": "/message" },
+    { "challenge": { "message": "why" }, "place": "/schema" },
+    { "challenge": { "message": "why", "schema": true }, "place": "/schema" },
+    { "challenge": { "message": "", "schema": {}, "extra": 1 }, "place": "" },
+    { "challenge": null, "place": "" }
+  ]
+}

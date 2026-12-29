@@ -142,8 +142,8 @@ const forbidden = [
   new Set<string>(["CONTEXT_REQUIRED"]),
 ] as const;
 const terminalActions = [
-  ["Pass", "RejectLateChallenge"],
-  ["RejectSize", "RejectSize"],
+  ["Pass", "ChallengeAfterOutput"],
+  ["TerminalResourceLimit", "TerminalResourceLimit"],
   ["PreserveSettled", "PreserveSettled"],
   ["PreserveSettled", "PreserveSettled"],
 ] as const;
@@ -155,6 +155,46 @@ export function terminalAction(
 ) {
   const late = code !== undefined && forbidden[Number(emitted)].has(code);
   return terminalActions[2 * Number(settled) + Number(oversized)][Number(late)];
+}
+export const refusals = {
+  TerminalResourceLimit: [
+    "terminal-resource-limit",
+    "/error",
+    "ERR_EXECUTION_FAILED",
+  ],
+  ChallengeAfterOutput: [
+    "challenge-after-output",
+    "/error",
+    "ERR_EXECUTION_FAILED",
+  ],
+  OutputResourceLimit: [
+    "output-resource-limit",
+    "/output",
+    "ERR_EXECUTION_FAILED",
+  ],
+  ReservedProviderCode: [
+    "reserved-provider-code",
+    "/error/code",
+    "ERR_EXECUTION_FAILED",
+  ],
+} as const;
+const closings = {
+  Caller: [
+    { discard: false, notice: false },
+    { discard: false, notice: false },
+  ],
+  Provider: [
+    { discard: true, notice: true },
+    { discard: true, notice: false },
+  ],
+  Settlement: [
+    { discard: true, notice: false },
+    { discard: true, notice: false },
+  ],
+} as const;
+export type Closer = keyof typeof closings;
+export function closing(by: Closer, closed: boolean) {
+  return closings[by][Number(closed)];
 }
 export function errorRule(code: string) {
   switch (code) {
@@ -180,6 +220,12 @@ const diagnosticCodes = new Set([
 export function diagnosticCode(code: string) {
   return diagnosticCodes.has(code) ? code : "<redacted>";
 }
+export const unresolved = {
+  Unknown: "ERR_OPERATION_NOT_FOUND",
+  Missing: "ERR_BINDING_NOT_FOUND",
+  Ambiguous: "ERR_BINDING_SELECTION_REQUIRED",
+} as const;
+export const candidatesMember = "candidates";
 const preflightStops = [
   [undefined, "ERR_EXECUTION_FAILED"],
   ["ERR_CANCELLED", "ERR_CANCELLED"],
@@ -187,6 +233,7 @@ const preflightStops = [
 export function preflightStart(cancelled: boolean, oversized: boolean) {
   return preflightStops[Number(cancelled)][Number(oversized)];
 }
+export const unusableAdvice = "ERR_EXECUTION_FAILED";
 const excluded = {
   binding: new Set([
     "ERR_OPERATION_NOT_FOUND",

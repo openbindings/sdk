@@ -24,6 +24,25 @@ fn context_shape_errors_are_available_from_the_role_crate() {
     assert_eq!(challenge.kind(), CarrierErrorKind::MissingField("message"));
 }
 
+/// The TypeScript package runs the same table.
+#[test]
+fn a_refused_challenge_is_located_from_its_own_root() {
+    use std::error::Error;
+    let table = JsonValue::parse(include_str!("support/challenge_places.json")).unwrap();
+    let cases = table.get("cases").unwrap();
+    assert_eq!(cases.elements().unwrap().len(), 8);
+    for case in cases.elements().unwrap() {
+        let challenge = case.get("challenge").unwrap().to_owned();
+        let place = case.get("place").unwrap().as_str().unwrap().into_owned();
+        let alone = ContextChallenge::try_from(challenge.clone()).unwrap_err();
+        assert_eq!(alone.pointer().unwrap(), place.as_str());
+        let error = InvocationError::new("CONTEXT_REQUIRED", Some(challenge)).unwrap_err();
+        let cause = error.source().unwrap().downcast_ref::<CarrierError>();
+        let nested = format!("/data{place}");
+        assert_eq!(cause.unwrap().pointer().unwrap(), nested.as_str());
+    }
+}
+
 #[test]
 fn invocation_preserves_the_challenge_shape_error() {
     use std::error::Error;

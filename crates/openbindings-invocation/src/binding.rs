@@ -1,7 +1,10 @@
 //! Binding invocation and advisory preflight over an explicitly supplied provider.
 use crate::{
     BindingRequest, BoundaryFailure, CancellationToken, ContextChallenge, Invocation,
-    InvocationError, InvocationLimits, ProviderIo, channel::Shared,
+    InvocationError, InvocationLimits, ProviderIo,
+    boundary::refused,
+    channel::{Shared, terminal::Refusal},
+    roles::{UNUSABLE_ADVICE, Unresolved, preflight_exclusions, preflight_start, unresolved},
 };
 use std::{
     future::{Future, poll_fn},
@@ -74,7 +77,7 @@ pub(crate) fn require_binding(request: &BindingRequest) -> Result<(), Invocation
     if request.interface.binding(&request.binding).is_some() {
         Ok(())
     } else {
-        Err(InvocationError::binding_not_found())
+        Err(error(unresolved(Unresolved::Missing)))
     }
 }
 pub(crate) fn error(code: &str) -> InvocationError {
@@ -85,10 +88,13 @@ pub(crate) fn provider_result(
     shared: &Shared,
 ) -> Result<(), InvocationError> {
     result.map_err(|error| {
-        error.admit_provider_code().unwrap_or_else(|finding| {
-            shared.record_finding(finding);
-            InvocationError::execution_failed()
-        })
+        // Only the operation layer can fail to select. Its own errors never pass here.
+        if !crate::roles::SELECTION_ERRORS.contains(&error.code()) {
+            return error;
+        }
+        let (finding, error) = refused(Refusal::ReservedProviderCode);
+        shared.record_finding(finding);
+        error
     })
 }
 pub(crate) fn preflight<
@@ -137,7 +143,7 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
         && request
             .as_ref()
             .is_err_and(|error| !error.fits_handoff(limits.max_error_bytes));
-    if let Some(code) = crate::roles::preflight_start(withdrawn, oversized) {
+    if let Some(code) = preflight_start(withdrawn, oversized) {
         return Err(error(code));
     }
     let request = request?;
@@ -159,24 +165,20 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
             result
         }
     })
-    .await
-    .map_err(|error| {
-        // Requirements belong only to the successful advisory result.
-        if crate::roles::preflight_exclusions(true).any(|code| code == error.code()) {
-            InvocationError::execution_failed()
-        } else {
-            error
-        }
-    });
-    let bounded = match &result {
+    .await;
+    let usable = match &result {
         Ok(None) => true,
         Ok(Some(challenge)) => challenge.value().value().encoded_len() <= limits.max_error_bytes,
-        Err(error) => error.fits_handoff(limits.max_error_bytes),
+        // Requirements belong only to the successful advisory result.
+        Err(error) => {
+            !preflight_exclusions(true).any(|code| code == error.code())
+                && error.fits_handoff(limits.max_error_bytes)
+        }
     };
-    if bounded {
+    if usable {
         result
     } else {
-        Err(InvocationError::execution_failed())
+        Err(error(UNUSABLE_ADVICE))
     }
 }
 struct CancelOnDrop(CancellationToken);

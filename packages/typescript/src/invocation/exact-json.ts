@@ -29,7 +29,7 @@ export interface ScanFailure {
     | "duplicate-member"
     | "depth-limit"
     | "unpaired-surrogate";
-  /** UTF-16 offset into the scanned text. */
+  /** UTF-16 offset into the scanned text of the first code unit that does not fit. */
   readonly offset: number;
 }
 
@@ -42,6 +42,8 @@ export interface ScanFailure {
 export const MAX_DEPTH = defaultJsonDepth;
 
 const NUMBER = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
+/** As much of a number as the text has. It ends where a number breaks off. */
+const NUMBER_START = /-?(?:(?:0|[1-9][0-9]*)(?:(?:\.[0-9]+)?[eE][+-]?|\.)?)?/y;
 const HEX4 = /^[0-9a-fA-F]{4}$/;
 
 /** JSON's insignificant whitespace; other spaces, such as U+00A0 or U+FEFF, are not. */
@@ -88,8 +90,15 @@ function scan(
   { duplicates, maxDepth, member, members, envelopes = [] }: ScanOptions,
 ): ScanFailure | undefined {
   let i = 0;
+  let number = 0;
   const fail = (reason: ScanFailure["reason"], offset = i): never => {
     throw { reason, offset } satisfies ScanFailure;
+  };
+  // Runs only for refused text: a number can break off after a part that is a number.
+  const misplaced = (): never => {
+    NUMBER_START.lastIndex = number;
+    NUMBER_START.test(text);
+    return fail("syntax", Math.max(i, NUMBER_START.lastIndex));
   };
   const ws = (): void => {
     while (i < text.length && isSpace(text.charCodeAt(i))) i++;
@@ -107,12 +116,13 @@ function scan(
       if (c === 0x5c) {
         const e = text[i + 1];
         if (e === "u") {
-          if (!HEX4.test(text.slice(i + 2, i + 6))) fail("syntax");
+          if (!HEX4.test(text.slice(i + 2, i + 6)))
+            fail("syntax", i + 2 + text.slice(i + 2).search(/[^0-9a-fA-F]|$/));
           i += 6;
         } else if (e !== undefined && '"\\/bfnrt'.includes(e)) {
           i += 2;
         } else {
-          fail("syntax");
+          fail("syntax", i + 1);
         }
       } else if (c >= 0xd800 && c <= 0xdbff) {
         const next = text.charCodeAt(i + 1);
@@ -191,8 +201,13 @@ function scan(
       } else if (text.startsWith("null", i)) {
         i += 4;
       } else {
+        number = i;
         NUMBER.lastIndex = i;
-        if (!NUMBER.test(text)) fail("syntax");
+        if (!NUMBER.test(text)) {
+          const word = ["true", "false", "null"].find((w) => w[0] === text[i]);
+          if (word !== undefined) for (let k = 0; text[i] === word[k]; k++) i++;
+          misplaced();
+        }
         i = NUMBER.lastIndex;
       }
       // A value ended here: close each container it completes.
@@ -200,7 +215,7 @@ function scan(
         const open = stack[stack.length - 1];
         if (open === undefined) {
           ws();
-          if (i !== text.length) fail("syntax");
+          if (i !== text.length) misplaced();
           return undefined;
         }
         if (stack.length === 1 && open.close === 0x7d) {
@@ -217,7 +232,7 @@ function scan(
           if (open.close === 0x7d) name(open);
           break;
         }
-        if (d !== open.close) fail("syntax");
+        if (d !== open.close) misplaced();
         i++;
         stack.pop();
       }

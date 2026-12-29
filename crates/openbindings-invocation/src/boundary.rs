@@ -1,5 +1,5 @@
 //! Local invocation admission and bounded encoding, separate from wire failures.
-use crate::{CarrierError, CarrierErrorKind};
+use crate::{CarrierError, CarrierErrorKind, InvocationError, channel::terminal::Refusal};
 use openbindings::{JsonKind, JsonLimits, JsonRef, JsonValue};
 use serde::Serialize;
 use std::{borrow::Cow, collections::BTreeSet, fmt};
@@ -65,6 +65,17 @@ pub enum BoundaryFailureKind {
 }
 pub(crate) fn failure(kind: BoundaryFailureKind, path: &'static str) -> BoundaryFailure {
     BoundaryFailure { kind, path }
+}
+/// The local evidence for a refused handoff, and the error its caller sees.
+pub(crate) fn refused(refusal: Refusal) -> (BoundaryFailure, InvocationError) {
+    let kind = match refusal {
+        Refusal::TerminalResourceLimit => BoundaryFailureKind::TerminalResourceLimit,
+        Refusal::ChallengeAfterOutput => BoundaryFailureKind::ChallengeAfterOutput,
+        Refusal::OutputResourceLimit => BoundaryFailureKind::OutputResourceLimit,
+        Refusal::ReservedProviderCode => BoundaryFailureKind::ReservedProviderCode,
+    };
+    let (path, code) = refusal.report();
+    (failure(kind, path), crate::binding::error(code))
 }
 pub(crate) fn shape(kind: CarrierErrorKind, path: &'static str) -> BoundaryFailure {
     let pointer = path.parse().expect("fixed carrier pointer");

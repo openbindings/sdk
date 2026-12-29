@@ -11,6 +11,25 @@
   entry for invocation, `./invocation`, and it includes no provider for any kind,
   such as OpenAPI or Usage, and no transport.
 
+- Rust: `DefaultOperationInvoker::select` lists every candidate of an ambiguous
+  operation, as in TypeScript. A list beyond the default JSON input limits became
+  `ERR_EXECUTION_FAILED` before. It now needs `to_json_with_limits` to encode.
+  A call or preflight in either language still ends with `ERR_EXECUTION_FAILED`
+  when the encoded error exceeds the error limit, 64 KiB by default.
+
+- Rust: `Invocation::with_selected_binding` ignores an empty string, which is no
+  binding key. The first frame named an empty binding before. TypeScript already
+  ignored it.
+
+- TypeScript: `offset` in the `ScanFailure` that `Json.parse` gives is the place
+  Rust's parser reports, the first character that does not fit. It was the start
+  of the number, literal or escape sequence before. A test now compares
+  both parsers on 20,000 fixed texts and on hard cases.
+
+- TypeScript: the pointer of a challenge that `ContextChallenge.parse` refuses
+  starts at the challenge, as in Rust: `/message`, not `/data/message`. In an
+  error's data, `InvocationError.create` still reports `/data/message`.
+
 - Schema comparison compares two referenced schemas once, however many paths
   bring them together. The work used to double with each level that named the
   one below it twice, so a legal document of 40 small schemas never finished

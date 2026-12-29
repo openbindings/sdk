@@ -124,9 +124,15 @@ discovery. There is no second JavaScript schema engine or compatibility barrel.
 Initialization is explicit and asynchronous; CPU calls are synchronous. Workers
 provide interruption for bulk work. workerd initialization occurs in an active
 request and can then be reused. The Rust interface companions are not exposed
-through the bridge. TypeScript has its own implementation of invocation in the
-separate entry `./invocation`, which loads no Wasm, and none of kind description
-or source pulling. External source/archive consumers and actual host
+through the bridge. TypeScript has invocation in the separate entry
+`./invocation`, which loads no Wasm, and has no kind description or source
+pulling. Rules that both languages apply there, such as selection, error codes,
+limits and what closing input does, are Rust functions. `tools/emit-routing.rs`
+evaluates them into `routing.ts`. Queues, promises, cancellation signals and the
+JSON scanner of that entry are TypeScript. A test compares the scanner with the
+Rust parser. Serving calls to a peer and delegating them, over frames, exist only
+in TypeScript, because Rust has no carrier for frames yet. When it has one, the
+rules that both languages then need move to Rust too. External source/archive consumers and actual host
 probes qualify their stated scope; fixture bridges are not new public SDK APIs.
 
 kind implementations, protocol clients and applications remain independent.

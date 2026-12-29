@@ -3,14 +3,15 @@
 pub(crate) mod driver;
 mod policy;
 mod signal;
-mod terminal;
+pub(crate) mod terminal;
 #[cfg(test)]
 mod tests;
 use self::policy::POLL_CREDITS;
 use self::signal::{Signal, Waiter};
+use self::terminal::Closer;
 use crate::{
     CancellationToken, InvocationError,
-    boundary::{BoundaryFailure, BoundaryFailureKind, failure},
+    boundary::{BoundaryFailure, refused},
 };
 use futures_core::Stream;
 use openbindings::JsonValue;
@@ -39,7 +40,9 @@ pub struct InvocationLimits {
     /// Values are already parsed when this is checked. This policy does not bound
     /// parsing allocations or retained parent arenas; JSON parsing has its own limits.
     pub max_value_bytes: Option<usize>,
-    /// Maximum encoded terminal error or advisory challenge bytes.
+    /// Maximum encoded terminal error or advisory challenge bytes. An error over
+    /// this limit becomes `ERR_EXECUTION_FAILED`, so a refusal that large no longer
+    /// tells the caller that nothing was done.
     pub max_error_bytes: usize,
 }
 impl Default for InvocationLimits {
@@ -212,8 +215,23 @@ impl Shared {
     }
     fn finish_locked(state: &mut State, outcome: Outcome) -> VecDeque<JsonValue> {
         state.terminal = Some(outcome);
-        state.provider_closed = true;
-        std::mem::take(&mut state.input)
+        Self::close_locked(state, Closer::Settlement)
+    }
+    /// Returns the discarded values, so they are dropped outside the lock.
+    fn close_locked(state: &mut State, by: Closer) -> VecDeque<JsonValue> {
+        let closing = terminal::close(by, state.provider_closed);
+        match by {
+            Closer::Caller => state.caller_closed = true,
+            Closer::Provider | Closer::Settlement => state.provider_closed = true,
+        }
+        if closing.notice {
+            state.before_input_closed = Some(state.output.len());
+        }
+        if closing.discard {
+            std::mem::take(&mut state.input)
+        } else {
+            VecDeque::new()
+        }
     }
     pub(crate) fn settle(&self, outcome: Outcome) -> bool {
         // A settled invocation keeps its terminal. Dropping a completed
@@ -229,17 +247,14 @@ impl Shared {
             let late = error.is_some_and(|error| {
                 terminal::forbidden_challenges(state.emitted).contains(&error.code())
             });
-            let rejection = match terminal::action(state.terminal.is_some(), oversized, late) {
+            let result = match terminal::action(state.terminal.is_some(), oversized, late) {
                 Action::PreserveSettled => return false,
-                Action::RejectSize => Some(BoundaryFailureKind::TerminalResourceLimit),
-                Action::RejectLateChallenge => Some(BoundaryFailureKind::ChallengeAfterOutput),
-                Action::Pass => None,
-            };
-            let result = if let Some(reason) = rejection {
-                state.finding.get_or_insert(failure(reason, "/error"));
-                Err(InvocationError::execution_failed())
-            } else {
-                outcome
+                Action::Refuse(refusal) => {
+                    let (finding, error) = refused(refusal);
+                    state.finding.get_or_insert(finding);
+                    Err(error)
+                }
+                Action::Pass => outcome,
             };
             Self::finish_locked(&mut state, result)
         };
@@ -265,21 +280,8 @@ impl Shared {
         };
         self.announce_terminal(released);
     }
-    fn close_input(&self, provider: bool) {
-        let released = {
-            let mut state = self.state.lock().unwrap();
-            if provider {
-                let newly_closed = !state.provider_closed;
-                state.provider_closed = true;
-                if newly_closed && state.terminal.is_none() {
-                    state.before_input_closed = Some(state.output.len());
-                }
-                std::mem::take(&mut state.input)
-            } else {
-                state.caller_closed = true;
-                VecDeque::new()
-            }
-        };
+    fn close_input(&self, by: Closer) {
+        let released = Self::close_locked(&mut self.state.lock().unwrap(), by);
         drop(released);
         self.notify();
     }
@@ -399,9 +401,12 @@ impl<F: Future<Output = Outcome>> Invocation<F> {
         Ok(Invocation::from_parts(shared, future))
     }
     /// Name the binding a third-party operation invoker selected for this attempt.
-    /// The key is delivered once, on the first output frame.
+    /// The key is delivered once, on the first output frame. An empty string is
+    /// no binding key: it is ignored and keeps a key named before.
     pub fn with_selected_binding(mut self, binding: String) -> Self {
-        self.output.selected_binding = Some(binding);
+        if !binding.is_empty() {
+            self.output.selected_binding = Some(binding);
+        }
         self
     }
     /// Split the bounded input owner from the provider-driving output owner.
@@ -542,7 +547,7 @@ impl InvocationInput {
     /// Finish input. Idempotently stops new submissions; already accepted input
     /// still drains.
     pub fn close(&mut self) {
-        self.shared.close_input(false);
+        self.shared.close_input(Closer::Caller);
     }
     /// Whether caller or provider has stopped accepting further input.
     pub fn is_closed(&self) -> bool {
@@ -804,7 +809,7 @@ impl ProviderInput {
     /// Decline further input, release unread values, and schedule InputClosed.
     pub fn close(&mut self) {
         self.waiter.clear();
-        self.shared.close_input(true);
+        self.shared.close_input(Closer::Provider);
     }
 }
 impl Stream for ProviderInput {
@@ -887,9 +892,9 @@ impl ProviderOutput {
                 }
             };
             if invalid {
-                self.shared
-                    .record_finding(failure(BoundaryFailureKind::OutputResourceLimit, "/output"));
-                self.shared.settle(Err(InvocationError::execution_failed()));
+                let (finding, error) = refused(terminal::Refusal::OutputResourceLimit);
+                self.shared.record_finding(finding);
+                self.shared.settle(Err(error));
             }
             if notify || result.is_ready() {
                 self.shared.signal.notify();

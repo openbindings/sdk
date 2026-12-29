@@ -6,6 +6,7 @@ import {
   errorOutcome,
   preflightLifetime,
   refreshOwner,
+  refused as refusedHandoff,
   Invocation,
   invocationLimits,
   limitOverrides,
@@ -17,6 +18,7 @@ import {
 import { checkJson, uniqueMember } from "./exact-json.js";
 import type { BindingRecord, InterfaceView } from "./document.js";
 import {
+  candidatesMember,
   checkKinds,
   forbiddenReport,
   permitsAdvice,
@@ -26,6 +28,8 @@ import {
   step,
   supportAction,
   selectionAllowed,
+  unresolved,
+  unusableAdvice,
 } from "./routing.js";
 import {
   Context,
@@ -502,7 +506,7 @@ export function consistentAdvice(
         return operation !== undefined;
       case "MultipleKeys": {
         if (error.data === undefined) return false;
-        const raw = uniqueMember(error.data.text, "candidates");
+        const raw = uniqueMember(error.data.text, candidatesMember);
         if (raw === undefined || checkJson(raw, "none", 1)) return false;
         const parsed: unknown = JSON.parse(raw);
         if (
@@ -650,9 +654,8 @@ export function select(
       case "Ambiguous":
         return InvocationError.selectionRequired(saved.map((b) => b.key));
       case "Unknown":
-        return InvocationError.operationNotFound();
       case "Missing":
-        return InvocationError.bindingNotFound();
+        return InvocationError.of(unresolved[action]);
       default: {
         const unknown: never = action;
         throw new Error(String(unknown));
@@ -679,8 +682,9 @@ function admitProviderOutcome(
     outcome.kind === "error" &&
     forbiddenReport("binding", outcome.error.code)
   ) {
-    record(failure("reserved-provider-code", "/error/code"));
-    return errorOutcome(InvocationError.executionFailed());
+    const refusal = refusedHandoff("ReservedProviderCode");
+    record(refusal.finding);
+    return refusal.outcome;
   }
   return outcome;
 }
@@ -699,7 +703,7 @@ function attempt(
       // Selection failures belong to the invocation and are not provider codes.
       if (resolved instanceof InvocationError) return errorOutcome(resolved);
       if (resolved.interface.binding(resolved.binding) === undefined)
-        return errorOutcome(InvocationError.bindingNotFound());
+        return errorOutcome(InvocationError.of(unresolved.Missing));
       // The view and the provider are host objects. Either lookup can
       // synchronously cancel this call. Respect the already settled result
       // before entering the next host callback.
@@ -747,7 +751,7 @@ async function runPreflight(
   const lifetime = preflightLifetime(external, cancelled);
   const failed: PreflightAnswer = {
     kind: "error",
-    error: InvocationError.executionFailed(),
+    error: InvocationError.of(unusableAdvice),
   };
   let answer: PreflightAnswer;
   try {
@@ -763,7 +767,7 @@ async function runPreflight(
     if (request instanceof InvocationError)
       return { kind: "error", error: request };
     if (request.interface.binding(request.binding) === undefined)
-      return { kind: "error", error: InvocationError.bindingNotFound() };
+      return { kind: "error", error: InvocationError.of(unresolved.Missing) };
     lifetime.listen();
     if (lifetime.signal.aborted) return cancelled;
     // Read once: later checks never re-read a provider getter.
@@ -833,7 +837,8 @@ export class DefaultOperationInvoker implements OperationInvoker {
   /**
    * Select without context, schema work or provider work other than canActOn.
    * Capture the address before consulting the view or provider. Unlike
-   * invoke and preflight, this performs no request admission.
+   * invoke and preflight, this performs no request admission, and an ambiguous
+   * choice lists every candidate however long the list, past `maxErrorBytes`.
    */
   select(request: OperationRequest):
     | {

@@ -43,6 +43,25 @@ fn ended_control_counts_only_accepted_inputs_not_delivered_to_the_provider() {
 }
 
 #[test]
+fn an_untaken_value_is_discarded_once_the_provider_stops_or_succeeds() {
+    for settles in [false, true] {
+        let shared = Shared::new(InvocationLimits::default());
+        let mut io = ProviderIo::new(shared.clone());
+        let mut input = InvocationInput {
+            shared: shared.clone(),
+        };
+        assert_eq!(poll(pin!(input.send(json("1")))), Poll::Ready(Ok(())));
+        if settles {
+            shared.settle(Ok(()));
+        } else {
+            io.close_input();
+        }
+        assert!(matches!(poll(pin!(io.next())), Poll::Ready(None)));
+        assert_eq!(shared.state.lock().unwrap().undelivered_inputs, 1);
+    }
+}
+
+#[test]
 fn cancellation_counts_queued_inputs() {
     let shared = Shared::new(InvocationLimits {
         input_capacity: 2,
@@ -265,6 +284,85 @@ fn a_local_write_refusal_does_not_notify_the_caller_or_provider() {
 }
 
 #[test]
+fn an_empty_key_names_no_binding() {
+    // An empty key after a real one keeps the real one.
+    for (keys, named) in [
+        (&["b"][..], Some("b")),
+        (&[""], None),
+        (&["b", ""], Some("b")),
+        (&["a", "b"], Some("b")),
+    ] {
+        let call = Invocation::new(
+            InvocationLimits::default(),
+            CancellationToken::new(),
+            |_, _| async { Ok(()) },
+        )
+        .unwrap();
+        let call = keys
+            .iter()
+            .fold(call, |call, key| call.with_selected_binding((*key).into()));
+        let (_input, mut output) = call.split();
+        let Poll::Ready(Some(frame)) = poll(pin!(output.next_frame())) else {
+            panic!("a completed attempt has a frame");
+        };
+        assert_eq!(frame.binding.as_deref(), named);
+    }
+}
+
+/// The TypeScript package runs the same table. A public caller cannot close
+/// behind its own pending send, so that row closes the shared state instead.
+#[test]
+fn a_full_queue_refuses_large_writes_at_once_and_releases_a_waiting_one() {
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/support/full_queue_writes.json")).unwrap();
+    let cases = table["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 4);
+    let answer = |result| match result {
+        Poll::Pending => "waiting",
+        Poll::Ready(Ok(())) => "accepted",
+        Poll::Ready(Err(WriteError::Closed)) => "closed",
+        Poll::Ready(Err(WriteError::ValueTooLarge)) => "too-large",
+    };
+    for case in cases {
+        let event = case["event"].as_str().unwrap();
+        let shared = Shared::new(InvocationLimits {
+            input_capacity: 1,
+            max_value_bytes: Some(1),
+            ..Default::default()
+        });
+        let mut io = ProviderIo::new(shared.clone());
+        let mut input = InvocationInput {
+            shared: shared.clone(),
+        };
+        let control = InvocationControl {
+            shared: shared.clone(),
+        };
+        assert_eq!(answer(poll(pin!(input.send(json("1"))))), "accepted");
+        assert_eq!(answer(poll(pin!(input.send(json("10"))))), "too-large");
+        {
+            let count = Arc::new(Count::default());
+            let waker = Waker::from(count.clone());
+            let mut small = pin!(input.send(json("2")));
+            let blocked = small.as_mut().poll(&mut Context::from_waker(&waker));
+            assert_eq!(answer(blocked), "waiting", "{event}");
+            assert_eq!(count.0.load(Ordering::Relaxed), 0);
+            match event {
+                "room" => assert!(matches!(poll(pin!(io.next())), Poll::Ready(Some(_)))),
+                "caller-closes" => shared.close_input(Closer::Caller),
+                "provider-closes" => io.close_input(),
+                "cancelled" => control.cancel(),
+                other => panic!("unknown event {other}"),
+            }
+            assert!(count.0.load(Ordering::Relaxed) > 0, "{event} wakes it");
+            assert_eq!(answer(poll(small)), case["waiting"], "{event}");
+        }
+        let oversized = answer(poll(pin!(input.send(json("10")))));
+        assert_eq!(oversized, case["oversized"], "{event}");
+        assert_eq!(shared.state.lock().unwrap().undelivered_inputs, 1);
+    }
+}
+
+#[test]
 fn blocked_polls_do_not_spend_credits_or_create_a_busy_wake_loop() {
     let shared = Shared::new(InvocationLimits::default());
     let (mut reader, _writer) = ProviderIo::new(shared.clone()).split();
@@ -288,7 +386,7 @@ fn blocked_polls_do_not_spend_credits_or_create_a_busy_wake_loop() {
 fn ready_input_and_graceful_eof_yield_but_post_terminal_output_cleanup_resolves() {
     let shared = Shared::new(InvocationLimits::default());
     let (mut reader, mut writer) = ProviderIo::new(shared.clone()).split();
-    shared.close_input(false);
+    shared.close_input(Closer::Caller);
     let epoch = shared.begin_poll();
     for _ in 0..POLL_CREDITS {
         assert!(matches!(poll(pin!(reader.next())), Poll::Ready(None)));

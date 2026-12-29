@@ -3,7 +3,15 @@
  * single terminal. Mirrors the Rust `openbindings-invocation` channel lifecycle
  * with Web primitives only (Promise, AbortSignal, setTimeout).
  */
-import { bounds, delivery, terminalAction, writeRefusal } from "./routing.js";
+import {
+  bounds,
+  closing,
+  delivery,
+  refusals,
+  terminalAction,
+  writeRefusal,
+  type Closer,
+} from "./routing.js";
 import { Json, utf8Exceeds } from "./json.js";
 import {
   failure,
@@ -22,7 +30,11 @@ export interface InvocationLimits {
   readonly outputCapacity: number;
   /** Optional per-value UTF-8 byte policy; no cap when undefined. */
   readonly maxValueBytes: number | undefined;
-  /** Maximum encoded terminal error or advisory challenge bytes. */
+  /**
+   * Maximum encoded terminal error or advisory challenge bytes. An error over
+   * this limit becomes `ERR_EXECUTION_FAILED`, so a refusal that large no longer
+   * tells the caller that nothing was done.
+   */
   readonly maxErrorBytes: number;
 }
 
@@ -173,6 +185,21 @@ export function errorOutcome(error: InvocationError): Outcome {
   return Object.freeze({ kind: "error", error });
 }
 
+/** @internal A handoff not passed on: local evidence, and the terminal the caller sees. */
+export interface Refused {
+  readonly finding: BoundaryFailure;
+  readonly outcome: Outcome;
+}
+
+/** @internal Report a refusal as the shared policy states it. */
+export function refused(refusal: keyof typeof refusals): Refused {
+  const [kind, pointer, code] = refusals[refusal];
+  return {
+    finding: failure(kind, pointer),
+    outcome: errorOutcome(InvocationError.of(code)),
+  };
+}
+
 /**
  * Read a provider's resolved value once and rebuild it as a frozen Outcome, or
  * undefined if it is not one. Nothing later re-reads a provider getter, so an
@@ -321,25 +348,22 @@ class Attempt {
     const oversized =
       error !== undefined &&
       utf8Exceeds(error.toText(), this.limits.maxErrorBytes);
+    const action = terminalAction(
+      settled,
+      oversized,
+      this.emitted,
+      error?.code,
+    );
+    if (action === "PreserveSettled") return false;
     let final = outcome;
-    switch (terminalAction(settled, oversized, this.emitted, error?.code)) {
-      case "PreserveSettled":
-        return false;
-      case "RejectSize":
-        this.record(failure("terminal-resource-limit", "/error"));
-        final = errorOutcome(InvocationError.executionFailed());
-        break;
-      case "RejectLateChallenge":
-        this.record(failure("challenge-after-output", "/error"));
-        final = errorOutcome(InvocationError.executionFailed());
-        break;
-      case "Pass":
-        break;
+    if (action !== "Pass") {
+      const refusal = refused(action);
+      this.record(refusal.finding);
+      final = refusal.outcome;
     }
     if (finding !== undefined) this.record(finding);
     this.terminal = final;
-    this.providerClosed = true;
-    this.input = [];
+    this.endInput("Settlement");
     const detach = this.detach;
     this.detach = undefined;
     this.refreshAbort = undefined;
@@ -379,14 +403,18 @@ class Attempt {
     return false;
   }
 
-  closeProviderInput(): void {
+  /** Store what the shared rule says this closure does. */
+  private endInput(by: Closer): void {
+    const { discard, notice } = closing(by, this.providerClosed);
+    if (by === "Caller") this.callerClosed = true;
+    else this.providerClosed = true;
+    if (notice) this.beforeInputClosed = this.queue.length;
+    if (discard) this.input = [];
+  }
+
+  closeInput(by: Closer): void {
     this.refreshAbort?.();
-    if (!this.providerClosed) {
-      this.providerClosed = true;
-      if (this.terminal === undefined)
-        this.beforeInputClosed = this.queue.length;
-    }
-    this.input = [];
+    this.endInput(by);
     this.notify();
   }
 }
@@ -435,12 +463,16 @@ export class ProviderIo {
   async send(value: Json): Promise<void> {
     const a = this.#a;
     // Checked once and only while unsettled: a settled attempt costs no size work.
-    let refusal: BoundaryFailure | undefined;
+    let refusal: Refused | undefined;
     if (a.terminal === undefined) {
       const max = a.limits.maxValueBytes;
-      if (!Json.is(value)) refusal = failure("invalid-value", "/output");
+      if (!Json.is(value))
+        refusal = {
+          finding: failure("invalid-value", "/output"),
+          outcome: errorOutcome(InvocationError.executionFailed()),
+        };
       else if (max !== undefined && value.exceeds(max))
-        refusal = failure("output-resource-limit", "/output");
+        refusal = refused("OutputResourceLimit");
     }
     for (;;) {
       a.refreshAbort?.();
@@ -456,7 +488,7 @@ export class ProviderIo {
         a.credit()
       ) {
         if (refusal !== undefined) {
-          a.settle(errorOutcome(InvocationError.executionFailed()), refusal);
+          a.settle(refusal.outcome, refusal.finding);
           continue;
         }
         a.queue.push(value);
@@ -470,7 +502,7 @@ export class ProviderIo {
 
   /** Decline further input, release unread values and schedule InputClosed after committed outputs. */
   closeInput(): void {
-    this.#a.closeProviderInput();
+    this.#a.closeInput("Provider");
   }
 
   /** Local diagnostic for the host. Never enters a frame or outcome. */
@@ -530,9 +562,7 @@ export class InvocationInput {
 
   /** Half-close: no further values. Already accepted values still drain. Not cancellation. */
   close(): void {
-    this.#a.refreshAbort?.();
-    this.#a.callerClosed = true;
-    this.#a.notify();
+    this.#a.closeInput("Caller");
   }
 
   /** Whether either side has closed input, so `send` answers "closed". */

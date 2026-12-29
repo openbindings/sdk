@@ -125,6 +125,8 @@ fn main() {
     membership();
     kind_checks();
     terminals();
+    refusals();
+    closings();
     error_codes();
     reports();
     context();
@@ -332,8 +334,11 @@ fn terminals() {
     println!("const terminalActions = [");
     for settled in [false, true] {
         for oversized in [false, true] {
-            let pair = [false, true].map(|late| terminal::action(settled, oversized, late));
-            println!(r#"  ["{:?}", "{:?}"],"#, pair[0], pair[1]);
+            let pair = [false, true].map(|late| match terminal::action(settled, oversized, late) {
+                terminal::Action::Refuse(refusal) => format!("{refusal:?}"),
+                action => format!("{action:?}"),
+            });
+            println!(r#"  [{:?}, {:?}],"#, pair[0], pair[1]);
         }
     }
     println!("] as const;");
@@ -345,6 +350,52 @@ fn terminals() {
     println!(") {{");
     println!("  const late = code !== undefined && forbidden[Number(emitted)].has(code);");
     println!("  return terminalActions[2 * Number(settled) + Number(oversized)][Number(late)];");
+    println!("}}");
+}
+
+/// Findings are the TypeScript BoundaryFailureKind of the same name.
+fn refusals() {
+    use terminal::Refusal::*;
+    println!("export const refusals = {{");
+    for refusal in [
+        TerminalResourceLimit,
+        ChallengeAfterOutput,
+        OutputResourceLimit,
+        ReservedProviderCode,
+    ] {
+        let name = format!("{refusal:?}");
+        let mut finding = String::new();
+        for letter in name.chars() {
+            if letter.is_uppercase() && !finding.is_empty() {
+                finding.push('-');
+            }
+            finding.extend(letter.to_lowercase());
+        }
+        let (path, code) = refusal.report();
+        println!("  {name}: [");
+        println!("    {finding:?},");
+        println!("    {path:?},");
+        println!("    {code:?},");
+        println!("  ],");
+    }
+    println!("}} as const;");
+}
+
+fn closings() {
+    use terminal::Closer::*;
+    println!("const closings = {{");
+    for by in [Caller, Provider, Settlement] {
+        println!("  {by:?}: [");
+        for closed in [false, true] {
+            let terminal::Closing { discard, notice } = terminal::close(by, closed);
+            println!("    {{ discard: {discard}, notice: {notice} }},");
+        }
+        println!("  ],");
+    }
+    println!("}} as const;");
+    println!("export type Closer = keyof typeof closings;");
+    println!("export function closing(by: Closer, closed: boolean) {{");
+    println!("  return closings[by][Number(closed)];");
     println!("}}");
 }
 
@@ -371,8 +422,19 @@ fn error_codes() {
 }
 
 fn reports() {
-    use roles::{SELECTION_ERRORS, preflight_exclusions};
+    use roles::{SELECTION_ERRORS, Unresolved, preflight_exclusions};
 
+    // Named like the selection program's final steps.
+    println!("export const unresolved = {{");
+    for why in [
+        Unresolved::Unknown,
+        Unresolved::Missing,
+        Unresolved::Ambiguous,
+    ] {
+        println!("  {why:?}: {:?},", roles::unresolved(why));
+    }
+    println!("}} as const;");
+    println!("export const candidatesMember = {:?};", roles::CANDIDATES);
     println!("const preflightStops = [");
     for cancelled in [false, true] {
         let codes = [false, true].map(|oversized| {
@@ -385,6 +447,10 @@ fn reports() {
     println!("export function preflightStart(cancelled: boolean, oversized: boolean) {{");
     println!("  return preflightStops[Number(cancelled)][Number(oversized)];");
     println!("}}");
+    println!(
+        "export const unusableAdvice = {:?};",
+        roles::UNUSABLE_ADVICE
+    );
     println!("const excluded = {{");
     println!("  binding: new Set([");
     for code in SELECTION_ERRORS {

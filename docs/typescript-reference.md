@@ -177,6 +177,8 @@ unchanged.
 1,000,000 nodes and 10,000 container levels by default. Pass
 `{ limits: { maxBytes, maxNodes, maxDepth } }` to admit larger or smaller input,
 as Rust's `JsonLimits` does; unspecified entries keep those defaults.
+`Json.parse` of `./invocation` is separate: it bounds only the depth, at the same
+10,000 levels, and has no byte or node limit, so bound untrusted text before it.
 Past the depth cap, `validateDocument` is undetermined with `depth-limit`;
 raise `maxDepth` to validate deeper documents. Validation memory
 grows with the document, so raise them only where the process has the memory.
@@ -616,7 +618,7 @@ terminal, read from `output` after every committed output and from
 | `complete`                       | The provider completed. Every committed output precedes it.                                               |
 | `ERR_OPERATION_NOT_FOUND`        | No operation key or alias equals the name.                                                                |
 | `ERR_BINDING_NOT_FOUND`          | The binding is absent, outside the operation, or no accepted candidate is supported.                      |
-| `ERR_BINDING_SELECTION_REQUIRED` | More than one supported candidate and no `selection`; `data.candidates` lists them. Nothing chooses.       |
+| `ERR_BINDING_SELECTION_REQUIRED` | More than one supported candidate and no `selection`; `data.candidates` lists them. Nothing chooses. A list over `maxErrorBytes` ends `ERR_EXECUTION_FAILED` instead. |
 | `CONTEXT_REQUIRED`               | The provider asks for binding context before any output or effect. Nothing retries with new context.      |
 | `ERR_REFUSED`                    | The provider declined before any effect.                                                                  |
 | `ERR_CANCELLED`                  | Cancelled or abandoned. No rollback or external stop is claimed.                                          |

@@ -27,6 +27,7 @@ import {
   serveOperationInvoker,
   servePreflight,
   unlessAborted,
+  unresolved,
   utf8Length,
   type Admission,
   type BindingInvoker,
@@ -391,27 +392,31 @@ test("value policy refuses large input locally and large output terminally", asy
     "oversized output",
   );
   equal(
-    big.control.boundaryFailure()?.kind,
-    "output-resource-limit",
+    big.control.boundaryFailure(),
+    { kind: "output-resource-limit", pointer: "/output" },
     "local evidence",
   );
 });
 
 test("terminal budget, reserved codes and exceptions become value-free failures", async () => {
   const { invoker } = local({ maxErrorBytes: 256 });
-  const cases: [string, string][] = [
-    ["big-error", "terminal-resource-limit"],
-    ["reserved", "reserved-provider-code"],
-    ["throw", "provider-exception"],
+  const cases: [string, string, string][] = [
+    ["big-error", "terminal-resource-limit", "/error"],
+    ["reserved", "reserved-provider-code", "/error/code"],
+    ["throw", "provider-exception", ""],
   ];
-  for (const [mode, finding] of cases) {
+  for (const [mode, kind, pointer] of cases) {
     const call = invoke(invoker, request(op(mode)));
     equal(
       await transcript(call),
       [`binding:${mode}.b`, "error:ERR_EXECUTION_FAILED"],
       mode,
     );
-    equal(call.control.boundaryFailure()?.kind, finding, `${mode} evidence`);
+    equal(
+      call.control.boundaryFailure(),
+      { kind, pointer },
+      `${mode} evidence`,
+    );
   }
   const thrown = invoke(invoker, request(op("throw")));
   await transcript(thrown);
@@ -497,6 +502,42 @@ test("third-party construction: terminal suppresses an undelivered closure notic
 });
 
 type StartFn = Parameters<typeof Invocation.create>[2];
+
+test("input a provider never took is discarded, and only its first closure is reported", async () => {
+  const limits = invocationLimits();
+  assert(!isBoundaryFailure(limits), "limits");
+  for (const settles of [false, true]) {
+    let start = (): void => undefined;
+    const queued = new Promise<void>((resolve) => (start = resolve));
+    let late: Promise<Json | undefined> | undefined;
+    const call = Invocation.create(limits, undefined, async (io) => {
+      await queued;
+      if (settles) {
+        // A provider may keep its handle after it reported success.
+        late = ticks(2).then(() => io.receive());
+        return COMPLETE;
+      }
+      io.closeInput();
+      late = io.receive();
+      await io.send(Json.of("1"));
+      io.closeInput();
+      await io.send(Json.of("2"));
+      return COMPLETE;
+    });
+    equal(await call.input.send(Json.of("7")), "accepted", "queued");
+    start();
+    equal(
+      await transcript(call, [], false),
+      settles
+        ? ["complete"]
+        : ["input-closed", "output:1", "output:2", "complete"],
+      "events",
+    );
+    assert(late !== undefined, "the provider read again");
+    equal(await late, undefined, "the untaken value is gone");
+    equal(call.control.undeliveredInputs(), 1, "and stays counted");
+  }
+});
 
 test("an invalid provider outcome settles ERR_EXECUTION_FAILED instead of stranding the attempt", async () => {
   const limits = invocationLimits();
@@ -590,13 +631,14 @@ function scripted(frames: readonly string[]): {
 async function remoteRun(
   frames: readonly string[],
   address: OperationAddress = op("echo"),
-): Promise<{ events: string[]; finding: string | undefined }> {
+): Promise<{ events: string[]; finding?: string; pointer?: string }> {
   const call = invoke(
     new RemoteOperationInvoker(scripted(frames)),
     request(address),
   );
   const events = await transcript(call);
-  return { events, finding: call.control.boundaryFailure()?.kind };
+  const evidence = call.control.boundaryFailure();
+  return { events, finding: evidence?.kind, pointer: evidence?.pointer };
 }
 
 test("delegate refuses frame-protocol violations and keeps the prefix", async () => {
@@ -664,6 +706,7 @@ test("delegate relays exact error data and checks challenges after output", asyn
     "converted",
   );
   equal(late.finding, "challenge-after-output", "evidence");
+  equal(late.pointer, "/error", "the whole error is refused");
 });
 
 test("delegate writes the open frame by exact splice and never connects twice", async () => {
@@ -4359,6 +4402,7 @@ test("depth: a 10,000-level value crosses local and remote lanes exactly; 10,001
       {
         events: ["error:ERR_EXECUTION_FAILED"],
         finding: "frame-resource-limit",
+        pointer: "",
       },
       "delegate refuses 10,001",
     );
@@ -4418,6 +4462,7 @@ test("depth: a 10,000-level value crosses local and remote lanes exactly; 10,001
       {
         events: ["binding:echo.b", "output:1", `error:${code}`],
         finding: reason,
+        pointer: "",
       },
       "keep committed output and only report what the scanner could check",
     );
@@ -5070,11 +5115,11 @@ test("preflight bounds a complete selection error and respects prior cancellatio
 
 test("challenge diagnostics identify the first invalid member after checking the envelope", () => {
   for (const [text, pointer] of [
-    ['{"schema":null,"message":""}', "/data/message"],
-    ['{"message":"why","schema":null}', "/data/schema"],
-    ['{"message":"why"}', "/data/schema"],
-    ['{"message":"why","message":"","schema":{}}', "/data"],
-    ['{"message":"","schema":{},"extra":1}', "/data"],
+    ['{"schema":null,"message":""}', "/message"],
+    ['{"message":"why","schema":null}', "/schema"],
+    ['{"message":"why"}', "/schema"],
+    ['{"message":"why","message":"","schema":{}}', ""],
+    ['{"message":"","schema":{},"extra":1}', ""],
   ] as const) {
     const result = ContextChallenge.parse(Json.of(text));
     assert(isBoundaryFailure(result), "invalid challenge");
@@ -5084,6 +5129,15 @@ test("challenge diagnostics identify the first invalid member after checking the
   const result = ContextChallenge.parse(Json.of(text));
   assert(!isBoundaryFailure(result), "preserved schema");
   equal(result.value.text, text, "no numeric conversion");
+});
+
+test("the resolution error constructors use the shared codes", () => {
+  equal(
+    InvocationError.operationNotFound().code,
+    unresolved.Unknown,
+    "operation",
+  );
+  equal(InvocationError.bindingNotFound().code, unresolved.Missing, "binding");
 });
 
 test("frame members belong to the declared direction and event", () => {

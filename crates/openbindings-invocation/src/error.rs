@@ -1,11 +1,10 @@
 //! Portable failures and value-free local boundary diagnostics.
 
 use crate::CarrierErrorKind;
-use crate::boundary::{
-    BoundaryFailure, BoundaryFailureKind, encode, failure, nested_shape, object, shape, string,
-};
+use crate::boundary::{BoundaryFailure, encode, nested_shape, object, shape, string};
 use crate::carrier::{DIAGNOSTIC_CODES, ErrorRule, error_rule};
-use openbindings::{Binding, JsonLimits, JsonRef, JsonValue};
+use crate::roles::{CANDIDATES, Unresolved, unresolved};
+use openbindings::{JsonLimits, JsonRef, JsonValue};
 use openbindings_context::ContextChallenge;
 use serde::{Serialize, Serializer};
 use std::fmt;
@@ -164,18 +163,15 @@ impl InvocationError {
         Self::without_data("ERR_BINDING_NOT_FOUND")
     }
 
-    pub(crate) fn binding_selection_required(candidates: impl Iterator<Item = Binding>) -> Self {
-        #[derive(Serialize)]
-        struct Details<'a> {
-            candidates: Vec<&'a str>,
-        }
-        let candidates: Vec<_> = candidates.collect();
-        let details = Details {
-            candidates: candidates.iter().map(Binding::key).collect(),
-        };
-        match encode(&details, JsonLimits::default()) {
+    /// List every candidate. Parser limits are for input. The interface has
+    /// already admitted these keys, and only the handoff budget bounds an error.
+    pub(crate) fn binding_selection_required<'a>(keys: impl Iterator<Item = &'a str>) -> Self {
+        let mut limits = JsonLimits::default();
+        (limits.max_bytes, limits.max_nodes) = (usize::MAX, usize::MAX);
+        let data = std::collections::BTreeMap::from([(CANDIDATES, keys.collect::<Vec<_>>())]);
+        match encode(&data, limits) {
             Ok(data) => Self {
-                code: "ERR_BINDING_SELECTION_REQUIRED".into(),
+                code: unresolved(Unresolved::Ambiguous).into(),
                 data: Some(data),
             },
             Err(_) => Self::execution_failed(),
@@ -228,19 +224,6 @@ impl InvocationError {
             data: None,
         }
     }
-
-    // only call this on an error returned by a binding provider. Facade
-    // selection errors legitimately use these reserved codes.
-    pub(crate) fn admit_provider_code(self) -> Result<Self, BoundaryFailure> {
-        if crate::roles::SELECTION_ERRORS.contains(&self.code()) {
-            Err(failure(
-                BoundaryFailureKind::ReservedProviderCode,
-                "/error/code",
-            ))
-        } else {
-            Ok(self)
-        }
-    }
 }
 
 impl InvocationError {
@@ -280,6 +263,25 @@ impl Serialize for InvocationError {
         self.to_json()
             .map_err(serde::ser::Error::custom)?
             .serialize(serializer)
+    }
+}
+
+#[cfg(test)]
+mod candidate_probe {
+    use super::*;
+    #[test]
+    fn a_missing_binding_has_the_shared_code() {
+        let error = InvocationError::binding_not_found();
+        assert_eq!(error.code(), unresolved(Unresolved::Missing));
+    }
+    #[test]
+    fn a_choice_beyond_the_default_input_limits_stays_complete() {
+        let count = JsonLimits::default().max_nodes + 1;
+        let error = InvocationError::binding_selection_required(std::iter::repeat_n("b", count));
+        assert_eq!(error.code(), "ERR_BINDING_SELECTION_REQUIRED");
+        let text = error.data().unwrap().text();
+        assert!(text.starts_with(r#"{"candidates":["b","b","#));
+        assert_eq!(text.matches(r#""b""#).count(), count);
     }
 }
 

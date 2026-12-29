@@ -88,6 +88,9 @@ export {
   type ServeOptions,
 } from "../../../dist/invocation/serve.js";
 
+// Emitted from Rust, not public.
+export { unresolved } from "../../../dist/invocation/routing.js";
+
 // Test fixtures, not production.
 export {
   loopback,

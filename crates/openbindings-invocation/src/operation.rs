@@ -63,7 +63,10 @@ impl<P: CanActOnKind> DefaultOperationInvoker<P> {
     /// Returns invocation's resolution terminals: `ERR_OPERATION_NOT_FOUND`,
     /// `ERR_BINDING_NOT_FOUND` or `ERR_BINDING_SELECTION_REQUIRED`. Every ordered
     /// selection key is checked before any support query. Explicit bindings
-    /// bypass binding selection.
+    /// bypass binding selection. An ambiguous choice lists every candidate. If
+    /// that list exceeds the default JSON limits, encode the error with
+    /// [`InvocationError::to_json_with_limits`]. Invocation and preflight also
+    /// apply [`InvocationLimits::max_error_bytes`] to it.
     /// This method does not admit the address: an empty ordered list or an empty
     /// key in that list returns `ERR_BINDING_NOT_FOUND`. Invocation and preflight instead
     /// reject those malformed lists with a [`BoundaryFailure`].
@@ -175,6 +178,7 @@ fn select<P: CanActOnKind>(
     interface: &ConformantDocument,
     address: &OperationAddress,
 ) -> Result<Binding, InvocationError> {
+    use crate::roles::{Unresolved, unresolved};
     use routing::{Address, Refusal};
     let request = match address {
         OperationAddress::Binding(key) => Address::Binding(key.as_str()),
@@ -184,9 +188,11 @@ fn select<P: CanActOnKind>(
         ),
     };
     routing::route(&LocalView(interface, provider), request).map_err(|why| match why {
-        Refusal::NoBinding => InvocationError::binding_not_found(),
-        Refusal::UnknownOperation => error("ERR_OPERATION_NOT_FOUND"),
-        Refusal::Ambiguous(items) => InvocationError::binding_selection_required(items.into_iter()),
+        Refusal::NoBinding => error(unresolved(Unresolved::Missing)),
+        Refusal::UnknownOperation => error(unresolved(Unresolved::Unknown)),
+        Refusal::Ambiguous(items) => {
+            InvocationError::binding_selection_required(items.iter().map(Binding::key))
+        }
     })
 }
 /// Identify an operation, select a binding and relay its values and outcome.
