@@ -5,6 +5,7 @@
 import {
   errorOutcome,
   preflightLifetime,
+  refreshOwner,
   Invocation,
   invocationLimits,
   limitOverrides,
@@ -536,7 +537,19 @@ function attempt(
       if (resolved instanceof InvocationError) return errorOutcome(resolved);
       if (resolved.interface.binding(resolved.binding) === undefined)
         return errorOutcome(InvocationError.bindingNotFound());
-      const outcome: unknown = await provider.handleInvoke(resolved, io, local);
+      // The view and the provider are host objects. Either lookup can
+      // synchronously cancel this call. Respect the already settled result
+      // before entering the next host callback.
+      refreshOwner(io);
+      if (local.aborted) return errorOutcome(InvocationError.cancelled());
+      const invoke = provider.handleInvoke;
+      refreshOwner(io);
+      if (local.aborted) return errorOutcome(InvocationError.cancelled());
+      const outcome: unknown = await Reflect.apply(invoke, provider, [
+        resolved,
+        io,
+        local,
+      ]);
       return admitProviderOutcome(outcome, io, (finding) =>
         scope.recordFinding(finding),
       );
