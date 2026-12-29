@@ -45,6 +45,7 @@ import {
   admitOptions,
   admitRequest,
   consistent,
+  consistentAdvice,
   type Admission,
   type InvokeOptions,
   type OperationInvoker,
@@ -327,6 +328,14 @@ async function relay(
           selected = true;
           break;
         case "Relay":
+          // Leave oversized terminals to the channel's existing size refusal.
+          // Never look up recovery choices the caller cannot receive.
+          if (
+            event.kind === "error" &&
+            !utf8Exceeds(event.error.toText(), limits.maxErrorBytes) &&
+            !consistentAdvice(request, event.error)
+          )
+            return protocol(failure("frame-protocol", "/error/data"));
           break;
         case "RejectCode":
           return protocol(failure("frame-protocol", "/error/code"));
@@ -508,7 +517,8 @@ async function remotePreflight(
       // A challenge belongs only to a successful advisory result.
       if (
         !(error instanceof InvocationError) ||
-        forbiddenReport("operationPreflight", error.code)
+        forbiddenReport("operationPreflight", error.code) ||
+        !consistentAdvice(request, error)
       )
         return fail(InvocationError.executionFailed());
       return fail(error);

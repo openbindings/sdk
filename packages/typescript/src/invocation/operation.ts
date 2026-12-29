@@ -14,9 +14,11 @@ import {
   type Outcome,
   type ProviderIo,
 } from "./channel.js";
+import { checkJson, isScanFailure, objectMembers } from "./exact-json.js";
 import type { BindingRecord, InterfaceView } from "./document.js";
 import {
   forbiddenReport,
+  permitsAdvice,
   permitsReported,
   preflightStart,
   start,
@@ -427,6 +429,49 @@ export function consistent(
   });
 }
 
+/** Inspect just the candidate keys. Relay the original error and exact data. */
+export function consistentAdvice(
+  request: OperationRequest,
+  error: InvocationError,
+): boolean {
+  const address = request.address;
+  let operation: string | undefined;
+  let keys: string[] = [];
+  return permitsAdvice(error.code, (fact) => {
+    switch (fact) {
+      case "OperationAddress":
+        return address.kind === "operation";
+      case "NoSelection":
+        return address.kind === "operation" && address.selection === undefined;
+      case "Identified":
+        if (address.kind !== "operation") return false;
+        operation = request.interface.operationIdentifiedBy(address.name);
+        return operation !== undefined;
+      case "MultipleKeys": {
+        if (error.data === undefined) return false;
+        const members = objectMembers(error.data.text);
+        if (isScanFailure(members)) return false;
+        const raw = members.get("candidates");
+        if (raw === undefined || checkJson(raw, "none", 1)) return false;
+        const parsed: unknown = JSON.parse(raw);
+        if (
+          !Array.isArray(parsed) ||
+          !parsed.every((key) => typeof key === "string")
+        )
+          return false;
+        keys = parsed;
+        return keys.length > 1;
+      }
+      case "Distinct":
+        return new Set(keys).size === keys.length;
+      case "AllBelong":
+        return keys.every(
+          (key) => request.interface.binding(key)?.operation === operation,
+        );
+    }
+  });
+}
+
 /** Read an operation preflight result once into a frozen copy, or undefined if it is not one. */
 export function snapshotPreflight(
   request: OperationRequest,
@@ -438,7 +483,8 @@ export function snapshotPreflight(
     if (kind === "error") {
       const { error } = value as { error?: unknown };
       return InvocationError.is(error) &&
-        !forbiddenReport("operationPreflight", error.code)
+        !forbiddenReport("operationPreflight", error.code) &&
+        consistentAdvice(request, error)
         ? Object.freeze({ kind, error })
         : undefined;
     }

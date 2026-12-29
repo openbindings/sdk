@@ -182,6 +182,26 @@ fn responses() {
 }
 
 fn membership() {
+    println!("const choiceChecks = [");
+    let mut checks = Vec::new();
+    assert!(identity::permits_advice(roles::CHOICE, |fact| {
+        checks.push(fact);
+        true
+    }));
+    for fact in checks {
+        assert!(!identity::permits_advice(roles::CHOICE, |f| f != fact));
+        println!(r#"  "{fact:?}","#);
+    }
+    println!("] as const;");
+    println!("export function permitsAdvice(");
+    println!("  code: string,");
+    println!("  ask: (fact: (typeof choiceChecks)[number]) => boolean,");
+    println!(") {{");
+    println!(
+        "  return code !== {:?} || choiceChecks.every(ask);",
+        roles::CHOICE
+    );
+    println!("}}");
     use identity::MEMBERSHIP;
     println!("const membership = {{");
     for (probe, yes, no) in MEMBERSHIP {

@@ -68,9 +68,60 @@ pub(crate) const MEMBERSHIP: &[(Member, Member, Member)] = {
     ]
 };
 
+/// A peer can act on a different subset of the operation's bindings.
+/// Verify necessary facts only. The caller owns the choice and any retry.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(crate) enum ChoiceFact {
+    OperationAddress,
+    NoSelection,
+    Identified,
+    MultipleKeys,
+    Distinct,
+    AllBelong,
+}
+
+pub(crate) fn permits_advice(code: &str, ask: impl FnMut(ChoiceFact) -> bool) -> bool {
+    use ChoiceFact::*;
+    code != crate::roles::CHOICE
+        || [
+            OperationAddress,
+            NoSelection,
+            Identified,
+            MultipleKeys,
+            Distinct,
+            AllBelong,
+        ]
+        .into_iter()
+        .all(ask)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn advice_only_concerns_an_unresolved_choice() {
+        use crate::roles::CHOICE;
+        use ChoiceFact::*;
+        assert!(permits_advice("ERR_BINDING_NOT_FOUND", |_| unreachable!()));
+        assert!(permits_advice("app.failed", |_| unreachable!()));
+        assert!(permits_advice(CHOICE, |_| true));
+        for absent in [
+            OperationAddress,
+            NoSelection,
+            Identified,
+            MultipleKeys,
+            Distinct,
+            AllBelong,
+        ] {
+            let mut stopped = false;
+            assert!(!permits_advice(CHOICE, |fact| {
+                assert!(!stopped);
+                stopped = fact == absent;
+                !stopped
+            }));
+        }
+    }
 
     #[test]
     fn only_an_admissible_first_name_needs_membership() {

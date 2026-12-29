@@ -874,6 +874,32 @@ test("delegate checks a named binding against the addressed operation and the in
   );
 });
 
+test("error size refusal precedes reading selection advice", async () => {
+  const base = '{"code":"ERR_BINDING_SELECTION_REQUIRED","data":{"candidates":["echo.b","pair.b"],"more":""}}';
+  for (const size of [256, 257]) {
+    const text = base.replace('""', '"' + "x".repeat(size - base.length) + '"');
+    equal(utf8Length(text), size, "exact boundary");
+    const peer = scripted([`{"kind":"error","error":${text}}`]);
+    const call = invoke(
+      new RemoteOperationInvoker({
+        connect: peer.connect,
+        limits: { maxErrorBytes: 256 },
+      }),
+      request(op("pair")),
+    );
+    equal(
+      await transcript(call),
+      size === 256 ? ["error:ERR_FRAME_PROTOCOL"] : ["error:ERR_EXECUTION_FAILED"],
+      "only an admissible terminal is examined for candidates",
+    );
+    equal(
+      call.control.boundaryFailure()?.kind,
+      size === 256 ? "frame-protocol" : "terminal-resource-limit",
+      "keep the host's size finding",
+    );
+  }
+});
+
 test("selection advice can only offer alternatives for the addressed operation", async () => {
   const both = '{"candidates":["pair.b","pair.a"],"extra":9007199254740993}';
   for (const [address, data, valid] of [
@@ -925,13 +951,13 @@ test("selection advice can only offer alternatives for the addressed operation",
       async () => ({ kind: "error", text } as const),
     ]) {
       let sends = 0;
+      const replies: unknown[] = [];
       const remote = new RemoteOperationInvoker({
         ...scripted([]),
         preflight: async (input, signal) => {
           sends++;
           const reply = await preflight(input, signal);
-          if (preflight === served)
-            equal(reply, { kind: "error", text: expected }, label);
+          if (preflight === served) replies.push(reply);
           return reply;
         },
       });
@@ -939,6 +965,8 @@ test("selection advice can only offer alternatives for the addressed operation",
       if (advice.status === "refused") throw new Error(label);
       const response = await advice.value;
       equal(response.kind === "error" && response.error.toText(), expected, label);
+      if (preflight === served)
+        equal(replies, [{ kind: "error", text: expected }], label);
       equal(sends, 1, "one question to the peer");
     }
     equal(calls, 1, "one call to the custom provider");

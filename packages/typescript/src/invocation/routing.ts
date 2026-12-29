@@ -63,6 +63,20 @@ export function responseStep(
   const group = code === undefined ? 0 : (exceptions.get(code) ?? 1);
   return responses[group][2 * Number(selected) + Number(named)];
 }
+const choiceChecks = [
+  "OperationAddress",
+  "NoSelection",
+  "Identified",
+  "MultipleKeys",
+  "Distinct",
+  "AllBelong",
+] as const;
+export function permitsAdvice(
+  code: string,
+  ask: (fact: (typeof choiceChecks)[number]) => boolean,
+) {
+  return code !== "ERR_BINDING_SELECTION_REQUIRED" || choiceChecks.every(ask);
+}
 const membership = {
   Known: ["Direct", "Reject"],
   Direct: ["SameKey", "Belongs"],
