@@ -163,9 +163,13 @@ impl InvocationError {
         Self::without_data("ERR_BINDING_NOT_FOUND")
     }
 
+    /// List every candidate. Parser limits are for input. The interface has
+    /// already admitted these keys, and only the handoff budget bounds an error.
     pub(crate) fn binding_selection_required<'a>(keys: impl Iterator<Item = &'a str>) -> Self {
+        let mut limits = JsonLimits::default();
+        (limits.max_bytes, limits.max_nodes) = (usize::MAX, usize::MAX);
         let data = std::collections::BTreeMap::from([(CANDIDATES, keys.collect::<Vec<_>>())]);
-        match encode(&data, JsonLimits::default()) {
+        match encode(&data, limits) {
             Ok(data) => Self {
                 code: unresolved(Unresolved::Ambiguous).into(),
                 data: Some(data),
@@ -259,6 +263,20 @@ impl Serialize for InvocationError {
         self.to_json()
             .map_err(serde::ser::Error::custom)?
             .serialize(serializer)
+    }
+}
+
+#[cfg(test)]
+mod candidate_probe {
+    use super::*;
+    #[test]
+    fn a_choice_beyond_the_default_input_limits_stays_complete() {
+        let count = JsonLimits::default().max_nodes + 1;
+        let error = InvocationError::binding_selection_required(std::iter::repeat_n("b", count));
+        assert_eq!(error.code(), "ERR_BINDING_SELECTION_REQUIRED");
+        let text = error.data().unwrap().text();
+        assert!(text.starts_with(r#"{"candidates":["b","b","#));
+        assert_eq!(text.matches(r#""b""#).count(), count);
     }
 }
 

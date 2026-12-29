@@ -11,6 +11,10 @@
   entry for invocation, `./invocation`, and it includes no provider for any kind,
   such as OpenAPI or Usage, and no transport.
 
+- Rust: an ambiguous operation always reports every candidate binding, however
+  many there are. A list beyond the default JSON input limits became
+  `ERR_EXECUTION_FAILED` before. TypeScript already listed them all.
+
 - Schema comparison compares two referenced schemas once, however many paths
   bring them together. The work used to double with each level that named the
   one below it twice, so a legal document of 40 small schemas never finished
