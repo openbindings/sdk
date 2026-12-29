@@ -21,7 +21,10 @@ pub(crate) fn drive<F: Future<Output = Result<(), InvocationError>>>(
     async move {
         let _relay = relay;
         let local = shared.control();
-        if local.is_cancelled() {
+        // A caller wake can drive this invocation while the parent is
+        // still notifying siblings. Its flag is already set, even if
+        // the relay to this call has not run yet.
+        if local.is_cancelled() || external.is_cancelled() {
             return Err(InvocationError::cancelled());
         }
         let mut cancelled = pin!(local.cancelled());
