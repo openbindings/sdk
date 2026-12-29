@@ -874,6 +874,77 @@ test("delegate checks a named binding against the addressed operation and the in
   );
 });
 
+test("selection advice can only offer alternatives for the addressed operation", async () => {
+  const both = '{"candidates":["pair.b","pair.a"],"extra":9007199254740993}';
+  for (const [address, data, valid] of [
+    [op("pair"), both, true],
+    [bind("pair.a"), both, false],
+    [op("pair", ["pair.a", "pair.b"]), both, false],
+    [op("missing"), both, false],
+    [op("repeat"), both, false],
+    [op("pair"), '{"candidates":["pair.a","echo.b"]}', false],
+    [op("pair"), '{"candidates":["pair.a","missing"]}', false],
+    [op("pair"), '{"candidates":["pair.a","pair.a"]}', false],
+    [op("pair"), '{"candidates":["pair.a"]}', false],
+    [op("pair"), '{"candidates":[["pair.a"],"pair.b"]}', false],
+    [op("pair"), '{"candidates":[null,"pair.b"]}', false],
+    [op("pair"), "null", false],
+  ] as const) {
+    const label = JSON.stringify(address) + " " + data;
+    const error = InvocationError.of("ERR_BINDING_SELECTION_REQUIRED", Json.of(data));
+    const text = error.toText();
+    const { events, finding } = await remoteRun(
+      [`{"kind":"error","error":${text}}`],
+      address,
+    );
+    equal(
+      events,
+      valid
+        ? [`error:ERR_BINDING_SELECTION_REQUIRED:${data}`]
+        : ["error:ERR_FRAME_PROTOCOL"],
+      label,
+    );
+    equal(finding, valid ? undefined : "frame-protocol", label);
+    let calls = 0;
+    const provider: OperationInvoker = {
+      invoke: () => {
+        throw new Error("unexpected invocation");
+      },
+      preflight: () => {
+        calls++;
+        return {
+          status: "admitted",
+          value: Promise.resolve({ kind: "error", error } as const),
+        };
+      },
+    };
+    const served = servePreflight(provider, HOST);
+    const expected = valid ? text : '{"code":"ERR_EXECUTION_FAILED"}';
+    for (const preflight of [
+      served,
+      async () => ({ kind: "error", text } as const),
+    ]) {
+      let sends = 0;
+      const remote = new RemoteOperationInvoker({
+        ...scripted([]),
+        preflight: async (input, signal) => {
+          sends++;
+          const reply = await preflight(input, signal);
+          if (preflight === served)
+            equal(reply, { kind: "error", text: expected }, label);
+          return reply;
+        },
+      });
+      const advice = remote.preflight(request(address));
+      if (advice.status === "refused") throw new Error(label);
+      const response = await advice.value;
+      equal(response.kind === "error" && response.error.toText(), expected, label);
+      equal(sends, 1, "one question to the peer");
+    }
+    equal(calls, 1, "one call to the custom provider");
+  }
+});
+
 test("a reported binding must be possible for the entire ordered selection", async () => {
   for (const [keys, valid] of [
     [["echo.b", "missing"], false],
