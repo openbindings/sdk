@@ -109,6 +109,7 @@ fn main() {
     println!("  return steps[state];");
     println!("}}");
     responses();
+    membership();
     terminals();
     reports();
     context();
@@ -159,6 +160,26 @@ fn responses() {
     println!(") {{");
     println!("  const group = code === undefined ? 0 : (exceptions.get(code) ?? 1);");
     println!("  return responses[group][2 * Number(selected) + Number(named)];");
+    println!("}}");
+}
+
+fn membership() {
+    use identity::MEMBERSHIP;
+    println!("const membership = {{");
+    for (probe, yes, no) in MEMBERSHIP {
+        println!(r#"  {probe:?}: ["{yes:?}", "{no:?}"],"#);
+    }
+    println!("}} as const;");
+    println!("type Probe = keyof typeof membership;");
+    println!("export function permitsReported(ask: (probe: Probe) => boolean) {{");
+    println!(
+        r#"  let next = "{:?}" as Probe | "Confirm" | "Reject";"#,
+        MEMBERSHIP[0].0
+    );
+    println!(r#"  while (next !== "Confirm" && next !== "Reject") {{"#);
+    println!("    next = membership[next][ask(next) ? 0 : 1];");
+    println!("  }}");
+    println!(r#"  return next === "Confirm";"#);
     println!("}}");
 }
 

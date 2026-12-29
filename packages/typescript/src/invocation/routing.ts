@@ -63,6 +63,22 @@ export function responseStep(
   const group = code === undefined ? 0 : (exceptions.get(code) ?? 1);
   return responses[group][2 * Number(selected) + Number(named)];
 }
+const membership = {
+  Known: ["Direct", "Reject"],
+  Direct: ["SameKey", "Belongs"],
+  SameKey: ["Confirm", "Reject"],
+  Belongs: ["Ordered", "Reject"],
+  Ordered: ["Listed", "Confirm"],
+  Listed: ["Confirm", "Reject"],
+} as const;
+type Probe = keyof typeof membership;
+export function permitsReported(ask: (probe: Probe) => boolean) {
+  let next = "Known" as Probe | "Confirm" | "Reject";
+  while (next !== "Confirm" && next !== "Reject") {
+    next = membership[next][ask(next) ? 0 : 1];
+  }
+  return next === "Confirm";
+}
 const forbidden = [
   new Set<string>([]),
   new Set<string>(["CONTEXT_REQUIRED"]),

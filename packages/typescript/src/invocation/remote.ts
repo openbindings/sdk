@@ -39,7 +39,7 @@ import {
   encodeOpenInput,
   FRAME_SLACK,
 } from "./frames.js";
-import { forbiddenReport, responseStep } from "./routing.js";
+import { forbiddenReport, permitsReported, responseStep } from "./routing.js";
 import { utf8Exceeds } from "./json.js";
 import {
   admitOptions,
@@ -115,14 +115,28 @@ export interface RemoteOptions {
  */
 function consistent(request: OperationRequest, binding: string): boolean {
   const record = request.interface.binding(binding);
-  if (record === undefined) return false;
   const address = request.address;
-  if (address.kind === "binding") return address.binding === binding;
-  if (
-    record.operation !== request.interface.operationIdentifiedBy(address.name)
-  )
-    return false;
-  return address.selection === undefined || address.selection.includes(binding);
+  const direct = address.kind === "binding";
+  const key = direct ? address.binding : address.name;
+  const selection = direct ? undefined : address.selection;
+  return permitsReported((probe) => {
+    switch (probe) {
+      case "Known":
+        return record !== undefined;
+      case "Direct":
+        return direct;
+      case "SameKey":
+        return key === binding;
+      case "Belongs":
+        return (
+          record!.operation === request.interface.operationIdentifiedBy(key)
+        );
+      case "Ordered":
+        return selection !== undefined;
+      case "Listed":
+        return selection!.includes(binding);
+    }
+  });
 }
 
 /** Every key `consistent` could accept, to bound the binding member of a frame. */

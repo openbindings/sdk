@@ -35,6 +35,35 @@ pub(crate) fn response(
     }
 }
 
+/// Check only the peer's reported key against the viewer's request.
+/// A delegate cannot choose on the peer's behalf or infer its supported
+/// kinds. Both advisory answers and invocation replies use this check.
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+pub(crate) enum Member {
+    Known,
+    Direct,
+    SameKey,
+    Belongs,
+    Ordered,
+    Listed,
+    Confirm,
+    Reject,
+}
+
+/// Begin at the first observation. Each row gives the next step after
+/// a true or false observation respectively.
+pub(crate) const MEMBERSHIP: &[(Member, Member, Member)] = {
+    use Member::*;
+    &[
+        (Known, Direct, Reject),
+        (Direct, SameKey, Belongs),
+        (SameKey, Confirm, Reject),
+        (Belongs, Ordered, Reject),
+        (Ordered, Listed, Confirm),
+        (Listed, Confirm, Reject),
+    ]
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,5 +105,53 @@ mod tests {
             response(Some("host.failure"), false, false, || unreachable!()),
             Action::Relay
         );
+    }
+
+    #[test]
+    fn check_only_the_reported_key_and_only_the_needed_facts() {
+        use Member::*;
+        for (facts, verdict) in [
+            (&[(Known, false)][..], Reject),
+            (&[(Known, true), (Direct, true), (SameKey, false)], Reject),
+            (&[(Known, true), (Direct, true), (SameKey, true)], Confirm),
+            (&[(Known, true), (Direct, false), (Belongs, false)], Reject),
+            (
+                &[
+                    (Known, true),
+                    (Direct, false),
+                    (Belongs, true),
+                    (Ordered, false),
+                ],
+                Confirm,
+            ),
+            (
+                &[
+                    (Known, true),
+                    (Direct, false),
+                    (Belongs, true),
+                    (Ordered, true),
+                    (Listed, false),
+                ],
+                Reject,
+            ),
+            (
+                &[
+                    (Known, true),
+                    (Direct, false),
+                    (Belongs, true),
+                    (Ordered, true),
+                    (Listed, true),
+                ],
+                Confirm,
+            ),
+        ] {
+            let mut next = MEMBERSHIP[0].0;
+            for &(probe, observation) in facts {
+                assert_eq!(next, probe);
+                let &(_, yes, no) = MEMBERSHIP.iter().find(|row| row.0 == next).unwrap();
+                next = if observation { yes } else { no };
+            }
+            assert_eq!(next, verdict);
+        }
     }
 }
