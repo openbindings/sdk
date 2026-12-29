@@ -274,8 +274,17 @@ export function closedMembers(
   text: string,
   rule: { readonly closed: readonly string[] },
 ): Map<string, string> | undefined {
+  const result = scanClosedMembers(text, rule);
+  return isScanFailure(result) ? undefined : result;
+}
+
+/** A frame receiver needs to distinguish a local scan limit from a malformed request. */
+export function scanClosedMembers(
+  text: string,
+  rule: { readonly closed: readonly string[] },
+): Map<string, string> | ScanFailure | undefined {
   const members = objectMembers(text);
-  if (isScanFailure(members)) return undefined;
+  if (isScanFailure(members)) return members;
   for (const name of members.keys()) {
     if (!rule.closed.includes(name)) return undefined;
   }

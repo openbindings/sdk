@@ -4137,7 +4137,7 @@ test("frames: wrapping spends no value depth, and 10,001 is refused in every slo
   );
   equal(
     inputOf(`{"kind":"input","value":${deep}}`),
-    "refused:frame-protocol",
+    "refused:frame-resource-limit",
     "input value at 10,001",
   );
   equal(
@@ -4148,12 +4148,12 @@ test("frames: wrapping spends no value depth, and 10,001 is refused in every slo
   );
   equal(
     inputOf(open(iface(MAX_DEPTH + 1), nestObject(MAX_DEPTH))),
-    "refused:frame-protocol",
+    "refused:frame-resource-limit",
     "interface at 10,001",
   );
   equal(
     inputOf(open(iface(MAX_DEPTH), nestObject(MAX_DEPTH + 1))),
-    "refused:frame-protocol",
+    "refused:frame-resource-limit",
     "context at 10,001",
   );
   equal(
@@ -4194,7 +4194,7 @@ test("frames: wrapping spends no value depth, and 10,001 is refused in every slo
   );
   equal(
     outputOf(`{"kind":"output","binding":"echo.b","value":${deep}}`),
-    "refused:frame-protocol",
+    "refused:frame-resource-limit",
     "output value at 10,001",
   );
   equal(
@@ -4208,7 +4208,7 @@ test("frames: wrapping spends no value depth, and 10,001 is refused in every slo
     outputOf(
       `{"kind":"error","binding":"echo.b","error":{"code":"app.x","data":${deep}}}`,
     ),
-    "refused:frame-protocol",
+    "refused:frame-resource-limit",
     "error data at 10,001",
   );
   const fromText = InvocationError.fromText(`{"code":"app.x","data":${ok}}`);
@@ -4342,14 +4342,17 @@ test("depth: a 10,000-level value crosses local and remote lanes exactly; 10,001
     "remote echo with a 10,000-level context",
   );
 
-  // A peer's 10,001 levels are a frame violation, at the delegate and at the serving host.
+  // This host stops at its own depth limit and cannot judge the remaining bytes.
   for (const frame of [
     `{"kind":"output","binding":"echo.b","value":${deep}}`,
     `{"kind":"error","binding":"echo.b","error":{"code":"app.x","data":${deep}}}`,
   ]) {
     equal(
       await remoteRun([frame]),
-      { events: ["error:ERR_FRAME_PROTOCOL"], finding: "frame-protocol" },
+      {
+        events: ["error:ERR_EXECUTION_FAILED"],
+        finding: "frame-resource-limit",
+      },
       "delegate refuses 10,001",
     );
   }
@@ -4371,7 +4374,7 @@ test("depth: a 10,000-level value crosses local and remote lanes exactly; 10,001
   await serveOperationInvoker(local().invoker, stub.end, HOST);
   equal(
     stub.written.length === 1 &&
-      stub.written[0]?.endsWith('"error":{"code":"ERR_FRAME_PROTOCOL"}}'),
+      stub.written[0]?.endsWith('"error":{"code":"ERR_EXECUTION_FAILED"}}'),
     true,
     `serving host refuses 10,001: ${stub.written.join(" ")}`,
   );
@@ -4385,9 +4388,33 @@ test("depth: a 10,000-level value crosses local and remote lanes exactly; 10,001
   await serveOperationInvoker(local().invoker, deepOpen.end, HOST);
   equal(
     deepOpen.written,
-    ['{"kind":"error","error":{"code":"ERR_FRAME_PROTOCOL"}}'],
+    ['{"kind":"error","error":{"code":"ERR_EXECUTION_FAILED"}}'],
     "serving host refuses a 10,001-level context",
   );
+  equal(
+    await servePreflight(local().invoker, HOST)(
+      `{"interface":${DOCUMENT_TEXT},"operation":"echo","context":${nestObject(MAX_DEPTH + 1)}}`,
+      new AbortController().signal,
+    ),
+    { kind: "error", text: '{"code":"ERR_EXECUTION_FAILED"}' },
+    "preflight declines the same over-depth context",
+  );
+
+  const prior = '{"kind":"output","binding":"echo.b","value":1}';
+  for (const [token, reason, code] of [
+    [deep, "frame-resource-limit", "ERR_EXECUTION_FAILED"],
+    [`${deep}!`, "frame-resource-limit", "ERR_EXECUTION_FAILED"],
+    [`[!${deep}]`, "frame-protocol", "ERR_FRAME_PROTOCOL"],
+  ] as const) {
+    equal(
+      await remoteRun([prior, `{"kind":"output","value":${token}}`]),
+      {
+        events: ["binding:echo.b", "output:1", `error:${code}`],
+        finding: reason,
+      },
+      "keep committed output and only report what the scanner could check",
+    );
+  }
 });
 
 test("delegate: interface text is spliced as its exact token, at the full depth", () => {

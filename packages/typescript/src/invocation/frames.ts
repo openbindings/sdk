@@ -5,7 +5,7 @@
  */
 import {
   checkJson,
-  closedMembers,
+  scanClosedMembers,
   isScanFailure,
   kindOf,
   objectMembers,
@@ -107,8 +107,15 @@ function nonemptyString(raw: string | undefined): string | undefined {
   return value.length > 0 && !hasLoneSurrogate(value) ? value : undefined;
 }
 
+/** A local limit leaves the rest of the frame unexamined. */
+export function frameError(finding: BoundaryFailure): InvocationError {
+  return finding.kind === "frame-resource-limit"
+    ? InvocationError.executionFailed()
+    : InvocationError.frameProtocol();
+}
+
 /**
- * Decode one output frame. Every refusal is a frame-exchange violation. The
+ * Decode one output frame. The
  * frame and its error object are envelopes: a value or error data keeps the
  * whole MAX_DEPTH of its own.
  */
@@ -119,7 +126,12 @@ export function decodeOutputFrame(
   | BoundaryFailure {
   if (typeof text !== "string") return failure("frame-protocol");
   const members = objectMembers(text, "none", ["error"]);
-  if (isScanFailure(members)) return failure("frame-protocol");
+  if (isScanFailure(members))
+    return failure(
+      members.reason === "depth-limit"
+        ? "frame-resource-limit"
+        : "frame-protocol",
+    );
   const kind = frameKind(members, outputFrames);
   if (kind === undefined) return failure("frame-protocol", "/kind");
   let binding: string | undefined;
@@ -157,8 +169,11 @@ export type InputFrame =
 
 /** Decode an OperationInvocationInput object, honoring its oneOf addressing forms. */
 export function decodeOpenInput(text: string): OpenInput | BoundaryFailure {
-  const members = closedMembers(text, operationEnvelope);
-  if (!members) return failure("frame-protocol", "/input");
+  const members = scanClosedMembers(text, operationEnvelope);
+  if (isScanFailure(members) && members.reason === "depth-limit")
+    return failure("frame-resource-limit");
+  if (!members || isScanFailure(members))
+    return failure("frame-protocol", "/input");
   const interfaceText = members.get("interface");
   if (interfaceText === undefined || kindOf(interfaceText) !== "object")
     return failure("frame-protocol", "/input/interface");
@@ -229,7 +244,12 @@ export function decodeOpenInput(text: string): OpenInput | BoundaryFailure {
 export function decodeInputFrame(text: string): InputFrame | BoundaryFailure {
   if (typeof text !== "string") return failure("frame-protocol");
   const members = objectMembers(text, "none", ["input"]);
-  if (isScanFailure(members)) return failure("frame-protocol");
+  if (isScanFailure(members))
+    return failure(
+      members.reason === "depth-limit"
+        ? "frame-resource-limit"
+        : "frame-protocol",
+    );
   const kind = frameKind(members, inputFrames);
   if (kind === "open") {
     const input = members.get("input");

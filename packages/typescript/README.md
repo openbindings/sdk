@@ -643,6 +643,18 @@ slices: no number is converted and no member reordered. It is not exported, it
 is not a document validator, and its acceptance proves nothing about
 conformance or schemas.
 
+When a frame scan ends a live invocation, malformed JSON gives
+`ERR_FRAME_PROTOCOL`. If the scanner exceeds its nesting limit first, it
+stops before checking the rest of the frame and reports `ERR_EXECUTION_FAILED`.
+When the delegate rejects an incoming frame for excess depth, it records
+`frame-resource-limit` in `control.boundaryFailure()`. Earlier output stands
+and the operation may already have had effects. After input closes, the
+serving host discards late input, including a value too deep to scan.
+
+`servePreflight` makes the same distinction when scanning the request.
+A delegate that receives malformed JSON in a preflight reply reports
+`ERR_EXECUTION_FAILED`. A lost reply gives `ERR_TRANSPORT_CLOSED`.
+
 ### Delivery claims it avoids
 
 `input.send` resolving `"accepted"` means the local bounded queue took the

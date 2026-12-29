@@ -33,6 +33,7 @@ import {
   bindingBytes,
   CLOSE_FRAME,
   decodeOutputFrame,
+  frameError,
   decodePreflightResult,
   encodeInput,
   encodeOpen,
@@ -280,9 +281,9 @@ async function relay(
     // Wake a pending read on write failure without releasing the carrier yet.
     waits.abort();
   };
-  const protocol = (finding: BoundaryFailure): Outcome => {
+  const rejectFrame = (finding: BoundaryFailure): Outcome => {
     scope.recordFinding(finding);
-    return errorOutcome(InvocationError.frameProtocol());
+    return errorOutcome(frameError(finding));
   };
   try {
     // With a value policy, no admissible frame is larger: a bigger one is refused before parsing.
@@ -310,7 +311,7 @@ async function relay(
         return errorOutcome(InvocationError.executionFailed());
       }
       const frame = decodeOutputFrame(text);
-      if (isBoundaryFailure(frame)) return protocol(frame);
+      if (isBoundaryFailure(frame)) return rejectFrame(frame);
       const { binding, event } = frame;
       const [probe, yes, no] = responseStep(
         event.kind === "error" ? event.error.code : undefined,
@@ -324,7 +325,7 @@ async function relay(
       switch (action) {
         case "Bind":
           if (binding === undefined || !scope.selectBinding(binding))
-            return protocol(failure("frame-protocol", "/binding"));
+            return rejectFrame(failure("frame-protocol", "/binding"));
           selected = true;
           break;
         case "Relay":
@@ -335,14 +336,14 @@ async function relay(
             !utf8Exceeds(event.error.toText(), limits.maxErrorBytes) &&
             !consistentAdvice(request, event.error)
           )
-            return protocol(
+            return rejectFrame(
               failure("frame-protocol", advicePointer(event.error.code)),
             );
           break;
         case "RejectCode":
-          return protocol(failure("frame-protocol", "/error/code"));
+          return rejectFrame(failure("frame-protocol", "/error/code"));
         case "RejectBinding":
-          return protocol(failure("frame-protocol", "/binding"));
+          return rejectFrame(failure("frame-protocol", "/binding"));
       }
       switch (event.kind) {
         case "output":

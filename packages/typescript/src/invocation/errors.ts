@@ -268,7 +268,7 @@ export class InvocationError {
   static transportClosed(): InvocationError {
     return new InvocationError("ERR_TRANSPORT_CLOSED", undefined);
   }
-  /** ERR_FRAME_PROTOCOL, a hop received a frame, document or admission it could not accept. The exchange ends and is not retried. */
+  /** ERR_FRAME_PROTOCOL reports that the caller or peer violated the frame protocol. */
   static frameProtocol(): InvocationError {
     return new InvocationError("ERR_FRAME_PROTOCOL", undefined);
   }
