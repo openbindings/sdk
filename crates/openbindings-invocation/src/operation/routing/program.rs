@@ -24,6 +24,22 @@ pub enum Action {
     Missing,
 }
 
+/// A lookup is scoped to one selection and keyed by the exact kind.
+/// A negative answer is as conclusive for its siblings as a positive one.
+#[derive(Clone, Copy, Debug)]
+pub enum Support {
+    QueryAndStore,
+    Recall,
+}
+
+pub fn support(cached: bool) -> Support {
+    if cached {
+        Support::Recall
+    } else {
+        Support::QueryAndStore
+    }
+}
+
 macro_rules! program {
     ($($state:ident: $action:ident => $yes:ident, $no:ident;)*) => {
         #[derive(Clone, Copy)]

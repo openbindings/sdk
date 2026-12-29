@@ -101,6 +101,32 @@ export function permitsReported(ask: (probe: Probe) => boolean) {
   }
   return next === "Confirm";
 }
+export function supportAction(cached: boolean) {
+  return cached ? "Recall" : "QueryAndStore";
+}
+const scans = {
+  SoleForKind: ["NextBinding", "SiblingKey", "Confirm"],
+  SiblingKey: ["Key", "SoleForKind", "SiblingKind"],
+  SiblingKind: ["Kind", "Reject", "SoleForKind"],
+  FirstForKind: ["NextListed", "ListedKind", "Reject"],
+  ListedKind: ["Kind", "ListedKey", "FirstForKind"],
+  ListedKey: ["Key", "Confirm", "Reject"],
+  WholeKinds: ["NextBinding", "ReportedKind", "Confirm"],
+  ReportedKind: ["Kind", "ReportedKey", "WholeKinds"],
+  ReportedKey: ["Key", "WholeKinds", "Reject"],
+} as const;
+type Scan = keyof typeof scans;
+type Observation = (typeof scans)[Scan][0];
+export function checkKinds(
+  initial: Scan,
+  observe: (fact: Observation) => boolean,
+) {
+  let state: Scan | "Confirm" | "Reject" = initial;
+  while (state !== "Confirm" && state !== "Reject") {
+    state = scans[state][observe(scans[state][0]) ? 1 : 2];
+  }
+  return state === "Confirm";
+}
 const deliveries = [
   ["Wait", "InputClosed"],
   ["Output", "InputClosed"],

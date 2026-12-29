@@ -2751,6 +2751,192 @@ test("selection: capture the list before lookup and check the entire tail before
   equal(queries, 1, "only the valid first call queried support");
 });
 
+test("selection and peer claims use whole kinds and the first listed sibling", async () => {
+  const view = admitInterface(
+    '{"openbindings":"0.2.0","operations":{"run":{}},"sources":{"a":{"kind":"X"},"b":{"kind":"Y"},"c":{"kind":"X"}},"bindings":{"u":{"operation":"run","source":"a"},"v":{"operation":"run","source":"b"},"w":{"operation":"run","source":"c"}}}',
+  );
+  assert(!isBoundaryFailure(view), "test view");
+  const asked: string[] = [];
+  const { provider, seen } = lateReader();
+  let supported = "Y";
+  const local = new DefaultOperationInvoker({
+    ...provider,
+    canActOn(kind) {
+      const repeated = asked.includes(kind);
+      asked.push(kind);
+      return (kind === supported) !== repeated;
+    },
+  });
+  const automatic = { interface: view, context: undefined, address: op("run") };
+  const advisory = local.preflight(automatic);
+  assert(advisory.status === "admitted", "preflight admitted");
+  const answer = await advisory.value;
+  assert(answer.kind === "answer" && answer.binding === "v", "only Y");
+  equal(asked.splice(0), ["X", "Y"], "negative support reused");
+  supported = "X";
+  equal(
+    await transcript(invoke(local, automatic)),
+    ['error:ERR_BINDING_SELECTION_REQUIRED:{"candidates":["u","w"]}'],
+    "positive support reused, preflight is separate",
+  );
+  equal(asked.splice(0), ["X", "Y"], "invocation asked again");
+  equal(seen, ["v:no context"], "preflight alone reached a binding");
+
+  for (const [address, binding, valid] of [
+    [op("run"), "u", false],
+    [op("run"), "v", true],
+    [op("run", ["u", "v", "w"]), "w", false],
+    [op("run", ["u", "u", "v"]), "v", true],
+    [op("run", ["w", "w", "u"]), "w", true],
+    [op("run", ["w", "missing"]), "w", false],
+    [bind("w"), "w", true],
+  ] as const) {
+    const frame = JSON.stringify({ kind: "complete", binding });
+    const call = invoke(new RemoteOperationInvoker(scripted([frame])), {
+      interface: view,
+      context: undefined,
+      address,
+    });
+    equal(
+      await transcript(call),
+      valid ? ["binding:" + binding, "complete"] : ["error:ERR_FRAME_PROTOCOL"],
+      frame,
+    );
+  }
+  for (const [candidates, valid] of [
+    [["w", "u"], true],
+    [["v", "u", "w"], true],
+    [["u", "v"], false],
+    [["v", "w"], false],
+  ] as const) {
+    const code = "ERR_BINDING_SELECTION_REQUIRED";
+    const data = { candidates };
+    const frame = JSON.stringify({ kind: "error", error: { code, data } });
+    const call = invoke(
+      new RemoteOperationInvoker(scripted([frame])),
+      automatic,
+    );
+    equal(
+      await transcript(call),
+      valid
+        ? ["error:" + code + ":" + JSON.stringify(data)]
+        : ["error:ERR_FRAME_PROTOCOL"],
+      frame,
+    );
+  }
+});
+
+test("a gap in a custom view cannot hide a sibling from preflight", async () => {
+  const source = admitInterface(`{
+    "openbindings":"0.2.0","operations":{"run":{}},
+    "sources":{"x":{"kind":"X"},"y":{"kind":"Y"}},
+    "bindings":{
+      "u":{"operation":"run","source":"x"},
+      "v":{"operation":"run","source":"y"},
+      "w":{"operation":"run","source":"x"}
+    }
+  }`);
+  assert(!isBoundaryFailure(source), "test view");
+  const rows = [...source.operationBindings("run")];
+  rows[3] = rows[2];
+  delete rows[2];
+  const view: OperationRequest["interface"] = {
+    text: source.text,
+    binding: (key) => source.binding(key),
+    operationIdentifiedBy: (name) => source.operationIdentifiedBy(name),
+    operationBindings: () => rows,
+  };
+  const remote = new RemoteOperationInvoker({
+    ...scripted([]),
+    preflight: async () => ({
+      kind: "error" as const,
+      text: '{"code":"ERR_BINDING_SELECTION_REQUIRED","data":{"candidates":["u","v"]}}',
+    }),
+  });
+  const result = remote.preflight({
+    interface: view,
+    context: undefined,
+    address: op("run"),
+  });
+  assert(result.status === "admitted", "admitted");
+  const reply = await result.value;
+  equal(
+    reply.kind === "error" && reply.error.code,
+    "ERR_EXECUTION_FAILED",
+    "the incomplete set cannot justify a choice",
+  );
+});
+
+test("peer checks stop at the end of the addressed operation's bindings", async () => {
+  const source = admitInterface(`{
+    "openbindings":"0.2.0","operations":{"one":{},"two":{},"other":{}},
+    "sources":{"s":{"kind":"X"}},
+    "bindings":{
+      "a":{"operation":"one","source":"s"},
+      "b":{"operation":"two","source":"s"},
+      "c":{"operation":"two","source":"s"},
+      "d":{"operation":"other","source":"s"}
+    }
+  }`);
+  assert(!isBoundaryFailure(source), "test view");
+  const foreign = source.binding("d");
+  assert(foreign !== undefined, "other operation's binding");
+  let overreads = 0;
+  const view: OperationRequest["interface"] = {
+    text: source.text,
+    binding: (key) => source.binding(key),
+    operationIdentifiedBy: (name) => source.operationIdentifiedBy(name),
+    operationBindings(operation) {
+      const rows = [...source.operationBindings(operation)];
+      // Only this array inherits a record outside its length. It is not
+      // part of the operation, even though it has the same kind.
+      const proto = Object.create(Array.prototype);
+      Object.defineProperty(proto, rows.length, {
+        get() {
+          overreads++;
+          return foreign;
+        },
+      });
+      Object.setPrototypeOf(rows, Object.freeze(proto));
+      return Object.freeze(rows);
+    },
+  };
+  const observe = (name: string, frame: string) =>
+    transcript(
+      invoke(new RemoteOperationInvoker(scripted([frame])), {
+        interface: view,
+        context: undefined,
+        address: op(name),
+      }),
+    );
+  const complete = (binding: string) =>
+    JSON.stringify({ kind: "complete", binding });
+  const code = "ERR_BINDING_SELECTION_REQUIRED";
+  const choice = (candidates: string[]) =>
+    JSON.stringify({ kind: "error", error: { code, data: { candidates } } });
+  equal(
+    await observe("one", complete("a")),
+    ["binding:a", "complete"],
+    "the sole candidate is still possible",
+  );
+  equal(
+    await observe("two", choice(["b", "c"])),
+    ['error:ERR_BINDING_SELECTION_REQUIRED:{"candidates":["b","c"]}'],
+    "both siblings account for the whole kind",
+  );
+  equal(
+    await observe("two", complete("b")),
+    ["error:ERR_FRAME_PROTOCOL"],
+    "a real sibling prevents automatic selection",
+  );
+  equal(
+    await observe("two", choice(["b", "d"])),
+    ["error:ERR_FRAME_PROTOCOL"],
+    "a foreign binding cannot substitute for the sibling",
+  );
+  equal(overreads, 0, "no record beyond the operation's bindings was read");
+});
+
 test("selection: a nested choice may reuse the caller's array without changing the outer choice", async () => {
   const view = admitInterface(`{
     "openbindings":"0.2.0","operations":{"one":{},"two":{}},

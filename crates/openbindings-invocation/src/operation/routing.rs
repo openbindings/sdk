@@ -71,9 +71,15 @@ where
             }
             Action::SupportsKindOnce => {
                 let kind = V::kind(current.as_ref().expect("admitted binding"));
-                *support
-                    .entry(kind)
-                    .or_insert_with_key(|key| view.supports(key))
+                let cached = support.get(&kind).copied();
+                match program::support(cached.is_some()) {
+                    program::Support::Recall => cached.expect("observed kind"),
+                    program::Support::QueryAndStore => {
+                        let answer = view.supports(&kind);
+                        support.insert(kind, answer);
+                        answer
+                    }
+                }
             }
             Action::Candidates => {
                 candidates = Some(view.candidates(op()));
@@ -105,3 +111,5 @@ mod program;
 // exercises the response policy directly, without a public SDK entry point.
 #[cfg(test)]
 mod identity;
+#[cfg(test)]
+mod kinds;

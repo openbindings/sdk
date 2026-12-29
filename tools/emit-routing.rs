@@ -5,6 +5,9 @@ mod program;
 #[path = "../crates/openbindings-invocation/src/operation/routing/identity.rs"]
 mod identity;
 
+#[path = "../crates/openbindings-invocation/src/operation/routing/kinds.rs"]
+mod kinds;
+
 #[path = "../crates/openbindings-invocation/src/channel/policy.rs"]
 mod policy;
 
@@ -113,6 +116,7 @@ fn main() {
     println!("}}");
     responses();
     membership();
+    kind_checks();
     terminals();
     reports();
     context();
@@ -238,6 +242,33 @@ fn membership() {
     println!("  }}");
     println!(r#"  return next === "Confirm";"#);
     println!("}}");
+}
+
+fn kind_checks() {
+    println!("export function supportAction(cached: boolean) {{");
+    println!(
+        "  return cached ? \"{:?}\" : \"{:?}\";",
+        program::support(true),
+        program::support(false)
+    );
+    println!("}}");
+    println!("const scans = {{");
+    for (state, fact, yes, no) in kinds::STEPS {
+        println!(r#"  {state:?}: ["{fact:?}", "{yes:?}", "{no:?}"],"#);
+    }
+    println!(r#"}} as const;"#);
+    println!(r#"type Scan = keyof typeof scans;"#);
+    println!(r#"type Observation = (typeof scans)[Scan][0];"#);
+    println!(r#"export function checkKinds("#);
+    println!(r#"  initial: Scan,"#);
+    println!(r#"  observe: (fact: Observation) => boolean,"#);
+    println!(r#") {{"#);
+    println!(r#"  let state: Scan | "Confirm" | "Reject" = initial;"#);
+    println!(r#"  while (state !== "Confirm" && state !== "Reject") {{"#);
+    println!(r#"    state = scans[state][observe(scans[state][0]) ? 1 : 2];"#);
+    println!(r#"  }}"#);
+    println!(r#"  return state === "Confirm";"#);
+    println!(r#"}}"#);
 }
 
 fn terminals() {

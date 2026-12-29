@@ -17,12 +17,14 @@ import {
 import { checkJson, uniqueMember } from "./exact-json.js";
 import type { BindingRecord, InterfaceView } from "./document.js";
 import {
+  checkKinds,
   forbiddenReport,
   permitsAdvice,
   permitsReported,
   preflightStart,
   start,
   step,
+  supportAction,
   selectionAllowed,
 } from "./routing.js";
 import {
@@ -386,6 +388,42 @@ function snapshotAnswer(value: unknown): PreflightAnswer | undefined {
   }
 }
 
+/** Supply one row or one set membership observation when requested by the
+ * generated program. An ordered check uses the original keys, including repeats. */
+function scanKinds(
+  rule: Parameters<typeof checkKinds>[0],
+  view: InterfaceView,
+  operation: string,
+  selection: readonly string[] | undefined,
+  hasKey: (key: string) => boolean,
+  hasKind: (kind: string) => boolean,
+): boolean {
+  let rows: readonly BindingRecord[] | undefined;
+  let at = 0;
+  let listed: string | undefined;
+  let row: BindingRecord | undefined;
+  return checkKinds(rule, (fact) => {
+    switch (fact) {
+      case "NextBinding":
+        rows ??= view.operationBindings(operation);
+        if (at >= rows.length) return false;
+        row = rows[at++];
+        if (row === undefined) throw new TypeError("Missing binding record");
+        return true;
+      case "NextListed":
+        if (at >= selection!.length) return false;
+        listed = selection![at++];
+        if (listed === undefined) return false;
+        row = view.binding(listed);
+        return true;
+      case "Key":
+        return hasKey(listed ?? row!.key);
+      case "Kind":
+        return row !== undefined && hasKind(row.kind);
+    }
+  });
+}
+
 /**
  * Whether a reported binding is one this request could select: it is in
  * the interface and matches the explicit binding, or belongs to the addressed
@@ -417,14 +455,14 @@ export function consistent(
       case "Ordered":
         return selection !== undefined;
       case "SoleForKind":
-        return request.interface
-          .operationBindings(record!.operation)
-          .every((b) => b.key === binding || b.kind !== record!.kind);
       case "FirstForKind":
-        return (
-          selection!.find(
-            (k) => request.interface.binding(k)?.kind === record!.kind,
-          ) === binding
+        return scanKinds(
+          probe,
+          request.interface,
+          record!.operation,
+          selection,
+          (key) => key === binding,
+          (kind) => kind === record!.kind,
         );
       case "Listed":
         return selection!.includes(binding);
@@ -482,9 +520,14 @@ export function consistentAdvice(
         const kinds = new Set(
           keys.map((k) => request.interface.binding(k)!.kind),
         );
-        return request.interface
-          .operationBindings(operation!)
-          .every((b) => !kinds.has(b.kind) || reported.has(b.key));
+        return scanKinds(
+          fact,
+          request.interface,
+          operation!,
+          undefined,
+          (key) => reported.has(key),
+          (kind) => kinds.has(kind),
+        );
       }
       case "AllBelong":
         return keys.every(
@@ -577,7 +620,8 @@ export function select(
         break;
       case "SupportsKindOnce": {
         const kind = current!.kind;
-        if (!support.has(kind)) support.set(kind, router.canActOn(kind));
+        if (supportAction(support.has(kind)) === "QueryAndStore")
+          support.set(kind, router.canActOn(kind));
         observed = support.get(kind)!;
         break;
       }
