@@ -446,6 +446,10 @@ fn reports() {
     println!("export function preflightStart(cancelled: boolean, oversized: boolean) {{");
     println!("  return preflightStops[Number(cancelled)][Number(oversized)];");
     println!("}}");
+    println!(
+        "export const unusableAdvice = {:?};",
+        roles::UNUSABLE_ADVICE
+    );
     println!("const excluded = {{");
     println!("  binding: new Set([");
     for code in SELECTION_ERRORS {

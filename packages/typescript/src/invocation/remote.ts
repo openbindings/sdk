@@ -40,7 +40,12 @@ import {
   encodeOpenInput,
   FRAME_SLACK,
 } from "./frames.js";
-import { advicePointer, forbiddenReport, responseStep } from "./routing.js";
+import {
+  advicePointer,
+  forbiddenReport,
+  responseStep,
+  unusableAdvice,
+} from "./routing.js";
 import { utf8Exceeds } from "./json.js";
 import {
   admitOptions,
@@ -512,10 +517,10 @@ async function remotePreflight(
     const { kind, text } = reply as { kind?: unknown; text?: unknown };
     if (kind === "lost") return fail(InvocationError.transportClosed());
     if (typeof text !== "string" || (kind !== "error" && kind !== "result"))
-      return fail(InvocationError.executionFailed());
+      return fail(InvocationError.of(unusableAdvice));
     if (kind === "error") {
       if (utf8Exceeds(text, limits.maxErrorBytes))
-        return fail(InvocationError.executionFailed());
+        return fail(InvocationError.of(unusableAdvice));
       const error = InvocationError.fromText(text);
       // A challenge belongs only to a successful advisory result.
       if (
@@ -523,7 +528,7 @@ async function remotePreflight(
         forbiddenReport("operationPreflight", error.code) ||
         !consistentAdvice(request, error)
       )
-        return fail(InvocationError.executionFailed());
+        return fail(InvocationError.of(unusableAdvice));
       return fail(error);
     }
     // Bounded before parsing; the challenge itself is held to the error budget below.
@@ -535,11 +540,11 @@ async function remotePreflight(
           limits.maxErrorBytes,
       )
     ) {
-      return fail(InvocationError.executionFailed());
+      return fail(InvocationError.of(unusableAdvice));
     }
     const result = decodePreflightResult(text);
     if (isBoundaryFailure(result) || !consistent(request, result.binding))
-      return fail(InvocationError.executionFailed());
+      return fail(InvocationError.of(unusableAdvice));
     if (result.challenge === null)
       return { kind: "answer", binding: result.binding, challenge: null };
     const challenge = ContextChallenge.parse(result.challenge);
@@ -547,7 +552,7 @@ async function remotePreflight(
       isBoundaryFailure(challenge) ||
       utf8Exceeds(result.challenge.text, limits.maxErrorBytes)
     ) {
-      return fail(InvocationError.executionFailed());
+      return fail(InvocationError.of(unusableAdvice));
     }
     return { kind: "answer", binding: result.binding, challenge };
   } catch {

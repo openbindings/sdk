@@ -28,6 +28,7 @@ import {
   supportAction,
   selectionAllowed,
   unresolved,
+  unusableAdvice,
 } from "./routing.js";
 import {
   Context,
@@ -749,7 +750,7 @@ async function runPreflight(
   const lifetime = preflightLifetime(external, cancelled);
   const failed: PreflightAnswer = {
     kind: "error",
-    error: InvocationError.executionFailed(),
+    error: InvocationError.of(unusableAdvice),
   };
   let answer: PreflightAnswer;
   try {

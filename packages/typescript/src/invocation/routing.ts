@@ -232,6 +232,7 @@ const preflightStops = [
 export function preflightStart(cancelled: boolean, oversized: boolean) {
   return preflightStops[Number(cancelled)][Number(oversized)];
 }
+export const unusableAdvice = "ERR_EXECUTION_FAILED";
 const excluded = {
   binding: new Set([
     "ERR_OPERATION_NOT_FOUND",

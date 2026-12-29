@@ -4,7 +4,7 @@ use crate::{
     InvocationError, InvocationLimits, ProviderIo,
     boundary::refused,
     channel::{Shared, terminal::Refusal},
-    roles::{Unresolved, unresolved},
+    roles::{UNUSABLE_ADVICE, Unresolved, preflight_exclusions, preflight_start, unresolved},
 };
 use std::{
     future::{Future, poll_fn},
@@ -143,7 +143,7 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
         && request
             .as_ref()
             .is_err_and(|error| !error.fits_handoff(limits.max_error_bytes));
-    if let Some(code) = crate::roles::preflight_start(withdrawn, oversized) {
+    if let Some(code) = preflight_start(withdrawn, oversized) {
         return Err(error(code));
     }
     let request = request?;
@@ -165,24 +165,20 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
             result
         }
     })
-    .await
-    .map_err(|error| {
-        // Requirements belong only to the successful advisory result.
-        if crate::roles::preflight_exclusions(true).any(|code| code == error.code()) {
-            InvocationError::execution_failed()
-        } else {
-            error
-        }
-    });
-    let bounded = match &result {
+    .await;
+    let usable = match &result {
         Ok(None) => true,
         Ok(Some(challenge)) => challenge.value().value().encoded_len() <= limits.max_error_bytes,
-        Err(error) => error.fits_handoff(limits.max_error_bytes),
+        // Requirements belong only to the successful advisory result.
+        Err(error) => {
+            !preflight_exclusions(true).any(|code| code == error.code())
+                && error.fits_handoff(limits.max_error_bytes)
+        }
     };
-    if bounded {
+    if usable {
         result
     } else {
-        Err(InvocationError::execution_failed())
+        Err(error(UNUSABLE_ADVICE))
     }
 }
 struct CancelOnDrop(CancellationToken);
