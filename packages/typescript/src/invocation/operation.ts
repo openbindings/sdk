@@ -4,7 +4,7 @@
  */
 import {
   errorOutcome,
-  observeAbort,
+  preflightLifetime,
   Invocation,
   invocationLimits,
   limitOverrides,
@@ -560,51 +560,29 @@ async function runPreflight(
   };
   if (request instanceof InvocationError)
     return { kind: "error", error: request };
-  const local = new AbortController();
-  const onAbort = (): void => {
-    let reason: unknown;
-    try {
-      reason = external?.reason;
-    } catch {
-      // An unreadable reason still cancels, with the default reason.
-    }
-    local.abort(reason);
-  };
+  const lifetime = preflightLifetime(external, cancelled);
   const failed: PreflightAnswer = {
     kind: "error",
     error: InvocationError.executionFailed(),
   };
   let answer: PreflightAnswer;
-  let detach: (() => void) | undefined;
   try {
     // A signal that throws here, after admission, is ERR_EXECUTION_FAILED before any provider work.
     if (external?.aborted) return cancelled;
     if (request.interface.binding(request.binding) === undefined)
       return { kind: "error", error: InvocationError.bindingNotFound() };
-    if (external) detach = observeAbort(external, onAbort);
-    if (local.signal.aborted) return cancelled;
-    const abandoned = new Promise<PreflightAnswer>((resolve) => {
-      local.signal.addEventListener("abort", () => resolve(cancelled), {
-        once: true,
-      });
-    });
+    lifetime.listen();
+    if (lifetime.signal.aborted) return cancelled;
     // Read once: later checks never re-read a provider getter.
-    answer =
-      snapshotAnswer(
-        await Promise.race([
-          provider.handlePreflight(request, local.signal),
-          abandoned,
-        ]),
-      ) ?? failed;
+    const reply = await Promise.race([
+      provider.handlePreflight(request, lifetime.signal),
+      lifetime.abandoned,
+    ]);
+    answer = lifetime.missed() ? cancelled : (snapshotAnswer(reply) ?? failed);
   } catch {
     answer = failed;
   } finally {
-    try {
-      detach?.();
-    } catch {
-      // As at settlement: the caller's listener is not ours to keep, and the answer stands.
-    }
-    local.abort();
+    lifetime.dispose();
   }
   if (answer.kind === "error") {
     // Requirements belong only to the successful advisory result.

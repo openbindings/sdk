@@ -817,6 +817,52 @@ function validKey(key: unknown): key is string {
   return typeof key === "string" && key.length > 0 && !hasLoneSurrogate(key);
 }
 
+/** @internal Keep withdrawal private. A provider can stop event propagation
+ * on its own signal without preventing the caller's wait from ending. */
+export function preflightLifetime<T>(
+  external: AbortSignal | undefined,
+  cancelled: T,
+) {
+  const local = new AbortController();
+  let abandon!: () => void;
+  const abandoned = new Promise<T>((resolve) => {
+    abandon = () => resolve(cancelled);
+  });
+  const onAbort = (): void => {
+    abandon();
+    let reason: unknown;
+    try {
+      reason = external?.reason;
+    } catch {
+      // An unreadable reason still cancels, with the default reason.
+    }
+    local.abort(reason);
+  };
+  let detach: (() => void) | undefined;
+  return {
+    signal: local.signal,
+    abandoned,
+    listen(): void {
+      if (external) detach = observeAbort(external, onAbort);
+    },
+    // A host without composition may lose the event. Check on resumption
+    // only for a missed notice. Otherwise preserve the normal race order.
+    missed(): boolean {
+      if (local.signal.aborted || !external?.aborted) return false;
+      onAbort();
+      return true;
+    },
+    dispose(): void {
+      try {
+        detach?.();
+      } catch {
+        // The caller's listener is not ours to keep, and the answer stands.
+      }
+      local.abort();
+    },
+  };
+}
+
 /** @internal Preserve caller listener order. Also listen on a dependent signal
  * when available, so another listener stopping propagation cannot hide abort. */
 export function observeAbort(

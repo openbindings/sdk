@@ -6,7 +6,7 @@
  */
 import {
   errorOutcome,
-  observeAbort,
+  preflightLifetime,
   Invocation,
   limitOverrides,
   type AttemptScope,
@@ -453,39 +453,28 @@ async function remotePreflight(
     error,
   });
   if (carrier === undefined) return fail(InvocationError.executionFailed());
-  const local = new AbortController();
-  const onAbort = (): void => {
-    let reason: unknown;
-    try {
-      reason = external?.reason;
-    } catch {
-      // An unreadable reason still cancels, with the default reason.
-    }
-    local.abort(reason);
-  };
-  let detach: (() => void) | undefined;
+  const lifetime = preflightLifetime(external, "abandoned" as const);
   try {
     // A signal that throws here, after admission, is ERR_EXECUTION_FAILED before any carrier work.
     if (external?.aborted) return fail(InvocationError.cancelled());
-    if (external) detach = observeAbort(external, onAbort);
-    if (local.signal.aborted) return fail(InvocationError.cancelled());
-    const abandoned = new Promise<"abandoned">((resolve) => {
-      local.signal.addEventListener("abort", () => resolve("abandoned"), {
-        once: true,
-      });
-    });
+    lifetime.listen();
+    if (lifetime.signal.aborted) return fail(InvocationError.cancelled());
     let reply: unknown;
     try {
-      reply = await Promise.race([carrier(input, local.signal), abandoned]);
+      reply = await Promise.race([
+        carrier(input, lifetime.signal),
+        lifetime.abandoned,
+      ]);
     } catch {
       // The carrier failed instead of answering: an outer delivery failure, not a remote result.
       return fail(
-        local.signal.aborted
+        lifetime.signal.aborted || lifetime.missed()
           ? InvocationError.cancelled()
           : InvocationError.transportClosed(),
       );
     }
-    if (reply === "abandoned") return fail(InvocationError.cancelled());
+    if (reply === "abandoned" || lifetime.missed())
+      return fail(InvocationError.cancelled());
     // Read once: nothing below re-reads the carrier's reply.
     const { kind, text } = reply as { kind?: unknown; text?: unknown };
     if (kind === "lost") return fail(InvocationError.transportClosed());
@@ -529,16 +518,11 @@ async function remotePreflight(
     return { kind: "answer", binding: result.binding, challenge };
   } catch {
     return fail(
-      local.signal.aborted
+      lifetime.signal.aborted
         ? InvocationError.cancelled()
         : InvocationError.executionFailed(),
     );
   } finally {
-    try {
-      detach?.();
-    } catch {
-      // As at settlement: the caller's listener is not ours to keep, and the answer stands.
-    }
-    local.abort();
+    lifetime.dispose();
   }
 }
