@@ -571,7 +571,12 @@ impl CheckResult {
         let unexpected = at_object(CarrierErrorKind::UnexpectedMember);
         // A schema gives no verdict on repeated names.
         if value.has_duplicate_names() {
-            return Err(unexpected);
+            return Err(
+                match written.into_iter().filter(|written| *written).count() {
+                    0 | 1 => at_object(CarrierErrorKind::DuplicateMember),
+                    _ => unexpected,
+                },
+            );
         }
         let entry = object(value.clone(), None).and_then(|entry| {
             kind(&entry)?;

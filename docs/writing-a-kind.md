@@ -16,7 +16,7 @@ The SDK supplies checked calls and exact JSON. Applications supply kind-specific
 transports, credential storage and routing, and decide retries.
 
 This page targets the current unpublished `0.2.0-alpha.1` SDK and its interface
-revision `97d21f023074a0cd47152ae3386dde6fd5b01eff`. The document model is
+revision `cefb97e8d86d96ab7a75c877bfbf48b6993b40dd`. The document model is
 OpenBindings 0.2. The [example crate](../examples/kind-adapter/README.md) contains
 every Rust block below, with tests. Its fictional in-memory protocol needs no
 network. It builds for native Rust and `wasm32-unknown-unknown`.
@@ -421,7 +421,7 @@ for each existing binding of the pulled source. A recognized binding with
 added Boolean operation schemas is stale
 and gets a removal proposal. Unrecognized binding data is unmatched.
 
-In the [Report contract](https://github.com/openbindings/interfaces/blob/97d21f023074a0cd47152ae3386dde6fd5b01eff/source-puller/README.md#report),
+In the [Report contract](https://github.com/openbindings/interfaces/blob/cefb97e8d86d96ab7a75c877bfbf48b6993b40dd/source-puller/README.md#report),
 omitted `item` labels are `operations/<key>` or `schemas/<key>` using offered
 keys; `existing` uses document keys in those forms, or
 `operations/<key>/input` or `operations/<key>/output` for identifier declarations. In
@@ -716,7 +716,7 @@ Use `ERR_EXECUTION_FAILED` when no more specific governed meaning applies.
 | Code | kind implementation obligation |
 | --- | --- |
 | `CONTEXT_REQUIRED` | Supply a valid challenge, before every output and every observable effect of the requested operation. |
-| `ERR_REFUSED` | Assert no observable operation effect occurred. Use `InvocationError::refused()` only when that is true. It may carry a reason whose shape the source's kind defines, using `InvocationError::new("ERR_REFUSED", Some(reason))`. |
+| `ERR_REFUSED` | Assert no observable operation effect occurred. Use `InvocationError::refused()` only when that is true. It may carry a reason whose shape the source's kind defines, using `InvocationError::new("ERR_REFUSED", Some(reason))`. The reason repeats no document values, but a message that the document's author wrote for the caller is not one. |
 | `ERR_CANCELLED` | Report caller cancellation, without promising rollback or remote termination. |
 | `ERR_EXECUTION_FAILED` | Report failure with no cause, retry or dispatch-state claim. |
 | `ERR_TRANSPORT_CLOSED` | The outer invocation transport ended before its terminal arrived. An ordinary underlying protocol failure does not automatically have this meaning. |
@@ -735,14 +735,14 @@ object-form schema for the next attempt's context; mark secret properties
 `writeOnly`. The challenge is a request, not permission to release credentials.
 Use titled `oneOf` branches for alternatives and the optional `oauth2` annotation
 on an access-token property, as the pinned context interface defines in
-[the challenge](https://github.com/openbindings/interfaces/blob/97d21f023074a0cd47152ae3386dde6fd5b01eff/context/README.md#the-challenge)
-and [the annotation](https://github.com/openbindings/interfaces/blob/97d21f023074a0cd47152ae3386dde6fd5b01eff/context/README.md#the-oauth2-annotation).
+[the challenge](https://github.com/openbindings/interfaces/blob/cefb97e8d86d96ab7a75c877bfbf48b6993b40dd/context/README.md#the-challenge)
+and [the annotation](https://github.com/openbindings/interfaces/blob/cefb97e8d86d96ab7a75c877bfbf48b6993b40dd/context/README.md#the-oauth2-annotation).
 The application acquires values, decides whether to disclose them and starts a
 new attempt. The SDK never acquires context or retries for you.
 
 A provider that makes no prediction can use the one-line body
 `ready(Ok(None))` with `Ready<Result<Option<ContextChallenge>, InvocationError>>`.
-The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/97d21f023074a0cd47152ae3386dde6fd5b01eff/binding-invoker/README.md)
+The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/cefb97e8d86d96ab7a75c877bfbf48b6993b40dd/binding-invoker/README.md)
 states that `null` is always conformant, even when invocation will need context.
 `None` means no prediction; it does not promise that invocation will proceed.
 
@@ -1512,7 +1512,7 @@ Run both native and Wasm builds and exercise any actual host transport separatel
 - Build for Wasm, then verify the host imports and local-future requirements.
 
 For the full current contracts, read the pinned
-[binding invocation](https://github.com/openbindings/interfaces/blob/97d21f023074a0cd47152ae3386dde6fd5b01eff/binding-invoker/README.md),
-[kind description](https://github.com/openbindings/interfaces/blob/97d21f023074a0cd47152ae3386dde6fd5b01eff/kind-descriptor/README.md) and
-[source pull](https://github.com/openbindings/interfaces/blob/97d21f023074a0cd47152ae3386dde6fd5b01eff/source-puller/README.md)
+[binding invocation](https://github.com/openbindings/interfaces/blob/cefb97e8d86d96ab7a75c877bfbf48b6993b40dd/binding-invoker/README.md),
+[kind description](https://github.com/openbindings/interfaces/blob/cefb97e8d86d96ab7a75c877bfbf48b6993b40dd/kind-descriptor/README.md) and
+[source pull](https://github.com/openbindings/interfaces/blob/cefb97e8d86d96ab7a75c877bfbf48b6993b40dd/source-puller/README.md)
 publications. Interface and SDK versions are independent.

@@ -105,10 +105,27 @@ def compat_fixture(compat, versions, patches):
     shutil.copyfile(fixture / "Cargo.lock", compat / "Cargo.lock")
 
 
+def portable_command(arguments, out):
+    """The command as its receipt names it, without this machine's folders."""
+    folders = [(str(out), "{output}"), (str(ROOT), "{checkout}")]
+    command = []
+    for argument in map(str, arguments):
+        if argument == sys.executable:
+            argument = Path(argument).name
+        for folder, name in folders:
+            argument = argument.replace(folder, name)
+        command.append(argument)
+    return command
+
+
 def self_test():
     """The order counts every dependency table, and the check refuses an order
     that does not; current source manifests must also be acyclic. The archive
-    consumer holds the whole compatibility fixture."""
+    consumer holds the whole compatibility fixture. Receipts name no folder of
+    this machine."""
+    out = ROOT / "target/candidate"
+    assert portable_command([sys.executable, ROOT / "tools/a.py", "--output", out / "x"], out) == [
+        Path(sys.executable).name, str(Path("{checkout}/tools/a.py")), "--output", str(Path("{output}/x"))]
     local = PUBLIC_CRATES | INTERNAL_CRATES
     dev_only = {
         "package": {"name": "openbindings-http-discovery"},
@@ -262,7 +279,7 @@ def main():
         result = subprocess.run(list(map(str, arguments)), cwd=cwd, env=env, text=True, capture_output=True)
         log = out / (label + ".log")
         log.write_text(result.stdout + result.stderr)
-        commands.append({"name": label, "command": list(map(str, arguments)),
+        commands.append({"name": label, "command": portable_command(arguments, out),
                          "exit": result.returncode, "logSha256": digest(log)})
         (out / "COMMANDS.json").write_text(json.dumps(commands, indent=2) + "\n")
         require(result.returncode == 0, f"{label} failed; inspect {log}")
@@ -327,12 +344,13 @@ def main():
                 for dependency in section.get(kind, {}).values():
                     require(not isinstance(dependency, dict) or "path" not in dependency, f"Development dependency path remains: {name}")
         packages.append({"name": name, "version": package_version, "archive": archive_path.name,
-                         "sha256": digest(archive_path), "source": str(source)})
+                         "sha256": digest(archive_path), "source": source.relative_to(out).as_posix()})
     # Order publication by what Cargo resolves: the packaged manifests.
     local = {item["name"] for item in packages}
     dependencies = {item["name"]: local_dependencies(tomllib.loads(
-        (Path(item["source"]) / "Cargo.toml").read_text(encoding='utf-8')), local) for item in packages}
-    patches = "\n[patch.crates-io]\n" + "".join(f'{item["name"]}={{path={json.dumps(item["source"])}}}\n' for item in packages)
+        (out / item["source"] / "Cargo.toml").read_text(encoding='utf-8')), local) for item in packages}
+    # Both consumers lie directly below the output directory.
+    patches = "\n[patch.crates-io]\n" + "".join(f'{item["name"]}={{path={json.dumps("../" + item["source"])}}}\n' for item in packages)
     consumer = out / "cargo-consumer"
     (consumer / "src/bin").mkdir(parents=True)
     (consumer / "Cargo.toml").write_text(
@@ -340,11 +358,11 @@ def main():
         + "".join(f'{name}="={version}"\n' for name in sorted(PUBLIC_CRATES)) +
         'serde={version="1.0.230",features=["derive"]}\nserde_json="=1.0.157"\n' + patches)
     shutil.copyfile(ROOT / "Cargo.lock", consumer / "Cargo.lock")
-    evaluator = Path(next(item["source"] for item in packages if item["name"] == "openbindings-json-schema-evaluator"))
+    evaluator = out / next(item["source"] for item in packages if item["name"] == "openbindings-json-schema-evaluator")
     examples = ["first_use", "replacement"]
     for name in examples:
         shutil.copyfile(evaluator / "examples" / (name + ".rs"), consumer / "src/bin" / (name + ".rs"))
-    core = Path(next(item["source"] for item in packages if item["name"] == "openbindings"))
+    core = out / next(item["source"] for item in packages if item["name"] == "openbindings")
     shutil.copyfile(core / "examples/exact_edit.rs", consumer / "src/bin/exact_edit.rs")
     examples.append("exact_edit")
     snippets = re.findall(rb"^```rust\r?\n(.*?)^```[ \t]*\r?$", (evaluator / "README.md").read_bytes(), re.M | re.S)
@@ -366,7 +384,7 @@ def main():
         run("features-" + label, ["cargo", "tree", *offline, "--no-default-features", *feature_args, "-e", "features", "-i", "serde_json"], compat)
     for label, path, features in [("examples", consumer, []), ("compat", compat, ["--features", "native,ap"])]:
         metadata = json.loads(run("metadata-" + label, ["cargo", "metadata", "--locked", *offline, "--format-version", "1", "--filter-platform", host, *features], path))
-        expected = {item["name"]: Path(item["source"]) for item in packages}
+        expected = {item["name"]: out / item["source"] for item in packages}
         for dependency in metadata["packages"]:
             resolved = Path(dependency["manifest_path"]).resolve()
             require(not resolved.is_relative_to(ROOT) or resolved.is_relative_to(out),

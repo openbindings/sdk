@@ -89,7 +89,7 @@ impl PullOutcome {
     /// not fit, such as `null` for absent ones.
     pub fn from_json(value: JsonValue) -> Result<Self, CarrierError> {
         let has = |name| value.get(name).is_some();
-        match (has("additions") && has("report"), has("challenge")) {
+        match (has("additions") || has("report"), has("challenge")) {
             (_, false) => PullResult::from_json(value).map(Self::Pulled),
             (false, true) => ContextChallengeResult::from_json(value).map(Self::Challenge),
             (true, true) => Self::one_of(value),
@@ -107,9 +107,13 @@ impl PullOutcome {
             written("challenge"),
         );
         let unexpected = CarrierError::from(CarrierErrorKind::UnexpectedMember);
-        // A schema gives no verdict on repeated names.
-        if value.has_duplicate_names() {
-            return Err(unexpected);
+        // A schema gives no verdict on repeated names. Half a result fits no schema without one.
+        let whole = value.get("additions").is_some() && value.get("report").is_some();
+        if whole && value.has_duplicate_names() {
+            return Err(match written {
+                (true, true) => unexpected,
+                _ => CarrierErrorKind::DuplicateMember.into(),
+            });
         }
         let result = PullResult::from_json(value.clone());
         let challenge = ContextChallengeResult::from_json(value);

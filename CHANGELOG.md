@@ -2,7 +2,7 @@
 
 ## Working draft
 
-- Apply the interfaces at `97d21f023074a0cd47152ae3386dde6fd5b01eff`. Only their
+- Apply the interfaces at `cefb97e8d86d96ab7a75c877bfbf48b6993b40dd`. Only their
   descriptions changed, and no behavior here had to. Their message exchange cases
   now run against the TypeScript entry's `serveOperationInvoker`, `servePreflight`
   and `RemoteOperationInvoker`. They cover, among others, input that ends without

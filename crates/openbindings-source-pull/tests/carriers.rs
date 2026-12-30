@@ -820,12 +820,16 @@ fn a_pull_answer_is_admitted_when_exactly_one_published_answer_fits() {
                     }
                 } else {
                     let error = answer.expect_err(&text);
-                    if members.len() == 3 {
-                        let result_written = !(add.ends_with(":null") && told.ends_with(":null"));
+                    let result = [add, told]
+                        .into_iter()
+                        .filter(|member| !member.is_empty())
+                        .collect::<Vec<_>>();
+                    if !result.is_empty() && !ask.is_empty() {
+                        let result_written = result.iter().any(|member| !member.ends_with(":null"));
                         let expected = match (result_written, ask.ends_with(":null")) {
                             // Members written as null do not hide what is wrong with the answer.
                             (true, true) => {
-                                PullOutcome::from_json(json(&format!("{{{add},{told}}}")))
+                                PullOutcome::from_json(json(&format!("{{{}}}", result.join(","))))
                                     .unwrap_err()
                             }
                             (false, false) => {
@@ -842,10 +846,27 @@ fn a_pull_answer_is_admitted_when_exactly_one_published_answer_fits() {
     assert_eq!(admitted, [3, 28]);
 
     // Repeated names leave open which answer a reader sees.
-    for text in [
-        r#"{"additions":{},"report":{"exhaustive":true,"added":[],"x":{"a":1,"a":2}},"challenge":null}"#,
-        r#"{"additions":null,"additions":{},"report":null,"challenge":{"message":"m","schema":{}}}"#,
+    for (text, expected) in [
+        (
+            r#"{"additions":{},"report":{"exhaustive":true,"added":[],"x":{"a":1,"a":2}},"challenge":null}"#,
+            CarrierErrorKind::DuplicateMember,
+        ),
+        (
+            r#"{"additions":{"x":{"a":1,"a":2}},"report":null,"challenge":{"message":"m","schema":{}}}"#,
+            CarrierErrorKind::UnexpectedMember,
+        ),
+        (
+            r#"{"additions":null,"additions":{},"report":null,"challenge":{"message":"m","schema":{}}}"#,
+            CarrierErrorKind::DuplicateMember,
+        ),
     ] {
-        assert!(PullOutcome::from_json(json(text)).is_err(), "{text}");
+        let error = PullOutcome::from_json(json(text)).expect_err(text);
+        assert_eq!(error.kind(), expected, "{text}");
     }
+    // Without its report, no reader takes the additions for a result.
+    let half = r#"{"additions":{"x":1,"x":2},"challenge":{"message":"m","schema":{}}}"#;
+    assert!(matches!(
+        PullOutcome::from_json(json(half)),
+        Ok(PullOutcome::Challenge(_))
+    ));
 }

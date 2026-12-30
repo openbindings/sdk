@@ -582,11 +582,21 @@ fn a_check_answer_is_admitted_when_exactly_one_published_answer_fits() {
     assert_eq!(admitted, [1, 16, 16]);
 
     // Repeated names leave open which answer a reader sees.
-    for text in [
-        r#"{"rejection":{"code":"NO","message":"m","data":{"a":1,"a":2}},"challenge":null}"#,
-        r#"{"kind":null,"kind":"k","rejection":{"code":"NO","message":"m"}}"#,
-        r#"{"rejection":{"code":"NO","message":"m"},"challenge":{"message":"m","message":"n","schema":{}}}"#,
+    for (text, expected) in [
+        (
+            r#"{"rejection":{"code":"NO","message":"m","data":{"a":1,"a":2}},"challenge":null}"#,
+            CarrierErrorKind::DuplicateMember,
+        ),
+        (
+            r#"{"kind":null,"kind":"k","rejection":{"code":"NO","message":"m"}}"#,
+            CarrierErrorKind::DuplicateMember,
+        ),
+        (
+            r#"{"rejection":{"code":"NO","message":"m"},"challenge":{"message":"m","message":"n","schema":{}}}"#,
+            CarrierErrorKind::UnexpectedMember,
+        ),
     ] {
-        assert!(CheckResult::from_json(exact(text)).is_err(), "{text}");
+        let error = CheckResult::from_json(exact(text)).expect_err(text);
+        assert_eq!(error.kind(), expected, "{text}");
     }
 }
