@@ -544,18 +544,57 @@ pub enum CheckResult {
 }
 impl CheckResult {
     /// Admit one of the published check answers.
+    ///
+    /// The published schema asks that exactly one answer fit. A rejection or
+    /// challenge is therefore admitted beside another answer's member that does
+    /// not fit, such as `null` for an absent one. An entry admits only source
+    /// fields and `x-` extensions.
     pub fn from_json(value: JsonValue) -> Result<Self, CarrierError> {
-        let view = value.view();
-        if view.get("kind").is_some()
-            && (view.get("rejection").is_some() || view.get("challenge").is_some())
-        {
-            return Err(at_object(CarrierErrorKind::UnexpectedMember));
+        let has = |name| value.get(name).is_some();
+        match (has("kind"), has("rejection"), has("challenge")) {
+            (_, false, false) => SourceEntry::from_json(value).map(Self::Checked),
+            (false, true, false) => crate::CheckRejection::from_json(value).map(Self::Rejected),
+            (false, false, true) => {
+                crate::ContextChallengeResult::from_json(value).map(Self::Challenge)
+            }
+            _ => Self::one_of(value),
         }
-        match (view.get("rejection"), view.get("challenge")) {
-            (Some(_), None) => crate::CheckRejection::from_json(value).map(Self::Rejected),
-            (None, Some(_)) => crate::ContextChallengeResult::from_json(value).map(Self::Challenge),
-            (None, None) => SourceEntry::from_json(value).map(Self::Checked),
-            (Some(_), Some(_)) => Err(at_object(CarrierErrorKind::UnexpectedMember)),
+    }
+    /// Read an answer with members of several: the one that fits, if no other does.
+    fn one_of(value: JsonValue) -> Result<Self, CarrierError> {
+        let written = |name| {
+            value
+                .get(name)
+                .is_some_and(|member| member.kind() != JsonKind::Null)
+        };
+        let written = ["kind", "rejection", "challenge"].map(written);
+        let unexpected = at_object(CarrierErrorKind::UnexpectedMember);
+        // A schema gives no verdict on repeated names.
+        if value.has_duplicate_names() {
+            return Err(
+                match written.into_iter().filter(|written| *written).count() {
+                    0 | 1 => at_object(CarrierErrorKind::DuplicateMember),
+                    _ => unexpected,
+                },
+            );
+        }
+        let entry = object(value.clone(), None).and_then(|entry| {
+            kind(&entry)?;
+            optional_string(&entry, "description")
+        });
+        let rejection = crate::CheckRejection::from_json(value.clone());
+        let challenge = crate::ContextChallengeResult::from_json(value);
+        match (entry, rejection, challenge) {
+            (Err(_), Ok(rejection), Err(_)) => Ok(Self::Rejected(rejection)),
+            (Err(_), Err(_), Ok(challenge)) => Ok(Self::Challenge(challenge)),
+            // Nothing fits. Beside members written as null, one answer was meant.
+            (Err(entry), Err(rejection), Err(challenge)) => Err(match written {
+                [true, false, false] => entry,
+                [false, true, false] => rejection,
+                [false, false, true] => challenge,
+                _ => unexpected,
+            }),
+            _ => Err(unexpected),
         }
     }
 

@@ -1,13 +1,13 @@
 # Pinned current invocation fixtures
 
 These byte-exact sources target interfaces revision
-`97d21f023074a0cd47152ae3386dde6fd5b01eff` and OpenBindings specification revision
+`cefb97e8d86d96ab7a75c877bfbf48b6993b40dd` and OpenBindings specification revision
 `0a4a37e387b86b12966c1470b4345da2065ca414`.
 
 | Fixture | SHA-256 |
 | --- | --- |
-| `binding-invoker-0.1.json` | `67e26ded9b5536945552b9d9d2cbfb7b1e6f50d4a2f0c27e376595b42b0dcf6d` |
-| `operation-invoker-0.1.json` | `184dcd1081fa101450ab09af7523f2052615cd58fc56e9f9424b1d04055ec5b6` |
+| `binding-invoker-0.1.json` | `fa35427619365c24911c0de24f7f35e6a9388ea60eb4fa081c9cc6db12bc465b` |
+| `operation-invoker-0.1.json` | `cf81a6684a0c2c95a3354b864e6b074e9a33510e4dd426a4ca7599c39064dd7c` |
 | `conformance/exchange/cancelling.json` | `388ee63e25fc808885c1802fb8985aad489ea6a646cb56da2a7bd87b77bb292d` |
 | `conformance/exchange/completing-input.json` | `e4fc04bd92ba05cc9c4d91c67d157ad89e3168fd1fa78f2d0cf8984994b1f2a8` |
 | `conformance/exchange/context.json` | `2db6bab1404a32797d32c06bc5afaeaf594348b3f435be7666298dfdbd95964b` |

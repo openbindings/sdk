@@ -12,7 +12,7 @@ context loses that protection.
 
 Compare schemas by normalized identity or directional compatibility under profile
 `OB-2020-12` version `0.1`, pinned at interfaces revision
-`97d21f023074a0cd47152ae3386dde6fd5b01eff`. This unpublished companion is independent
+`cefb97e8d86d96ab7a75c877bfbf48b6993b40dd`. This unpublished companion is independent
 of OpenBindings document conformance and the value evaluator. It implements the profile's
 directional rules and the source puller's reference
 rule for reuse and existing-entry identity.

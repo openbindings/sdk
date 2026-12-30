@@ -17,20 +17,21 @@ selecting a dependency.
 ```rust
 use openbindings::{Conformance, validate_document};
 
-let validation = validate_document(
-    br#"{"openbindings":"0.2.0","operations":{"lookup":{"aliases":["find"]}}}"#,
-)?;
-assert_eq!(validation.report().conclusion, Conformance::Conformant);
-let conformant = validation.conformant().ok_or("document is not conformant")?;
-let operation = conformant.operation_identified_by("find").ok_or("operation is missing")?;
-assert_eq!(operation.key(), "lookup");
-for operation in conformant.operations() {
-    // Each view is one operation, in key order; aliases are None when absent.
-    let aliases: Vec<_> = operation.aliases().into_iter().flatten().collect();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let validation = validate_document(
+        br#"{"openbindings":"0.2.0","operations":{"lookup":{"aliases":["find"]}}}"#,
+    )?;
+    assert_eq!(validation.report().conclusion, Conformance::Conformant);
+    let conformant = validation.conformant().ok_or("document is not conformant")?;
+    let operation = conformant.operation_identified_by("find").ok_or("operation is missing")?;
     assert_eq!(operation.key(), "lookup");
-    assert_eq!(aliases, ["find"]);
+    for operation in conformant.operations() {
+        // Each view is one operation, in key order; aliases are None when absent.
+        let aliases: Vec<_> = operation.aliases().into_iter().flatten().collect();
+        println!("{}: {aliases:?}", operation.key());
+    }
+    Ok(())
 }
-# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 `validate_document` judges the bytes as they are: text that is not JSON is an

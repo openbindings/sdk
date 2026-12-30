@@ -482,3 +482,121 @@ fn data_schemas_preserve_boolean_and_object_forms() {
         }
     }
 }
+
+/// Every combination of answer members, judged by the published output schema.
+#[test]
+fn a_check_answer_is_admitted_when_exactly_one_published_answer_fits() {
+    let document = openbindings::Document::parse(include_str!("fixtures/kind-descriptor-0.1.json"))
+        .unwrap()
+        .validate()
+        .unwrap()
+        .conformant()
+        .unwrap();
+    let schema = document
+        .operation("openbindings.kind-descriptor.checkSource")
+        .unwrap()
+        .output()
+        .unwrap()
+        .prepare(
+            &openbindings_json_schema_evaluator::DefaultEvaluator::new(),
+            &openbindings::ExternalSchemas::default(),
+        )
+        .unwrap();
+    // Per member, whether its answer fits with this value.
+    let entry = [
+        ("", false),
+        (r#""kind":"k""#, true),
+        (r#""kind":null"#, false),
+        (r#""kind":"""#, false),
+        (r#""kind":"k","description":null"#, false),
+    ];
+    let rejection = [
+        ("", false),
+        (r#""rejection":{"code":"NO","message":"m","data":1}"#, true),
+        (r#""rejection":null"#, false),
+        (r#""rejection":{"code":"","message":"m"}"#, false),
+        (r#""rejection":{"code":"NO"}"#, false),
+    ];
+    let challenge = [
+        ("", false),
+        (r#""challenge":{"message":"m","schema":{}}"#, true),
+        (r#""challenge":null"#, false),
+        (r#""challenge":{"message":"m","schema":true}"#, false),
+        (r#""challenge":{"message":"m","schema":{},"x":1}"#, false),
+    ];
+    let mut admitted = [0; 3];
+    for (kind, entry_fits) in entry {
+        for (reject, rejection_fits) in rejection {
+            for (ask, challenge_fits) in challenge {
+                let members: Vec<_> = [kind, reject, ask]
+                    .into_iter()
+                    .filter(|member| !member.is_empty())
+                    .collect();
+                let text = format!("{{{}}}", members.join(","));
+                let fits = [entry_fits, rejection_fits, challenge_fits];
+                let one = fits.iter().filter(|fits| **fits).count() == 1;
+                assert_eq!(
+                    matches!(
+                        schema.evaluate(&exact(&text)),
+                        openbindings::ValueOutcome::Satisfies
+                    ),
+                    one,
+                    "{text}"
+                );
+                let answer = CheckResult::from_json(exact(&text));
+                // A source entry carries no member that OpenBindings does not define.
+                if one && !(entry_fits && members.len() > 1) {
+                    let answer = answer.unwrap_or_else(|error| panic!("{text}: {error:?}"));
+                    let index = match &answer {
+                        CheckResult::Checked(_) => 0,
+                        CheckResult::Rejected(_) => 1,
+                        CheckResult::Challenge(_) => 2,
+                        _ => panic!("unknown check answer"),
+                    };
+                    assert!(fits[index], "{text}");
+                    assert_eq!(answer.value().value().text(), text);
+                    admitted[index] += 1;
+                } else {
+                    let error = answer.expect_err(&text);
+                    let written: Vec<_> = members
+                        .iter()
+                        .copied()
+                        .filter(|member| !member.ends_with(":null") || member.contains(','))
+                        .collect();
+                    let expected = match (&members[..], &written[..]) {
+                        ([_, _, ..], [meant]) if !entry_fits => {
+                            // Members written as null do not hide what is wrong with the answer.
+                            CheckResult::from_json(exact(&format!("{{{meant}}}"))).unwrap_err()
+                        }
+                        ([_, _, ..], _) => CarrierError::new(
+                            CarrierErrorKind::UnexpectedMember,
+                            Some("".parse().unwrap()),
+                        ),
+                        _ => continue,
+                    };
+                    assert_eq!(error, expected, "{text}");
+                }
+            }
+        }
+    }
+    assert_eq!(admitted, [1, 16, 16]);
+
+    // Repeated names leave open which answer a reader sees.
+    for (text, expected) in [
+        (
+            r#"{"rejection":{"code":"NO","message":"m","data":{"a":1,"a":2}},"challenge":null}"#,
+            CarrierErrorKind::DuplicateMember,
+        ),
+        (
+            r#"{"kind":null,"kind":"k","rejection":{"code":"NO","message":"m"}}"#,
+            CarrierErrorKind::DuplicateMember,
+        ),
+        (
+            r#"{"rejection":{"code":"NO","message":"m"},"challenge":{"message":"m","message":"n","schema":{}}}"#,
+            CarrierErrorKind::UnexpectedMember,
+        ),
+    ] {
+        let error = CheckResult::from_json(exact(text)).expect_err(text);
+        assert_eq!(error.kind(), expected, "{text}");
+    }
+}

@@ -43,7 +43,8 @@ whitespace and subsequent input. The TypeScript facade does not expose it.
 admission limits are a setting at `validate_document_with_limits`,
 `Document::parse_with_limits` and `JsonValue::parse_with_limits` (`JsonLimits`),
 and at TypeScript's `validateDocument`, `Document.parse` and `parseJson`
-(`limits`). `Document::new`, `Document::from_json`, `JsonValue::parse`,
+(`limits`). `Document::from_json` takes a value already admitted and checks it
+against no limit; the defaults apply to its later edits. `Document::new`, `JsonValue::parse`,
 `JsonValue::string` use the defaults, as do TypeScript's `Document.create()`, `ExactJson.from`,
 `evaluateJson` and a prepared schema's `evaluate` and `explain` of an ordinary
 value. `Publication::from_bytes` uses whole-document validation admission,
@@ -52,7 +53,8 @@ A document keeps the limits it was admitted under, and its edits apply them to
 the edited document. HTTP discovery raises only the byte limit, to its configured
 body bound; a body past the default node or nesting limit comes back undetermined
 and can be admitted by validating it again with larger limits through
-`validate_document_with_limits`. Schema preparation
+`validate_document_with_limits`. Only Rust's client can set other limits for the
+request itself, with `ClientOptions::json_limits`. Schema preparation
 has separate footprint, schema nesting, cooperative SDK work and explicit SDK storage reservation
 bounds through `PreparationLimits` (`max_schema_depth`, `max_sdk_work_units`,
 `max_sdk_reservation_bytes`). Schema nesting counts schemas below a schema position
@@ -86,7 +88,8 @@ the site's resource origin, absent exactly for the document resource. A
 caller-selected retained-text allowance, 8 MiB by default, can stop inspection
 with `reference-report-bytes`. Match `ReferenceReport::Complete { references }`
 or `Incomplete { retained, limitation }` before consuming observations.
-`ReferenceLimits` is accepted by the `_with_limits` reference methods.
+`ReferenceLimits` is accepted by the `_with_limits` reference methods. Its bound on
+indexed schemas, `max_schema_nodes`, has no TypeScript setting.
 See [reference inspection](docs/api-reference.md#schemas-and-value-results) for
 completion, resources and accounting details.
 
@@ -158,7 +161,7 @@ qualification scopes are recorded in [performance boundaries](docs/performance-b
 The optional [comparison companion](crates/openbindings-schema-comparison/README.md)
 implements normalized identity, directional compatibility and interface checking
 from `OB-2020-12` profile 0.1 at interfaces revision
-`97d21f023074a0cd47152ae3386dde6fd5b01eff`. It preserves optional
+`cefb97e8d86d96ab7a75c877bfbf48b6993b40dd`. It preserves optional
 slots, exact numbers/strings, opaque keyword values and union multiplicity. Comparison resolves references under OpenBindings §7 with caller-supplied roots,
 bases and resources. The comparison code handles `$id` independently of the
 document validator and performs neither fetching nor value evaluation. Its identity answer
@@ -204,7 +207,8 @@ or from an explicit document URL, with bounded decoded bytes and an
 optional attempt deadline that the caller sets. It retains the final retrieval URI
 after redirects. A client can use it with the returned bytes for 0.1 relative
 references. OpenBindings 0.2 uses no retrieval base. A 304 is an HTTP status
-the caller can use with its cache. Publication serves a conformant document's immutable bytes. Applications own
+the caller can use with its cache. Publication serves a conformant document's immutable bytes
+and refuses a document that uses native references. Applications own
 authentication, additional network policy and credentialed CORS. Browser Fetch
 limits what redirect and network facts the SDK can observe. See
 [HTTP policy](docs/http-discovery.md).
@@ -247,12 +251,17 @@ package is a candidate for binding and operation invocation. It has:
 **It contains no provider for any kind.** Nothing in the package can call an API
 described by OpenAPI or a command described by Usage, and no transport is included.
 Binding invocation is not carried between processes, only operation invocation.
+The languages differ for an interface that uses native references. The Rust request
+encoders refuse it. `RemoteOperationInvoker` sends the document's text alone, and the
+receiver resolves the references with the resources it has, so its result can differ
+from the caller's. Check `references` on the view first.
 Kind description and source pulling have no TypeScript API. See the
 [TypeScript guide](packages/typescript/README.md#invocation-candidate).
 
 [Source pulling](crates/openbindings-source-pull/README.md) provides exact carriers,
 original-document requests, borrowed providers and checked lazy callers.
-Requests can carry a `keyPrefix` for the puller to apply. A pull can answer with a
+Requests can carry a `keyPrefix` for the puller to apply; the SDK does not check
+that the added keys carry it. A pull can answer with a
 source context challenge in place of additions and a report.
 On an unassessed entry, `judgedPartsCurrent`
 records that every part the puller judged is current. The pull remains incomplete.

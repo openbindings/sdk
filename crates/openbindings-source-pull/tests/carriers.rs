@@ -727,3 +727,146 @@ fn omitted_entry_borrows_all_contract_fields_without_losing_exact_data() {
     let boolean = OmittedEntry::from_json(json(r#"{"status":"conflict","reasonCode":"r","message":"","existing":"schemas/S","offered":false}"#)).unwrap();
     assert_eq!(boolean.offered().unwrap().as_bool(), Some(false));
 }
+
+/// Every combination of answer members, judged by the published output schema.
+#[test]
+fn a_pull_answer_is_admitted_when_exactly_one_published_answer_fits() {
+    let document = openbindings::Document::parse(include_str!("fixtures/source-puller.json"))
+        .unwrap()
+        .validate()
+        .unwrap()
+        .conformant()
+        .unwrap();
+    let schema = document
+        .operation("openbindings.source-puller.pullSource")
+        .unwrap()
+        .output()
+        .unwrap()
+        .prepare(
+            &openbindings_json_schema_evaluator::DefaultEvaluator::new(),
+            &openbindings::ExternalSchemas::default(),
+        )
+        .unwrap();
+    #[derive(Clone, Copy, PartialEq)]
+    enum Fit {
+        No,
+        Yes,
+        /// The schema admits it and the SDK refuses it for a reason of its own.
+        SchemaOnly,
+    }
+    let additions = [
+        ("", Fit::No),
+        (r#""additions":{}"#, Fit::Yes),
+        (r#""additions":null"#, Fit::No),
+        (r#""additions":{"operations":null}"#, Fit::No),
+    ];
+    let report = [
+        ("", Fit::No),
+        (r#""report":{"exhaustive":true,"added":[]}"#, Fit::Yes),
+        (r#""report":null"#, Fit::No),
+        (r#""report":{"exhaustive":false,"added":null}"#, Fit::No),
+        (r#""report":{"exhaustive":false,"added":[]}"#, Fit::No),
+        (
+            r#""report":{"exhaustive":true,"added":[{"binding":"b","operation":"o","uses":["a","a"]}]}"#,
+            Fit::SchemaOnly,
+        ),
+        (
+            r#""report":{"exhaustive":true,"added":[],"existing":[{"binding":"b","status":"stale","change":"dangerous","proposal":{"data":1,"operation":"o"}}]}"#,
+            Fit::SchemaOnly,
+        ),
+        (
+            r#""report":{"exhaustive":true,"added":[],"existing":[{"binding":"b","status":"stale","change":"dangerous","proposal":{"data":1,"remove":["data"]}}]}"#,
+            Fit::SchemaOnly,
+        ),
+    ];
+    let challenge = [
+        ("", false),
+        (r#""challenge":{"message":"m","schema":{}}"#, true),
+        (r#""challenge":null"#, false),
+        (r#""challenge":{"message":"","schema":{}}"#, false),
+    ];
+    let mut admitted = [0; 2];
+    for (add, additions_fit) in additions {
+        for (told, report_fits) in report {
+            for (ask, challenge_fits) in challenge {
+                let members: Vec<_> = [add, told, ask]
+                    .into_iter()
+                    .filter(|member| !member.is_empty())
+                    .collect();
+                let text = format!("{{{}}}", members.join(","));
+                let result_fits = additions_fit == Fit::Yes && report_fits != Fit::No;
+                assert_eq!(
+                    matches!(
+                        schema.evaluate(&json(&text)),
+                        openbindings::ValueOutcome::Satisfies
+                    ),
+                    result_fits != challenge_fits,
+                    "{text}"
+                );
+                let answer = PullOutcome::from_json(json(&text));
+                if result_fits != challenge_fits && !(result_fits && report_fits != Fit::Yes) {
+                    match answer.unwrap_or_else(|error| panic!("{text}: {error:?}")) {
+                        PullOutcome::Pulled(result) => {
+                            assert!(result_fits, "{text}");
+                            assert_eq!(result.value().value().text(), text);
+                            admitted[0] += 1;
+                        }
+                        PullOutcome::Challenge(result) => {
+                            assert!(challenge_fits, "{text}");
+                            assert_eq!(result.value().value().text(), text);
+                            admitted[1] += 1;
+                        }
+                        _ => panic!("unknown pull answer"),
+                    }
+                } else {
+                    let error = answer.expect_err(&text);
+                    let result = [add, told]
+                        .into_iter()
+                        .filter(|member| !member.is_empty())
+                        .collect::<Vec<_>>();
+                    if !result.is_empty() && !ask.is_empty() {
+                        let result_written = result.iter().any(|member| !member.ends_with(":null"));
+                        let expected = match (result_written, ask.ends_with(":null")) {
+                            // Members written as null do not hide what is wrong with the answer.
+                            (true, true) => {
+                                PullOutcome::from_json(json(&format!("{{{}}}", result.join(","))))
+                                    .unwrap_err()
+                            }
+                            (false, false) => {
+                                PullOutcome::from_json(json(&format!("{{{ask}}}"))).unwrap_err()
+                            }
+                            _ => CarrierErrorKind::UnexpectedMember.into(),
+                        };
+                        assert_eq!(error, expected, "{text}");
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(admitted, [3, 28]);
+
+    // Repeated names leave open which answer a reader sees.
+    for (text, expected) in [
+        (
+            r#"{"additions":{},"report":{"exhaustive":true,"added":[],"x":{"a":1,"a":2}},"challenge":null}"#,
+            CarrierErrorKind::DuplicateMember,
+        ),
+        (
+            r#"{"additions":{"x":{"a":1,"a":2}},"report":null,"challenge":{"message":"m","schema":{}}}"#,
+            CarrierErrorKind::UnexpectedMember,
+        ),
+        (
+            r#"{"additions":null,"additions":{},"report":null,"challenge":{"message":"m","schema":{}}}"#,
+            CarrierErrorKind::DuplicateMember,
+        ),
+    ] {
+        let error = PullOutcome::from_json(json(text)).expect_err(text);
+        assert_eq!(error.kind(), expected, "{text}");
+    }
+    // Without its report, no reader takes the additions for a result.
+    let half = r#"{"additions":{"x":1,"x":2},"challenge":{"message":"m","schema":{}}}"#;
+    assert!(matches!(
+        PullOutcome::from_json(json(half)),
+        Ok(PullOutcome::Challenge(_))
+    ));
+}

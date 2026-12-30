@@ -1,8 +1,8 @@
 use crate::{
-    CancellationToken, CarrierError, ContextChallengeResult, PullLimits, PullRequest, PullResult,
-    PullValidationError, budget::Attempt, validation,
+    CancellationToken, CarrierError, CarrierErrorKind, ContextChallengeResult, PullLimits,
+    PullRequest, PullResult, PullValidationError, budget::Attempt, validation,
 };
-use openbindings::{ConformantDocument, JsonValue};
+use openbindings::{ConformantDocument, JsonKind, JsonValue};
 use std::{fmt, future::Future};
 
 /// Provider outcome separate from local carrier/relationship validation.
@@ -83,14 +83,60 @@ impl<T> PullOutcome<T> {
 }
 impl PullOutcome {
     /// Admit the published pull response carrier.
+    ///
+    /// The published schema asks that exactly one answer fit. A result or
+    /// challenge is therefore admitted beside another answer's members that do
+    /// not fit, such as `null` for absent ones.
     pub fn from_json(value: JsonValue) -> Result<Self, CarrierError> {
-        if value.get("challenge").is_some() {
-            if value.get("additions").is_some() && value.get("report").is_some() {
-                return Err(crate::CarrierErrorKind::UnexpectedMember.into());
+        let has = |name| value.get(name).is_some();
+        match (has("additions") || has("report"), has("challenge")) {
+            (_, false) => PullResult::from_json(value).map(Self::Pulled),
+            (false, true) => ContextChallengeResult::from_json(value).map(Self::Challenge),
+            (true, true) => Self::one_of(value),
+        }
+    }
+    /// Read an answer with the members of both: the one that fits, if the other does not.
+    fn one_of(value: JsonValue) -> Result<Self, CarrierError> {
+        let written = |name| {
+            value
+                .get(name)
+                .is_some_and(|member| member.kind() != JsonKind::Null)
+        };
+        let written = (
+            written("additions") || written("report"),
+            written("challenge"),
+        );
+        let unexpected = CarrierError::from(CarrierErrorKind::UnexpectedMember);
+        // A schema gives no verdict on repeated names. Half a result fits no schema without one.
+        let whole = value.get("additions").is_some() && value.get("report").is_some();
+        if whole && value.has_duplicate_names() {
+            return Err(match written {
+                (true, true) => unexpected,
+                _ => CarrierErrorKind::DuplicateMember.into(),
+            });
+        }
+        let result = PullResult::from_json(value.clone());
+        let challenge = ContextChallengeResult::from_json(value);
+        match (result, challenge) {
+            (Ok(result), Err(_)) => Ok(Self::Pulled(result)),
+            // The SDK refuses these results although the schema admits them, so both answers can fit.
+            (Err(error), Ok(challenge))
+                if !matches!(
+                    error.kind(),
+                    CarrierErrorKind::ProposalAuthority
+                        | CarrierErrorKind::DuplicateUse
+                        | CarrierErrorKind::FieldType("remove")
+                ) =>
+            {
+                Ok(Self::Challenge(challenge))
             }
-            ContextChallengeResult::from_json(value).map(Self::Challenge)
-        } else {
-            PullResult::from_json(value).map(Self::Pulled)
+            // Nothing fits. Beside members written as null, one answer was meant.
+            (Err(result), Err(challenge)) => Err(match written {
+                (true, false) => result,
+                (false, true) => challenge,
+                _ => unexpected,
+            }),
+            _ => Err(unexpected),
         }
     }
 }

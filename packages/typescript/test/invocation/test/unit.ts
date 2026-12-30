@@ -35,6 +35,7 @@ import {
   type CanActOnKind,
   type Connect,
   type FrameServerEnd,
+  type InterfaceView,
   type InvocationLimits,
   type InvokeOptions,
   type OperationAddress,
@@ -2682,7 +2683,12 @@ type AdmissionEntry = (
  * Every admission entry point (operation and binding invoke and preflight, local and remote) over one
  * synthetic provider. `work` counts provider calls and carrier use, which no refusal may cause.
  */
-function entryPoints(): {
+function entryPoints(
+  { view, address }: { view: unknown; address: OperationAddress } = {
+    view: VIEW,
+    address: op("echo"),
+  },
+): {
   entries: [string, AdmissionEntry][];
   work: () => number;
 } {
@@ -2712,12 +2718,12 @@ function entryPoints(): {
   });
   // The context member is defined by descriptor, so a case can make it a throwing getter.
   const operation = (context: PropertyDescriptor): OperationRequest =>
-    Object.defineProperty({ interface: VIEW, address: op("echo") }, "context", {
+    Object.defineProperty({ interface: view, address }, "context", {
       enumerable: true,
       ...context,
     }) as OperationRequest;
   const binding = (context: PropertyDescriptor): BindingRequest =>
-    Object.defineProperty({ interface: VIEW, binding: "echo.b" }, "context", {
+    Object.defineProperty({ interface: view, binding: "echo.b" }, "context", {
       enumerable: true,
       ...context,
     }) as BindingRequest;
@@ -3359,6 +3365,94 @@ test("admission: a context that Context.parse did not make is refused at entry b
     [],
     "parsed context",
   );
+});
+
+test("admission: an interface without the functions a call reads is refused at entry by every invoker", async () => {
+  const absent: PropertyDescriptor = { value: undefined };
+  const throwing = Object.defineProperty({ ...VIEW }, "binding", {
+    get: syntheticFailure,
+  });
+  const addresses: [string, OperationAddress][] = [
+    ["by operation", op("echo")],
+    ["by ordered selection", op("echo", ["echo.b"])],
+    ["by binding", bind("echo.b")],
+  ];
+  const refusal = "refused:invalid-request/interface";
+  for (const [label, view] of [
+    ["undefined", undefined],
+    ["null", null],
+    ["an empty object", {}],
+    ["text", "text"],
+    ["only the document text", { text: VIEW.text }],
+    ["no binding function", { ...VIEW, binding: undefined }],
+    ["a throwing binding accessor", throwing],
+  ] as const)
+    for (const [how, address] of addresses) {
+      const { entries, work } = entryPoints({ view, address });
+      equal(
+        mismatches(
+          entries.map(
+            ([name, enter]) =>
+              [name, () => enter(absent, undefined), refusal] as const,
+          ),
+        ),
+        [],
+        `${label}, ${how}`,
+      );
+      equal(work(), 0, "no provider call and no carrier use");
+    }
+  // A call needs only what it reads: an explicit binding reads no operation,
+  // and an ordered selection reads no candidate list.
+  const { operationBindings: _list, ...listless } = VIEW;
+  const { operationIdentifiedBy: _name, ...bindingsOnly } = listless;
+  const partial: [unknown, OperationAddress, string][] = [
+    [listless, op("echo"), refusal],
+    [listless, op("echo", ["echo.b"]), "admitted"],
+    [bindingsOnly, op("echo", ["echo.b"]), refusal],
+    [bindingsOnly, bind("echo.b"), "admitted"],
+  ];
+  equal(
+    mismatches(
+      partial.flatMap(([view, address, expected], index) =>
+        entryPoints({ view, address })
+          .entries.filter(([name]) => !name.startsWith("binding"))
+          .map(
+            ([name, enter]) =>
+              [
+                `${name}, partial interface ${index}`,
+                () => enter(absent, undefined),
+                expected,
+              ] as const,
+          ),
+      ),
+    ),
+    [],
+    "partial interfaces",
+  );
+  // An attempt connects on its first read, so read whatever is admitted.
+  let requests = 0;
+  const remote = new RemoteOperationInvoker({
+    connect: () => {
+      requests++;
+      throw new Error("synthetic lost connection");
+    },
+    preflight: async () => {
+      requests++;
+      return { kind: "lost" } as const;
+    },
+  });
+  const send = async (view: unknown): Promise<number> => {
+    requests = 0;
+    const call = { ...request(op("echo")), interface: view as InterfaceView };
+    const attempt = remote.invoke(call);
+    if (attempt.status === "admitted") await attempt.value.output.next();
+    const advice = remote.preflight(call);
+    if (advice.status === "admitted") await advice.value;
+    return requests;
+  };
+  equal(await send({ text: VIEW.text }), 0, "requests sent without functions");
+  equal(await send(listless), 0, "requests sent without a candidate list");
+  equal(await send(VIEW), 2, "control");
 });
 
 test("admission: a signal must be an AbortSignal, and invoker-wide limits are read once at construction", () => {

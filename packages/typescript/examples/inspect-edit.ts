@@ -33,7 +33,16 @@ export function inspectBindings(text: string, operationName: string) {
 
 const pointer = (name: string) =>
   name.replaceAll("~", "~0").replaceAll("/", "~1");
-/** Add a tag to the operation with this key, if present. */
+/** Whether the document declares this operation elsewhere, through `$ref`. */
+function isReference(document: Document, operationKey: string) {
+  using root = document.value();
+  using reference = root.at(`/operations/${pointer(operationKey)}/$ref`);
+  return reference !== undefined;
+}
+/**
+ * Add a tag to the operation with this key, if this document declares it. An
+ * entry that is a `$ref` takes only `x-` members beside it, so it is left alone.
+ */
 export function addTag(
   document: Document,
   operationKey: string,
@@ -43,7 +52,7 @@ export function addTag(
   if (checked.status !== "conformant") return undefined;
   using proof = checked.document;
   const operation = proof.operation(operationKey);
-  if (!operation) return undefined;
+  if (!operation || isReference(document, operationKey)) return undefined;
   return document.set(`/operations/${pointer(operationKey)}/tags`, [
     ...new Set([...(operation.tags ?? []), tag]),
   ]);
@@ -74,6 +83,8 @@ export function editMetadata(
     using proof = checked.document;
     const operation = proof.operation(operationKey);
     if (!operation) return { status: "operation-missing" as const };
+    if (isReference(document, operationKey))
+      return { status: "operation-referenced" as const };
     using changed = document.edit([
       { op: "set", pointer: "/description", value: description },
       {

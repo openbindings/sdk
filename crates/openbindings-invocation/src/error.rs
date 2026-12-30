@@ -102,6 +102,10 @@ impl InvocationError {
 
     /// Encode the portable shape under the default finite exact-JSON limits.
     ///
+    /// The object around `data` counts as one level of nesting. Data that uses all
+    /// 10,000 default levels needs [`Self::to_json_with_limits`] here and larger
+    /// limits at the receiver. TypeScript does not count that object.
+    ///
     /// # Errors
     /// Returns an error if the carrier cannot be serialized or its encoded JSON exceeds the admission limits.
     pub fn to_json(&self) -> Result<JsonValue, BoundaryFailure> {

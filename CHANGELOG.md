@@ -2,7 +2,7 @@
 
 ## Working draft
 
-- Apply the interfaces at `97d21f023074a0cd47152ae3386dde6fd5b01eff`. Only their
+- Apply the interfaces at `cefb97e8d86d96ab7a75c877bfbf48b6993b40dd`. Only their
   descriptions changed, and no behavior here had to. Their message exchange cases
   now run against the TypeScript entry's `serveOperationInvoker`, `servePreflight`
   and `RemoteOperationInvoker`. They cover, among others, input that ends without
@@ -10,6 +10,25 @@
 - Correct what the documentation says about TypeScript. The package has a candidate
   entry for invocation, `./invocation`, and it includes no provider for any kind,
   such as OpenAPI or Usage, and no transport.
+
+- Rust: `CheckResult::from_json` and `PullOutcome::from_json` accept an answer
+  that also has another answer's member, when exactly one of the published
+  answers fits. An implementation that writes absent members as `null`, such as
+  `{"rejection": ..., "challenge": null}`, was refused before. When none or
+  several fit, the answer stays refused. A source entry still takes only its own
+  fields and `x-` members, so `{"kind": "k", "rejection": null}` stays refused.
+
+- TypeScript: `DefaultOperationInvoker`, `RemoteOperationInvoker`, `invokeBinding`
+  and `preflightBinding` refuse a request whose `interface` lacks a function that
+  the call reads, with `invalid-request` at `/interface`. The first threw a
+  `TypeError` before. The second sent the request and could then end with
+  `ERR_TRANSPORT_CLOSED`. The others ended with `ERR_EXECUTION_FAILED`.
+
+- The printed examples run as they are. The example that edits tags leaves an
+  operation alone that is a `$ref`, where the edit made the document
+  non-conformant. The Rust quick start is a whole program, the example with an
+  application's evaluator prepares its own schema, and the discovery example
+  names a document with native references.
 
 - Rust: `DefaultOperationInvoker::select` lists every candidate of an ambiguous
   operation, as in TypeScript. A list beyond the default JSON input limits became

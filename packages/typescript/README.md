@@ -91,7 +91,7 @@ npx tsc --strict --target ES2022 --module NodeNext --moduleResolution NodeNext -
 node build/first-use.mjs
 ```
 
-`evaluate` is the yes/no check. Its failure has no problems. `explain` adds
+`evaluate` gives the verdict alone. Its failure has no problems. `explain` adds
 instance pointers, problem codes and available schema details.
 
 For plain JavaScript on Node 22.23.0, use `try`/`finally` and `dispose()`, as
@@ -259,19 +259,32 @@ put the application's `prepare` function in an ES module. The shipped
 `true` and declines every other schema. Copy it beside the application module to run this example.
 
 ```js
-import { initialize, workerEvaluator } from "@openbindings/sdk";
+import { Document, initialize, workerEvaluator } from "@openbindings/sdk";
 
 await initialize();
 const evaluator = workerEvaluator(new URL("./true-only.mjs", import.meta.url), {
-  timeoutMs: 1000,
+  timeoutMs: 5000,
 });
-const setup = await schema.prepare(evaluator);
-if (setup.status === "ready") {
-  try {
-    console.log(await setup.schema.evaluateJson("9007199254740993"));
-  } finally {
-    setup.schema.dispose();
-  }
+const parsed = Document.parse(
+  '{"openbindings":"0.2.0","operations":{"store":{"input":true}}}',
+);
+if (parsed.status !== "parsed") throw new Error(parsed.status);
+let proof, schema, prepared;
+try {
+  const checked = parsed.value.validate();
+  if (checked.status !== "conformant") throw new Error(checked.status);
+  proof = checked.document;
+  schema = proof.inputSchema("store");
+  const setup = await schema.prepare(evaluator);
+  if (setup.status !== "ready") throw new Error(setup.status);
+  prepared = setup.schema;
+  const result = await prepared.evaluateJson("9007199254740993");
+  console.log(result.status);
+} finally {
+  prepared?.dispose();
+  schema?.dispose();
+  proof?.dispose();
+  parsed.value.dispose();
 }
 ```
 
@@ -293,6 +306,9 @@ try {
   switch (result.status) {
     case "found":
       console.log("found a conformant document");
+      break;
+    case "unsupported-native-references":
+      console.log("conformant, but discovery does not support its references");
       break;
     case "absent":
       console.log("absent (404)");

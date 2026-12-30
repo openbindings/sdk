@@ -326,7 +326,7 @@ export class ExactJson extends Managed {
     super(raw);
     exactOwners.add(this);
   }
-  /** Admit checked ordinary JSON into a new disposable exact owner. Nested ExactJson inputs are borrowed. Ordinary encoding failures throw TypeError/RangeError with stable code properties and fixed messages. Shape codes match ValueAdmissionFailure; limits use byte-limit, node-limit or depth-limit as parseJson does, with input-limit reserved for an unidentified admission limit. Use parseJson for structured exact-input failures. Handle misuse throws SdkError; precision already lost in JavaScript numbers cannot be recovered. */
+  /** Admit checked ordinary JSON into a new disposable exact owner. Nested ExactJson inputs are borrowed and keep repeated member names, which Rust's JsonValue::from_serializable refuses; evaluation then gives no verdict and document edits refuse the value. Ordinary encoding failures throw TypeError/RangeError with stable code properties and fixed messages. Shape codes match ValueAdmissionFailure; limits use byte-limit, node-limit or depth-limit as parseJson does, with input-limit reserved for an unidentified admission limit. Use parseJson for structured exact-input failures. Handle misuse throws SdkError; precision already lost in JavaScript numbers cannot be recovered. */
   static from(value: JsonInput): ExactJson {
     requireReady();
     const text = encodeOrdinary(value);

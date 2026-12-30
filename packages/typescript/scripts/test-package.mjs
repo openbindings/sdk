@@ -14,6 +14,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   discoverySnippet,
+  evaluatorSnippet,
   firstUseJavaScriptSnippet,
   firstUseSnippet,
 } from "./readme-snippet.mjs";
@@ -156,6 +157,7 @@ const fetch = globalThis.fetch;
 const log = console.log;
 const cases = [
   [200, '{"openbindings":"0.2.0","operations":{"lookup":{}}}', "found a conformant document"],
+  [200, '{"openbindings":"0.2.0","operations":{"lookup":{"$ref":"#/x-lookup"}},"x-lookup":{}}', "conformant, but discovery does not support its references"],
   [404, "", "absent (404)"],
   [401, "", "gated (401 or 403)"],
   [403, "", "gated (401 or 403)"],
@@ -228,6 +230,23 @@ try {
     cwd: temporary,
     stdio: "inherit",
   });
+  // The README block runs beside a copy of the module, as it tells the reader.
+  copyFileSync(
+    join(installed, "examples/true-only.mjs"),
+    join(temporary, "true-only.mjs"),
+  );
+  writeFileSync(
+    join(temporary, "application-evaluator.mjs"),
+    evaluatorSnippet(readme),
+  );
+  assert.equal(
+    execFileSync(
+      process.execPath,
+      [join(temporary, "application-evaluator.mjs")],
+      { cwd: temporary, encoding: "utf8", timeout: 30_000 },
+    ),
+    "satisfies\n",
+  );
   const declaration = readdirSync(join(installed, "dist"))
     .filter((name) => name.endsWith(".d.ts"))
     .sort()
@@ -261,7 +280,7 @@ try {
   }
   // Trial fixtures, scanner and frame codec stay out of the entry and its modules.
   const unshipped =
-    /\b(?:loopback|Loopback\w*|admitInterface|admitAddress|admitRequest|checkJson|objectMembers|MAX_DEPTH|POLL_CREDITS|FRAME_SLACK|(?:de|en)code\w*Frame)\b/;
+    /\b(?:loopback|Loopback\w*|admitInterface|admitAddress|admitCall|admitRequest|checkJson|objectMembers|MAX_DEPTH|POLL_CREDITS|FRAME_SLACK|(?:de|en)code\w*Frame)\b/;
   assert.doesNotMatch(
     readFileSync(join(installed, "dist/invocation.d.ts"), "utf8"),
     unshipped,

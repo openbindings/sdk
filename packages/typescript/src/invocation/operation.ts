@@ -337,6 +337,46 @@ export function admitRequest(
   });
 }
 
+/**
+ * Refuse an interface without the functions this call reads. Without them the
+ * call would throw, or fail as if the provider had been at work.
+ */
+function admitView(
+  view: unknown,
+  reads: readonly (keyof InterfaceView)[],
+): BoundaryFailure | undefined {
+  try {
+    if (
+      reads.every((name) => typeof (view as InterfaceView)[name] === "function")
+    )
+      return undefined;
+  } catch {
+    // Neither undefined, null nor a throwing accessor is an interface.
+  }
+  return failure("invalid-request", "/interface");
+}
+
+/**
+ * `admitRequest` for an invoker, which reads the interface as well: a local one
+ * to select, a remote one to check the binding and the errors that come back.
+ */
+export function admitCall(
+  request: OperationRequest,
+): OperationRequest | BoundaryFailure {
+  const admitted = admitRequest(request);
+  if (isBoundaryFailure(admitted)) return admitted;
+  const { address } = admitted;
+  const refusal = admitView(
+    admitted.interface,
+    address.kind === "binding"
+      ? ["binding"]
+      : address.selection === undefined
+        ? ["operationIdentifiedBy", "operationBindings", "binding"]
+        : ["operationIdentifiedBy", "binding"],
+  );
+  return refusal ?? admitted;
+}
+
 function admitBindingKey(key: unknown): BoundaryFailure | undefined {
   if (typeof key !== "string" || key.length === 0)
     return failure("invalid-request", "/binding");
@@ -364,6 +404,8 @@ function admitBindingRequest(
   if (key !== undefined) return key;
   const context = admitContext(parts.context);
   if (context !== undefined) return context;
+  const view = admitView(parts.interface, ["binding"]);
+  if (view !== undefined) return view;
   return Object.freeze({
     interface: parts.interface as InterfaceView,
     binding: parts.binding as string,
@@ -865,7 +907,7 @@ export class DefaultOperationInvoker implements OperationInvoker {
   ): Admission<Invocation> {
     const call = admitOptions(options, this.#limits);
     if (isBoundaryFailure(call)) return refused(call);
-    const admittedRequest = admitRequest(request);
+    const admittedRequest = admitCall(request);
     if (isBoundaryFailure(admittedRequest)) return refused(admittedRequest);
     const resolved = this.#resolve(admittedRequest);
     // The selection is fixed at construction, before an already-aborted signal settles the attempt.
@@ -882,7 +924,7 @@ export class DefaultOperationInvoker implements OperationInvoker {
   ): Admission<Promise<OperationPreflight>> {
     const call = admitOptions(options, this.#limits);
     if (isBoundaryFailure(call)) return refused(call);
-    const admittedRequest = admitRequest(request);
+    const admittedRequest = admitCall(request);
     if (isBoundaryFailure(admittedRequest)) return refused(admittedRequest);
     const resolved = this.#resolve(admittedRequest);
     return admitted(

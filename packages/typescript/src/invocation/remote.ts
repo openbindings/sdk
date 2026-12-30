@@ -49,7 +49,7 @@ import {
 import { utf8Exceeds } from "./json.js";
 import {
   admitOptions,
-  admitRequest,
+  admitCall,
   consistent,
   consistentAdvice,
   type Admission,
@@ -139,7 +139,7 @@ function admitRemote(
 ):
   | { readonly request: OperationRequest; readonly interfaceText: string }
   | BoundaryFailure {
-  const admitted = admitRequest(request);
+  const admitted = admitCall(request);
   if (isBoundaryFailure(admitted)) return admitted;
   let text: unknown;
   try {

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   browserBootstrapSnippet,
   discoverySnippet,
+  evaluatorSnippet,
   firstUseJavaScriptSnippet,
   firstUseSnippet,
 } from "../scripts/readme-snippet.mjs";
@@ -46,8 +47,12 @@ test("README guard rejects missing, duplicate, and unclosed example fences", () 
     assert.throws(() => firstUseSnippet(changed));
 });
 
-test("JavaScript and discovery examples remain verbatim executable README blocks", () => {
-  for (const extract of [firstUseJavaScriptSnippet, discoverySnippet]) {
+test("JavaScript, evaluator and discovery examples remain verbatim executable README blocks", () => {
+  for (const extract of [
+    firstUseJavaScriptSnippet,
+    evaluatorSnippet,
+    discoverySnippet,
+  ]) {
     const snippet = extract(original);
     assert(original.includes(snippet));
     assert(snippet.includes("await initialize();"));
@@ -59,6 +64,10 @@ test("JavaScript and discovery examples remain verbatim executable README blocks
       extract(readme).replaceAll("\n", "\r\n"),
     );
   }
+});
+
+test("the evaluator example prepares a schema that it reads itself", () => {
+  assert.match(evaluatorSnippet(original), /\bschema = proof\.inputSchema\(/);
 });
 
 test("browser bootstrap remains a single verbatim executable README block", () => {

@@ -14,6 +14,10 @@ export function discoverySnippet(markdown) {
   return sectionSnippet(markdown, "HTTP discovery and reference", "ts");
 }
 
+export function evaluatorSnippet(markdown) {
+  return sectionSnippet(markdown, "Use an application evaluator", "js");
+}
+
 export function browserBootstrapSnippet(markdown) {
   return sectionSnippet(markdown, "Browser resource management", "js");
 }
