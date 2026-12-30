@@ -62,7 +62,9 @@ to call the SDK-owned `pull_source` method directly on the implementation. It ch
 then checks that each added binding names the pulled source, key/alias collisions,
 report coverage, operation keys, uses labels and input-document labels in binding
 `references` and omitted `existing`, `alsoIdentifies` and `through` fields.
-Input-document labels use map keys, with operation slots required to exist. It validates the pulled document
+Input-document labels use map keys, with operation slots required to exist. It does
+not check that added keys carry the request's `keyPrefix`, which the puller applies.
+It validates the pulled document
 with all additions before returning
 `PullOutcome::Pulled((result, pulled))`. The pulled document retains
 the original JSON limits. `PullOutcome::Challenge` carries the source's

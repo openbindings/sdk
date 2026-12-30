@@ -78,6 +78,18 @@ export function inspectEditExampleCases(sdk, example) {
     example.editMetadata(text, "Reviewed", "absent", "x").status,
     "operation-missing",
   );
+  // The tags of a native reference live at its target. Beside `$ref` they would
+  // make the document non-conformant.
+  const referenced =
+    '{"openbindings":"0.2.0","operations":{"a/b":{"$ref":"#/x-shared"}},"x-shared":{"tags":["a"]}}';
+  assert.equal(
+    example.editMetadata(referenced, "Reviewed", "a/b", "x").status,
+    "operation-referenced",
+  );
+  const shared = sdk.Document.parse(referenced).value;
+  assert.equal(example.addTag(shared, "a/b", "x"), undefined);
+  shared.dispose();
+  assert.equal(testing.liveStorageOwners(), baseline);
   assert.equal(
     example.editMetadata("{", "Reviewed", "read", "x").status,
     "input-error",

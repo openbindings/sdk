@@ -544,18 +544,40 @@ pub enum CheckResult {
 }
 impl CheckResult {
     /// Admit one of the published check answers.
+    ///
+    /// The published schema asks that exactly one answer fit. A rejection or
+    /// challenge is therefore admitted beside another answer's member that does
+    /// not fit, such as `null` for an absent one. An entry admits only source
+    /// fields and `x-` extensions.
     pub fn from_json(value: JsonValue) -> Result<Self, CarrierError> {
-        let view = value.view();
-        if view.get("kind").is_some()
-            && (view.get("rejection").is_some() || view.get("challenge").is_some())
-        {
-            return Err(at_object(CarrierErrorKind::UnexpectedMember));
+        let has = |name| value.get(name).is_some();
+        match (has("kind"), has("rejection"), has("challenge")) {
+            (_, false, false) => SourceEntry::from_json(value).map(Self::Checked),
+            (false, true, false) => crate::CheckRejection::from_json(value).map(Self::Rejected),
+            (false, false, true) => {
+                crate::ContextChallengeResult::from_json(value).map(Self::Challenge)
+            }
+            _ => Self::only_fit(value).ok_or(at_object(CarrierErrorKind::UnexpectedMember)),
         }
-        match (view.get("rejection"), view.get("challenge")) {
-            (Some(_), None) => crate::CheckRejection::from_json(value).map(Self::Rejected),
-            (None, Some(_)) => crate::ContextChallengeResult::from_json(value).map(Self::Challenge),
-            (None, None) => SourceEntry::from_json(value).map(Self::Checked),
-            (Some(_), Some(_)) => Err(at_object(CarrierErrorKind::UnexpectedMember)),
+    }
+    /// Read an answer with members of several: the one that fits, if no other does.
+    fn only_fit(value: JsonValue) -> Option<Self> {
+        // A schema gives no verdict on repeated names.
+        if value.has_duplicate_names() {
+            return None;
+        }
+        let entry = object(value.clone(), None)
+            .and_then(|entry| {
+                kind(&entry)?;
+                optional_string(&entry, "description")
+            })
+            .is_ok();
+        let rejection = crate::CheckRejection::from_json(value.clone()).ok();
+        let challenge = crate::ContextChallengeResult::from_json(value).ok();
+        match (entry, rejection, challenge) {
+            (false, Some(rejection), None) => Some(Self::Rejected(rejection)),
+            (false, None, Some(challenge)) => Some(Self::Challenge(challenge)),
+            _ => None,
         }
     }
 

@@ -72,7 +72,7 @@ export interface EvaluatorLimits {
   totalPatternBytes: number;
   /** Immutable pattern-program footprint; default and supported maximum 67,108,864 bytes. Per-call search caches use evaluationSdkReservationBytes; this is not a process-memory measurement. */
   totalPatternMemory: number;
-  /** Cumulative SDK evaluation storage reservations; default 50,331,648 bytes. Includes proof, memo, scratch, search-cache and diagnostic storage. These are SDK estimates, not allocator requests, peak live memory, immutable pattern-program size or a process-memory bound. */
+  /** SDK evaluation storage reservations; default 50,331,648 bytes. Completed exact comparison scratch releases its reservations. Includes proof, memo, scratch, search-cache and diagnostic storage. These are SDK estimates, not allocator requests, peak live memory, immutable pattern-program size or a process-memory bound. */
   evaluationSdkReservationBytes: number;
   /** Reached schema-resource bound; null (default) sets no additional resource-count cap. Original-environment preparation keeps its own footprint and 512 MiB storage allowance, with no work cap by default. */
   schemaResources: number | null;

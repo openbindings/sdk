@@ -11,6 +11,23 @@
   entry for invocation, `./invocation`, and it includes no provider for any kind,
   such as OpenAPI or Usage, and no transport.
 
+- Rust: `CheckResult::from_json` and `PullOutcome::from_json` accept an answer
+  that also has another answer's member, when exactly one of the published
+  answers fits. An implementation that writes absent members as `null`, such as
+  `{"rejection": ..., "challenge": null}`, was refused before. When none or
+  several fit, the answer stays refused.
+
+- TypeScript: `DefaultOperationInvoker`, `invokeBinding` and `preflightBinding`
+  refuse a request whose `interface` lacks a function that the call reads, with
+  `invalid-request` at `/interface`. The first threw a `TypeError` before, and the
+  others ended with `ERR_EXECUTION_FAILED`.
+
+- The printed examples run as they are. The example that edits tags leaves an
+  operation alone that is a `$ref`, where the edit made the document
+  non-conformant. The Rust quick start is a whole program, the example with an
+  application's evaluator prepares its own schema, and the discovery example
+  names a document with native references.
+
 - Rust: `DefaultOperationInvoker::select` lists every candidate of an ambiguous
   operation, as in TypeScript. A list beyond the default JSON input limits became
   `ERR_EXECUTION_FAILED` before. It now needs `to_json_with_limits` to encode.

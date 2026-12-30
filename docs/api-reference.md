@@ -781,8 +781,9 @@ member applies the same check: `BindingRequest::from_json` and
 `OperationRequest::from_json` return a `BoundaryFailureKind::Carrier` with `CarrierErrorKind::DuplicateMember` at
 `/context`, `PullRequest::from_json` returns `RequestError::Shape` and
 `CheckSourceRequest::from_json` returns `CarrierError`, both with
-`CarrierErrorKind::DuplicateMember` at `/context`. The
-TypeScript facade carries no context, so it has no context admission path.
+`CarrierErrorKind::DuplicateMember` at `/context`. In
+TypeScript, `Context.parse` of `./invocation` applies it and returns a
+`BoundaryFailure`. The root entry carries no context.
 
 Context admission is SDK policy: every object in context, including objects
 inside arrays, must have unique decoded member names. The pinned context

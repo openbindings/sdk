@@ -120,7 +120,7 @@ export type ValueProblemDetails =
 export interface ValueProblem {
   /** Exact RFC 6901 pointer to the failing node, from the value passed to evaluate/explain (also when that value was acquired from a larger text); it can hold an unpaired UTF-16 unit. ExactJson.locate(instance) gives its byte offset, line and UTF-8 byte column when asked; an ordinary value is located in its exact JSON serialization. */
   instance: string;
-  /** The failing keyword in its original schema source, from that document's or resource's root: ConformantDocument.locate() or ExternalSchemas.locate() gives its coordinates. When the evaluator cannot map a keyword to the original source, the selected schema itself rather than a guessed keyword. */
+  /** The failing keyword in its original schema source, from that document's or resource's root: ConformantDocument.locate() gives its coordinates in the consumer and ExternalSchemas.locate() in a supplied resource. A null retrievalUri can also denote a schema that a native reference reached in another document. Keep Schema.nativeUri with the pointer, since the same pointer can name something else in the consumer. When the evaluator cannot map a keyword to the original source, the selected schema itself rather than a guessed keyword. */
   schema: SchemaOrigin;
   /** Stable evaluator-defined problem code, commonly the failed keyword. */
   code: string;

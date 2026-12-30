@@ -2682,7 +2682,12 @@ type AdmissionEntry = (
  * Every admission entry point (operation and binding invoke and preflight, local and remote) over one
  * synthetic provider. `work` counts provider calls and carrier use, which no refusal may cause.
  */
-function entryPoints(): {
+function entryPoints(
+  { view, address }: { view: unknown; address: OperationAddress } = {
+    view: VIEW,
+    address: op("echo"),
+  },
+): {
   entries: [string, AdmissionEntry][];
   work: () => number;
 } {
@@ -2712,12 +2717,12 @@ function entryPoints(): {
   });
   // The context member is defined by descriptor, so a case can make it a throwing getter.
   const operation = (context: PropertyDescriptor): OperationRequest =>
-    Object.defineProperty({ interface: VIEW, address: op("echo") }, "context", {
+    Object.defineProperty({ interface: view, address }, "context", {
       enumerable: true,
       ...context,
     }) as OperationRequest;
   const binding = (context: PropertyDescriptor): BindingRequest =>
-    Object.defineProperty({ interface: VIEW, binding: "echo.b" }, "context", {
+    Object.defineProperty({ interface: view, binding: "echo.b" }, "context", {
       enumerable: true,
       ...context,
     }) as BindingRequest;
@@ -3358,6 +3363,78 @@ test("admission: a context that Context.parse did not make is refused at entry b
     ),
     [],
     "parsed context",
+  );
+});
+
+test("admission: an interface without the functions a call reads is refused at entry by every invoker", () => {
+  const absent: PropertyDescriptor = { value: undefined };
+  const throwing = Object.defineProperty({ ...VIEW }, "binding", {
+    get: syntheticFailure,
+  });
+  const addresses: [string, OperationAddress][] = [
+    ["by operation", op("echo")],
+    ["by ordered selection", op("echo", ["echo.b"])],
+    ["by binding", bind("echo.b")],
+  ];
+  const run = (view: unknown, expected: string, only = ""): string[] =>
+    addresses.flatMap(([how, address]) => {
+      const { entries, work } = entryPoints({ view, address });
+      const found = mismatches(
+        entries
+          .filter(([name]) => name.startsWith(only))
+          .map(
+            ([name, enter]) =>
+              [
+                `${name} ${how}`,
+                () => enter(absent, undefined),
+                expected,
+              ] as const,
+          ),
+      );
+      equal(work(), 0, "no provider call and no carrier use");
+      return found;
+    });
+  for (const view of [undefined, null, {}, "text"])
+    equal(
+      run(view, "refused:invalid-request/interface"),
+      [],
+      `interface ${JSON.stringify(view)}`,
+    );
+  for (const view of [{ ...VIEW, binding: undefined }, throwing])
+    equal(
+      ["local", "binding"].flatMap((only) =>
+        run(view, "refused:invalid-request/interface", only),
+      ),
+      [],
+      "no way to read a binding",
+    );
+  // A call needs only what it reads: an explicit binding reads no operation,
+  // and an ordered selection reads no candidate list.
+  const { operationBindings: _list, ...listless } = VIEW;
+  const { operationIdentifiedBy: _name, ...bindingsOnly } = listless;
+  const partial: [unknown, OperationAddress, string][] = [
+    [listless, op("echo"), "refused:invalid-request/interface"],
+    [listless, op("echo", ["echo.b"]), "admitted"],
+    [bindingsOnly, op("echo", ["echo.b"]), "refused:invalid-request/interface"],
+    [bindingsOnly, bind("echo.b"), "admitted"],
+  ];
+  equal(
+    mismatches(
+      partial.flatMap(([view, address, expected], index) =>
+        entryPoints({ view, address })
+          .entries.filter(([name]) => name.startsWith("local"))
+          .map(
+            ([name, enter]) =>
+              [
+                `${name}, partial interface ${index}`,
+                () => enter(absent, undefined),
+                expected,
+              ] as const,
+          ),
+      ),
+    ),
+    [],
+    "partial interfaces",
   );
 });
 

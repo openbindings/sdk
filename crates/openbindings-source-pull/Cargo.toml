@@ -19,5 +19,6 @@ openbindings-internal-json = { version = "=0.2.0-alpha.1", path = "../openbindin
 openbindings-internal-cancellation = { version = "=0.2.0-alpha.1", path = "../openbindings-internal-cancellation" }
 
 [dev-dependencies]
+openbindings-json-schema-evaluator = { version = "=0.2.0-alpha.1", path = "../openbindings-json-schema-evaluator" }
 openbindings-schema-comparison = { version = "=0.2.0-alpha.1", path = "../openbindings-schema-comparison" }
 serde_json.workspace = true

@@ -9,6 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SNIPPETS = [
+    (ROOT / 'README.md', 'sdk_readme'),
     (ROOT / 'docs/rust-first-use.md', 'rust_first_use'),
     (ROOT / 'docs/document-to-typed-result.md', 'document_call'),
     (ROOT / 'crates/openbindings-json-schema-evaluator/README.md', 'evaluator_readme'),
@@ -112,6 +113,8 @@ def main():
             run(args)
             result = run([executable], stdout=subprocess.PIPE, text=True)
             print(result.stdout, end='')
+            if name == 'sdk_readme' and result.stdout != 'lookup: ["find"]\n':
+                raise AssertionError('README must list the operation with its alias')
             if name == 'document_call' and result.stdout != 'count: 7\n':
                 raise AssertionError('Walkthrough must return the typed reply after completion')
             if name == 'evaluator_readme' and result.stdout != (

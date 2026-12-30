@@ -1010,6 +1010,7 @@ dependencies = [
  "openbindings-context",
  "openbindings-internal-cancellation",
  "openbindings-invocation",
+ "openbindings-json-schema-evaluator",
  "openbindings-source-pull",
  "serde_json",
 ]
@@ -1042,6 +1043,7 @@ dependencies = [
  "openbindings-context",
  "openbindings-internal-cancellation",
  "openbindings-internal-json",
+ "openbindings-json-schema-evaluator",
  "openbindings-schema-comparison",
  "serde_json",
 ]
