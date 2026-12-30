@@ -356,8 +356,11 @@ function admitView(
   return failure("invalid-request", "/interface");
 }
 
-/** `admitRequest` for an invoker that selects the binding itself. */
-function admitLocalRequest(
+/**
+ * `admitRequest` for an invoker, which reads the interface as well: a local one
+ * to select, a remote one to check the binding and the errors that come back.
+ */
+export function admitCall(
   request: OperationRequest,
 ): OperationRequest | BoundaryFailure {
   const admitted = admitRequest(request);
@@ -904,7 +907,7 @@ export class DefaultOperationInvoker implements OperationInvoker {
   ): Admission<Invocation> {
     const call = admitOptions(options, this.#limits);
     if (isBoundaryFailure(call)) return refused(call);
-    const admittedRequest = admitLocalRequest(request);
+    const admittedRequest = admitCall(request);
     if (isBoundaryFailure(admittedRequest)) return refused(admittedRequest);
     const resolved = this.#resolve(admittedRequest);
     // The selection is fixed at construction, before an already-aborted signal settles the attempt.
@@ -921,7 +924,7 @@ export class DefaultOperationInvoker implements OperationInvoker {
   ): Admission<Promise<OperationPreflight>> {
     const call = admitOptions(options, this.#limits);
     if (isBoundaryFailure(call)) return refused(call);
-    const admittedRequest = admitLocalRequest(request);
+    const admittedRequest = admitCall(request);
     if (isBoundaryFailure(admittedRequest)) return refused(admittedRequest);
     const resolved = this.#resolve(admittedRequest);
     return admitted(

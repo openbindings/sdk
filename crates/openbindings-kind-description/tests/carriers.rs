@@ -558,9 +558,23 @@ fn a_check_answer_is_admitted_when_exactly_one_published_answer_fits() {
                     admitted[index] += 1;
                 } else {
                     let error = answer.expect_err(&text);
-                    if members.len() > 1 {
-                        assert_eq!(error.kind(), CarrierErrorKind::UnexpectedMember, "{text}");
-                    }
+                    let written: Vec<_> = members
+                        .iter()
+                        .copied()
+                        .filter(|member| !member.ends_with(":null") || member.contains(','))
+                        .collect();
+                    let expected = match (&members[..], &written[..]) {
+                        ([_, _, ..], [meant]) if !entry_fits => {
+                            // Members written as null do not hide what is wrong with the answer.
+                            CheckResult::from_json(exact(&format!("{{{meant}}}"))).unwrap_err()
+                        }
+                        ([_, _, ..], _) => CarrierError::new(
+                            CarrierErrorKind::UnexpectedMember,
+                            Some("".parse().unwrap()),
+                        ),
+                        _ => continue,
+                    };
+                    assert_eq!(error, expected, "{text}");
                 }
             }
         }

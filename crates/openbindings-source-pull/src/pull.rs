@@ -2,7 +2,7 @@ use crate::{
     CancellationToken, CarrierError, CarrierErrorKind, ContextChallengeResult, PullLimits,
     PullRequest, PullResult, PullValidationError, budget::Attempt, validation,
 };
-use openbindings::{ConformantDocument, JsonValue};
+use openbindings::{ConformantDocument, JsonKind, JsonValue};
 use std::{fmt, future::Future};
 
 /// Provider outcome separate from local carrier/relationship validation.
@@ -92,21 +92,31 @@ impl PullOutcome {
         match (has("additions") && has("report"), has("challenge")) {
             (_, false) => PullResult::from_json(value).map(Self::Pulled),
             (false, true) => ContextChallengeResult::from_json(value).map(Self::Challenge),
-            (true, true) => Self::only_fit(value).ok_or(CarrierErrorKind::UnexpectedMember.into()),
+            (true, true) => Self::one_of(value),
         }
     }
     /// Read an answer with the members of both: the one that fits, if the other does not.
-    fn only_fit(value: JsonValue) -> Option<Self> {
+    fn one_of(value: JsonValue) -> Result<Self, CarrierError> {
+        let written = |name| {
+            value
+                .get(name)
+                .is_some_and(|member| member.kind() != JsonKind::Null)
+        };
+        let written = (
+            written("additions") || written("report"),
+            written("challenge"),
+        );
+        let unexpected = CarrierError::from(CarrierErrorKind::UnexpectedMember);
         // A schema gives no verdict on repeated names.
         if value.has_duplicate_names() {
-            return None;
+            return Err(unexpected);
         }
         let result = PullResult::from_json(value.clone());
-        let challenge = ContextChallengeResult::from_json(value).ok();
+        let challenge = ContextChallengeResult::from_json(value);
         match (result, challenge) {
-            (Ok(result), None) => Some(Self::Pulled(result)),
+            (Ok(result), Err(_)) => Ok(Self::Pulled(result)),
             // The SDK refuses these results although the schema admits them, so both answers can fit.
-            (Err(error), Some(challenge))
+            (Err(error), Ok(challenge))
                 if !matches!(
                     error.kind(),
                     CarrierErrorKind::ProposalAuthority
@@ -114,9 +124,15 @@ impl PullOutcome {
                         | CarrierErrorKind::FieldType("remove")
                 ) =>
             {
-                Some(Self::Challenge(challenge))
+                Ok(Self::Challenge(challenge))
             }
-            _ => None,
+            // Nothing fits. Beside members written as null, one answer was meant.
+            (Err(result), Err(challenge)) => Err(match written {
+                (true, false) => result,
+                (false, true) => challenge,
+                _ => unexpected,
+            }),
+            _ => Err(unexpected),
         }
     }
 }

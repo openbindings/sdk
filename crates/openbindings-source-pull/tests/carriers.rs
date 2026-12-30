@@ -821,7 +821,19 @@ fn a_pull_answer_is_admitted_when_exactly_one_published_answer_fits() {
                 } else {
                     let error = answer.expect_err(&text);
                     if members.len() == 3 {
-                        assert_eq!(error.kind(), CarrierErrorKind::UnexpectedMember, "{text}");
+                        let result_written = !(add.ends_with(":null") && told.ends_with(":null"));
+                        let expected = match (result_written, ask.ends_with(":null")) {
+                            // Members written as null do not hide what is wrong with the answer.
+                            (true, true) => {
+                                PullOutcome::from_json(json(&format!("{{{add},{told}}}")))
+                                    .unwrap_err()
+                            }
+                            (false, false) => {
+                                PullOutcome::from_json(json(&format!("{{{ask}}}"))).unwrap_err()
+                            }
+                            _ => CarrierErrorKind::UnexpectedMember.into(),
+                        };
+                        assert_eq!(error, expected, "{text}");
                     }
                 }
             }

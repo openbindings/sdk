@@ -15,12 +15,14 @@
   that also has another answer's member, when exactly one of the published
   answers fits. An implementation that writes absent members as `null`, such as
   `{"rejection": ..., "challenge": null}`, was refused before. When none or
-  several fit, the answer stays refused.
+  several fit, the answer stays refused. A source entry still takes only its own
+  fields and `x-` members, so `{"kind": "k", "rejection": null}` stays refused.
 
-- TypeScript: `DefaultOperationInvoker`, `invokeBinding` and `preflightBinding`
-  refuse a request whose `interface` lacks a function that the call reads, with
-  `invalid-request` at `/interface`. The first threw a `TypeError` before, and the
-  others ended with `ERR_EXECUTION_FAILED`.
+- TypeScript: `DefaultOperationInvoker`, `RemoteOperationInvoker`, `invokeBinding`
+  and `preflightBinding` refuse a request whose `interface` lacks a function that
+  the call reads, with `invalid-request` at `/interface`. The first threw a
+  `TypeError` before. The second sent the request and could then end with
+  `ERR_TRANSPORT_CLOSED`. The others ended with `ERR_EXECUTION_FAILED`.
 
 - The printed examples run as they are. The example that edits tags leaves an
   operation alone that is a `$ref`, where the edit made the document

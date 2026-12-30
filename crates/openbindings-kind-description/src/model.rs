@@ -557,27 +557,39 @@ impl CheckResult {
             (false, false, true) => {
                 crate::ContextChallengeResult::from_json(value).map(Self::Challenge)
             }
-            _ => Self::only_fit(value).ok_or(at_object(CarrierErrorKind::UnexpectedMember)),
+            _ => Self::one_of(value),
         }
     }
     /// Read an answer with members of several: the one that fits, if no other does.
-    fn only_fit(value: JsonValue) -> Option<Self> {
+    fn one_of(value: JsonValue) -> Result<Self, CarrierError> {
+        let written = |name| {
+            value
+                .get(name)
+                .is_some_and(|member| member.kind() != JsonKind::Null)
+        };
+        let written = ["kind", "rejection", "challenge"].map(written);
+        let unexpected = at_object(CarrierErrorKind::UnexpectedMember);
         // A schema gives no verdict on repeated names.
         if value.has_duplicate_names() {
-            return None;
+            return Err(unexpected);
         }
-        let entry = object(value.clone(), None)
-            .and_then(|entry| {
-                kind(&entry)?;
-                optional_string(&entry, "description")
-            })
-            .is_ok();
-        let rejection = crate::CheckRejection::from_json(value.clone()).ok();
-        let challenge = crate::ContextChallengeResult::from_json(value).ok();
+        let entry = object(value.clone(), None).and_then(|entry| {
+            kind(&entry)?;
+            optional_string(&entry, "description")
+        });
+        let rejection = crate::CheckRejection::from_json(value.clone());
+        let challenge = crate::ContextChallengeResult::from_json(value);
         match (entry, rejection, challenge) {
-            (false, Some(rejection), None) => Some(Self::Rejected(rejection)),
-            (false, None, Some(challenge)) => Some(Self::Challenge(challenge)),
-            _ => None,
+            (Err(_), Ok(rejection), Err(_)) => Ok(Self::Rejected(rejection)),
+            (Err(_), Err(_), Ok(challenge)) => Ok(Self::Challenge(challenge)),
+            // Nothing fits. Beside members written as null, one answer was meant.
+            (Err(entry), Err(rejection), Err(challenge)) => Err(match written {
+                [true, false, false] => entry,
+                [false, true, false] => rejection,
+                [false, false, true] => challenge,
+                _ => unexpected,
+            }),
+            _ => Err(unexpected),
         }
     }
 

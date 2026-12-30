@@ -280,7 +280,7 @@ try {
   }
   // Trial fixtures, scanner and frame codec stay out of the entry and its modules.
   const unshipped =
-    /\b(?:loopback|Loopback\w*|admitInterface|admitAddress|admitRequest|checkJson|objectMembers|MAX_DEPTH|POLL_CREDITS|FRAME_SLACK|(?:de|en)code\w*Frame)\b/;
+    /\b(?:loopback|Loopback\w*|admitInterface|admitAddress|admitCall|admitRequest|checkJson|objectMembers|MAX_DEPTH|POLL_CREDITS|FRAME_SLACK|(?:de|en)code\w*Frame)\b/;
   assert.doesNotMatch(
     readFileSync(join(installed, "dist/invocation.d.ts"), "utf8"),
     unshipped,

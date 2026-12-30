@@ -66,6 +66,10 @@ test("JavaScript, evaluator and discovery examples remain verbatim executable RE
   }
 });
 
+test("the evaluator example prepares a schema that it reads itself", () => {
+  assert.match(evaluatorSnippet(original), /\bschema = proof\.inputSchema\(/);
+});
+
 test("browser bootstrap remains a single verbatim executable README block", () => {
   const bootstrap = browserBootstrapSnippet(original);
   assert(original.includes(bootstrap));
