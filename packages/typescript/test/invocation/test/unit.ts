@@ -5236,6 +5236,23 @@ test("the resolution error constructors use the shared codes", () => {
   equal(InvocationError.bindingNotFound().code, unresolved.Missing, "binding");
 });
 
+test("output and preflight agree on selected binding keys", () => {
+  for (const binding of ["", "\ud800", null, 1, " ", "💬"]) {
+    const output = decodeOutputFrame(
+      JSON.stringify({ kind: "output", binding, value: null }),
+    );
+    const advice = decodePreflightResult(
+      JSON.stringify({ binding, challenge: null }),
+    );
+    const accepted = binding === " " || binding === "💬";
+    for (const answer of [output, advice]) {
+      equal(!isBoundaryFailure(answer), accepted, "binding admission");
+      if (!isBoundaryFailure(answer))
+        equal(answer.binding, binding, "selected key");
+    }
+  }
+});
+
 test("frame members belong to the declared direction and event", () => {
   for (const text of [
     '{"kind":"close","value":null}',

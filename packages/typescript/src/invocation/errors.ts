@@ -8,6 +8,7 @@ import {
 } from "./exact-json.js";
 import { Json, scannedJson } from "./json.js";
 import {
+  bindingKeyAllowed,
   candidatesMember,
   challengeErrors,
   challengeEnvelope,
@@ -73,6 +74,15 @@ const LONE_SURROGATE =
 
 export function hasLoneSurrogate(value: string): boolean {
   return LONE_SURROGATE.test(value);
+}
+
+/** A selected key or binding-invoker key. Operation addresses are resolved separately. */
+export function validBindingKey(key: unknown): key is string {
+  return (
+    typeof key === "string" &&
+    bindingKeyAllowed[Number(key.length === 0)] &&
+    !hasLoneSurrogate(key)
+  );
 }
 
 // Only classify the already scanned token. An empty JSON string has
