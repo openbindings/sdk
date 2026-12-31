@@ -10,7 +10,7 @@ impl Inventory {
     pub(super) fn retained_bytes(&self) -> usize {
         size_of::<Self>()
             + self.ids.retained_bytes()
-            + openbindings_internal_json::backend::vec_bytes(&self.names)
+            + exact_json_value::backend::vec_bytes(&self.names)
     }
 
     pub(super) fn new(space: &SchemaSpace) -> Self {

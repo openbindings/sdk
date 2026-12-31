@@ -1,7 +1,7 @@
 /**
  * Candidate invocation entry: local binding and operation invocation, and
  * transparent delegation to a remote operation invoker over a host carrier.
- * These modules load no Wasm. `interfaceView` adapts a ConformantDocument,
+ * Await the SDK’s shared initialize() before use. `interfaceView` adapts a ConformantDocument,
  * which the root entry produces after `initialize()`, into a routing view.
  */
 export {

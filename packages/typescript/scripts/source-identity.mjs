@@ -9,9 +9,13 @@ export const sha256 = (bytes) =>
 export async function rustSourceIdentity() {
   // Source archives have no Git checkout. Enumerate actual compiler inputs,
   // including uncommitted files, without depending on a parent repository.
-  // The routing emitter also compiles from Rust, outside the workspace
-  // crates. A change to it must invalidate a previous generation.
-  const sources = ["tools/emit-routing.rs"];
+  // The emitters also compile from Rust outside the workspace
+  // crates. A change to any emitter must invalidate a previous generation.
+  const sources = [
+    "tools/emit-routing.rs",
+    "tools/emit-budget.rs",
+    "tools/emit-discovery.rs",
+  ];
   async function visit(relative) {
     for (const entry of await readdir(path.join(repository, relative), {
       withFileTypes: true,

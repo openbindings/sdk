@@ -36,10 +36,13 @@ macro_rules! object {
         text
     }};
 }
+mod budget;
+mod discovery_step;
 mod evaluator_context;
 mod exact;
 mod limits;
 mod native_references;
+mod worker;
 
 // A schema location as exact JSON text, so its pointer keeps unpaired units.
 fn schema_location(text: &str) -> Result<SchemaOrigin, JsValue> {
@@ -57,7 +60,7 @@ fn schema_location(text: &str) -> Result<SchemaOrigin, JsValue> {
     };
     let pointer = value
         .get("pointer")
-        .and_then(openbindings_internal_json::backend::string_pointer)
+        .and_then(exact_json_value::backend::string_pointer)
         .ok_or_else(invalid)?;
     Ok(SchemaOrigin::new(retrieval, pointer))
 }
@@ -129,6 +132,17 @@ impl std::fmt::Debug for WasmJson {
 
 #[wasm_bindgen]
 impl WasmJson {
+    #[wasm_bindgen(js_name = valuePrecheck)]
+    pub fn value_precheck(&self, cancelled: bool) -> Option<String> {
+        value_precheck(&self.value, &control(cancelled))
+            .map(|outcome| encoded(exact::json(&outcome)))
+    }
+
+    #[wasm_bindgen(js_name= fitsInvocationDepth)]
+    pub fn fits_invocation_depth(&self) -> bool {
+        exact_json_value::backend::depth_at_most(&self.value, JsonLimits::default().max_depth)
+    }
+
     /// The bindings copy the bytes into module memory once; the value then
     /// keeps that copy as its source.
     #[wasm_bindgen(js_name=parseBytes)]
@@ -166,7 +180,7 @@ impl WasmJson {
     pub fn at_pointer(&self, pointer: &str) -> Option<WasmJson> {
         let pointer = JsonValue::parse(pointer)
             .ok()
-            .and_then(|text| openbindings_internal_json::backend::string_pointer(text.view()))?;
+            .and_then(|text| exact_json_value::backend::string_pointer(text.view()))?;
         self.value.at_pointer(&pointer).map(|v| Self {
             value: v.to_owned(),
         })
@@ -175,7 +189,7 @@ impl WasmJson {
     pub fn locate(&self, pointer: &str) -> Result<String, JsValue> {
         let pointer = JsonValue::parse(pointer)
             .ok()
-            .and_then(|text| openbindings_internal_json::backend::string_pointer(text.view()))
+            .and_then(|text| exact_json_value::backend::string_pointer(text.view()))
             .ok_or_else(|| error("invalid-pointer", "expected an RFC 6901 pointer"))?;
         Ok(encoded(exact::json(&self.value.locate(&pointer))))
     }
@@ -228,8 +242,7 @@ impl std::fmt::Debug for WasmMembers {
 impl WasmMembers {
     #[wasm_bindgen(js_name = next)]
     pub fn advance(&mut self) -> Option<WasmMember> {
-        let member =
-            openbindings_internal_json::backend::member_at(self.source.view(), self.index)?;
+        let member = exact_json_value::backend::member_at(self.source.view(), self.index)?;
         let result = WasmMember {
             index: self.index,
             name: member.name.to_owned(),
@@ -458,13 +471,11 @@ impl WasmDocument {
                     .checked_add(length)
                     .filter(|size| *size <= limit)
                     .ok_or_else(|| {
-                        edit_error(EditError::Input(
-                            openbindings_internal_json::backend::input_error(
-                                InputErrorKind::Limit,
-                                "byte-limit",
-                                limits.max_bytes,
-                            ),
-                        ))
+                        edit_error(EditError::Input(exact_json_value::backend::input_error(
+                            InputErrorKind::Limit,
+                            "byte-limit",
+                            limits.max_bytes,
+                        )))
                     })?;
             }
             // Preflight complete UTF-8 extent before allocating the joined input.
@@ -886,11 +897,12 @@ impl WasmDocument {
     /// and nodes. The edit itself then applies the document's limits to the
     /// edited document, as in Rust.
     fn edit_batch(&mut self, edits: &str, envelope: Envelope) -> Result<(), JsValue> {
+        use budget::ordinary::{self, Operation};
         let limits = self.handle.editable()?.limits();
         let mut batch = JsonLimits::default();
         batch.max_bytes = limits.max_bytes.saturating_add(envelope.bytes);
         batch.max_nodes = limits.max_nodes.saturating_add(envelope.nodes);
-        batch.max_depth = limits.max_depth.saturating_add(2);
+        batch.max_depth = limits.max_depth.saturating_add(ordinary::ENVELOPE_DEPTH);
         let input = JsonValue::parse_with_limits(edits, batch).map_err(admission_error)?;
         if input.has_duplicate_names() {
             return Err(edit_error(EditError::DuplicateMembers));
@@ -902,25 +914,33 @@ impl WasmDocument {
         let mut values = Vec::new();
         let mut paths = Vec::new();
         for row in rows {
+            let op = row.get(ordinary::OP).and_then(|v| v.as_str());
             let pointer = row
-                .get("pointer")
-                .filter(|v| v.kind() == JsonKind::String)
-                .ok_or_else(|| error("invalid-pointer", "expected a pointer string"))?;
+                .get(ordinary::POINTER)
+                .filter(|v| v.kind() == JsonKind::String);
+            let value = row.get(ordinary::VALUE);
+            let extra = row.members().is_some_and(|mut members| {
+                members.any(|member| {
+                    member
+                        .name
+                        .as_str()
+                        .is_none_or(|key| !ordinary::FIELDS.contains(&key.as_ref()))
+                })
+            });
+            let operation =
+                ordinary::operation(op.as_deref(), extra, pointer.is_some(), value.is_some())
+                    .map_err(|(code, message)| error(code, message))?;
+            let pointer = pointer.expect("checked edit pointer");
             // A pointer through a member name with an unpaired unit, as a
             // finding reports one, arrives as a JSON escape and stays exact.
             let pointer = match pointer.as_str() {
                 Some(text) => Ok(text),
-                None => Err(openbindings_internal_json::backend::string_pointer(pointer)
+                None => Err(exact_json_value::backend::string_pointer(pointer)
                     .ok_or_else(|| edit_error(EditError::InvalidPointer))?),
             };
-            let value = match row.get("op").and_then(|v| v.as_str()).as_deref() {
-                Some("set") => Some(
-                    row.get("value")
-                        .ok_or_else(|| error("missing-value", "set requires a value"))?
-                        .to_owned(),
-                ),
-                Some("remove") => None,
-                _ => return Err(error("invalid-edits", "expected set or remove")),
+            let value = match operation {
+                Operation::Set => Some(value.expect("checked set value").to_owned()),
+                Operation::Remove => None,
             };
             paths.push(pointer);
             values.push(value);
@@ -1433,7 +1453,7 @@ pub fn check_version_bridge(version: &str) -> String {
 }
 #[wasm_bindgen(js_name=liveStorageOwners)]
 pub fn live_storage_owners() -> usize {
-    openbindings_internal_json::backend::live_arenas()
+    exact_json_value::backend::live_arenas()
 }
 /// Default reference-report text allowance.
 #[wasm_bindgen(js_name=referenceLimits)]
@@ -1792,4 +1812,37 @@ fn operation_direct(view: &Operation, js_key: &JsValue) -> JsValue {
         alias_count as u32,
         tag_count as u32,
     )
+}
+
+/// Project exact input text to host offsets and decoded member names.
+#[wasm_bindgen(js_name=scanInvocationJson)]
+pub fn scan_invocation_json(
+    text: String,
+    depth: u32,
+    duplicates: u32,
+    mode: u32,
+    names: Vec<String>,
+) -> Vec<u32> {
+    exact_json_value::scan_for_host(text, depth as usize, duplicates, mode, &names)
+}
+
+#[wasm_bindgen(js_name=cancelledValue)]
+pub fn cancelled_value() -> String {
+    encoded(exact::json(&ValueOutcome::NoVerdict {
+        detail: Cancelled.into(),
+    }))
+}
+
+/// Detached evaluator facts have no document admission budget. A numeric
+/// bound must be exactly one number with no surrounding whitespace.
+#[wasm_bindgen(js_name=diagnosticToken)]
+pub fn diagnostic_token(text: String, number: bool) -> bool {
+    let mut limits = JsonLimits::default();
+    limits.max_bytes = usize::MAX;
+    limits.max_nodes = u32::MAX as usize;
+    limits.max_depth = usize::MAX;
+    let len = text.len();
+    JsonValue::parse_owned_with_limits(text.into_bytes(), limits).is_ok_and(|value| {
+        !number || (value.kind() == JsonKind::Number && value.text().len() == len)
+    })
 }

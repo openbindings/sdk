@@ -1,6 +1,7 @@
 //! Owned original-document requests; no source/binding copying or slicing.
+use crate::CarrierErrorKind;
 use crate::boundary::{
-    BoundaryFailure, BoundaryFailureKind, failure, nonempty, object, required, string,
+    BoundaryFailure, BoundaryFailureKind, failure, object, required, shape, string,
 };
 use crate::carrier::Address;
 use openbindings::{ConformantDocument, Document, JsonLimits, JsonRef, JsonValue};
@@ -36,7 +37,11 @@ impl BindingRequest {
         self
     }
     pub(crate) fn admit(&self) -> Result<(), BoundaryFailure> {
-        nonempty(&self.binding, "/binding")
+        if crate::roles::binding_key_allowed(self.binding.is_empty()) {
+            Ok(())
+        } else {
+            Err(shape(CarrierErrorKind::EmptyString("binding"), "/binding"))
+        }
     }
     /// Read the closed wire opening payload and require current OBI conformance.
     /// A well-shaped missing binding key remains an invocation terminal, not an

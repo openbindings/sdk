@@ -4,7 +4,7 @@ use openbindings::{
     Conformance, Document, ExternalSchema, ExternalSchemas, JsonLimits, JsonValue, PreparedSchema,
     ValueOutcome,
 };
-use openbindings_internal_json::decimal::Decimal;
+use exact_json_value::decimal::Decimal;
 use openbindings_json_schema_evaluator::{DefaultEvaluator, DefaultValidator};
 use std::cmp::Ordering;
 

@@ -1,5 +1,5 @@
-// The `./invocation` entry loads no Wasm, so it scans JSON in TypeScript. This holds that scanner
-// to the Rust parser: the same texts admitted, with the same exact text, and refused at the same place.
+// Check the invocation wrapper against the root JSON API over the same Rust engine.
+// Both must preserve exact text and report refusals at the same place.
 //
 // Needs dist with its Wasm (npm run build).
 import test from "node:test";
@@ -35,11 +35,11 @@ function rust(text) {
   return { text: exact, kind, duplicateNames };
 }
 
-/** What the TypeScript scanner says of it, in the same words. */
+/** What the invocation entry reports, in the same words. */
 function script(text) {
   const value = Json.parse(text);
   if (!Json.is(value)) {
-    // Where the scanner stops first does not matter: Rust is never asked about such a text.
+    // Raw unpaired surrogates cannot be represented in Rust text.
     if (!text.isWellFormed()) return { refused: "unpaired-surrogate" };
     const byteOffset = Buffer.byteLength(text.slice(0, value.offset));
     return { refused: value.reason, byteOffset };
@@ -195,4 +195,40 @@ test("scanner and Rust parser agree: generated texts", () => {
   // Edits must leave enough of both answers to compare.
   assert.ok(admitted.length > 1_000, `${admitted.length} admitted`);
   assert.ok(texts.size - admitted.length > 10_000);
+});
+
+test("the first offending code unit wins, including malformed suffixes", () => {
+  assert.deepEqual(Json.parse("!\ud800"), { reason: "syntax", offset: 0 });
+  assert.deepEqual(Json.parse('"😀\ud800"'), {
+    reason: "unpaired-surrogate",
+    offset: 3,
+  });
+  assert.deepEqual(Json.parse('"\u0001\ud800"'), {
+    reason: "syntax",
+    offset: 1,
+  });
+  assert.deepEqual(Json.parse("\udc00"), { reason: "syntax", offset: 0 });
+  const deep = "[".repeat(10001);
+  assert.deepEqual(Json.parse(deep + "\udc00"), {
+    reason: "depth-limit",
+    offset: 10000,
+  });
+  assert.deepEqual(checkJson('{"é":0,"\\u00e9":' + deep, "top"), {
+    reason: "duplicate-member",
+    offset: 7,
+  });
+});
+test("member ranges align after long non-BMP and escaped keys", async () => {
+  const { objectMembers } = await import("../dist/invocation/exact-json.js");
+  const key = "x".repeat(4095) + "😀".repeat(4097) + "\ud800";
+  const result = objectMembers(
+    "{" + JSON.stringify(key) + ':9007199254740993,"😀":-0.00E+40}',
+  );
+  assert.deepEqual(
+    [...result],
+    [
+      [key, "9007199254740993"],
+      ["😀", "-0.00E+40"],
+    ],
+  );
 });

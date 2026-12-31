@@ -2,7 +2,7 @@
 #[path = "resources_retained.rs"]
 mod retained;
 use crate::{document::DocumentInner, schema::references::SchemaSpace, *};
-use openbindings_internal_json::allocation::tree;
+use exact_json_value::allocation::tree;
 use openbindings_internal_schema::preparation::Scratch;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -538,7 +538,7 @@ fn retained_resource(
     control: &dyn openbindings_internal_schema::Control,
     owner_storage: &dyn openbindings_internal_schema::Control,
 ) -> Result<JsonValue, ExternalSchemaError> {
-    use openbindings_internal_json::backend;
+    use exact_json_value::backend;
     if backend::native_selection(value.view()) {
         return detached_resource(value.view(), owners, control, owner_storage);
     }
@@ -582,12 +582,12 @@ fn retained_resource(
 // caller's own. The snapshot has checked that it lies within what was
 // reserved, so the rest is released rather than charged again.
 fn detached_resource(
-    value: openbindings_internal_json::JsonRef<'_>,
+    value: exact_json_value::JsonRef<'_>,
     owners: &mut BTreeSet<usize>,
     control: &dyn openbindings_internal_schema::Control,
     owner_storage: &dyn openbindings_internal_schema::Control,
 ) -> Result<JsonValue, ExternalSchemaError> {
-    use openbindings_internal_json::backend::{self, SnapshotError};
+    use exact_json_value::backend::{self, SnapshotError};
     control
         .charge_work(backend::byte_range(value).len())
         .map_err(registration_failure)?;
@@ -597,7 +597,7 @@ fn detached_resource(
         .charge_allocation(reserved)
         .map_err(registration_failure)?;
     // The selection was admitted with its parent; only storage bounds the copy.
-    let mut admitted = openbindings_internal_json::JsonLimits::default();
+    let mut admitted = exact_json_value::JsonLimits::default();
     admitted.max_bytes = usize::MAX;
     admitted.max_depth = usize::MAX;
     admitted.max_nodes = u32::MAX as usize;

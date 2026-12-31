@@ -1,6 +1,6 @@
 //! On-demand storage walk, compiled as a child of semantic to borrow its fields.
 use super::*;
-use openbindings_internal_json::backend::{hash_bytes, vec_bytes};
+use exact_json_value::backend::{hash_bytes, vec_bytes};
 
 fn arc_bytes<T>(value: &Arc<T>) -> usize {
     size_of_val(&**value) + 2 * size_of::<usize>()

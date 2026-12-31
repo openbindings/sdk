@@ -19,21 +19,23 @@ import {
 import type { ValidationReport, VersionRefusal } from "./document.js";
 import { Managed, freeRaw, handle } from "./ownership.js";
 
+import { observeAbort } from "./abort.js";
+import * as constants from "./discovery-constants.js";
+
 /** Fixed discovery route. */
-export const WELL_KNOWN_PATH = "/.well-known/openbindings";
+export const WELL_KNOWN_PATH = constants.WELL_KNOWN_PATH;
 /** Discovery response media type. */
-export const MEDIA_TYPE = "application/vnd.openbindings+json";
+export const MEDIA_TYPE = constants.MEDIA_TYPE;
 /** Discovery request Accept header. */
-export const ACCEPT = MEDIA_TYPE + ", application/json";
+export const ACCEPT = constants.ACCEPT;
 /** Applied HTTP discovery companion version. */
-export const COMPANION_VERSION = "0.1.0";
+export const COMPANION_VERSION = constants.COMPANION_VERSION;
 /** Applied companion specification revision. */
-export const APPLIED_COMPANION_REVISION =
-  "424df1ab89a2092d27be92c62ec532baa7e278ae";
+export const APPLIED_COMPANION_REVISION = constants.APPLIED_COMPANION_REVISION;
 /** Default decoded discovery-body limit in bytes. */
-export const DEFAULT_MAX_DOCUMENT_BYTES = 1 << 20;
+export const DEFAULT_MAX_DOCUMENT_BYTES = constants.DEFAULT_MAX_DOCUMENT_BYTES;
 /** Maximum number of checked redirects. */
-export const MAX_REDIRECTS = 10;
+export const MAX_REDIRECTS = constants.MAX_REDIRECTS;
 
 /** Construct the fixed discovery URL from an absolute HTTP(S) origin. The origin must be ASCII: a non-ASCII domain name is refused, so pass its IDNA A-label form. Refuses credentials, resource paths, query and fragment; accepts an optional root slash. HTTP requires literal loopback unless allowHttp is true. Does not fetch. */
 export function endpoint(
@@ -156,55 +158,24 @@ const aborted = Symbol("discovery cancelled");
  */
 const hidesRedirects = new WeakSet<object>();
 
-const redirectStatuses = [301, 302, 303, 307, 308];
+type DiscoveryStep =
+  | { action: "body" }
+  | { action: "absent" | "gated" | "http-status" }
+  | { action: "follow"; url: string }
+  | { action: "refuse"; message: string; verified: boolean };
 
-/** HTTPS, or HTTP allowed by the selected policy, without credentials. */
-function admitUrl(url: URL, allowHttp: boolean): boolean {
-  const loopback =
-    url.hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(url.hostname);
-  return (
-    !url.username &&
-    !url.password &&
-    (url.protocol === "https:" ||
-      (url.protocol === "http:" && (allowHttp || loopback)))
-  );
-}
-
-/** Destination admission plus refusal of every HTTPS-to-HTTP hop, as in Rust. */
-function admitRedirect(previous: URL, next: URL, allowHttp: boolean): boolean {
-  return (
-    !(previous.protocol === "https:" && next.protocol === "http:") &&
-    admitUrl(next, allowHttp)
-  );
-}
-
-/** Resolve a visible Location against the dispatched URL; undefined when refused. */
-function redirectTarget(
+// Resolve through the host URL implementation used by Fetch. Rust checks the
+// original Location and the resulting destination before another dispatch.
+function resolveLocation(
   current: string,
   location: string,
-  allowHttp: boolean,
 ): string | undefined {
-  // As portable Rust discovery: printable ASCII without backslashes, then WHATWG resolution.
-  if (!/^[\x21-\x7e]*$/.test(location) || location.includes("\\"))
-    return undefined;
-  let previous: URL, next: URL;
   try {
-    previous = new URL(current);
-    next = new URL(location, previous);
+    const next = new URL(location, current);
+    next.hash = "";
+    return next.href;
   } catch {
     return undefined;
-  }
-  next.hash = "";
-  return admitRedirect(previous, next, allowHttp) ? next.href : undefined;
-}
-
-/** Whether a response URL names the dispatched URL; parses only a differing spelling. */
-function sameUrl(observed: string, dispatched: string): boolean {
-  if (observed === dispatched) return true;
-  try {
-    return new URL(observed).href === new URL(dispatched).href;
-  } catch {
-    return false;
   }
 }
 
@@ -306,6 +277,10 @@ async function retrieve(
   const limit = configured,
     controller = new AbortController(),
     signal = controller.signal,
+    caller = options.signal,
+    // The transport may suppress its public event. Keep one private
+    // wake-up for the entire attempt, including all body reads.
+    waits = new AbortController(),
     deadline = timeout === undefined ? Infinity : performance.now() + timeout;
   if (timeout !== undefined && !Number.isFinite(deadline))
     throw new SdkError(
@@ -319,16 +294,19 @@ async function retrieve(
   const stop = (next: "cancelled" | "timeout") => {
     cause ??= next;
     controller.abort();
+    waits.abort();
   };
   const check = () => {
     if (!cause) {
-      if (options.signal?.aborted)
-        stop(
-          options.signal.reason?.name === "TimeoutError"
-            ? "timeout"
-            : "cancelled",
-        );
-      else if (performance.now() >= deadline) stop("timeout");
+      if (caller?.aborted) {
+        // Abort reasons can be arbitrary JS values, including revoked proxies.
+        // Reading a timeout hint must never prevent cancellation.
+        let timedOut = false;
+        try {
+          timedOut = caller.reason?.name === "TimeoutError";
+        } catch {}
+        stop(timedOut ? "timeout" : "cancelled");
+      } else if (performance.now() >= deadline) stop("timeout");
     }
     return cause !== undefined;
   };
@@ -336,7 +314,7 @@ async function retrieve(
     check();
   };
   if (check()) return cancellation();
-  options.signal?.addEventListener("abort", cancel, { once: true });
+  const detach = caller ? observeAbort(caller, cancel) : undefined;
   const schedule = () => {
     timer = setTimeout(
       () => {
@@ -370,7 +348,7 @@ async function retrieve(
           if (signal.aborted) void response.body?.cancel().catch(() => {});
           return response;
         }),
-        signal,
+        waits.signal,
       );
       response = observed;
       const release = () => void observed.body?.cancel().catch(() => {});
@@ -414,63 +392,42 @@ async function retrieve(
         return policyRefusal(
           "Discovery policy cannot be established for an opaque response.",
         );
-      const location = redirectStatuses.includes(observed.status)
-        ? observed.headers.get("location")
-        : null;
-      if (redirect === "manual") {
-        // The SDK dispatched `current` itself; another observed URL means the host followed unchecked hops.
-        if (
-          observed.redirected ||
-          (observed.url && !sameUrl(observed.url, current))
-        )
-          return policyRefusal(
-            "Transport response URL violates the hop contract or destination policy.",
-          );
-        metadata.finalUrl = current;
-        if (location === null) break;
-        const next = redirectTarget(current, location, allowHttp);
-        if (!next || followed >= MAX_REDIRECTS)
-          return policyRefusal(
-            "Redirect destination or redirect limit refused.",
-          );
-        // No redirect body is an OBI; release it before the next dispatch.
-        release();
-        current = next;
-        followed++;
-        continue;
-      }
-      if (observed.url) {
-        let final: URL;
-        try {
-          final = new URL(observed.url);
-        } catch {
-          return policyRefusal(
-            "Final response URL cannot establish discovery policy.",
-          );
-        }
-        if (!admitRedirect(new URL(requestedUrl), final, allowHttp))
-          return policyRefusal(
-            "Final response URL violates discovery destination or downgrade policy.",
-          );
-      }
-      // A following host follows these redirects, so one still carrying Location was left unfollowed.
-      if (location !== null)
-        return policyRefusal(
-          "Host did not follow the observed redirect Location.",
+      const manual = redirect === "manual";
+      let step: DiscoveryStep;
+      try {
+        const location = observed.headers.get("location") ?? undefined;
+        const resolved =
+          manual && location !== undefined
+            ? resolveLocation(current, location)
+            : undefined;
+        step = decode<DiscoveryStep>(
+          wasmCall(() =>
+            bridge.discoveryStep(
+              current,
+              manual,
+              allowHttp,
+              followed,
+              wellKnown,
+              observed.status,
+              observed.redirected,
+              observed.url || undefined,
+              location,
+              resolved,
+            ),
+          ),
         );
-      break;
-    }
-    if (response.status !== 200) {
-      void response.body?.cancel().catch(() => {});
-      return {
-        status:
-          response.status === 404 && wellKnown
-            ? "absent"
-            : response.status === 401 || response.status === 403
-              ? "gated"
-              : "http-status",
-        metadata,
-      };
+      } catch (error) {
+        release();
+        throw error;
+      }
+      if (manual && (step.action !== "refuse" || step.verified))
+        metadata.finalUrl = current;
+      if (step.action === "refuse") return policyRefusal(step.message);
+      if (step.action === "body") break;
+      release();
+      if (step.action !== "follow") return { status: step.action, metadata };
+      current = step.url;
+      followed++;
     }
     phase = "body";
     const chunks: Uint8Array[] = [];
@@ -479,7 +436,7 @@ async function retrieve(
       reader = response.body.getReader();
       while (true) {
         if (check()) return { ...cancellation(), metadata };
-        const part = await interruptible(reader.read(), signal);
+        const part = await interruptible(reader.read(), waits.signal);
         // F3: successful EOF completes the body before the following stop check.
         if (part.done) break;
         if (check()) return { ...cancellation(), metadata };
@@ -555,7 +512,7 @@ async function retrieve(
     };
   } finally {
     if (timer !== undefined) clearTimeout(timer);
-    options.signal?.removeEventListener("abort", cancel);
+    detach?.();
     if (reader) {
       void reader.cancel().catch(() => {});
       reader.releaseLock();

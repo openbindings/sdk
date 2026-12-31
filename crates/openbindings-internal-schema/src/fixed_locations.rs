@@ -2,8 +2,8 @@
 //! Only documented validator-map, lookup and validity APIs are used. No rejected
 //! instance is converted into a library diagnostic or an owned JSON tree.
 use crate::{JsonKind, JsonRef};
+use exact_json_value::backend::{self, FlatJson};
 use jsonschema::{Validator, ValidatorMap};
-use openbindings_internal_json::backend::{self, FlatJson};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 

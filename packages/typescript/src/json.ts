@@ -20,6 +20,7 @@ import type {
 import { Managed, adopt, handle } from "./ownership.js";
 import type { Raw } from "./ownership.js";
 import { requireReady } from "./runtime.js";
+import { checkRow, editFields, meter, row } from "./budget.js";
 
 /** Exact JSON source: UTF-8 bytes or JavaScript scalar text encoded as UTF-8. Bytes may be a Uint8Array from any realm, such as a worker or a vm context. Text containing literal unpaired UTF-16 units throws a TypeError with code unpaired-surrogate; represent those units using JSON \u escapes or exact bytes. Parsing copies admitted input into immutable storage. Bytes past the byte limit, or text with more UTF-16 units than it, cross into Wasm only as the prefix that establishes the refusal; other oversized text crosses whole, at most three times the limit. */
 export type ExactInput = string | Uint8Array;
@@ -555,19 +556,6 @@ function valueEncoding(): EncodingLimits {
   return { limits: jsonDefaults(), document: false };
 }
 
-// Rust's EditError refusal for an exceeded limit, which a document's edits give
-// whichever route reaches it.
-const EDIT_LIMITS = {
-  "byte-limit": ["byte", "maxBytes"],
-  "node-limit": ["node", "maxNodes"],
-  "depth-limit": ["nesting", "maxDepth"],
-} as const;
-
-function editLimitMessage(code: keyof typeof EDIT_LIMITS): string {
-  const [limit] = EDIT_LIMITS[code];
-  return `document edit refused: the edited document exceeds its ${limit} limit`;
-}
-
 // UTF-8 bytes of well-formed encoder output; a surrogate pair takes four.
 function utf8Length(text: string): number {
   let bytes = text.length;
@@ -594,11 +582,6 @@ export function encodeOrdinary(
   exact?: EditEncoding,
   encoding: EncodingLimits = valueEncoding(),
 ): string {
-  const [maxBytes, maxNodes, maxDepth] = Array.from(encoding.limits) as [
-    number,
-    number,
-    number,
-  ];
   const childPath = (_owner: object, name: string, parent: string) =>
     context ? pointerChild(parent, name) : "";
   function reject(
@@ -611,19 +594,33 @@ export function encodeOrdinary(
     if (limit) throw ordinaryError(new RangeError(message), code);
     throw ordinaryError(new TypeError(message), code);
   }
-  // A limit the encoded value already exceeds. A document's edit refuses as
-  // Rust's edit would. Other values use the ordinary encoding diagnostic.
-  function exceeded(code: keyof typeof EDIT_LIMITS, pointer: string): never {
-    // As in Rust, a document limit is the edited document's, with no part pointer.
-    if (encoding.document) throw new EditError(code, editLimitMessage(code));
-    const setting = EDIT_LIMITS[code][1];
-    const limit = { maxBytes, maxNodes, maxDepth }[setting];
-    const what = {
-      maxBytes: `${limit}-character`,
-      maxNodes: `${limit}-node`,
-      maxDepth: `${limit}-level nesting`,
-    }[setting];
-    reject(code, pointer, `Ordinary value exceeds the ${what} limit.`, true);
+  // Interpret Rust's preflight table at each observation, before materializing
+  // later properties. The document and the batch travel together only once.
+  type Meter = (typeof meter)[keyof typeof meter];
+  const spent = [0, 0, 0];
+  function charge(
+    rule: Meter,
+    amount: number,
+    pointer: string,
+    content: boolean,
+  ) {
+    if (!content) {
+      if (exact && rule.envelope !== null) exact[rule.envelope] += amount;
+      return;
+    }
+    const slot = rule.slot;
+    const total = (rule.accumulate ? spent[slot] : 0) + amount + rule.offset;
+    const limit = encoding.limits[slot];
+    if (total > limit) {
+      if (encoding.document) throw new EditError(rule.code, rule.editMessage);
+      reject(
+        rule.code,
+        pointer,
+        `Ordinary value exceeds the ${limit}-${rule.unit} limit.`,
+        true,
+      );
+    }
+    spent[slot] = total;
   }
   // An edit batch is the envelope around its rows' values; only the values
   // count against the limits, from their own root, as Rust counts the edit.
@@ -652,25 +649,9 @@ export function encodeOrdinary(
     ],
     active = new Set<object>(),
     parts: string[] = [];
-  let size = 0,
-    nodes = 0;
-  const envelope = (bytes: number, count: number) => {
-    if (exact) {
-      exact.envelopeBytes += bytes;
-      exact.envelopeNodes += count;
-    }
-  };
   const add = (s: string, pointer: string, content: boolean) => {
-    if (content) {
-      size += s.length;
-      if (size > maxBytes) exceeded("byte-limit", pointer);
-    } else envelope(utf8Length(s), 0);
+    charge(meter.text, content ? s.length : utf8Length(s), pointer, content);
     parts.push(s);
-  };
-  const counted = (count: number, pointer: string, content: boolean) => {
-    if (!content) return envelope(0, count);
-    nodes += count;
-    if (nodes > maxNodes) exceeded("node-limit", pointer);
   };
   while (jobs.length) {
     const job = jobs.pop()!;
@@ -701,8 +682,8 @@ export function encodeOrdinary(
     }
     const { pointer, content } = job;
     const value =
-      batch && job.depth === 1 ? normalizeEdit(job.value) : job.value;
-    counted(1, pointer, content);
+      batch && job.depth === row.depth ? normalizeEdit(job.value) : job.value;
+    charge(meter.node, 1, pointer, content);
     if (isExact(value)) {
       if (exact) {
         jsonRaw(value); // Check lifecycle before any owner crosses the bridge.
@@ -738,9 +719,7 @@ export function encodeOrdinary(
         pointer,
         "JSON cannot contain undefined, bigint, functions, or symbols.",
       );
-    // A container nests one level below its value's root, the root included.
-    if (content && job.depth - job.base + 1 > maxDepth)
-      exceeded("depth-limit", pointer);
+    charge(meter.container, job.depth - job.base, pointer, content);
     if (active.has(value))
       reject("cyclic-value", pointer, "JSON cannot contain cycles.");
     active.add(value);
@@ -758,7 +737,7 @@ export function encodeOrdinary(
       reject("symbol-key", pointer, "JSON objects cannot contain symbol keys.");
     // Member names are nodes, as Rust counts them. Check before descriptors
     // and child jobs, keeping the same refusal order for object properties.
-    if (!array) counted(keys.length, pointer, content);
+    if (!array) charge(meter.node, keys.length, pointer, content);
     if (array) {
       // Check the whole array's shape first, as before, but without retaining
       // a descriptor, pointer or job for every element.
@@ -808,7 +787,8 @@ export function encodeOrdinary(
             "JSON objects must contain enumerable data properties.",
           );
         // A batch row's value is what the edit writes.
-        const child = content || (batch && job.depth === 1 && key === "value");
+        const child =
+          content || (batch && job.depth === row.depth && key === row.value);
         if (i < entries.length - 1) jobs.push({ text: ",", pointer, content });
         jobs.push({
           value: d.value,
@@ -835,24 +815,14 @@ interface EncodingContext {
 
 function normalizeEdit(value: unknown): unknown {
   const entries = ownEntries(value, "");
-  const fields = Object.fromEntries(entries);
-  const allowed =
-    fields.op === "set"
-      ? ["op", "pointer", "value"]
-      : fields.op === "remove"
-        ? ["op", "pointer"]
-        : undefined;
-  if (!allowed)
-    throw new EditError(
-      "invalid-edits",
-      "Expected an edit op of set or remove.",
-    );
-  if (entries.some(([key]) => !allowed.includes(key)))
-    throw new EditError("invalid-edits", "Unexpected edit member.");
-  if (typeof fields.pointer !== "string")
-    throw new EditError("invalid-pointer", "Edit pointers must be strings.");
-  if (fields.op === "set" && !Object.hasOwn(fields, "value"))
-    throw new EditError("invalid-edits", "Set edits require a value.");
+  const fields = new Map(entries);
+  const refusal = checkRow(
+    fields.get(row.op),
+    entries.some(([key]) => !editFields.includes(key)),
+    typeof fields.get(row.pointer) === "string",
+    fields.has(row.value),
+  );
+  if (refusal) throw new EditError(...refusal);
   return value;
 }
 

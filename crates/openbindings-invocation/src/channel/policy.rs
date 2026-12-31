@@ -26,3 +26,47 @@ pub(crate) fn write(closed: bool, oversized: impl FnOnce() -> bool) -> Write {
         Write::TryQueue
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Output {
+    Wait,
+    Settled,
+    Refuse,
+    Commit,
+}
+
+/// Only a value we can commit needs a queue slot. Ask for credit lazily:
+/// the host can park even a settled send while it releases the active poll.
+pub(crate) fn output(
+    settled: bool,
+    invalid: bool,
+    full: bool,
+    credit: impl FnOnce() -> bool,
+) -> Output {
+    if (!settled && !invalid && full) || !credit() {
+        Output::Wait
+    } else if settled {
+        Output::Settled
+    } else if invalid {
+        Output::Refuse
+    } else {
+        Output::Commit
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Output, output};
+
+    #[test]
+    fn full_queue_spends_no_credit_until_a_handoff_is_possible() {
+        assert_eq!(output(false, false, true, || unreachable!()), Output::Wait);
+        for full in [false, true] {
+            assert_eq!(output(false, true, full, || false), Output::Wait);
+            assert_eq!(output(false, true, full, || true), Output::Refuse);
+            assert_eq!(output(true, true, full, || false), Output::Wait);
+            assert_eq!(output(true, true, full, || true), Output::Settled);
+        }
+        assert_eq!(output(false, false, false, || true), Output::Commit);
+    }
+}

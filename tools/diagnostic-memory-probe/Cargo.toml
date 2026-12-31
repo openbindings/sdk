@@ -12,5 +12,5 @@ publish = false
 openbindings-json-schema-evaluator = { path = "../../crates/openbindings-json-schema-evaluator" }
 openbindings = { path = "../../crates/openbindings" }
 openbindings-internal-schema = { path = "../../crates/openbindings-internal-schema" }
-openbindings-internal-json = { path = "../../crates/openbindings-internal-json" }
+exact-json-value = { path = "../../crates/exact-json-value" }
 serde_json = "1.0.157"

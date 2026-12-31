@@ -41,6 +41,8 @@ test("build record includes nested modules and rejects missing or altered snippe
     "scripts",
     "src/wasm-module.d.ts",
     "src/invocation/routing.ts",
+    "src/budget.ts",
+    "src/discovery-constants.ts",
   ])
     await cp(path.join(packageRoot, name), path.join(fixturePackage, name), {
       recursive: true,
@@ -86,6 +88,20 @@ test("build record includes nested modules and rejects missing or altered snippe
   await writeFile(generator, generatorBytes);
   assert.equal(check().status, 0, "the restored generator is accepted");
 
+  const constants = path.join(fixturePackage, "src/discovery-constants.ts");
+  const policy = await readFile(constants);
+  await writeFile(constants, Buffer.concat([policy, Buffer.from("// drift")]));
+  const changedDiscovery = check();
+  assert.notEqual(changedDiscovery.status, 0);
+  assert.match(changedDiscovery.stderr, /Discovery constants changed/);
+  await writeFile(constants, policy);
+  const admission = path.join(fixturePackage, "src/budget.ts");
+  const saved = await readFile(admission);
+  await writeFile(admission, Buffer.concat([saved, Buffer.from("// drift")]));
+  const mismatch = check();
+  assert.notEqual(mismatch.status, 0);
+  assert.match(mismatch.stderr, /Admission rules changed/);
+  await writeFile(admission, saved);
   const program = path.join(fixturePackage, "src/invocation/routing.ts");
   const original = await readFile(program);
   await writeFile(

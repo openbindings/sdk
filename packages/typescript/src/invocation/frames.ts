@@ -4,6 +4,8 @@
  * interface bytes, context and error data are relayed unchanged.
  */
 import {
+  checkClosed,
+  frameMembers,
   checkJson,
   scanClosedMembers,
   isScanFailure,
@@ -12,6 +14,7 @@ import {
 } from "./exact-json.js";
 import { scannedJson, type Json } from "./json.js";
 import {
+  errorFromMembers,
   Context,
   failure,
   hasLoneSurrogate,
@@ -23,7 +26,10 @@ import type { OutputEvent } from "./channel.js";
 import { admittedSelection, type OperationAddress } from "./operation.js";
 import {
   addressByPresence,
+  adviceRequired,
   operationEnvelope,
+  type FrameShape,
+  frameFailure,
   inputFrames,
   outputFrames,
 } from "./routing.js";
@@ -88,17 +94,17 @@ export function encodeOutputFrame(
   }
 }
 
-function frameKind(
+function frameShape(
   members: Map<string, string>,
-  shapes: ReadonlyMap<string, readonly string[]>,
-): string | undefined {
+  shapes: ReadonlyMap<string, FrameShape>,
+): { kind: string; payload?: string } | undefined {
   const kind = nonemptyString(members.get("kind"));
   if (kind === undefined) return undefined;
-  const allowed = shapes.get(kind);
-  if (allowed === undefined) return undefined;
+  const shape = shapes.get(kind);
+  if (shape === undefined) return undefined;
   for (const name of members.keys())
-    if (!allowed.includes(name)) return undefined;
-  return kind;
+    if (!shape.allowed.includes(name)) return undefined;
+  return { kind, payload: shape.payload };
 }
 
 function nonemptyString(raw: string | undefined): string | undefined {
@@ -109,9 +115,9 @@ function nonemptyString(raw: string | undefined): string | undefined {
 
 /** A local limit leaves the rest of the frame unexamined. */
 export function frameError(finding: BoundaryFailure): InvocationError {
-  return finding.kind === "frame-resource-limit"
-    ? InvocationError.executionFailed()
-    : InvocationError.frameProtocol();
+  return InvocationError.of(
+    frameFailure[Number(finding.kind === "frame-resource-limit")],
+  );
 }
 
 /**
@@ -125,34 +131,36 @@ export function decodeOutputFrame(
   | { readonly binding: string | undefined; readonly event: OutputEvent }
   | BoundaryFailure {
   if (typeof text !== "string") return failure("frame-protocol");
-  const members = objectMembers(text, "none", ["error"]);
-  if (isScanFailure(members))
+  const fields = frameMembers(text, "error");
+  if (isScanFailure(fields))
     return failure(
-      members.reason === "depth-limit"
+      fields.reason === "depth-limit"
         ? "frame-resource-limit"
         : "frame-protocol",
     );
-  const kind = frameKind(members, outputFrames);
-  if (kind === undefined) return failure("frame-protocol", "/kind");
+  const members = fields.outer;
+  const shape = frameShape(members, outputFrames);
+  if (!shape) return failure("frame-protocol", "/kind");
   let binding: string | undefined;
   if (members.has("binding")) {
     binding = nonemptyString(members.get("binding"));
     if (binding === undefined) return failure("frame-protocol", "/binding");
   }
+  // The binding check precedes payload admission, even for a frame
+  // missing both. The Rust descriptor names the required payload.
+  const { kind, payload } = shape;
+  const value = payload === undefined ? undefined : members.get(payload);
+  if (payload !== undefined && value === undefined)
+    return failure("frame-protocol", "/" + payload);
   switch (kind) {
-    case "output": {
-      const value = members.get("value");
-      if (value === undefined) return failure("frame-protocol", "/value");
-      return { binding, event: { kind: "output", value: scannedJson(value) } };
-    }
+    case "output":
+      return { binding, event: { kind: "output", value: scannedJson(value!) } };
     case "input_closed":
       return { binding, event: { kind: "input-closed" } };
     case "complete":
       return { binding, event: { kind: "complete" } };
     case "error": {
-      const raw = members.get("error");
-      const error =
-        raw === undefined ? undefined : InvocationError.fromText(raw);
+      const error = errorFromMembers(fields.child);
       if (!(error instanceof InvocationError))
         return failure("frame-protocol", "/error");
       return { binding, event: { kind: "error", error } };
@@ -174,6 +182,12 @@ export function decodeOpenInput(text: string): OpenInput | BoundaryFailure {
     return failure("frame-resource-limit");
   if (!members || isScanFailure(members))
     return failure("frame-protocol", "/input");
+  return openFromMembers(members);
+}
+
+function openFromMembers(
+  members: Map<string, string>,
+): OpenInput | BoundaryFailure {
   const interfaceText = members.get("interface");
   if (interfaceText === undefined || kindOf(interfaceText) !== "object")
     return failure("frame-protocol", "/input/interface");
@@ -243,28 +257,29 @@ export function decodeOpenInput(text: string): OpenInput | BoundaryFailure {
 /** The frame and its open input are envelopes: interface, context and input values keep the whole MAX_DEPTH. */
 export function decodeInputFrame(text: string): InputFrame | BoundaryFailure {
   if (typeof text !== "string") return failure("frame-protocol");
-  const members = objectMembers(text, "none", ["input"]);
-  if (isScanFailure(members))
+  const fields = frameMembers(text, "input");
+  if (isScanFailure(fields))
     return failure(
-      members.reason === "depth-limit"
+      fields.reason === "depth-limit"
         ? "frame-resource-limit"
         : "frame-protocol",
     );
-  const kind = frameKind(members, inputFrames);
+  const members = fields.outer;
+  const shape = frameShape(members, inputFrames);
+  if (!shape) return failure("frame-protocol", "/kind");
+  const { kind, payload } = shape;
+  const value = payload === undefined ? undefined : members.get(payload);
+  if (payload !== undefined && value === undefined)
+    return failure("frame-protocol", "/" + payload);
   if (kind === "open") {
-    const input = members.get("input");
+    const input = checkClosed(fields.child, operationEnvelope);
     if (input === undefined) return failure("frame-protocol", "/input");
-    const decoded = decodeOpenInput(input);
+    const decoded = openFromMembers(input);
     return isBoundaryFailure(decoded)
       ? decoded
       : { kind: "open", input: decoded };
   }
-  if (kind === "input") {
-    const value = members.get("value");
-    return value === undefined
-      ? failure("frame-protocol", "/value")
-      : { kind: "input", value: scannedJson(value) };
-  }
+  if (kind === "input") return { kind: "input", value: scannedJson(value!) };
   if (kind === "close") return { kind: "close" };
   return failure("frame-protocol", "/kind");
 }
@@ -281,10 +296,11 @@ export function decodePreflightResult(
   if (typeof text !== "string") return failure("invalid-carrier");
   const members = objectMembers(text);
   if (isScanFailure(members)) return failure("invalid-carrier");
+  for (const name of adviceRequired)
+    if (!members.has(name)) return failure("invalid-carrier");
   const binding = nonemptyString(members.get("binding"));
-  const challenge = members.get("challenge");
-  if (binding === undefined || challenge === undefined)
-    return failure("invalid-carrier");
+  if (binding === undefined) return failure("invalid-carrier");
+  const challenge = members.get("challenge")!;
   return {
     binding,
     challenge: kindOf(challenge) === "null" ? null : scannedJson(challenge),

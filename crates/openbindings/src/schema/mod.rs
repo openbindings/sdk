@@ -81,7 +81,7 @@ impl Schema {
     pub fn location(&self) -> SchemaOrigin {
         SchemaOrigin::new(
             None,
-            openbindings_internal_json::backend::exact_pointer(self.value.view()),
+            exact_json_value::backend::exact_pointer(self.value.view()),
         )
     }
     /// Prepare with a concrete evaluator, explicit immutable external inputs,

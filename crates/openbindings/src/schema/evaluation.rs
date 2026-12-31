@@ -900,21 +900,30 @@ impl<V: SchemaValidator> PreparedSchema<V> {
         requested: Detail,
         control: &dyn WorkControl,
     ) -> ValueOutcome {
-        if let Err(detail) = control.check() {
-            let detail = detail.into();
-            return ValueOutcome::NoVerdict { detail };
-        }
-        if value.has_duplicate_names() {
-            return ValueOutcome::NoVerdict {
-                detail: NoVerdict::new(
-                    NoVerdictReason::UnsupportedCapability,
-                    "duplicate-instance-members",
-                    "a value with repeated JSON member names has no unambiguous interpretation",
-                ),
-            };
+        if let Some(outcome) = value_precheck(value, control) {
+            return outcome;
         }
         self.validator.evaluate(value, requested, control)
     }
+}
+
+/// Shared with isolated evaluator workers before any user code receives data.
+#[doc(hidden)]
+pub fn value_precheck(value: &JsonValue, control: &dyn WorkControl) -> Option<ValueOutcome> {
+    if let Err(cancelled) = control.check() {
+        return Some(ValueOutcome::NoVerdict {
+            detail: cancelled.into(),
+        });
+    }
+    value
+        .has_duplicate_names()
+        .then(|| ValueOutcome::NoVerdict {
+            detail: NoVerdict::new(
+                NoVerdictReason::UnsupportedCapability,
+                "duplicate-instance-members",
+                "a value with repeated JSON member names has no unambiguous interpretation",
+            ),
+        })
 }
 
 impl std::fmt::Debug for ValueProblemDetails {

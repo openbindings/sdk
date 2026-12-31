@@ -2,8 +2,8 @@
 //! detection still uses occurrence identity: descending to an equal child is
 //! consumption, but equal JSON values give the same predicate the same input.
 use super::{Graph, NoVerdict, storage};
+use exact_json_value::{backend, decimal::Decimal};
 use openbindings::{JsonKind, JsonRef};
-use openbindings_internal_json::{backend, decimal::Decimal};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, HashMap},

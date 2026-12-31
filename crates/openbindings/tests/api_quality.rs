@@ -750,7 +750,7 @@ fn nested_exact_values_preserve_tokens_units_and_conversion_limits() {
         Some(true)
     );
     // Root + two names + tail + the complete embedded subtree.
-    let nodes = 4 + openbindings_internal_json::backend::node_count(envelope.payload.view());
+    let nodes = 4 + exact_json_value::backend::node_count(envelope.payload.view());
     let mut limits = JsonLimits::default();
     limits.max_bytes = value.encoded_len();
     limits.max_nodes = nodes;

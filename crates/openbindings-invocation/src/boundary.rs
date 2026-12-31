@@ -141,16 +141,6 @@ pub(crate) fn string<'a>(
         )
     })
 }
-pub(crate) fn nonempty(value: &str, path: &'static str) -> Result<(), BoundaryFailure> {
-    if value.is_empty() {
-        Err(shape(
-            CarrierErrorKind::EmptyString(path.trim_start_matches('/')),
-            path,
-        ))
-    } else {
-        Ok(())
-    }
-}
 pub(crate) fn encode<T: Serialize>(
     value: &T,
     limits: JsonLimits,

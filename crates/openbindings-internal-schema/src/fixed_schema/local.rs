@@ -4,7 +4,7 @@
 //! The complete localized-resource snapshot and read-shape controls bind this
 //! table to those validators. This table does not apply to actual custom metas.
 use crate::{Control, Failure, FailureReason, JsonKind, JsonRef, dialect::Dialect};
-use openbindings_internal_json::backend::byte_range;
+use exact_json_value::backend::byte_range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Children {

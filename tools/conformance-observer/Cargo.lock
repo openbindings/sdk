@@ -490,14 +490,14 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 name = "openbindings"
 version = "0.2.0-alpha.1"
 dependencies = [
- "openbindings-internal-json",
+ "exact-json-value",
  "openbindings-internal-schema",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "openbindings-internal-json"
+name = "exact-json-value"
 version = "0.2.0-alpha.1"
 dependencies = [
  "base64 0.23.1",
@@ -516,7 +516,7 @@ version = "0.2.0-alpha.1"
 dependencies = [
  "fluent-uri",
  "jsonschema",
- "openbindings-internal-json",
+ "exact-json-value",
  "serde",
  "serde_json",
 ]
@@ -527,7 +527,7 @@ version = "0.2.0-alpha.1"
 dependencies = [
  "jsonschema",
  "openbindings",
- "openbindings-internal-json",
+ "exact-json-value",
  "openbindings-internal-schema",
  "regex",
  "regex-automata",

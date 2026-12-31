@@ -1,7 +1,7 @@
 #![doc = include_str!("../README.md")]
 // A method that returns `Self` is a builder step; dropping its result loses the change.
 #![warn(clippy::return_self_not_must_use)]
-pub use openbindings_internal_json::{JsonKind, JsonRef, JsonValue};
+pub use exact_json_value::{JsonKind, JsonRef, JsonValue};
 pub mod dialect;
 pub mod fixed_locations;
 pub mod fixed_schema;
@@ -41,7 +41,7 @@ pub(crate) fn member_name(name: JsonRef<'_>) -> Option<&str> {
 pub struct Location {
     pub resource: Option<String>,
     /// Exact, from the resource's (or the document's) root.
-    pub pointer: openbindings_internal_json::Pointer,
+    pub pointer: exact_json_value::Pointer,
 }
 impl std::fmt::Debug for Location {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -83,7 +83,7 @@ impl RawDocument {
     pub fn schemas_checked(&self) -> bool {
         self.index.schemas_checked()
     }
-    pub fn parse(text: impl AsRef<str>) -> Result<Self, openbindings_internal_json::InputError> {
+    pub fn parse(text: impl AsRef<str>) -> Result<Self, exact_json_value::InputError> {
         Ok(Self::new(JsonValue::parse(text.as_ref())?))
     }
     pub fn value(&self) -> &JsonValue {

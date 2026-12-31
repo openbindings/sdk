@@ -32,6 +32,14 @@ impl Refusal {
     }
 }
 
+/// Selection errors belong to the operation invoker even if a provider
+/// returns one after it has accepted the binding.
+pub(crate) fn provider_refusal(code: &str) -> Option<Refusal> {
+    crate::roles::SELECTION_ERRORS
+        .contains(&code)
+        .then_some(Refusal::ReservedProviderCode)
+}
+
 /// Priority of competing terminal facts. Hosts measure error size and
 /// supply the committed output history at the point of settlement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

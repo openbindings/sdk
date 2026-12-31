@@ -3,11 +3,11 @@
  * transparent delegation. A Workers `fetch` handler or WebSocket listener
  * adapts its connection to FrameServerEnd and calls `serveOperationInvoker`.
  */
+import { observeAbort } from "../abort.js";
 import {
   Invocation,
   invocationLimits,
   limitOverrides,
-  observeAbort,
   type InvocationLimits,
   type OutputEvent,
 } from "./channel.js";
@@ -32,6 +32,11 @@ import {
   type OpenInput,
 } from "./frames.js";
 import { utf8Exceeds } from "./json.js";
+import {
+  inputDisposition,
+  openingFailure,
+  replaceTerminal,
+} from "./routing.js";
 import {
   admitRequest,
   snapshotPreflight,
@@ -191,18 +196,24 @@ export async function serveOperationInvoker(
     }
     if (first === undefined || gone()) return;
     // The open frame carries the whole interface, which no invocation limit bounds.
-    const frame = decodeInputFrame(first);
+    let frame;
+    try {
+      frame = decodeInputFrame(first);
+    } catch {
+      // The local engine failed before the request could be admitted.
+      return await refuse(InvocationError.of(openingFailure.host));
+    }
     if (isBoundaryFailure(frame)) return await refuse(frameError(frame));
     if (frame.kind !== "open")
-      return await refuse(InvocationError.frameProtocol());
+      return await refuse(InvocationError.of(openingFailure.invalid));
     // Unreadable host configuration is this host's failure, not the peer's.
     if (config === undefined)
-      return await refuse(InvocationError.executionFailed());
+      return await refuse(InvocationError.of(openingFailure.host));
     const admittedRequest = request(frame.input, config.admit);
     if (admittedRequest === undefined)
-      return await refuse(InvocationError.executionFailed());
+      return await refuse(InvocationError.of(openingFailure.host));
     if (isBoundaryFailure(admittedRequest))
-      return await refuse(InvocationError.frameProtocol());
+      return await refuse(InvocationError.of(openingFailure.invalid));
     if (gone()) return;
     const invokeOptions =
       config.limits === undefined
@@ -212,7 +223,7 @@ export async function serveOperationInvoker(
     // The open frame decoded and its document was admitted, so a refusal is this host's
     // (its limits or invoker), not evidence that the peer broke the frame contract.
     if (call === "refused" || call === undefined)
-      return await refuse(InvocationError.executionFailed());
+      return await refuse(InvocationError.of(openingFailure.host));
     // An invalid value here was already refused by the invoker's admission above.
     const maxValueBytes = config.limits?.maxValueBytes;
     await relay(
@@ -249,6 +260,14 @@ async function relay(
     replacement = error;
     call.control.cancel();
   };
+  // The Rust table decides what a read means before and after either
+  // side closes input. This adapter owns the read, wake-up and stop.
+  const discard = (issue: keyof typeof inputDisposition): boolean => {
+    const action = inputDisposition[issue][Number(call.input.isClosed)];
+    if (action === "Discard") return true;
+    if (action !== "Stop") fail(InvocationError.of(action));
+    return false;
+  };
   const inbound = async (): Promise<void> => {
     for (;;) {
       let text: string | undefined;
@@ -257,7 +276,8 @@ async function relay(
       } catch {
         if (lost.aborted) return call.control.cancel();
         // A read failure on a live exchange indicates transport loss.
-        return fail(InvocationError.transportClosed());
+        discard("ReadFailed");
+        return;
       }
       // After settlement no further frame is acted on, and reading stops.
       if (call.control.outcome() !== undefined) return;
@@ -265,7 +285,7 @@ async function relay(
       if (text === undefined) {
         // Undefined is no evidence that the caller finished: a dead peer's connection can end like a finished
         // one, and a carrier that saw the caller finish returned a close frame. After either closure it says nothing.
-        if (!call.input.isClosed) fail(InvocationError.transportClosed());
+        discard("End");
         return;
       }
       if (
@@ -274,20 +294,34 @@ async function relay(
         utf8Exceeds(text, maxFrame)
       ) {
         // Refused unparsed. After either closure it could only be late input, which is dropped.
-        if (call.input.isClosed) continue;
-        return fail(InvocationError.executionFailed());
+        if (discard("OverLimit")) continue;
+        return;
       }
       const next = decodeInputFrame(text);
       // After either closure, a text the frame scanner refuses as a whole is dropped, as a late value is.
-      if (isBoundaryFailure(next) && next.pointer === "" && call.input.isClosed)
-        continue;
-      if (isBoundaryFailure(next)) return fail(frameError(next));
-      if (next.kind === "open") return fail(InvocationError.frameProtocol());
+      if (isBoundaryFailure(next)) {
+        if (
+          discard(
+            next.pointer !== ""
+              ? "BadMember"
+              : next.kind === "frame-resource-limit"
+                ? "OverLimit"
+                : "BadText",
+          )
+        )
+          continue;
+        return;
+      }
+      if (next.kind === "open") {
+        discard("SecondOpen");
+        return;
+      }
       if (next.kind === "close") {
         call.input.close();
       } else if ((await call.input.send(next.value)) === "too-large") {
         // No frame refuses one value, and dropping it would hide the loss: fail the attempt (serving policy).
-        return fail(InvocationError.executionFailed());
+        discard("ValueTooLarge");
+        return;
       }
       // A value after either closure is discarded, and that is not an error (binding-invoker).
     }
@@ -302,10 +336,12 @@ async function relay(
       if (lost.aborted) return;
       const next = await call.output.next();
       if (next === undefined) return;
-      const event =
-        replacement !== undefined && terminal(next.event)
-          ? { kind: "error" as const, error: replacement }
-          : next.event;
+      const event = replaceTerminal(
+        replacement !== undefined,
+        terminal(next.event),
+      )
+        ? { kind: "error" as const, error: replacement! }
+        : next.event;
       if (
         (await write(encodeOutputFrame(event, next.binding))) === "closed" ||
         terminal(event)
@@ -331,13 +367,18 @@ export function servePreflight(
   return async (input, signal) => {
     const protocol = {
       kind: "error",
-      text: InvocationError.frameProtocol().toText(),
+      text: InvocationError.of(openingFailure.invalid).toText(),
     } as const;
     const failed = {
       kind: "error",
-      text: InvocationError.executionFailed().toText(),
+      text: InvocationError.of(openingFailure.host).toText(),
     } as const;
-    const open = decodeOpenInput(input);
+    let open;
+    try {
+      open = decodeOpenInput(input);
+    } catch {
+      return failed;
+    }
     if (isBoundaryFailure(open))
       return { kind: "error", text: frameError(open).toText() };
     if (config === undefined) return failed;

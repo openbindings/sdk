@@ -83,7 +83,7 @@ pub(crate) fn resolve_identifier(parent: Option<&str>, reference: &str) -> Optio
 impl Supplied {
     // Source arenas are counted by the enclosing owner, once per arena.
     pub fn retained_bytes(&self) -> usize {
-        use openbindings_internal_json::backend::{btree_bytes, vec_bytes};
+        use exact_json_value::backend::{btree_bytes, vec_bytes};
         let policy = &self.policy;
         let protected_nodes = if policy.protected.is_empty() {
             0
@@ -322,7 +322,7 @@ impl InputPolicy {
         node: usize,
         control: &dyn Control,
     ) -> Result<(), Failure> {
-        use openbindings_internal_json::allocation::tree;
+        use exact_json_value::allocation::tree;
         if !self.names.contains_key(name) {
             control.charge_allocation(
                 tree(

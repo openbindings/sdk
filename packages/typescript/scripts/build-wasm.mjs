@@ -1,3 +1,4 @@
+import { format } from "prettier";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
@@ -27,33 +28,39 @@ const target = path.resolve(
   process.env.CARGO_TARGET_DIR ?? "target",
 );
 // Check the native selection program before building any guest. The invocation
-// entry itself must remain usable in hosts without a WebAssembly runtime.
+// entry shares the initialized SDK engine for exact JSON.
 const scratch = path.join(target, "debug");
 await mkdir(scratch, { recursive: true });
+const generatedHashes = {};
 const generator = await mkdtemp(path.join(scratch, "routing-"));
-const executable = path.join(
-  generator,
-  process.platform === "win32" ? "emit.exe" : "emit",
-);
-let routing;
 try {
-  execFileSync(
-    process.env.RUSTC ?? "rustc",
-    ["--edition", "2024", "tools/emit-routing.rs", "-o", executable],
-    { cwd: repository, stdio: "inherit" },
-  );
-  routing = execFileSync(executable, [], { cwd: repository });
+  for (const [name, output] of [
+    ["routing", "src/invocation/routing.ts"],
+    ["budget", "src/budget.ts"],
+    ["discovery", "src/discovery-constants.ts"],
+  ]) {
+    const emitter = "tools/emit-" + name + ".rs";
+    const executable = path.join(
+      generator,
+      name + (process.platform === "win32" ? ".exe" : ""),
+    );
+    execFileSync(
+      process.env.RUSTC ?? "rustc",
+      ["--edition", "2024", emitter, "-o", executable],
+      { cwd: repository, stdio: "inherit" },
+    );
+    const raw = execFileSync(executable, [], {
+      cwd: repository,
+      encoding: "utf8",
+    });
+    const generated = Buffer.from(await format(raw, { parser: "typescript" }));
+    generatedHashes[name] = sha256(generated);
+    if (!generated.equals(await readFile(path.join(packageRoot, output))))
+      throw new Error("Stale " + output + ". Regenerate with " + emitter + ".");
+  }
 } finally {
   await rm(generator, { recursive: true, force: true });
 }
-if (
-  !routing.equals(
-    await readFile(path.join(packageRoot, "src/invocation/routing.ts")),
-  )
-)
-  throw new Error(
-    "Stale invocation routing. Regenerate src/invocation/routing.ts with tools/emit-routing.rs.",
-  );
 // The module embeds the source path of every panic location it can report.
 // Cargo passes workspace sources as relative paths, but registry sources live
 // under the builder's Cargo home. Map each builder-specific directory to a fixed
@@ -219,7 +226,9 @@ const checkout = existsSync(path.join(repository, ".git"));
 const info = {
   format: "openbindings.wasm-build@1",
   rustSource: after,
-  routingSha256: sha256(routing),
+  routingSha256: generatedHashes.routing,
+  budgetSha256: generatedHashes.budget,
+  discoverySha256: generatedHashes.discovery,
   commit: checkout
     ? execFileSync("git", ["rev-parse", "HEAD"], {
         cwd: repository,

@@ -18,7 +18,9 @@ for the reason it names and not because admission is missing.
 
 ## Commands
 
-Run these from `packages/typescript/` after `npm run build`:
+Run these from `packages/typescript/` after `npm run build:wasm` and
+`npm run build`. Each test host initializes the SDK for invocation JSON.
+The suite and TCP runner load fixtures that parse JSON only after initialization.
 
 | Purpose                                            | Command                                              |
 | -------------------------------------------------- | ---------------------------------------------------- |
@@ -68,7 +70,7 @@ The package README's "Invocation candidate" section states the
 responsibilities these tests assume: the proof establishes conformance of the
 text only; the host proves the peer's text again in `admit`, bounds it and owns
 what `admit` creates; neither invoker validates values against schemas. The
-frame scanner (`exact-json.ts`) is private and checks JSON shape only.
+frame scanner (`exact-json.ts`) is a private wrapper over the Rust JSON parser.
 Acceptance (`"accepted"`, `RemoteInputEvidence.written`) is not delivery.
 JavaScript has no drop, so a test that starts an attempt must read it to its
 terminal, abandon or cancel it, and a serving exchange ends only by its
@@ -88,15 +90,17 @@ a test-only pause deadline. No shipped carrier exists, and no WebSocket,
 
 - **Browser:** serve `packages/typescript/` over HTTP with any static server,
   then open `/test/invocation/harness/browser.html` (`?filter=text` selects
-  cases). The results go to `#results`, and its `data-status` ends as
+  cases). Keep `dist/wasm/` available for the SDK's module-relative fetch.
+  The results go to `#results`, and its `data-status` ends as
   `passed` or `failed`.
 - **Dedicated Worker:** load `harness/browser.js` as a module worker and call
   `runInBrowser(filter)`. It runs automatically only when a `document`
   exists.
 - **Cloudflare Workers / workerd:** use `harness/worker.ts` as the module
-  entry (wrangler bundles from the sources, and relative dist paths still
-  resolve). You can also use the emitted `harness/worker.js` together with
-  every module it imports. Use `GET /?filter=text&text` for a text report.
+  entry. Bundle `@openbindings/sdk/core.wasm` as a compiled module using the
+  `CompiledWasm` rule in [the example configuration](../../examples/wrangler.jsonc).
+  The suite initializes the SDK inside the request before loading fixtures.
+  Use `GET /?filter=text&text` for a text report.
 - **Cleanup:** delete the emitted `*.js` files under `test/invocation/test`
   and `test/invocation/harness`. No hand-written `.js` lives there.
 

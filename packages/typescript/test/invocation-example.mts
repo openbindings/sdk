@@ -19,6 +19,8 @@ import {
   type OperationInvoker,
 } from "@openbindings/sdk/invocation";
 
+await initialize();
+
 const KIND = "example.echo@1";
 const DOCUMENT = `{
   "openbindings": "0.2.0",
@@ -158,7 +160,6 @@ async function call(
 }
 
 async function example() {
-  await initialize();
   const view = viewOf(DOCUMENT);
   if (view === undefined) throw new Error("not conformant");
   // An alias, routed by kind: "echo.mine" is the only binding `echo` can act on.

@@ -36,7 +36,7 @@ there is no requirement that every implementation release original arenas during
 preparation. Preparation failure is separate from each value's satisfies, fails,
 undefined or no-verdict outcome. `Detail::Explain` requests bounded diagnostics.
 
-`openbindings-internal-json` implements exact storage and numeric operations.
+`exact-json-value` implements exact storage and numeric operations.
 `openbindings-internal-schema` supports fixed normative document checks and original
 schema interpretation. These private implementation packages do not create new
 public document concepts. Fixed document checks are available without an optional
@@ -124,13 +124,14 @@ discovery. There is no second JavaScript schema engine or compatibility barrel.
 Initialization is explicit and asynchronous; CPU calls are synchronous. Workers
 provide interruption for bulk work. workerd initialization occurs in an active
 request and can then be reused. The Rust interface companions are not exposed
-through the bridge. TypeScript has invocation in the separate entry
-`./invocation`, which loads no Wasm, and has no kind description or source
-pulling. Rules that both languages apply there, such as selection, error codes,
+through the bridge. TypeScript provides invocation in the separate entry
+`./invocation`. Kind description and source pulling remain Rust APIs. Invocation
+shares the Rust JSON parser and initialized Wasm instance with the root
+entry. Rules that both languages apply there, such as selection, error codes,
 limits and what closing input does, are Rust functions. `tools/emit-routing.rs`
-evaluates them into `routing.ts`. Queues, promises, cancellation signals and the
-JSON scanner of that entry are TypeScript. A test compares the scanner with the
-Rust parser. Serving calls to a peer and delegating them, over frames, exist only
+evaluates them into `routing.ts`. Queues, promises and cancellation signals
+are TypeScript. A test compares the invocation wrapper with the root JSON API
+for exact text and error locations. Serving calls to a peer and delegating them, over frames, exist only
 in TypeScript, because Rust has no carrier for frames yet. When it has one, the
 rules that both languages then need move to Rust too. External source/archive consumers and actual host
 probes qualify their stated scope; fixture bridges are not new public SDK APIs.

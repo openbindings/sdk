@@ -1,5 +1,5 @@
 //! Single-thread fixed-check and full-document allocation qualification.
-use openbindings_internal_json::{JsonValue, backend};
+use exact_json_value::{JsonValue, backend};
 use openbindings_internal_schema::fixed_schema;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};

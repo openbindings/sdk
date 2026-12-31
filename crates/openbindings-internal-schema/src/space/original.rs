@@ -333,7 +333,7 @@ impl SchemaSpace {
             };
         }
         // Parsing the pointer is distinct from not finding its target.
-        let pointer: openbindings_internal_json::Pointer = decoded
+        let pointer: exact_json_value::Pointer = decoded
             .parse()
             .map_err(|_| QueryFailure::MalformedReference)?;
         let (root, source) = match resource.root {
@@ -367,7 +367,7 @@ impl SchemaSpace {
     pub fn subschema_query(
         &self,
         holder: usize,
-        pointer: &openbindings_internal_json::Pointer,
+        pointer: &exact_json_value::Pointer,
     ) -> Result<usize, QueryFailure> {
         let node = self.node(holder);
         self.query_pointer(node.value.view(), self.source(node.source), pointer)
@@ -376,7 +376,7 @@ impl SchemaSpace {
         &self,
         root: JsonRef<'_>,
         source: &Source,
-        pointer: &openbindings_internal_json::Pointer,
+        pointer: &exact_json_value::Pointer,
     ) -> Result<usize, QueryFailure> {
         let mut value = root;
         let units: Vec<u16> = pointer.utf16_units().collect();
@@ -389,7 +389,7 @@ impl SchemaSpace {
                 let mut path = Vec::with_capacity(token.len() + 1);
                 path.push(u16::from(b'/'));
                 path.extend_from_slice(token);
-                let part = openbindings_internal_json::Pointer::from_utf16(&path)
+                let part = exact_json_value::Pointer::from_utf16(&path)
                     .expect("one validated pointer token");
                 value = value.at_pointer(&part).ok_or(QueryFailure::MissingTarget)?;
             }

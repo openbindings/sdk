@@ -3,11 +3,11 @@
 //! projected schema structure crosses the dependency's recursive serde boundary.
 use crate::compiled::pattern::{Allowance, Charge, Given, Memory, Unsupported};
 use crate::compiled::{Limits, no_verdict};
+use exact_json_value::backend::{self, FlatJson, View};
+use exact_json_value::numeric;
 use jsonschema::json::{JsonNumber, Node};
 use jsonschema::{Keyword, ValidationError, ValidationOptions};
 use openbindings::*;
-use openbindings_internal_json::backend::{self, FlatJson, View};
-use openbindings_internal_json::numeric;
 use openbindings_internal_schema::{Definition, Field, Schema};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -260,10 +260,8 @@ impl<'i> Keyword<'i, FlatJson> for Pattern {
             return true;
         }
         // A spent allowance stops the pass, which then has no verdict.
-        if openbindings_internal_json::work::counting()
-            && !openbindings_internal_json::work::charge(
-                usize::try_from(units).unwrap_or(usize::MAX),
-            )
+        if exact_json_value::work::counting()
+            && !exact_json_value::work::charge(usize::try_from(units).unwrap_or(usize::MAX))
         {
             return true;
         }
@@ -428,7 +426,7 @@ impl Operands {
         Ok(match (role, field) {
             (Role::Number, Field::Copied(value)) => self.number(key, &value.text()),
             (Role::Size, Field::Copied(value)) => Value::from(
-                openbindings_internal_json::decimal::Decimal::parse(&value.text())
+                exact_json_value::decimal::Decimal::parse(&value.text())
                     .nonnegative_integer_u64_saturating()
                     .expect("admitted size operand"),
             ),
@@ -705,7 +703,7 @@ fn direct(value: JsonRef<'_>) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openbindings_internal_json::NativeBuilder;
+    use exact_json_value::NativeBuilder;
     fn built(build: impl FnOnce(&mut NativeBuilder)) -> JsonValue {
         let mut builder = NativeBuilder::new(Default::default());
         build(&mut builder);

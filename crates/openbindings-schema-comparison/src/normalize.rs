@@ -6,8 +6,8 @@ use crate::{
     reference::Resources,
     value::{self, Name, Object, Value},
 };
+use exact_json_value::backend;
 use openbindings::{JsonKind, JsonRef, JsonValue};
-use openbindings_internal_json::backend;
 use openbindings_internal_schema::uri;
 use std::{collections::BTreeMap, sync::Arc};
 

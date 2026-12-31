@@ -1,7 +1,7 @@
 //! Exact values export their JSON only when serialized: parsed selections
 //! borrow their authored spelling, native values own a fresh export, and
 //! serializing either never leaves a cached representation behind.
-use openbindings_internal_json::{JsonLimits, JsonValue, ValueConversionErrorKind};
+use exact_json_value::{JsonLimits, JsonValue, ValueConversionErrorKind};
 use serde::Serialize;
 use std::{borrow::Cow, collections::BTreeMap, fmt::Debug};
 

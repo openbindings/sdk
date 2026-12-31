@@ -45,7 +45,7 @@ pub fn measure(
             && let Some(id) = value.get("$id")
         {
             control.charge_work(
-                openbindings_internal_json::backend::byte_range(id)
+                exact_json_value::backend::byte_range(id)
                     .len()
                     .saturating_add(1),
             )?;
@@ -102,7 +102,7 @@ fn reserve_base(
     bases: &mut HashMap<u32, Option<usize>>,
     control: &dyn Control,
 ) -> Result<(), Failure> {
-    use openbindings_internal_json::backend::hash_bytes;
+    use exact_json_value::backend::hash_bytes;
     if bases.len() == bases.capacity() {
         let previous = hash_bytes(bases);
         let buckets = if bases.capacity() == 0 {

@@ -1,6 +1,7 @@
 //! Immutable exact document snapshots and retained conformance evidence.
 use crate::{conformance::effective, schema::inventory::SchemaIndex, *};
-use openbindings_internal_json::backend;
+use exact_json_value::backend;
+mod constraint;
 mod edit;
 pub(crate) mod index;
 mod model;

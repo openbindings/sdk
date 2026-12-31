@@ -1,7 +1,15 @@
-# OpenBindings internal json
+# Exact JSON values
 
-Stores exact JSON values and source evidence shared by the SDK. Applications
-use the types re-exported by `openbindings`, including `JsonValue` and `JsonRef`.
+This private Rust library owns immutable JSON values, checked byte offsets,
+numeric tokens, member order and duplicate names. It requires no document
+model, invoker or application runtime. Callers may parse and borrow a value
+directly. The SDK re-exports these same types without conversion.
+
+```rust
+use exact_json_value::JsonValue;
+let n = JsonValue::parse("18446744073709551617").unwrap();
+assert_eq!(n.text(), "18446744073709551617");
+```
 
 `Pointer::to_exact_json()` exports an exact JSON string token, escaping unpaired
 UTF-16 units. Parse that text as exact JSON and use the string's `utf16_units()`
@@ -22,8 +30,5 @@ For newline-delimited JSON or MCP over stdio, find the protocol delimiter and
 parse the complete message once. The host owns separators and I/O. Prefix calls
 validate only the value and constant lookahead.
 
-This package is a delivery dependency, not a supported extension API. It is
-unpublished and requires Rust 1.88. Start with the
-[SDK guide](https://github.com/openbindings/sdk) for a working application example.
-Implementation and dependency contracts are in the
-[maintainer guide](https://github.com/openbindings/sdk/blob/main/docs/maintainers.md).
+Rust 1.88 or newer. Private implementation dependency with no independent
+publication or compatibility commitment.

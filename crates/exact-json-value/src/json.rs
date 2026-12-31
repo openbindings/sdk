@@ -188,7 +188,7 @@ impl std::error::Error for JsonPrefixError {
 /// JSON has exactly these six kinds, so this closed partition may be
 /// exhaustively matched:
 /// ```
-/// # use openbindings_internal_json as openbindings;
+/// # use exact_json_value as openbindings;
 /// use openbindings::JsonKind;
 /// fn container(kind: JsonKind) -> bool {
 ///     match kind {
@@ -311,7 +311,7 @@ impl PartialEq<&str> for JsonStringRef<'_> {
 /// value, so, unlike the SDK's other output records, this one stays exhaustive:
 /// a pattern may name both fields without `..`.
 /// ```
-/// # use openbindings_internal_json as openbindings;
+/// # use exact_json_value as openbindings;
 /// use openbindings::{JsonMember, JsonValue};
 /// let object = JsonValue::parse(r#"{"id":7}"#).unwrap();
 /// for JsonMember { name, value } in object.view().members().unwrap() {
@@ -398,7 +398,7 @@ impl JsonValue {
     /// invalid immediately.
     ///
     /// ```
-    /// # use openbindings_internal_json as openbindings;
+    /// # use exact_json_value as openbindings;
     /// use openbindings::{JsonLimits, JsonPrefixError, JsonValue};
     /// assert_eq!(JsonValue::parse_prefix(b"12").unwrap_err(), JsonPrefixError::Incomplete);
     /// // At known EOF, use whole-text admission for an incomplete remainder.
@@ -454,7 +454,7 @@ impl JsonValue {
     ///
     /// The original snapshot cannot be mutated through the returned bytes.
     /// ```compile_fail,E0594
-    /// # use openbindings_internal_json as openbindings;
+    /// # use exact_json_value as openbindings;
     /// let value = openbindings::JsonValue::parse("7").unwrap();
     /// value.bytes()[0] = b'8';
     /// ```
@@ -468,7 +468,7 @@ impl JsonValue {
     /// no source: this is its whole root's [`JsonRef::export_json`], even when
     /// this value is a retained subtree.
     /// ```
-    /// # use openbindings_internal_json as openbindings;
+    /// # use exact_json_value as openbindings;
     /// use std::borrow::Cow;
     /// let value = openbindings::JsonValue::parse(" [1, 2]\n").unwrap();
     /// assert!(matches!(value.original_source(), Cow::Borrowed(b" [1, 2]\n")));
@@ -600,7 +600,7 @@ impl<'a> JsonRef<'a> {
     /// value borrows exactly its token from the source, excluding surrounding
     /// whitespace but keeping any within it; a native value's text is owned.
     /// ```
-    /// # use openbindings_internal_json as openbindings;
+    /// # use exact_json_value as openbindings;
     /// use std::borrow::Cow;
     /// let value = openbindings::JsonValue::parse(r#" {"a": [1.50, "A"]} "#).unwrap();
     /// let a = value.at("/a").unwrap();

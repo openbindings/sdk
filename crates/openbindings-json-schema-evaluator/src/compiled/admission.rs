@@ -72,7 +72,7 @@ impl ScalarLiterals {
             features.integer |= integer;
             weight += usize::from(integer);
         }
-        for keyword in openbindings_internal_json::numeric::KEYWORDS {
+        for keyword in exact_json_value::numeric::KEYWORDS {
             if let Some(bound) = profile.get(value, keyword).and_then(|v| v.number_text()) {
                 self.needs_allocation = true;
                 features.scratch = true;

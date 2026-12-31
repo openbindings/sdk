@@ -8,8 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / 'crates/openbindings-schema-evaluator-test-support/fixtures/alignment.json'
 DECLARATIONS = [
     ('crates/openbindings/src/version.rs', 'APPLIED_SPEC_REVISION', 'spec_revision'),
-    ('crates/openbindings-http-discovery/src/lib.rs', 'APPLIED_COMPANION_REVISION', 'spec_revision'),
-    ('packages/typescript/src/http-discovery.ts', 'APPLIED_COMPANION_REVISION', 'spec_revision'),
+    ('crates/openbindings-http-discovery/src/constants.rs', 'APPLIED_COMPANION_REVISION', 'spec_revision'),
+    ('packages/typescript/src/discovery-constants.ts', 'APPLIED_COMPANION_REVISION', 'spec_revision'),
     *[(f'crates/openbindings-{role}/src/lib.rs', 'APPLIED_INTERFACE_REVISION', 'interfaces_revision')
       for role in ['context', 'invocation', 'kind-description', 'source-pull', 'schema-comparison']],
 ]

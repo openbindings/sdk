@@ -11,7 +11,10 @@ import {
 } from "@openbindings/sdk/invocation";
 
 // example:start
+import { initialize } from "@openbindings/sdk";
 import { serveOperationInvoker } from "@openbindings/sdk/invocation";
+
+await initialize();
 
 /** Serve one exchange. Abort `stop` when the caller cancels and can still read the answer. */
 export function serveUntilStopped(invoker, end, options, stop) {
@@ -122,4 +125,34 @@ test("a stop while the server is delivering an input is answered ERR_CANCELLED",
 test("a stop after the call completed changes nothing", async () => {
   const { written } = await serve(async () => COMPLETE, [OPEN], { written: 1 });
   assert.deepEqual(written, ['{"kind":"complete","binding":"run.b"}']);
+});
+
+test("first refusal survives later input failures at the serving host", async () => {
+  const deep = "[".repeat(10001);
+  for (const [text, code] of [
+    [
+      '{"kind":"input","k\\u0069nd":"input","value":' + deep,
+      "ERR_FRAME_PROTOCOL",
+    ],
+    ['{"kind":"input","value":' + deep + "\ud800", "ERR_EXECUTION_FAILED"],
+  ]) {
+    const written = [];
+    await serveOperationInvoker(
+      {},
+      {
+        read: async () => text,
+        write: async (frame) => {
+          written.push(frame);
+          return "accepted";
+        },
+        signal: new AbortController().signal,
+        end() {},
+      },
+      { admit },
+    );
+    assert.deepEqual(
+      written.map((f) => JSON.parse(f).error.code),
+      [code],
+    );
+  }
 });

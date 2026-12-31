@@ -7,7 +7,11 @@ import type {
   SchemaQuery,
 } from "./evaluator-contract.js";
 import type { PreparationLimits } from "./schema.js";
-import { preparationFailure, valueOutcome } from "./evaluator-answer.js";
+import {
+  prepareChecks,
+  preparationFailure,
+  valueOutcome,
+} from "./evaluator-answer.js";
 
 export type NodeDescriptor = Pick<
   EvaluatorSchemaNode,
@@ -18,6 +22,7 @@ type WorkerCall =
   | {
       id: number;
       module: string;
+      engine: WebAssembly.Module;
       root: NodeDescriptor;
       limits: PreparationLimits;
     }
@@ -80,6 +85,9 @@ function serve(port: MessagePort) {
   async function call(data: WorkerCall) {
     try {
       if ("module" in data) {
+        // One instance per isolated worker. Validation is still within the
+        // session deadline, without a new fetch or compilation.
+        await prepareChecks(data.engine);
         const module: SchemaEvaluator = await import(data.module);
         const result = await module.prepare(
           wrap(data.root),

@@ -315,6 +315,55 @@ test("checked hops follow the five redirect statuses with relative Locations", a
   upgraded.document.dispose();
 });
 
+test("Fetch retains WHATWG spelling and the original discovery target after a redirect", async () => {
+  const initial = "https://example.test/.well-known/openbindings";
+  const target = "https://example.test/document%ZZ";
+  for (const [status, originOutcome, documentOutcome] of [
+    [404, "absent", "http-status"],
+    [401, "gated", "gated"],
+    [403, "gated", "gated"],
+    [500, "http-status", "http-status"],
+  ]) {
+    const { calls, fetch } = transport({
+      [initial]: () => redirectTo("/document%ZZ#ignored"),
+      [target]: () => new Response("do not validate", { status }),
+    });
+    const origin = await discovery.discover("https://example.test", { fetch });
+    const document = await discovery.fetchDocument(initial, { fetch });
+    assert.equal(origin.status, originOutcome);
+    assert.equal(document.status, documentOutcome);
+    for (const result of [origin, document]) {
+      assert.equal(result.metadata.finalUrl, target);
+      assert.equal(result.metadata.status, status);
+      assert.equal(result.body, undefined);
+    }
+    assert.deepEqual(
+      calls.map((call) => call.url),
+      [initial, target, initial, target],
+    );
+  }
+});
+
+test("visible response URL is checked before a second hop or body assessment", async () => {
+  const initial = "https://example.test/.well-known/openbindings";
+  const alternate = "https://other.test/changed";
+  for (const [reported, expected] of [
+    ["HTTPS://EXAMPLE.TEST:443/.well-known/openbindings", initial],
+    [alternate, alternate],
+  ]) {
+    const { calls, fetch } = transport({
+      [initial]: () =>
+        responseUrl(redirectTo("http://127.0.0.1/unsafe"), reported),
+    });
+    const result = await discovery.discover("https://example.test", { fetch });
+    assert.equal(result.status, "transport-error");
+    assert.equal(result.error.kind, "redirect-policy");
+    assert.equal(result.metadata.finalUrl, expected);
+    assert.equal(result.body, undefined);
+    assert.equal(calls.length, 1);
+  }
+});
+
 // every refused Location is a policy refusal before anything is dispatched to it.
 test("refused redirect destinations are never dispatched", async () => {
   for (const [origin, location] of [
@@ -360,6 +409,7 @@ test("refused redirect destinations are never dispatched", async () => {
 
 // the eleventh redirect is refused and its destination is never dispatched.
 test("checked hops stop at ten redirects", async () => {
+  assert.equal(discovery.MAX_REDIRECTS, 10);
   for (const hops of [10, 11]) {
     const routes = {
       "https://example.test/.well-known/openbindings": () => redirectTo("/1"),
@@ -956,4 +1006,38 @@ test("allowHttp leaves host network refusals observable", async () => {
   });
   assert.equal(result.status, "transport-error");
   assert.equal(result.error.kind, "network");
+});
+
+test("a stopped caller or transport event cannot strand discovery", async () => {
+  const suppress = (event) => event.stopImmediatePropagation();
+  for (const layer of ["caller", "transport", "both"]) {
+    const control = new AbortController();
+    if (layer !== "transport")
+      control.signal.addEventListener("abort", suppress);
+    const stalled = Promise.withResolvers();
+    let request;
+    let calls = 0;
+    const pending = discovery.discover("http://127.0.0.1", {
+      signal: control.signal,
+      fetch: async (_url, { signal }) => {
+        calls++;
+        request = signal;
+        if (layer !== "caller") signal.addEventListener("abort", suppress);
+        return stalled.promise;
+      },
+    });
+    control.abort();
+    try {
+      const outcome = await Promise.race([
+        pending.then((result) => result.status),
+        new Promise((resolve) => setImmediate(() => resolve("pending"))),
+      ]);
+      assert.equal(outcome, "cancelled", layer);
+      assert.equal(request.aborted, true);
+      assert.equal(calls, 1);
+    } finally {
+      stalled.resolve(new Response(text));
+      await pending;
+    }
+  }
 });

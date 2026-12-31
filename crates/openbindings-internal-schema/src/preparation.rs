@@ -97,7 +97,7 @@ impl<'a> Attempt<'a> {
             allocation_spent: AtomicBool::new(false),
         };
         let result = match maximum_work.into() {
-            Some(maximum) => openbindings_internal_json::work::scope(maximum, || prepare(&attempt)),
+            Some(maximum) => exact_json_value::work::scope(maximum, || prepare(&attempt)),
             None => Ok(prepare(&attempt)),
         };
         // Cancellation remains cancellation; an exhausted work/allocation
@@ -134,7 +134,7 @@ impl Control for Attempt<'_> {
         if self.allocation_is_exhausted() {
             return Err(exceeded("preparation-sdk-reservation-bytes"));
         }
-        if !openbindings_internal_json::work::charge(units) {
+        if !exact_json_value::work::charge(units) {
             return Err(exceeded("preparation-sdk-work-units"));
         }
         Ok(())
@@ -246,7 +246,7 @@ impl Control for Scratch<'_> {
 /// failing the attempt, when it would exceed what the attempt has left. Its
 /// reservations are the attempt's while it runs. A refused reservation marks
 /// only this trial; [`Self::abandon`] releases what it holds. Work exhaustion
-/// is the separate concern of `openbindings_internal_json::work::trial`.
+/// is the separate concern of `exact_json_value::work::trial`.
 pub struct Trial<'a> {
     control: &'a dyn Control,
     allocated: AtomicUsize,
@@ -337,7 +337,7 @@ impl Drop for Attempt<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openbindings_internal_json::work;
+    use exact_json_value::work;
 
     #[test]
     fn backend_and_explicit_work_share_one_nonrenewable_allowance() {

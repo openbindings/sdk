@@ -18,7 +18,7 @@ from consumer_qualification import verify_resolution
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "examples/source-pull-consumer"
 LOCAL = [
-    "crates/openbindings", "crates/openbindings-internal-json",
+    "crates/openbindings", "crates/exact-json-value",
     "crates/openbindings-internal-cancellation", "crates/openbindings-internal-schema",
     "crates/openbindings-context", "crates/openbindings-schema-comparison",
     "crates/openbindings-kind-description",

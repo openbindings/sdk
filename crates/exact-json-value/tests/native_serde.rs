@@ -2,7 +2,7 @@
 //! objects spelling serde_json's private protocol names, and derived newtypes.
 //! Each probe collects every failing case before asserting, so one run reports
 //! the whole prior behavior. Fixtures are synthetic; messages show only them.
-use openbindings_internal_json::{JsonValue, ValueConversionError};
+use exact_json_value::{JsonValue, ValueConversionError};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::value::RawValue;
 use std::{collections::BTreeMap, fmt};

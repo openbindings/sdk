@@ -12,7 +12,7 @@
 //! octets. Inputs given to [`native`] are valid, so it unwraps; only the depth
 //! refusals use [`try_native`]. The constructor admits at most
 //! [`NATIVE_MAX_DEPTH`] containers, counting the root.
-use openbindings_internal_json::{
+use exact_json_value::{
     InputErrorKind, JsonLimits, JsonValue, ValueConversionError, ValueConversionErrorKind,
 };
 use serde::{Serialize, Serializer};

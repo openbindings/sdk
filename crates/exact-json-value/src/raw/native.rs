@@ -272,6 +272,8 @@ impl Builder {
             open: NO_PARENT,
             state: 0,
             depth: 0,
+            envelopes: None,
+            exempt: 0,
             pending: Vec::new(),
             limits: Limits::default(),
         };
@@ -316,6 +318,8 @@ impl Builder {
                     open: self.open,
                     state: 0,
                     depth: 1,
+                    envelopes: None,
+                    exempt: 0,
                     pending: std::mem::take(&mut self.pending),
                     limits: Limits::default(),
                 };
@@ -352,6 +356,8 @@ impl Builder {
             open: self.open,
             state: 0,
             depth: 0,
+            envelopes: None,
+            exempt: 0,
             pending: self.pending,
             limits: Limits::default(),
         };

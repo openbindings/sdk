@@ -53,7 +53,7 @@ Call and await `initialize()` before using the SDK. In Node ESM it reads the
 installed package's Wasm asset independently of the working directory. Browser
 modules load the asset relative to the package module. Hosts with compiled Wasm
 imports pass a `WebAssembly.Module` to `initialize(module)`. Choose
-`@openbindings/sdk/core.wasm` for document operations and custom evaluation, or
+`@openbindings/sdk/core.wasm` for documents, invocation and custom evaluation, or
 `@openbindings/sdk/openbindings.wasm` for the default evaluator. Each SDK instance uses one asset.
 
 Preserve the generated JavaScript module layout under `dist/wasm`, including
@@ -177,8 +177,8 @@ unchanged.
 1,000,000 nodes and 10,000 container levels by default. Pass
 `{ limits: { maxBytes, maxNodes, maxDepth } }` to admit larger or smaller input,
 as Rust's `JsonLimits` does; unspecified entries keep those defaults.
-`Json.parse` of `./invocation` is separate: it bounds only the depth, at the same
-10,000 levels, and has no byte or node limit, so bound untrusted text before it.
+`Json.parse` of `./invocation` uses the same parser with a depth limit of
+10,000 levels and no byte or node limit. Bound untrusted text before parsing.
 Past the depth cap, `validateDocument` is undetermined with `depth-limit`;
 raise `maxDepth` to validate deeper documents. Validation memory
 grows with the document, so raise them only where the process has the memory.
@@ -563,6 +563,11 @@ package; nothing here describes a released API. Its values are `Invocation`,
 walks through real use with a tested example, which is
 [invocation-example.mts](../packages/typescript/test/invocation-example.mts).
 
+Before using invocation, await `initialize()` from `@openbindings/sdk`
+once in each realm, including on a peer that only handles frames. The
+document and invocation entries share the initialized Wasm instance.
+See [Initialization](#initialization) for asset selection and recovery.
+
 ### Proof and view
 
 `interfaceView(proof)` takes a live `ConformantDocument` and returns a frozen
@@ -677,11 +682,11 @@ is reset.
 
 ### Frame scanner and limits
 
-Frames, `Json`, `Context` and error texts are checked by a private exact-JSON
-scanner in plain JavaScript. It checks syntax, nesting up to 10,000 containers,
-raw lone surrogates and repeated member names where refused, keeps exact
-slices and is not exported. It is not a document validator and proves nothing
-about conformance or schemas. `invocationLimits` defaults to one queued input,
+Frames, `Json`, `Context` and error texts pass through a private wrapper
+around the SDK's Rust JSON parser. The checks cover syntax, nesting up to
+10,000 containers, raw lone surrogates and repeated member names where
+refused. They preserve exact slices. Document conformance and schema checks
+remain separate. `invocationLimits` defaults to one queued input,
 four queued outputs, no per-value cap and 64 KiB errors. Without
 `maxValueBytes`, only the carrier bounds an output frame, and the open frame,
 which carries the whole interface, is bounded by no invocation limit: the

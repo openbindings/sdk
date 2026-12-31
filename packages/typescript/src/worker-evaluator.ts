@@ -1,4 +1,6 @@
 /** Application-supplied evaluators run separately from the caller's event loop. */
+import { observeAbort } from "./abort.js";
+import { initializedModule } from "./runtime.js";
 import type { WasmSchemaNode } from "./wasm/core/openbindings_wasm.js";
 import type { NodeDescriptor } from "./evaluator-worker.js";
 import type { ExactInput, JsonInput } from "./json.js";
@@ -222,6 +224,7 @@ class Session {
       const id = this.next++;
       const deadline = performance.now() + this.timeout;
       const abort = () => this.close("cancelled", id);
+      let detach: (() => void) | undefined;
       const timer = setTimeout(
         () => this.close("limit-exceeded", id),
         this.timeout,
@@ -232,13 +235,20 @@ class Session {
           return;
         }
         clearTimeout(timer);
-        signal?.removeEventListener("abort", abort);
+        detach?.();
         this.pending.delete(id);
         resolve(reply);
         if (this.closeWhenIdle && !this.pending.size) this.close();
       });
-      signal?.addEventListener("abort", abort, { once: true });
       try {
+        if (signal) {
+          detach = observeAbort(signal, abort);
+          // A synchronous notice can close this call during registration.
+          if (this.stopped) {
+            detach();
+            return;
+          }
+        }
         this.channel.port1.postMessage({ ...message, id });
       } catch {
         this.close("implementation");
@@ -375,18 +385,9 @@ export class WorkerPreparedSchema {
     detail: "outcome" | "explain",
   ): Promise<ValueOutcome> {
     const session = this.active();
-    if (isAborted(signal)) return cancelledValue();
-    if (value.metadata.duplicateNames)
-      return {
-        status: "no-verdict",
-        detail: {
-          reason: "unsupported-capability",
-          code: "duplicate-instance-members",
-          message:
-            "a value with repeated JSON member names has no unambiguous interpretation",
-          location: null,
-        },
-      };
+    const cancelled = isAborted(signal);
+    const stopped = wasmCall(() => jsonRaw(value).valuePrecheck(cancelled));
+    if (stopped !== undefined) return decode<ValueOutcome>(stopped);
     const reply = await session.call({ value: value.text, detail }, signal);
     return typeof reply === "string"
       ? declined(reply)
@@ -438,7 +439,10 @@ async function prepareWorker(
     environment.dispose();
     return { status: "refused", failure: refused("implementation") };
   }
-  const attempt = session.call({ module, root: descriptor, limits }, signal);
+  const attempt = session.call(
+    { module, root: descriptor, limits, engine: initializedModule() },
+    signal,
+  );
   void session.start();
   const reply = await attempt;
   if (typeof reply !== "string" && "ready" in reply)

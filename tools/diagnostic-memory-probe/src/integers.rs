@@ -1,6 +1,6 @@
 //! The selected exact-integer branch performs no heap allocation.
 use super::*;
-use openbindings_internal_json::{
+use exact_json_value::{
     decimal::Decimal,
     numeric::{Bound, KEYWORDS},
 };

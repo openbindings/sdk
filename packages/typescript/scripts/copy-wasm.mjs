@@ -24,6 +24,22 @@ try {
     throw new Error(
       "Invocation routing changed. Run npm run build:wasm before building this package.",
     );
+  if (
+    info.budgetSha256 !==
+    sha256(await readFile(new URL("../src/budget.ts", import.meta.url)))
+  )
+    throw new Error(
+      "Admission rules changed. Run npm run build:wasm before building this package.",
+    );
+  if (
+    info.discoverySha256 !==
+    sha256(
+      await readFile(new URL("../src/discovery-constants.ts", import.meta.url)),
+    )
+  )
+    throw new Error(
+      "Discovery constants changed. Run npm run build:wasm before building this package.",
+    );
   for (const [name, hash] of Object.entries(info.artifacts))
     if (
       sha256(

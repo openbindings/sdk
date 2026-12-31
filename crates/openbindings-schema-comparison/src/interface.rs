@@ -263,8 +263,8 @@ pub fn check_interface_with_control(
             crate::ComparisonSide::Provided,
         ),
     ] {
-        if openbindings_internal_json::backend::occurrence(root.view())
-            != openbindings_internal_json::backend::occurrence(context.document().view())
+        if exact_json_value::backend::occurrence(root.view())
+            != exact_json_value::backend::occurrence(context.document().view())
         {
             return Err(ComparisonFailure::from(FailureKind::ContextMismatch).with_side(side));
         }

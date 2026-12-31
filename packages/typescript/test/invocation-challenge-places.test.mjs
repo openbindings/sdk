@@ -1,15 +1,18 @@
 // Where a refused context challenge is wrong. A Rust test reads the same table.
 //
-// Needs dist (npm run build), and no Wasm.
+// Needs dist with its Wasm (npm run build).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { initialize } from "../dist/index.js";
 import {
   ContextChallenge,
   InvocationError,
   Json,
   isBoundaryFailure,
 } from "../dist/invocation.js";
+
+await initialize();
 
 const { cases } = JSON.parse(
   readFileSync(

@@ -1,7 +1,7 @@
 //! Ordered membership and collision verification over borrowed exact JSON.
 use super::{Graph, NoVerdict, storage, value_predicates};
+use exact_json_value::{backend, decimal::Decimal};
 use openbindings::{JsonKind, JsonRef};
-use openbindings_internal_json::{backend, decimal::Decimal};
 use std::cmp::Ordering;
 use storage::Ledger;
 

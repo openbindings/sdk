@@ -405,12 +405,12 @@ impl Dependency {
     pub fn accepts_kind(&self, kind: &str) -> bool {
         // Equality only: a byte-backed kind streams its Base64 rather than
         // encoding a string that `kinds` would hand to the caller.
-        self.value().get("kinds").is_none_or(|kinds| {
+        super::constraint::accepts(self.value().get("kinds").map(|kinds| {
             kinds
                 .elements()
                 .expect("conformant string array")
                 .any(|name| name.as_string().expect("conformant kind").eq_str(kind))
-        })
+        }))
     }
 }
 impl Example {

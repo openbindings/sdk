@@ -265,8 +265,8 @@ impl Programs {
                 0
             } else {
                 let n = sources.len();
-                openbindings_internal_json::allocation::tree(n + 1, 32, 24)
-                    - openbindings_internal_json::allocation::tree(n, 32, 24)
+                exact_json_value::allocation::tree(n + 1, 32, 24)
+                    - exact_json_value::allocation::tree(n, 32, 24)
             }
         };
         control.charge_allocation(tree_bytes)?;
@@ -517,8 +517,8 @@ impl Programs {
                 0
             } else {
                 let n = forms.len();
-                openbindings_internal_json::allocation::tree(n + 1, 16, 24)
-                    - openbindings_internal_json::allocation::tree(n, 16, 24)
+                exact_json_value::allocation::tree(n + 1, 16, 24)
+                    - exact_json_value::allocation::tree(n, 16, 24)
             }
         };
         control.charge_allocation(tree_bytes)?;

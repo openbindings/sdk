@@ -1,10 +1,12 @@
-// The SDK document adapter against the real core, through the built public entries only.
+// The SDK document adapter against the real core, through the built entries.
+// The fault-injection test also targets the exact storage handle directly.
 //
 // Needs dist (npm run build:wasm && npm run build). The in-memory frame exchange below
 // is a synthetic test carrier; the package ships none.
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as sdk from "../dist/index.js";
+import { jsonRaw } from "../dist/json.js";
 import { liveStorageOwners } from "../dist/testing.js";
 
 await sdk.initialize();
@@ -622,14 +624,13 @@ test("failures release every acquired owner and leave the caller's proof alive",
             const result = value.apply(target, args);
             if (!(result instanceof sdk.ExactJson)) return result;
             acquired.push(result);
-            if (point !== "text") return result;
-            return new Proxy(result, {
-              get(owner, member) {
-                if (member === "text") throw boom();
-                const field = Reflect.get(owner, member, owner);
-                return typeof field === "function" ? field.bind(owner) : field;
-              },
-            });
+            // The adapter checks depth and reads text from the same
+            // registered handle. Inject the failure at that boundary.
+            if (point === "text")
+              jsonRaw(result).text = () => {
+                throw boom();
+              };
+            return result;
           };
         },
       });
@@ -847,4 +848,29 @@ test("a proof that needs registered resources is portable only to a host holding
   assert.deepEqual(other.outputs, ['{"mode":1.50}', "1"]);
   assert.notEqual(other.outputs[1], textOf(view.binding("b").sourceData));
   assert.equal(liveStorageOwners(), baseline);
+});
+
+test("a shadowed JS getter cannot replace proof data after admission", () => {
+  const proof = pinned(MAIN);
+  try {
+    const real = proof.bindingData.bind(proof);
+    proof.bindingData = (key) => {
+      const owner = real(key);
+      if (owner)
+        Object.defineProperty(owner, "text", {
+          get() {
+            throw Error("shadowed");
+          },
+        });
+      return owner;
+    };
+    const view = interfaceView(proof);
+    assert.ok(
+      proof
+        .bindings()
+        .some(({ key }) => view.binding(key)?.data?.text === Z_DATA),
+    );
+  } finally {
+    proof.dispose();
+  }
 });
