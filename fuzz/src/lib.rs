@@ -1,10 +1,10 @@
 //! Shared target bodies for libFuzzer and the stable seed replay.
 #![forbid(unsafe_code)]
+use exact_json_value::decimal::Decimal;
 use openbindings::{
     Conformance, Document, ExternalSchema, ExternalSchemas, JsonLimits, JsonValue, PreparedSchema,
     ValueOutcome,
 };
-use exact_json_value::decimal::Decimal;
 use openbindings_json_schema_evaluator::{DefaultEvaluator, DefaultValidator};
 use std::cmp::Ordering;
 
