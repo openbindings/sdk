@@ -1,15 +1,18 @@
 // Writes while the input queue is full. The Rust channel tests run the same table.
 //
-// Needs dist (npm run build), and no Wasm.
+// Needs dist with its Wasm (npm run build).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { initialize } from "../dist/index.js";
 import {
   COMPLETE,
   Invocation,
   Json,
   invocationLimits,
 } from "../dist/invocation.js";
+
+await initialize();
 
 const { cases } = JSON.parse(
   readFileSync(

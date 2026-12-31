@@ -1,4 +1,11 @@
-import { checkJson, kindOf, closedMembers } from "./exact-json.js";
+import {
+  objectMembers,
+  isScanFailure,
+  checkClosed,
+  checkJson,
+  kindOf,
+  closedMembers,
+} from "./exact-json.js";
 import { Json, scannedJson } from "./json.js";
 import {
   candidatesMember,
@@ -106,8 +113,8 @@ export class ContextChallenge {
   /**
    * Admit a closed object with a nonempty string `message` and an object
    * `schema` and no other member. Anything else is an `invalid-carrier`
-   * BoundaryFailure, whose pointer starts at the challenge. It never throws
-   * and never evaluates the schema.
+   * BoundaryFailure, whose pointer starts at the challenge. It never evaluates the schema.
+   * SDK initialization and engine failures still throw.
    */
   static parse(value: Json): ContextChallenge | BoundaryFailure {
     if (!Json.is(value)) return failure("invalid-carrier", "");
@@ -219,16 +226,8 @@ export class InvocationError {
 
   /** Read a closed `{code, data?}` object without collapsing duplicate members; `data` keeps the whole MAX_DEPTH. */
   static fromText(text: string): InvocationError | BoundaryFailure {
-    const members = closedMembers(text, errorEnvelope);
-    if (!members) return failure("invalid-carrier", "");
-    const code = members.get("code");
-    if (code === undefined || kindOf(code) !== "string")
-      return failure("invalid-carrier", "/code");
-    const data = members.get("data");
-    return InvocationError.create(
-      JSON.parse(code) as string,
-      data === undefined ? undefined : scannedJson(data),
-    );
+    const members = objectMembers(text);
+    return errorFromMembers(isScanFailure(members) ? undefined : members);
   }
 
   /**
@@ -334,4 +333,20 @@ export class SettledError extends Error {
     this.name = "SettledError";
     this.error = error;
   }
+}
+
+/** @internal Only receive exact slices projected by the Rust scanner. */
+export function errorFromMembers(
+  fields: Map<string, string> | undefined,
+): InvocationError | BoundaryFailure {
+  const members = checkClosed(fields, errorEnvelope);
+  if (!members) return failure("invalid-carrier", "");
+  const code = members.get("code");
+  if (code === undefined || kindOf(code) !== "string")
+    return failure("invalid-carrier", "/code");
+  const data = members.get("data");
+  return InvocationError.create(
+    JSON.parse(code) as string,
+    data === undefined ? undefined : scannedJson(data),
+  );
 }

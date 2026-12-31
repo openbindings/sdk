@@ -285,21 +285,34 @@ impl ConformantDocument {
     }
 }
 
+// The Wasm adapter applies the same whole-set preflight to lengths before
+// transferring a resource. Registration still checks the bytes it receives.
+#[doc(hidden)]
+pub mod supply {
+    pub fn start(count: usize, max_resources: usize, max_bytes: usize) -> Option<usize> {
+        (count <= max_resources).then_some(max_bytes)
+    }
+
+    pub fn charge(remaining: usize, bytes: usize) -> Option<usize> {
+        remaining.checked_sub(bytes)
+    }
+}
+
 impl NativeResources {
     fn preflight(self, limits: Limits) -> Self {
         if let Self::Supplied(items) = &self {
-            if items.len() > limits.max_resources {
+            let Some(mut remaining) =
+                supply::start(items.len(), limits.max_resources, limits.max_resource_bytes)
+            else {
                 return Self::Limited;
-            }
-            let mut remaining = limits.max_resource_bytes;
+            };
             for item in items {
                 let bytes = match item {
                     NativeResource::Present { bytes, .. } => bytes.len(),
                     NativeResource::Absent { .. } => 0,
                 };
-                let Some(left) = remaining
-                    .checked_sub(item.uri().len())
-                    .and_then(|n| n.checked_sub(bytes))
+                let Some(left) = supply::charge(remaining, item.uri().len())
+                    .and_then(|n| supply::charge(n, bytes))
                 else {
                     return Self::Limited;
                 };

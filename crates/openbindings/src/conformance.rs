@@ -5,7 +5,7 @@ use crate::{
     schema::inventory::{self, DIALECT, SameDocument},
     *,
 };
-use openbindings_internal_json::backend;
+use exact_json_value::backend;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashMap},

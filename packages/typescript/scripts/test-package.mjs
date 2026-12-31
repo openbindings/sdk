@@ -1,3 +1,4 @@
+import ts from "typescript";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -253,15 +254,15 @@ try {
     .map((name) => readFileSync(join(installed, "dist", name), "utf8"))
     .join("\n");
   assert(!readdirSync(join(installed, "dist")).includes("internal.js"));
-  // Pure forwarding must load neither the Wasm runtime nor any dependency:
-  // every static or dynamic import reachable from the entry is a package file.
-  const specifiers = /\b(?:from|import)\s*\(?\s*["']([^"']+)["']/g;
+  // Invocation must reach the shared runtime through package-local modules.
   const invocationGraph = new Set();
   const visit = (file) => {
     if (invocationGraph.has(file)) return;
     invocationGraph.add(file);
+    if (file.startsWith(join(installed, "dist/wasm") + sep)) return;
     const text = readFileSync(file, "utf8");
-    for (const [, specifier] of text.matchAll(specifiers)) {
+    for (const { fileName: specifier } of ts.preProcessFile(text, true, true)
+      .importedFiles) {
       assert.match(
         specifier,
         /^\.\.?\//,
@@ -271,12 +272,16 @@ try {
     }
   };
   visit(join(installed, "dist/invocation.js"));
-  for (const file of invocationGraph) {
-    const path = relative(join(installed, "dist"), file).split(sep).join("/");
-    assert(
-      path !== "runtime.js" && !path.startsWith("wasm/"),
-      `The invocation entry must not reach the Wasm runtime (${path})`,
+  assert(
+    invocationGraph.has(join(installed, "dist/runtime.js")),
+    "Invocation must reach the SDK runtime",
+  );
+  for (const asset of ["wasm", "wasm/core"]) {
+    const glue = readFileSync(
+      join(installed, "dist", asset, "openbindings_wasm.js"),
+      "utf8",
     );
+    assert.match(glue, /export function scanInvocationJson\(/);
   }
   // Trial fixtures, scanner and frame codec stay out of the entry and its modules.
   const unshipped =

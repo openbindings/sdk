@@ -323,9 +323,15 @@ function bytes(data: ExactInput): Uint8Array {
 function preflight(resources: unknown, limits: AssessmentLimits) {
   if (!Array.isArray(resources)) invalid();
   const count = resources.length;
-  if (count > limits.maxResources) return undefined;
+  if (typeof count !== "number") invalid();
+  // Rust admits the whole set from lengths before any representation
+  // crosses the bridge. Pin views and measure scalar UTF-8 in this host.
+  const allowance = wasmCall(() =>
+    bridge.supplyStart(count, limits.maxResources, limits.maxResourceBytes),
+  );
+  if (allowance === undefined) return undefined;
+  let remaining: number = allowance;
   const set: NativeResource[] = [];
-  let remaining = limits.maxResourceBytes;
   for (let i = 0; i < count; i++) {
     const item = Object.getOwnPropertyDescriptor(resources, i);
     if (!item || !("value" in item)) invalid();
@@ -345,14 +351,18 @@ function preflight(resources: unknown, limits: AssessmentLimits) {
     const uriLength = byteLength(uri, remaining);
     if (uriLength > 0x7fffffff)
       throw new RangeError("URI exceeds a Wasm32 byte slice.");
-    remaining -= uriLength;
-    if (remaining < 0) return undefined;
+    const beforeUri = remaining;
+    const afterUri = wasmCall(() => bridge.supplyCharge(beforeUri, uriLength));
+    if (afterUri === undefined) return undefined;
+    remaining = afterUri;
     if (Object.hasOwn(r, "document")) {
       if (typeof r.document !== "string" && !isUint8Array(r.document))
         invalid();
       const document = input(r.document);
-      remaining -= byteLength(document, remaining);
-      if (remaining < 0) return undefined;
+      const length = byteLength(document, afterUri);
+      const after = wasmCall(() => bridge.supplyCharge(afterUri, length));
+      if (after === undefined) return undefined;
+      remaining = after;
       set.push({ uri, document });
     } else if (Object.hasOwn(r, "absent") && r.absent === true) {
       set.push({ uri, absent: true });

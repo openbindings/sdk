@@ -1,12 +1,14 @@
 /**
  * One invocation attempt: bounded caller input, ordered provider output and a
  * single terminal. Mirrors the Rust `openbindings-invocation` channel lifecycle
- * with Web primitives only (Promise, AbortSignal, setTimeout).
+ * with promises, abort signals and host timers.
  */
+import { observeAbort } from "../abort.js";
 import {
   bounds,
   closing,
   delivery,
+  outputAction,
   refusals,
   terminalAction,
   writeRefusal,
@@ -476,27 +478,30 @@ export class ProviderIo {
     }
     for (;;) {
       a.refreshAbort?.();
-      if (a.terminal !== undefined) {
-        throw new SettledError(
-          a.terminal.kind === "error"
-            ? a.terminal.error
-            : InvocationError.cancelled(),
-        );
+      const action = outputAction(
+        a.terminal !== undefined,
+        refusal !== undefined,
+        a.queue.length >= a.limits.outputCapacity,
+        () => a.credit(),
+      );
+      switch (action) {
+        case "Settled":
+          throw new SettledError(
+            a.terminal?.kind === "error"
+              ? a.terminal.error
+              : InvocationError.cancelled(),
+          );
+        case "Refuse":
+          a.settle(refusal!.outcome, refusal!.finding);
+          break;
+        case "Commit":
+          a.queue.push(value);
+          a.emitted = true;
+          a.caller.notify();
+          return;
+        case "Wait":
+          await a.provider.wait();
       }
-      if (
-        (refusal !== undefined || a.queue.length < a.limits.outputCapacity) &&
-        a.credit()
-      ) {
-        if (refusal !== undefined) {
-          a.settle(refusal.outcome, refusal.finding);
-          continue;
-        }
-        a.queue.push(value);
-        a.emitted = true;
-        a.caller.notify();
-        return;
-      }
-      await a.provider.wait();
     }
   }
 
@@ -934,46 +939,4 @@ export function preflightLifetime<T>(
       local.abort();
     },
   };
-}
-
-/** @internal Preserve caller listener order. Also listen on a dependent signal
- * when available, so another listener stopping propagation cannot hide abort. */
-export function observeAbort(
-  external: AbortSignal,
-  onAbort: () => void,
-): () => void {
-  let notice: AbortSignal | undefined;
-  if (
-    typeof AbortSignal !== "undefined" &&
-    typeof AbortSignal.any === "function"
-  ) {
-    try {
-      notice = AbortSignal.any([external]);
-    } catch {
-      // A host can accept a signal for events without supporting composition.
-    }
-  }
-  const detach = (): void => {
-    try {
-      notice?.removeEventListener("abort", notify);
-    } finally {
-      external.removeEventListener("abort", notify);
-    }
-  };
-  let delivered = false;
-  function notify(): void {
-    if (!delivered) {
-      delivered = true;
-      onAbort();
-    }
-  }
-  try {
-    notice?.addEventListener("abort", notify, { once: true });
-    external.addEventListener("abort", notify, { once: true });
-    if (external.aborted) notify();
-  } catch (error) {
-    detach();
-    throw error;
-  }
-  return detach;
 }

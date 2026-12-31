@@ -2,9 +2,9 @@
 //! natively built or parsed, and the requested live heap reconciles exactly.
 //! Exported bytes belong to the caller: borrowed from a parsed owner, rendered
 //! afresh from a native one, and never kept by either owner.
+use exact_json_value::backend;
 use openbindings::*;
 use openbindings_allocation_test_counter::{Meter, Sample, measure};
-use openbindings_internal_json::backend;
 use openbindings_internal_schema::preparation::audit;
 use std::borrow::Cow;
 use std::sync::atomic::AtomicBool;

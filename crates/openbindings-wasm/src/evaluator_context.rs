@@ -80,7 +80,7 @@ impl WasmSchemaNode {
     pub fn subschema(&self, path: &str) -> Result<WasmSchemaNode, JsValue> {
         let pointer = JsonValue::parse(path)
             .ok()
-            .and_then(|v| openbindings_internal_json::backend::string_pointer(v.view()))
+            .and_then(|v| exact_json_value::backend::string_pointer(v.view()))
             .ok_or_else(|| {
                 resolution_failure(ResolutionFailure {
                     kind: ResolutionFailureKind::NotSchemaLocation,

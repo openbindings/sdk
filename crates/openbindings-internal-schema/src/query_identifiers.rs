@@ -111,7 +111,7 @@ pub(crate) struct Identifiers<'a> {
 
 impl<'a> Identifiers<'a> {
     pub(crate) fn retained_bytes(&self) -> usize {
-        use openbindings_internal_json::backend::vec_bytes;
+        use exact_json_value::backend::vec_bytes;
         self.nodes.retained_bytes() + self.copied.capacity() + vec_bytes(&self.retired)
             + self.retired.iter().map(|(_, text)| text.len()).sum::<usize>()
             + self.children.retained_bytes() + self.segment_ids.retained_bytes()

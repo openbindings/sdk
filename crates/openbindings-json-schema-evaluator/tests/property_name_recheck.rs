@@ -1,5 +1,5 @@
+use exact_json_value::backend::{self, FlatJson};
 use openbindings::*;
-use openbindings_internal_json::backend::{self, FlatJson};
 use serde_json::json;
 #[test]
 fn cheap_property_name_failures_do_not_request_diagnostics() {

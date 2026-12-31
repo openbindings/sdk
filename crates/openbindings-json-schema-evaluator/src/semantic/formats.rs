@@ -1,7 +1,7 @@
 //! Required format assertions are profile-controlled and never perform I/O.
 //! Their syntax policy is separate from OBI's Unicode-mode pattern matching.
 use super::*;
-use openbindings_internal_json::backend::FlatJson;
+use exact_json_value::backend::FlatJson;
 use openbindings_internal_schema::Control;
 use std::sync::OnceLock;
 mod rfc3339;

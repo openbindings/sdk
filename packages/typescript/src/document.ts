@@ -1,5 +1,6 @@
 /** Documents, conformance proofs, typed entries and atomic edits. */
 import type * as wasm from "./wasm/core/openbindings_wasm.js";
+import { acceptsKindByObservation } from "./invocation/routing.js";
 import { wasm as bridge } from "./runtime.js";
 import {
   EditError,
@@ -240,7 +241,10 @@ export interface Example {
 export function acceptsKind(dependency: Dependency, kind: string): boolean {
   if (typeof kind !== "string")
     throw new TypeError("Expected a kind name string.");
-  return dependency.kinds === undefined || dependency.kinds.includes(kind);
+  const kinds = dependency.kinds;
+  return acceptsKindByObservation[
+    kinds === undefined ? 0 : kinds.includes(kind) ? 2 : 1
+  ];
 }
 
 function freezeMetadata<T extends object>(row: T): T {

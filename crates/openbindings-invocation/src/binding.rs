@@ -3,8 +3,8 @@ use crate::{
     BindingRequest, BoundaryFailure, CancellationToken, ContextChallenge, Invocation,
     InvocationError, InvocationLimits, ProviderIo,
     boundary::refused,
-    channel::{Shared, terminal::Refusal},
-    roles::{UNUSABLE_ADVICE, Unresolved, preflight_exclusions, preflight_start, unresolved},
+    channel::{Shared, terminal::provider_refusal},
+    roles::{binding_stop, preflight_exclusions, preflight_stop},
 };
 use std::{
     future::{Future, poll_fn},
@@ -74,11 +74,10 @@ macro_rules! forward { ($($wrapper:ty),+) => { $(
 forward!(&P, Box<P>, Arc<P>, std::rc::Rc<P>);
 
 pub(crate) fn require_binding(request: &BindingRequest) -> Result<(), InvocationError> {
-    if request.interface.binding(&request.binding).is_some() {
-        Ok(())
-    } else {
-        Err(error(unresolved(Unresolved::Missing)))
+    if let Some(code) = binding_stop(request.interface.binding(&request.binding).is_some()) {
+        return Err(error(code));
     }
+    Ok(())
 }
 pub(crate) fn error(code: &str) -> InvocationError {
     InvocationError::new(code, None).expect("SDK-owned nonempty error code")
@@ -89,10 +88,10 @@ pub(crate) fn provider_result(
 ) -> Result<(), InvocationError> {
     result.map_err(|error| {
         // Only the operation layer can fail to select. Its own errors never pass here.
-        if !crate::roles::SELECTION_ERRORS.contains(&error.code()) {
+        let Some(refusal) = provider_refusal(error.code()) else {
             return error;
-        }
-        let (finding, error) = refused(Refusal::ReservedProviderCode);
+        };
+        let (finding, error) = refused(refusal);
         shared.record_finding(finding);
         error
     })
@@ -143,7 +142,7 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
         && request
             .as_ref()
             .is_err_and(|error| !error.fits_handoff(limits.max_error_bytes));
-    if let Some(code) = preflight_start(withdrawn, oversized) {
+    if let Some(code) = preflight_stop(withdrawn, oversized, false) {
         return Err(error(code));
     }
     let request = request?;
@@ -152,34 +151,35 @@ async fn preflight_job<F: Future<Output = Result<Option<ContextChallenge>, Invoc
     let mut job = pin!(start(request));
     // Protect constructor panics, then cancel before the provider future drops.
     let _cancel_before_job_drop = cancel_on_drop;
-    let result = poll_fn(|cx| {
+    poll_fn(|cx| {
         // A sibling can resume this check while the caller is waking
         // cancellation listeners, before our own relay has run.
-        if cancelled.as_mut().poll(cx).is_ready() || external.is_cancelled() {
-            return Poll::Ready(Err(InvocationError::cancelled()));
+        let withdrawn = cancelled.as_mut().poll(cx).is_ready() || external.is_cancelled();
+        if let Some(code) = preflight_stop(withdrawn, false, false) {
+            return Poll::Ready(Err(error(code)));
         }
         let result = job.as_mut().poll(cx);
-        if local.is_cancelled() {
-            Poll::Ready(Err(InvocationError::cancelled()))
-        } else {
-            result
+        let withdrawn = local.is_cancelled();
+        let (oversized, excluded) = match &result {
+            Poll::Ready(Ok(Some(challenge))) if !withdrawn => (
+                challenge.value().value().encoded_len() > limits.max_error_bytes,
+                false,
+            ),
+            Poll::Ready(Err(err)) if !withdrawn => {
+                let excluded = preflight_exclusions(true).any(|code| code == err.code());
+                (
+                    !excluded && !err.fits_handoff(limits.max_error_bytes),
+                    excluded,
+                )
+            }
+            _ => (false, false),
+        };
+        match preflight_stop(withdrawn, oversized, excluded) {
+            Some(code) => Poll::Ready(Err(error(code))),
+            None => result,
         }
     })
-    .await;
-    let usable = match &result {
-        Ok(None) => true,
-        Ok(Some(challenge)) => challenge.value().value().encoded_len() <= limits.max_error_bytes,
-        // Requirements belong only to the successful advisory result.
-        Err(error) => {
-            !preflight_exclusions(true).any(|code| code == error.code())
-                && error.fits_handoff(limits.max_error_bytes)
-        }
-    };
-    if usable {
-        result
-    } else {
-        Err(error(UNUSABLE_ADVICE))
-    }
+    .await
 }
 struct CancelOnDrop(CancellationToken);
 impl Drop for CancelOnDrop {

@@ -2,8 +2,8 @@
 //! opaque instance arrays remain ordered even when their member is named anyOf.
 use crate::ComparisonFailureKind as FailureKind;
 use crate::{ComparisonFailure as Failure, budget::Attempt};
+use exact_json_value::decimal::Decimal;
 use openbindings::{JsonKind, JsonRef, JsonValue};
-use openbindings_internal_json::decimal::Decimal;
 use std::{cmp::Ordering, collections::BTreeMap};
 pub(crate) mod membership;
 

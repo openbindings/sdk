@@ -1,7 +1,7 @@
 //! Primitive assertions use prepared readings or their exact original operands. No synthetic document,
 //! URI context, string conversion or secondary compiler participates here.
 use super::*;
-use openbindings_internal_json::numeric;
+use exact_json_value::numeric;
 
 pub(super) fn shape() -> NoVerdict {
     no_verdict(

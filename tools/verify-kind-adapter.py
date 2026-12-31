@@ -11,7 +11,7 @@ from consumer_qualification import verify_resolution
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "examples/kind-adapter"
 LOCAL = [
-    "openbindings", "openbindings-internal-json", "openbindings-internal-schema",
+    "openbindings", "exact-json-value", "openbindings-internal-schema",
     "openbindings-internal-cancellation", "openbindings-context",
     "openbindings-invocation", "openbindings-source-pull", "openbindings-kind-description",
 ]

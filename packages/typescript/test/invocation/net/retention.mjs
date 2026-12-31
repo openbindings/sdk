@@ -54,6 +54,8 @@ if (typeof globalThis.gc !== "function") {
 }
 let lib;
 try {
+  const { initialize } = await import("../../../dist/index.js");
+  await initialize();
   lib = await import(entry.href);
 } catch (cause) {
   console.error(

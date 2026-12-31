@@ -7,14 +7,14 @@
  * owner or handle, so it survives disposal of the proof and of every owner it
  * came from, and needs no disposal itself. The proof stays the caller's to dispose.
  *
- * Only the core's types are imported: this entry loads no Wasm and has no
- * second document reader.
+ * Document interpretation stays with the core.
  */
 import type { ConformantDocument } from "../document.js";
 import type { ExactJson } from "../json.js";
 import type { NativeEntry } from "../assessment.js";
 import type { BindingRecord, InterfaceView } from "./document.js";
-import { checkJson } from "./exact-json.js";
+import { jsonRaw } from "../json.js";
+import { wasmCall } from "../diagnostics.js";
 import { scannedJson, type Json } from "./json.js";
 
 /** A `BindingRecord` that always says what data its source has. */
@@ -83,8 +83,7 @@ const PROOF_METHODS = [
 ] as const;
 
 /**
- * A shape check only. A runtime import of the core's brand check would load the
- * Wasm runtime into this entry, so the SDK's own handle check on each call is
+ * A shape check only. The SDK's own handle check on each call is
  * what refuses a released proof or a non-conformant owner of the same shape.
  */
 function requireProof(value: unknown): asserts value is ConformantDocument {
@@ -114,15 +113,15 @@ function exact(read: () => ExactJson | undefined): Json | undefined {
   if (owner === undefined) return undefined;
   try {
     // The core's exact token text, without surrounding whitespace: wrapped, never reparsed or re-serialized.
-    const text = owner.text;
     // Default core limits keep data well inside MAX_DEPTH; a proof admitted with a larger maxDepth may not.
-    if (checkJson(text, "none") !== undefined) {
+    const raw = jsonRaw(owner);
+    if (!wasmCall(() => raw.fitsInvocationDepth())) {
       throw Object.assign(
         new RangeError("Exact data nests deeper than an invocation value may."),
         { code: "depth-limit" },
       );
     }
-    return scannedJson(text);
+    return scannedJson(wasmCall(() => raw.text()));
   } finally {
     owner.dispose();
   }

@@ -1,12 +1,16 @@
 // Validate detached worker answers before exposing them as SDK results.
+
 import type { PreparationFailure, ValueOutcome } from "./schema.js";
 type RecordValue = Record<string, unknown>;
 const record = (v: unknown): v is RecordValue =>
   !!v && typeof v === "object" && !Array.isArray(v);
 const string = (v: unknown): v is string => typeof v === "string";
-const label = (v: unknown) => string(v) && v.trim().length > 0;
-const pointer = (v: unknown) =>
-  string(v) && (v === "" || v.startsWith("/")) && !/~(?![01])/.test(v);
+type Checks = typeof import("./wasm/core/openbindings_wasm.js#worker-checks");
+let checks: Checks | undefined;
+// The detached strings themselves never round-trip through Wasm. Lone
+// surrogates are non-whitespace and never pointer separators or escapes.
+const label = (v: unknown) => string(v) && !!checks?.workerLabel(v);
+const pointer = (v: unknown) => string(v) && !!checks?.workerPointer(v);
 const origin = (v: unknown) =>
   record(v) &&
   (v.retrievalUri === null || string(v.retrievalUri)) &&
@@ -15,105 +19,87 @@ const origin = (v: unknown) =>
 const only = (v: RecordValue, ...fields: string[]) =>
   Object.keys(v).every((k) => fields.includes(k));
 const optionalOrigin = (v: unknown) => v === null || origin(v);
-const reasons = [
-  "unsupported-capability",
-  "conservative-preparation",
-  "resource-unavailable",
-  "limit-exceeded",
-  "cancelled",
-  "evaluator-failure",
-];
-const defects = [
-  "malformed-reference",
-  "missing-target",
-  "non-schema-target",
-  "missing-anchor",
-  "ambiguous-anchor",
-  "invalid-identifier",
-];
-function resolution(v: unknown): boolean {
-  if (!record(v) || !only(v, "kind", "details")) return false;
-  switch (v.kind) {
-    case "undefined":
-      return string(v.details) && defects.includes(v.details);
-    case "resource-unavailable":
-    case "unsupported-dialect":
-      return (
-        record(v.details) && only(v.details, "uri") && string(v.details.uri)
-      );
-    case "unsupported-capability":
-      return (
-        record(v.details) &&
-        only(v.details, "capability") &&
-        string(v.details.capability)
-      );
-    case "limit-exceeded":
-      return (
-        record(v.details) &&
-        only(v.details, "resource") &&
-        string(v.details.resource)
-      );
-    default:
-      return (
-        v.details === undefined &&
-        [
-          "invalid-external-schema",
-          "cancelled",
-          "identity-conflict",
-          "resolver-failure",
-          "wrong-environment",
-          "not-schema-location",
-          "invalid-anchor-name",
-        ].some((kind) => kind === v.kind)
-      );
+type Shape = { kind: string; details?: string | RecordValue };
+type Rules = {
+  preparation: Shape[];
+  resolution: Shape[];
+  defects: string[];
+  reasons: string[];
+  facts: { kind: string; field: string; observe: string }[];
+  types: string[];
+};
+let rules: Rules | undefined;
+let failureDetail:
+  | ((explain: boolean, hasProblems: boolean, complete: boolean) => boolean)
+  | undefined;
+
+// Only the trusted Rust descriptors cross as JSON. The detached answer
+// stays in JS, including UTF-16 units and optional undefined fields.
+function matches(
+  shapes: Shape[],
+  value: RecordValue,
+  nested: boolean,
+): boolean {
+  const shape = shapes.find((entry) => entry.kind === value.kind);
+  if (!shape || !rules) return false;
+  const details = value.details;
+  if (shape.details === undefined) return details === undefined;
+  if (string(shape.details))
+    return string(details) && rules.defects.includes(details);
+  if (!record(details)) return false;
+  const keys = Object.keys(shape.details);
+  if (!only(details, ...keys)) return false;
+  for (const key of keys) {
+    if (!Object.hasOwn(details, key)) return false;
+    const item = details[key];
+    if (string(shape.details[key])) {
+      if (!string(item)) return false;
+    } else if (
+      nested ||
+      !record(item) ||
+      !only(item, "kind", "details") ||
+      !matches(rules.resolution, item, true)
+    ) {
+      return false;
+    }
   }
+  return true;
 }
 export function preparationFailure(v: unknown): v is PreparationFailure {
-  if (
-    !record(v) ||
-    !only(v, "kind", "details", "origin") ||
-    !optionalOrigin(v.origin)
-  )
-    return false;
-  switch (v.kind) {
-    case "cancelled":
-    case "invalid-external-schema":
-      return v.details === undefined;
-    case "resolution":
-      return (
-        record(v.details) &&
-        only(v.details, "cause") &&
-        resolution(v.details.cause)
-      );
-    case "limit-exceeded":
-      return (
-        record(v.details) &&
-        only(v.details, "resource") &&
-        string(v.details.resource)
-      );
-    case "unsupported-capability":
-      return (
-        record(v.details) &&
-        only(v.details, "capability") &&
-        string(v.details.capability)
-      );
-    case "implementation":
-      return (
-        record(v.details) &&
-        only(v.details, "message") &&
-        string(v.details.message)
-      );
-    default:
-      return false;
-  }
+  return (
+    !!rules &&
+    record(v) &&
+    only(v, "kind", "details", "origin") &&
+    optionalOrigin(v.origin) &&
+    matches(rules.preparation, v, false)
+  );
 }
-const numberToken = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
-function jsonToken(v: unknown) {
-  if (!string(v)) return false;
+// A distinct ESM instance lets application code inside the worker initialize
+// its own SDK with either asset. The host passes compiled code, never a URL.
+let checkToken: ((text: string, number: boolean) => boolean) | undefined;
+export async function prepareChecks(engine: WebAssembly.Module) {
+  const full = WebAssembly.Module.exports(engine).some(
+    ({ name }) => name === "evaluatorLimits",
+  );
+  const bridge = full
+    ? await import("./wasm/openbindings_wasm.js#worker-checks")
+    : await import("./wasm/core/openbindings_wasm.js#worker-checks");
+  await bridge.default({ module_or_path: engine });
+  bridge.initializeRuntime();
+  rules = JSON.parse(bridge.workerDiagnostics());
+  checks = bridge;
+  failureDetail = bridge.workerFailureDetail;
+  checkToken = bridge.diagnosticToken;
+}
+function jsonToken(v: unknown, number = false): boolean {
+  if (!string(v) || !checkToken) return false;
   try {
-    JSON.parse(v);
-    return true;
+    // Worker facts are JS strings. A raw lone unit is ordinary string
+    // content for the syntax check. Retain the original detached fact,
+    // including that unit. No decoded value or key equality is inferred.
+    return checkToken(v.replace(/[\uD800-\uDFFF]/gu, "\ufffd"), number);
   } catch {
+    checkToken = undefined;
     return false;
   }
 }
@@ -123,56 +109,36 @@ function array(v: unknown, check: (item: unknown) => boolean): boolean {
   return true;
 }
 function details(v: unknown): boolean {
-  if (!record(v)) return false;
-  switch (v.kind) {
-    case "type":
-      return (
-        only(v, "kind", "expected") &&
-        array(
-          v.expected,
-          (t) =>
-            string(t) &&
-            [
-              "null",
-              "boolean",
-              "object",
-              "array",
-              "number",
-              "integer",
-              "string",
-            ].includes(t),
-        )
-      );
-    case "required":
-      return only(v, "kind", "member") && string(v.member);
-    case "numeric-bound":
-    case "size-bound":
-      return (
-        only(v, "kind", "bound") && string(v.bound) && numberToken.test(v.bound)
-      );
-    case "enum":
-      return only(v, "kind", "choices") && array(v.choices, jsonToken);
-    case "matched": {
+  if (!record(v) || !rules) return false;
+  const rule = rules.facts.find((fact) => fact.kind === v.kind);
+  if (!rule || !Object.hasOwn(v, rule.field) || !only(v, "kind", rule.field))
+    return false;
+  const value = v[rule.field];
+  const types = rules.types;
+  switch (rule.observe) {
+    case "types":
+      return array(value, (t) => string(t) && types.includes(t));
+    case "text":
+      return string(value);
+    case "number":
+      return jsonToken(value, true);
+    case "tokens":
+      return array(value, jsonToken);
+    case "ascending": {
       let previous = -1;
-      return (
-        only(v, "kind", "alternatives") &&
-        array(v.alternatives, (n) => {
-          if (
-            typeof n !== "number" ||
-            !Number.isSafeInteger(n) ||
-            n <= previous
-          )
-            return false;
-          previous = n;
-          return true;
-        })
-      );
+      return array(value, (n) => {
+        if (
+          typeof n !== "number" ||
+          !Number.isSafeInteger(n) ||
+          !checks?.workerIndex(previous, n)
+        )
+          return false;
+        previous = n;
+        return true;
+      });
     }
-    case "alternatives":
-      return (
-        only(v, "kind", "problems") &&
-        array(v.problems, (group) => array(group, problem))
-      );
+    case "groups":
+      return array(value, (group) => array(group, problem));
     default:
       return false;
   }
@@ -192,7 +158,7 @@ export function valueOutcome(
   v: unknown,
   detail: "outcome" | "explain",
 ): v is ValueOutcome {
-  if (!record(v)) return false;
+  if (!rules || !failureDetail || !record(v)) return false;
   switch (v.status) {
     case "satisfies":
       return Object.keys(v).length === 1;
@@ -202,8 +168,11 @@ export function valueOutcome(
         label(v.message) &&
         typeof v.problemsComplete === "boolean" &&
         Array.isArray(v.problems) &&
-        (detail === "explain" || v.problems.length === 0) &&
-        (v.problems.length > 0 || !v.problemsComplete) &&
+        failureDetail(
+          detail === "explain",
+          v.problems.length > 0,
+          v.problemsComplete,
+        ) &&
         array(v.problems, problem)
       );
     case "undefined":
@@ -218,7 +187,7 @@ export function valueOutcome(
         label(v.detail.code) &&
         label(v.detail.message) &&
         (v.status === "undefined" ||
-          (string(v.detail.reason) && reasons.includes(v.detail.reason)))
+          (string(v.detail.reason) && rules.reasons.includes(v.detail.reason)))
       );
     default:
       return false;

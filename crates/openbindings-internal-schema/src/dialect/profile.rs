@@ -86,7 +86,7 @@ impl Profile {
         };
         for field in fields {
             control.check()?;
-            let bytes = openbindings_internal_json::backend::byte_range(field.name).len();
+            let bytes = exact_json_value::backend::byte_range(field.name).len();
             control.charge_work(bytes.saturating_mul(16))?;
             control.charge_allocation(bytes.saturating_mul(8).saturating_add(64))?;
             let uri = field

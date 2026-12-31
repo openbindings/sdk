@@ -50,8 +50,8 @@ pub(super) mod entries {
         APPLICATIONS.with(|count| count.replace(None))
     }
 }
+use exact_json_value::backend::{self, FlatJson};
 use openbindings::*;
-use openbindings_internal_json::backend::{self, FlatJson};
 use openbindings_internal_schema::Definitions;
 use serde_json::Value;
 use std::{
@@ -116,7 +116,7 @@ fn no_verdict(reason: NoVerdictReason, code: &str, message: impl Into<String>) -
 }
 
 fn inherited_stop() -> Option<NoVerdict> {
-    use openbindings_internal_json::work::{Stop, stopped};
+    use exact_json_value::work::{Stop, stopped};
     stopped().map(|stop| match stop {
         Stop::Work => no_verdict(
             NoVerdictReason::LimitExceeded,
@@ -191,7 +191,7 @@ impl Lane {
         attempt: &dyn openbindings_internal_schema::Control,
         reading: &pattern::Read<'_>,
     ) -> Result<Self, PreparationFailure> {
-        use openbindings_internal_json::work;
+        use exact_json_value::work;
         use openbindings_internal_schema::preparation::Trial;
         let trial = Trial::new(attempt);
         let tried = work::trial(None, || {
@@ -430,7 +430,7 @@ impl Prepared {
         };
         let result = match prepared.work {
             None => pass(),
-            Some(cap) => match openbindings_internal_json::work::capped(cap, pass) {
+            Some(cap) => match exact_json_value::work::capped(cap, pass) {
                 Ok((result, charged)) => {
                     *used = charged;
                     result

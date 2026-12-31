@@ -472,7 +472,7 @@ fn repeated_owner_cannot_hide_a_different_owner() {
 // A native consumer whose operations each have one alias: Ok for byte-backed
 // octets, Err for scalar text.
 fn byte_backed(aliases: [(&str, Result<&[u8], &str>); 2]) -> Assessment {
-    use openbindings_internal_json::{JsonLimits, NativeBuilder};
+    use exact_json_value::{JsonLimits, NativeBuilder};
     let mut b = NativeBuilder::for_iterative_events(JsonLimits::default());
     b.begin_object().unwrap();
     b.key("openbindings").unwrap();

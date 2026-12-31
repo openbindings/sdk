@@ -15,7 +15,7 @@ workspace = true
 [dependencies]
 openbindings = { version = "=0.2.0-alpha.1", path = "../openbindings" }
 openbindings-context = { version = "=0.2.0-alpha.1", path = "../openbindings-context" }
-openbindings-internal-json = { version = "=0.2.0-alpha.1", path = "../openbindings-internal-json" }
+exact-json-value = { version = "=0.2.0-alpha.1", path = "../exact-json-value" }
 openbindings-internal-cancellation = { version = "=0.2.0-alpha.1", path = "../openbindings-internal-cancellation" }
 
 [dev-dependencies]

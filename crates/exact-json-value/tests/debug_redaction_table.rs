@@ -1,5 +1,5 @@
 //! Diagnostic Display and Debug hold SDK text and constants; values require explicit fields, accessors or serialization.
-use openbindings_internal_json::*;
+use exact_json_value::*;
 use std::fmt::Debug;
 // A credential-shaped probe value; Debug output must never contain it.
 const SECRET: &str = "PROBE-BEARER-TOKEN-7391";
@@ -71,7 +71,7 @@ fn debug_redacts_caller_text_at_every_boundary() {
         row("InputError", &secret_error),
         row(
             "Decimal",
-            &openbindings_internal_json::decimal::Decimal::parse(NUMBER),
+            &exact_json_value::decimal::Decimal::parse(NUMBER),
         ),
         row(
             "numeric Bound",

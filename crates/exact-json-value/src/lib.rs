@@ -13,6 +13,8 @@ mod json;
 #[cfg(test)]
 mod probe;
 mod raw;
+#[doc(hidden)]
+pub use raw::scan::scan_for_host;
 #[cfg(test)]
 mod result_builder;
 pub use json::*;

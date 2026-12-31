@@ -6,7 +6,7 @@ use crate::{
     Document, InputError, InputErrorKind, JsonKind, JsonRef, JsonValue, Pointer, VersionDecision,
     check_version, uri,
 };
-use openbindings_internal_json::backend;
+use exact_json_value::backend;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},

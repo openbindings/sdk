@@ -5,8 +5,8 @@
     reason = "Fingerprints select sorted candidates and every exact comparison is charged"
 )]
 use super::{Graph, NoVerdict, decision, membership, storage};
+use exact_json_value::{backend, decimal::Decimal};
 use openbindings::{JsonKind, JsonRef};
-use openbindings_internal_json::{backend, decimal::Decimal};
 use std::{
     collections::hash_map::RandomState,
     hash::{BuildHasher, DefaultHasher, Hash, Hasher},

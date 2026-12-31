@@ -1,5 +1,5 @@
 use crate::*;
-use openbindings_internal_json::backend::{pointer_bytes, push_pointer};
+use exact_json_value::backend::{pointer_bytes, push_pointer};
 use std::{collections::BTreeMap, fmt, sync::Arc};
 /// A closed JSON Schema projection with an original-source map. Names are private
 /// to this program; callers must not rely on their spelling or numbering.

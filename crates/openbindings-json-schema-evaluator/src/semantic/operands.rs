@@ -2,7 +2,7 @@
 //! Cache policy never changes applicability: a deferred reading uses the
 //! original operand at its normal evaluation site, under its normal allowance.
 use super::*;
-use openbindings_internal_json::numeric;
+use exact_json_value::numeric;
 
 const TOKEN_BYTES: usize = 256;
 const TOTAL_BYTES: usize = 65_536;

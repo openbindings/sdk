@@ -50,6 +50,13 @@ does. The refused target is never dispatched and no document body is retained.
 An already-built client is accepted only by `Client::with_delegated_policy`.
 Observing a final HTTPS URL cannot prove that all intermediate hops used HTTPS.
 
+Portable Rust and TypeScript use one Rust decision for each visible response.
+It checks the reported URL, redirect status, raw Location, destination and
+redirect count, and classifies terminal statuses using the original target
+(origin discovery or direct document retrieval). Fetch supplies its own
+WHATWG resolution, transport visibility, cancellation and response cleanup.
+A following host exposes only the final URL when available.
+
 Native discovery keeps reqwest's redirect execution, so its policy sees only the
 URL that tower-http's WHATWG join resolved, never the raw Location. A Location
 that is not an RFC 3986 URI-reference is therefore recovered, as RFC 9110

@@ -8,7 +8,7 @@ use std::{borrow::Cow, cmp::Ordering, fmt};
 /// one for a number token.
 ///
 /// ```
-/// # use openbindings_internal_json as openbindings;
+/// # use exact_json_value as openbindings;
 /// use openbindings::JsonValue;
 /// let values = JsonValue::parse("[10e-1, 2, 1e400, -0.50]").unwrap();
 /// let numbers: Vec<_> = values.view().elements().unwrap().map(|v| v.as_number().unwrap()).collect();

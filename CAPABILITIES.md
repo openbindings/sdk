@@ -237,7 +237,9 @@ opaque strings in OpenBindings. No fixed registry or universal kind-support clai
 from installing the SDK.
 
 In TypeScript, the separate entry `@openbindings/sdk/invocation` of the unpublished
-package is a candidate for binding and operation invocation. It has:
+package is a candidate for binding and operation invocation. First await
+`initialize()` from `@openbindings/sdk` once per realm. Invocation shares
+the document SDK's Rust/Wasm JSON parser. The entry provides
 
 - `BindingInvoker`, the type that an application implements for its own kinds, with
   `invokeBinding` and `preflightBinding` to call one

@@ -144,7 +144,7 @@ Both paths use SDK-owned original resource identity, dialect and reference facts
   outgoing transitions and epsilon breadth. Immutable programs contain no mutable
   search state. Reader, structural, NFA, cache and original-effect controls must be
   rerun when upgrading regex-syntax or regex-automata.
-- Exact numbers use `openbindings-internal-json/src/numeric.rs`. Inline signed
+- Exact numbers use `exact-json-value/src/numeric.rs`. Inline signed
   integers avoid decimal scratch allocation; wider operands keep exact decimal
   arithmetic and its explicit work/storage limits.
 - `semantic/execution` evaluates applicators with explicit frames. Reference-free
@@ -206,7 +206,7 @@ offline policy validation does not establish that dependencies are advisory-free
 
 ## Numeric ownership and consumer features
 
-Exact Decimal arithmetic belongs to `openbindings-internal-json/src/decimal.rs`.
+Exact Decimal arithmetic belongs to `exact-json-value/src/decimal.rs`.
 It retains the normalized coefficient and signed decimal exponent implementation
 and its tests; no power expansion occurs. Divisibility has the same finite
 coefficient/exponent admission and explicit arithmetic-limit refusal. Public

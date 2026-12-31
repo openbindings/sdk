@@ -490,7 +490,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 name = "openbindings"
 version = "0.2.0-alpha.1"
 dependencies = [
- "openbindings-internal-json",
+ "exact-json-value",
  "openbindings-internal-schema",
  "serde",
  "serde_json",
@@ -509,7 +509,7 @@ version = "0.0.0"
 dependencies = [
  "openbindings",
  "openbindings-context",
- "openbindings-internal-json",
+ "exact-json-value",
  "openbindings-invocation",
  "openbindings-json-schema-evaluator",
  "openbindings-kind-description",
@@ -526,7 +526,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "openbindings-internal-json"
+name = "exact-json-value"
 version = "0.2.0-alpha.1"
 dependencies = [
  "base64",
@@ -545,7 +545,7 @@ version = "0.2.0-alpha.1"
 dependencies = [
  "fluent-uri",
  "jsonschema",
- "openbindings-internal-json",
+ "exact-json-value",
  "serde",
  "serde_json",
 ]
@@ -568,7 +568,7 @@ version = "0.2.0-alpha.1"
 dependencies = [
  "jsonschema",
  "openbindings",
- "openbindings-internal-json",
+ "exact-json-value",
  "openbindings-internal-schema",
  "regex",
  "regex-automata",
@@ -591,7 +591,7 @@ name = "openbindings-schema-comparison"
 version = "0.2.0-alpha.1"
 dependencies = [
  "openbindings",
- "openbindings-internal-json",
+ "exact-json-value",
  "openbindings-internal-schema",
 ]
 
@@ -602,7 +602,7 @@ dependencies = [
  "openbindings",
  "openbindings-context",
  "openbindings-internal-cancellation",
- "openbindings-internal-json",
+ "exact-json-value",
 ]
 
 [[package]]

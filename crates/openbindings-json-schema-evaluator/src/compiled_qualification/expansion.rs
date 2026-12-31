@@ -224,7 +224,7 @@ fn product_boundary_preserves_cancellation_and_both_verdicts() {
                         .unwrap()
                 };
                 assert_eq!(
-                    openbindings_internal_json::backend::node_count(value.view()),
+                    exact_json_value::backend::node_count(value.view()),
                     count + 1
                 );
                 compiled::entries::take();
@@ -329,11 +329,11 @@ fn product_real_source_puller_keeps_its_verdict_up_to_parser_node_limit() {
         let mut value = json!({"additions":{},"report":{"exhaustive":true,"added":[],
             "existing":vec![json!({"binding":"x","status":"current"});190_000]},"padding":[]});
         let base = JsonValue::parse(value.to_string()).unwrap();
-        let count = 1_000_000 - openbindings_internal_json::backend::node_count(base.view());
+        let count = 1_000_000 - exact_json_value::backend::node_count(base.view());
         value["padding"] = json!(vec![0; count]);
         let value = JsonValue::parse(value.to_string()).unwrap();
         assert_eq!(
-            openbindings_internal_json::backend::node_count(value.view()),
+            exact_json_value::backend::node_count(value.view()),
             1_000_000
         );
         compiled::entries::take();

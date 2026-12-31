@@ -32,6 +32,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { spawn } from "node:child_process";
+import { initialize } from "../../../dist/index.js";
 import {
   DefaultOperationInvoker,
   Json,
@@ -44,7 +45,6 @@ import {
   type RemoteInputEvidence,
 } from "../test/sdk.ts";
 import { CHALLENGE_TEXT, DOCUMENT_TEXT } from "../test/data.ts";
-import { FixtureKind } from "../test/fixture-kind.ts";
 import {
   AssertionError,
   assert,
@@ -53,15 +53,13 @@ import {
   run,
   test,
 } from "../test/harness.ts";
-import {
-  describe,
-  HOST,
-  invoke,
-  op,
-  range,
-  request,
-  transcript,
-} from "../test/lanes.ts";
+
+// Both fixtures parse JSON at import time, in this TCP runner's own process.
+await initialize();
+const { FixtureKind } = await import("../test/fixture-kind.ts");
+const { describe, HOST, invoke, op, range, request, transcript } = await import(
+  "../test/lanes.ts"
+);
 
 type NodeProcess = {
   argv?: string[];

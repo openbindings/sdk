@@ -334,27 +334,49 @@ impl Arena {
     }
     // Parse `source` into a new owner; a refusal hands the source back.
     fn parse_source(source: Box<str>, limits: Limits) -> Result<Arc<Self>, (Problem, Box<str>)> {
-        #[cfg(test)]
-        crate::probe::parsed();
         let mut owner = Self::new(Box::default());
-        let parsed = Parser {
-            out: &mut owner,
-            source: Source::trusted(&source),
-            pos: 0,
-            open: NO_PARENT,
-            state: 0,
-            depth: 0,
-            pending: Vec::new(),
-            limits,
-        }
-        .document();
-        match parsed {
+        match owner.parse_into(&source, limits, None, false) {
             Ok(()) => {
                 owner.source = source;
                 Ok(Arc::new(owner))
             }
             Err(problem) => Err((problem, source)),
         }
+    }
+    fn parse_into(
+        &mut self,
+        source: &str,
+        limits: Limits,
+        envelopes: Option<&[String]>,
+        index_partial: bool,
+    ) -> Result<(), Problem> {
+        #[cfg(test)]
+        crate::probe::parsed();
+        let mut parser = Parser {
+            out: self,
+            source: Source::trusted(source),
+            pos: 0,
+            open: NO_PARENT,
+            state: 0,
+            depth: 0,
+            envelopes,
+            exempt: 0,
+            pending: Vec::new(),
+            limits,
+        };
+        let result = parser.document();
+        if result.is_err() && index_partial {
+            // Only completed names are pending. Index them even if the
+            // corresponding value failed: an earlier duplicate must win.
+            // Never expose this partial arena as an admitted value.
+            while parser.open != NO_PARENT {
+                let id = parser.open as usize;
+                let object = matches!(parser.out.nodes[id].kind, Kind::Object { .. });
+                parser.close(id, object);
+            }
+            parser.finish();
+        }
+        result
     }
     /// Parse once over borrowed input, copying only the completed source.
     pub fn parse_prefix(source: &[u8], limits: Limits) -> Result<(Arc<Self>, usize), Problem> {
@@ -371,6 +393,8 @@ impl Arena {
             open: NO_PARENT,
             state: 0,
             depth: 0,
+            envelopes: None,
+            exempt: 0,
             pending: Vec::new(),
             limits,
         };
@@ -1130,6 +1154,8 @@ fn prefix_utf8(bytes: &[u8]) -> Result<&str, std::str::Utf8Error> {
     PREFIX_UTF8_BYTES.with(|count| count.set(count.get() + bytes.len()));
     std::str::from_utf8(bytes)
 }
+pub(crate) mod scan;
+
 struct Parser<'a> {
     out: &'a mut Arena,
     source: Source<'a>,
@@ -1138,6 +1164,10 @@ struct Parser<'a> {
     open: u32,
     state: u8,
     depth: usize,
+    // An optional outer object and named immediate object children whose
+    // members are each independently depth-bounded values.
+    envelopes: Option<&'a [String]>,
+    exempt: usize,
     /// Items of the unclosed containers, outermost first. While open, a
     /// container's `first` is where its items begin here.
     pending: Vec<u32>,
@@ -1273,6 +1303,7 @@ impl Parser<'_> {
         self.open = parent;
         self.state = 1;
         self.depth -= 1;
+        self.exempt = self.exempt.min(self.depth);
     }
     // Small objects compare names directly. Larger objects sort names by key
     // and source slot, record adjacent repeats, and retain each first occurrence
@@ -1397,7 +1428,18 @@ impl Parser<'_> {
         let start = self.pos;
         let id = match next {
             Some(open @ (b'{' | b'[')) => {
-                if self.depth >= self.limits.max_depth {
+                let wrapper = open == b'{'
+                    && self.envelopes.is_some_and(|names| {
+                        self.depth == 0
+                            || (self.depth == 1
+                                && self.exempt == 1
+                                && self.pending.last().is_some_and(|&name| {
+                                    self.out
+                                        .string_in(&self.source, name as usize)
+                                        .is_some_and(|key| names.iter().any(|n| n == key))
+                                }))
+                    });
+                if !wrapper && self.depth - self.exempt >= self.limits.max_depth {
                     return Err(self.error("depth-limit"));
                 }
                 if self.pending.capacity() == 0 {
@@ -1417,6 +1459,7 @@ impl Parser<'_> {
                 self.open = id;
                 self.state = 0;
                 self.depth += 1;
+                self.exempt += usize::from(wrapper);
                 id
             }
             Some(b'"') => self.string(parent, false)?,

@@ -1,8 +1,8 @@
 //! Lazy resource resolution. Declaration ancestry never interprets carrier members.
 use crate::ComparisonFailureKind as FailureKind;
 use crate::{ComparisonContext, ComparisonFailure as Failure, SchemaInput, budget::Attempt};
+use exact_json_value::backend;
 use openbindings::{JsonKind, JsonRef, JsonValue};
-use openbindings_internal_json::backend;
 use openbindings_internal_schema::{
     canonical_resolved_uri, normalized_hierarchical_uri_text,
     schema_index::{SCHEMA_SELECTORS, SchemaSelector, each_schema_child},

@@ -4,10 +4,11 @@
 // repository (conformance/README.md there, "Message exchange"). Only the carriers and the
 // illustrative kind below are ours.
 //
-// Needs dist (npm run build), and no Wasm: the view is the suite's synthetic one.
+// The view is synthetic. Invocation JSON still needs the SDK's Wasm engine.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { initialize } from "../dist/index.js";
 import {
   COMPLETE,
   ContextChallenge,
@@ -21,6 +22,8 @@ import {
   servePreflight,
 } from "../dist/invocation.js";
 import { admitInterface } from "./invocation/test/routing.ts";
+
+await initialize();
 
 const folder = new URL(
   "../../../crates/openbindings-invocation/tests/fixtures/conformance/exchange/",

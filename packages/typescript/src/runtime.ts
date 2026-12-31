@@ -183,3 +183,9 @@ export function requireReady(): void {
       "Call and await initialize() before using the SDK.",
     );
 }
+
+/** @internal Clone the already compiled module to a dedicated evaluator worker. */
+export function initializedModule(): WebAssembly.Module {
+  requireReady();
+  return compiledModule!;
+}

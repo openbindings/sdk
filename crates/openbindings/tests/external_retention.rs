@@ -1,5 +1,5 @@
+use exact_json_value::backend;
 use openbindings::*;
-use openbindings_internal_json::backend;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 fn resource(uri: usize, document: JsonValue) -> ExternalSchema {

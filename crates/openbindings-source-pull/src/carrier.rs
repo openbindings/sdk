@@ -150,7 +150,7 @@ pub(crate) fn binding(value: JsonValue) -> Result<(), CarrierError> {
         boolean(&object, name)?;
     }
     if let Some(preference) = object.value().get("preference") {
-        use openbindings_internal_json::decimal::Decimal;
+        use exact_json_value::decimal::Decimal;
         let number = Decimal::parse(preference.number_text().ok_or(CarrierError::from(
             CarrierErrorKind::FieldType("preference"),
         ))?);

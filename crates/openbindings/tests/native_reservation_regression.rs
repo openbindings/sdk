@@ -2,9 +2,9 @@
 //! its build's peak while it is built, and afterwards only what its copy
 //! retains, which no later read or caller-owned export grows. Uses the default
 //! preparation limits.
+use exact_json_value::{JsonLimits, NativeBuilder, backend};
 use openbindings::*;
 use openbindings_allocation_test_counter::{Meter, measure};
-use openbindings_internal_json::{JsonLimits, NativeBuilder, backend};
 use openbindings_internal_schema::preparation::audit;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard, PoisonError};

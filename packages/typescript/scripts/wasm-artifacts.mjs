@@ -23,7 +23,11 @@ export async function runtimeFiles(packageRoot) {
     await readFile(path.join(dist, "wasm/build-info.json"), "utf8"),
   );
   return [
-    ...(await readdir(dist)).filter((name) => name.endsWith(".js")),
+    // Compiled SDK modules can import nested modules. The generated Wasm
+    // directory still serves only files named by its own build record.
+    ...(await discoverRuntimeArtifacts(dist)).filter(
+      (name) => name.endsWith(".js") && !name.startsWith("wasm/"),
+    ),
     ...Object.keys(info.artifacts).map((name) => "wasm/" + name),
   ].sort();
 }

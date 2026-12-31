@@ -39,12 +39,12 @@ def rust_reference():
     # selected exact-value modules carry missing_docs lints; -D warnings enforces
     # those without treating all implementation helpers as public SDK contracts.
     run([
-        "cargo", "rustdoc", "--locked", "--lib", "-p", "openbindings-internal-json",
+        "cargo", "rustdoc", "--locked", "--lib", "-p", "exact-json-value",
         "--", "-D", "warnings",
     ])
     packages = [
         argument
-        for crate in (*PUBLIC_CRATES, "openbindings-internal-json")
+        for crate in (*PUBLIC_CRATES, "exact-json-value")
         for argument in ("-p", crate)
     ]
     run([

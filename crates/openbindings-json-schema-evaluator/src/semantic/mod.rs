@@ -30,8 +30,8 @@ mod values;
 use self::construction::Construction;
 use self::decision::{Class, FALSE, Formula, Graph, TRUE};
 use super::{Limits, no_verdict};
+use exact_json_value::{backend, decimal::Decimal};
 use openbindings::*;
-use openbindings_internal_json::{backend, decimal::Decimal};
 use openbindings_internal_schema::{
     OriginalEnvironment, QueryFailure, SchemaSpace,
     dialect::{Dialect, Profile},

@@ -102,7 +102,7 @@ impl ComparisonContext {
     /// again to include that growth. Concurrent lookups can change the estimate
     /// while it is being computed. This is not a hard memory admission bound.
     pub fn retained_bytes(&self) -> usize {
-        use openbindings_internal_json::backend;
+        use exact_json_value::backend;
         let mut arenas = std::collections::BTreeSet::new();
         let sources = std::iter::once(&self.data.document)
             .chain(self.data.resources.iter().map(|(_, value)| value))

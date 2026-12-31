@@ -1,7 +1,7 @@
 //! Native qualification of the public snapshot estimate against live heap bytes.
 #![allow(unsafe_code)]
 use openbindings::JsonValue;
-use openbindings_internal_json::backend;
+use exact_json_value::backend;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,

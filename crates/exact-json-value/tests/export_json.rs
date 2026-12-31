@@ -1,5 +1,5 @@
 //! Exact selected tokens and whole sources, parsed and native.
-use openbindings_internal_json::JsonValue;
+use exact_json_value::JsonValue;
 use std::borrow::Cow;
 
 const SOURCE: &str = " {\"a\" : [1.50, \"\\u0041\\ud800\"], \"b\": true }\n";

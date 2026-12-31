@@ -18,12 +18,15 @@ import {
 import { checkJson, uniqueMember } from "./exact-json.js";
 import type { BindingRecord, InterfaceView } from "./document.js";
 import {
+  bindingKeyAllowed,
+  bindingStop,
   candidatesMember,
   checkKinds,
   forbiddenReport,
   permitsAdvice,
   permitsReported,
-  preflightStart,
+  preflightStop,
+  providerRefusal,
   start,
   step,
   supportAction,
@@ -378,7 +381,7 @@ export function admitCall(
 }
 
 function admitBindingKey(key: unknown): BoundaryFailure | undefined {
-  if (typeof key !== "string" || key.length === 0)
+  if (typeof key !== "string" || !bindingKeyAllowed[Number(key.length === 0)])
     return failure("invalid-request", "/binding");
   return hasLoneSurrogate(key)
     ? failure("unpaired-string", "/binding")
@@ -720,11 +723,10 @@ function admitProviderOutcome(
     record(failure("invalid-outcome"));
     return errorOutcome(InvocationError.executionFailed());
   }
-  if (
-    outcome.kind === "error" &&
-    forbiddenReport("binding", outcome.error.code)
-  ) {
-    const refusal = refusedHandoff("ReservedProviderCode");
+  const action =
+    outcome.kind === "error" ? providerRefusal(outcome.error.code) : undefined;
+  if (action !== undefined) {
+    const refusal = refusedHandoff(action);
     record(refusal.finding);
     return refusal.outcome;
   }
@@ -744,8 +746,10 @@ function attempt(
     async (io, local, scope) => {
       // Selection failures belong to the invocation and are not provider codes.
       if (resolved instanceof InvocationError) return errorOutcome(resolved);
-      if (resolved.interface.binding(resolved.binding) === undefined)
-        return errorOutcome(InvocationError.of(unresolved.Missing));
+      const stop = bindingStop(
+        resolved.interface.binding(resolved.binding) !== undefined,
+      );
+      if (stop !== undefined) return errorOutcome(InvocationError.of(stop));
       // The view and the provider are host objects. Either lookup can
       // synchronously cancel this call. Respect the already settled result
       // before entering the next host callback.
@@ -786,16 +790,12 @@ async function runPreflight(
   request: BindingRequest | InvocationError,
   external: AbortSignal | undefined,
 ): Promise<PreflightAnswer> {
-  const cancelled: PreflightAnswer = {
+  const abandoned = Symbol("abandoned");
+  const lifetime = preflightLifetime(external, abandoned);
+  const fail = (code: string): PreflightAnswer => ({
     kind: "error",
-    error: InvocationError.cancelled(),
-  };
-  const lifetime = preflightLifetime(external, cancelled);
-  const failed: PreflightAnswer = {
-    kind: "error",
-    error: InvocationError.of(unusableAdvice),
-  };
-  let answer: PreflightAnswer;
+    error: InvocationError.of(code),
+  });
   try {
     // A signal that throws here, after admission, is ERR_EXECUTION_FAILED before any provider work.
     const withdrawn = external?.aborted === true;
@@ -803,43 +803,49 @@ async function runPreflight(
       !withdrawn &&
       request instanceof InvocationError &&
       utf8Exceeds(request.toText(), limits.maxErrorBytes);
-    const stop = preflightStart(withdrawn, oversized);
-    if (stop !== undefined)
-      return { kind: "error", error: InvocationError.of(stop) };
+    const stop = preflightStop(withdrawn, oversized);
+    if (stop !== undefined) return fail(stop);
     if (request instanceof InvocationError)
       return { kind: "error", error: request };
-    if (request.interface.binding(request.binding) === undefined)
-      return { kind: "error", error: InvocationError.of(unresolved.Missing) };
+    const missing = bindingStop(
+      request.interface.binding(request.binding) !== undefined,
+    );
+    if (missing !== undefined) return fail(missing);
     lifetime.listen();
-    if (lifetime.signal.aborted) return cancelled;
+    const interrupted = preflightStop(lifetime.signal.aborted);
+    if (interrupted !== undefined) return fail(interrupted);
     // Read once: later checks never re-read a provider getter.
-    let reply: PreflightAnswer;
+    let reply: unknown;
     try {
-      reply = await lifetime.wait((signal) => {
+      reply = await lifetime.wait<unknown>((signal) => {
         const advise = provider.handlePreflight;
         if (signal.aborted || lifetime.missed())
-          return Promise.resolve(cancelled);
+          return Promise.resolve(abandoned);
         return Reflect.apply(advise, provider, [request, signal]);
       });
     } catch {
-      reply = failed;
+      reply = undefined;
     }
-    answer = lifetime.missed() ? cancelled : (snapshotAnswer(reply) ?? failed);
+    const interruptedReply = reply === abandoned || lifetime.missed();
+    const answer = interruptedReply ? undefined : snapshotAnswer(reply);
+    const excluded =
+      answer?.kind === "error" &&
+      forbiddenReport("bindingPreflight", answer.error.code);
+    const encoded = excluded
+      ? undefined
+      : answer?.kind === "error"
+        ? answer.error.toText()
+        : answer?.challenge?.value.text;
+    const tooLarge =
+      encoded !== undefined && utf8Exceeds(encoded, limits.maxErrorBytes);
+    const replacement = preflightStop(interruptedReply, tooLarge, excluded);
+    if (replacement !== undefined) return fail(replacement);
+    return answer ?? fail(unusableAdvice);
   } catch {
-    answer = failed;
+    return fail(unusableAdvice);
   } finally {
     lifetime.dispose();
   }
-  if (answer.kind === "error") {
-    // Requirements belong only to the successful advisory result.
-    if (forbiddenReport("bindingPreflight", answer.error.code)) answer = failed;
-  }
-  const encoded =
-    answer.kind === "error"
-      ? answer.error.toText()
-      : (answer.challenge?.value.text ?? "null");
-  if (utf8Exceeds(encoded, limits.maxErrorBytes)) return failed;
-  return answer;
 }
 
 /** Checked binding preflight. `null` is no prediction, not a promise. */

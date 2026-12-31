@@ -2,7 +2,7 @@
 use crate::dialect::{Dialect, Profile};
 use crate::preparation::{Scratch, reserve};
 use crate::{JsonKind, JsonRef, JsonValue, identifiers::Identifiers};
-use openbindings_internal_json::backend::{node, ref_id};
+use exact_json_value::backend::{node, ref_id};
 mod references;
 use std::borrow::Cow;
 use std::sync::{
@@ -72,7 +72,7 @@ pub struct SchemaIndex {
 impl SchemaIndex {
     // Excludes the source arena, which the document already charges.
     pub fn retained_bytes(&self) -> usize {
-        use openbindings_internal_json::backend::vec_bytes;
+        use exact_json_value::backend::vec_bytes;
         size_of::<Self>()
             + 2 * size_of::<usize>()
             + vec_bytes(&self.nodes)
@@ -298,9 +298,7 @@ impl SchemaIndex {
     /// isolated operation at a nested position in an ordinary JSON document.
     pub fn native(document: &JsonValue, operation: Option<JsonRef<'_>>) -> Self {
         if let Some(operation) = operation {
-            assert!(openbindings_internal_json::backend::same_source(
-                operation, document
-            ));
+            assert!(exact_json_value::backend::same_source(operation, document));
             return Self::build_roots(
                 document,
                 ["input", "output"]
@@ -872,7 +870,7 @@ pub enum SameDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openbindings_internal_json::backend::node_id;
+    use exact_json_value::backend::node_id;
     use std::fmt::Write;
 
     #[test]

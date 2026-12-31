@@ -1,6 +1,6 @@
 [package]
-name = "openbindings-internal-json"
-description = "Internal immutable exact JSON storage for OpenBindings"
+name = "exact-json-value"
+description = "Immutable JSON values with exact number tokens and source locations"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true

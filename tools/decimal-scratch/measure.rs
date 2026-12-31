@@ -131,7 +131,7 @@ fn repeated(token: &str, size: usize) -> JsonValue {
 
 fn check(name: &str, schema: &str, token: &str) {
     let schema_value = JsonValue::parse(schema).unwrap();
-    let bound_bytes = openbindings_internal_json::backend::number_nodes(&schema_value)
+    let bound_bytes = exact_json_value::backend::number_nodes(&schema_value)
         .flatten()
         .map(str::len)
         .max()

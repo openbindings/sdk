@@ -92,7 +92,7 @@ than assuming a registry release has this API. With the SDK checked out at
 ```toml
 [patch.crates-io]
 openbindings = { path = "../sdk/crates/openbindings" }
-openbindings-internal-json = { path = "../sdk/crates/openbindings-internal-json" }
+exact-json-value = { path = "../sdk/crates/exact-json-value" }
 openbindings-internal-schema = { path = "../sdk/crates/openbindings-internal-schema" }
 openbindings-internal-cancellation = { path = "../sdk/crates/openbindings-internal-cancellation" }
 openbindings-context = { path = "../sdk/crates/openbindings-context" }

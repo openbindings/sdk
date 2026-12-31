@@ -1,4 +1,5 @@
 use crate::CancellationToken;
+use crate::step::{Action, Hop, Refusal, Resolution};
 use crate::*;
 use openbindings::{
     Conformance, ConformantDocument, DocumentValidation, JsonLimits, VersionRefusal,
@@ -474,74 +475,56 @@ impl ClientOptions {
                 headers: std::mem::take(&mut response.headers),
             });
             let metadata = result.metadata.as_mut().unwrap();
-            if let Some(final_url) = &metadata.final_url {
-                let observed = url::Url::parse(final_url);
-                let admitted = observed.as_ref().ok().is_some_and(|url| {
-                    admit_redirect(&current, url, self.allow_http).is_ok()
-                        && (!individual_hops || url == &current)
-                });
-                if !admitted {
+            let decision = Hop {
+                individual_hops,
+                allow_http: self.allow_http,
+                followed,
+                well_known: matches!(target, Target::Origin(_)),
+            }
+            .inspect(
+                &current,
+                metadata.final_url.as_deref(),
+                response.status,
+                metadata.header("location"),
+                Resolution::Portable,
+            );
+            // Keep a verified dispatched URL even on a refused destination.
+            if individual_hops
+                && !matches!(
+                    decision,
+                    Err(Refusal::InvalidResponse | Refusal::ResponsePolicy)
+                )
+                && metadata.final_url.as_deref() != Some(current.as_str())
+            {
+                metadata.final_url = Some(current.as_str().into());
+            }
+            result.outcome = match decision {
+                Err(Refusal::InvalidResponse | Refusal::ResponsePolicy) => {
                     result.outcome = policy_failure(
                         "transport response URL violates the hop contract or destination policy",
                     );
                     return Ok(result);
                 }
-            }
-            // On individual hops the SDK dispatched `current` itself, so it knows
-            // the resolved URL even when the transport cannot report one.
-            if individual_hops && metadata.final_url.as_deref() != Some(current.as_str()) {
-                metadata.final_url = Some(current.as_str().into());
-            }
-            let metadata = &*metadata;
-            // A stopped native policy preserves the refused response here.
-            // A delegated host or malformed Location can also leave a visible
-            // redirect unfollowed. All retain metadata and refuse the hop.
-            if !individual_hops
-                && matches!(response.status, 301 | 302 | 303 | 307 | 308)
-                && metadata.header("location").is_some()
-            {
-                result.outcome = policy_failure("redirect destination or redirect limit refused");
-                return Ok(result);
-            }
-            if individual_hops
-                && matches!(response.status, 301 | 302 | 303 | 307 | 308)
-                && let Some(location) = metadata.header("location")
-            {
-                if followed == MAX_REDIRECTS {
+                Err(Refusal::Limit) => {
                     result.outcome = redirect_limit();
                     return Ok(result);
                 }
-                let next = std::str::from_utf8(location)
-                    .ok()
-                    .filter(|location| {
-                        !location.contains('\\') && !location.bytes().any(|b| b <= b' ' || b == 127)
-                    })
-                    .filter(|location| fluent_uri::UriRef::parse(*location).is_ok())
-                    .and_then(|location| current.join(location).ok());
-                let next = match next {
-                    Some(mut next) if admit_redirect(&current, &next, self.allow_http).is_ok() => {
-                        next.set_fragment(None);
-                        next
-                    }
-                    _ => {
-                        result.outcome =
-                            policy_failure("redirect destination or redirect limit refused");
-                        return Ok(result);
-                    }
-                };
-                // Drop the redirect body before dispatch; no redirect body is an OBI.
-                drop(response);
-                current = next;
-                followed += 1;
-                continue;
-            }
-            break response;
-        };
-        if response.status != 200 {
-            result.outcome = match response.status {
-                404 if matches!(target, Target::Origin(_)) => DiscoveryOutcome::Absent,
-                401 | 403 => DiscoveryOutcome::Gated,
-                _ => DiscoveryOutcome::HttpStatus,
+                Err(Refusal::Destination | Refusal::Unfollowed) => {
+                    result.outcome =
+                        policy_failure("redirect destination or redirect limit refused");
+                    return Ok(result);
+                }
+                Ok(Action::Follow(next)) => {
+                    // Drop the redirect body before dispatch; no redirect body is an OBI.
+                    drop(response);
+                    current = next;
+                    followed += 1;
+                    continue;
+                }
+                Ok(Action::Body) => break response,
+                Ok(Action::Absent) => DiscoveryOutcome::Absent,
+                Ok(Action::Gated) => DiscoveryOutcome::Gated,
+                Ok(Action::HttpStatus) => DiscoveryOutcome::HttpStatus,
             };
             // Status is committed. Cleanup has the remaining attempt time, never a fresh allowance;
             // without a deadline the transport bounds its own cleanup.
@@ -554,7 +537,7 @@ impl ClientOptions {
             )
             .await;
             return Ok(result);
-        }
+        };
         let mut body = Vec::new();
         let mut buffer = [0; 8192];
         loop {

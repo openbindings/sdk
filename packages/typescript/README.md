@@ -10,10 +10,11 @@ and validation, value evaluation and HTTP discovery. Binding and operation
 invocation is a candidate in the separate `./invocation` entry (see
 [Invocation candidate](#invocation-candidate)).
 
-**Untrusted input.** Document operations and default evaluator calls use synchronous WebAssembly: no timer fires and no `AbortSignal` is aborted while
+**Untrusted input.** Document operations, invocation JSON checks and default evaluator calls use synchronous WebAssembly. No timer fires and no `AbortSignal` is aborted while
 one runs, so nothing stops a call in progress. The SDK sets no default work limit, because no default can know your
 inputs. Wherever documents or values come from outside, set `evaluationSdkWorkUnits` when you prepare with the default evaluator, and
-JSON admission limits when you parse, as the first-use examples below do. Every evaluation lane enforces a work
+JSON admission limits when you parse documents, as the first-use examples below do.
+Bound incoming invocation frames at the carrier before parsing. Every evaluation lane enforces a work
 limit, so setting one costs no lane change. The [Workers guide](https://github.com/openbindings/sdk/blob/main/docs/workers.md) gives measured
 settings.
 
@@ -288,6 +289,14 @@ try {
 }
 ```
 
+The SDK shares compiled WebAssembly code with the evaluator worker through
+structured cloning. Under the same deadline an isolated Rust instance checks
+diagnostic pointers, nonblank labels, ascending alternative indexes, numeric
+bounds and enum token syntax. Labels use Unicode whitespace as in Rust,
+so U+0085 alone is blank and U+FEFF alone is content. The original JavaScript
+strings stay intact, including unpaired UTF-16 units. An evaluator that uses
+the SDK itself can still initialize its own core or evaluator-enabled asset.
+
 Use `resources.prepare(uri, evaluator)` for a supplied schema. A worker that exceeds
 the deadline returns a preparation limit or a value no-verdict.
 
@@ -364,9 +373,14 @@ See [HTTP policy](https://github.com/openbindings/sdk/blob/main/docs/http-discov
 
 `@openbindings/sdk/invocation` is a candidate entry of this unpublished package.
 It invokes bindings and operations locally and delegates operation calls to a
-remote operation invoker. The root entry does not re-export it. Its modules load
-no Wasm and use only Web primitives. Only `interfaceView` needs a
-`ConformantDocument`, which needs `initialize()`.
+remote operation invoker. The root entry does not re-export it.
+
+Import `initialize` from `@openbindings/sdk` and await `initialize()` once in
+each process or Worker before using invocation. This also applies when you
+only forward frames or serve a peer. Invocation JSON uses the same Rust/Wasm
+engine as document operations. If you already initialized the SDK in this
+realm, you can use it directly. See [Initialization](#initialization) for
+request-scoped hosts and recovery.
 
 An attempt ends in exactly one terminal, `complete` or a portable
 `InvocationError`. Local admission is separate from that terminal: `invoke` and
@@ -433,6 +447,8 @@ import {
   type OperationAddress,
   type OperationInvoker,
 } from "@openbindings/sdk/invocation";
+
+await initialize();
 
 const KIND = "example.echo@1";
 const DOCUMENT = `{
@@ -573,7 +589,6 @@ async function call(
 }
 
 async function example() {
-  await initialize();
   const view = viewOf(DOCUMENT);
   if (view === undefined) throw new Error("not conformant");
   // An alias, routed by kind: "echo.mine" is the only binding `echo` can act on.
@@ -612,7 +627,8 @@ async function example() {
 ```
 
 To run it in a project with the locally built archive installed, save it as an
-`.mjs` module and add `console.log(await example())`.
+`.mts` module and add `console.log(await example())`. Run it with Node's
+TypeScript type stripping enabled.
 Both `local` and `delegated` select `echo.mine`, end `complete` and return
 `{"id": 9007199254740993}`, `{"scale": 1.0e+2}` and
 `[9007199254740993, -0, 1.00]` with every token as written; `JSON.parse` would
@@ -651,13 +667,20 @@ a unary `PreflightCarrier`.
 
 ### Private frame scanner
 
-Frames, `Json`, `Context` and error texts are checked in plain JavaScript by a
-private exact-JSON scanner, not the Wasm engine. It checks syntax, nesting up to
-10,000 containers, raw lone surrogates and repeated member names where a frame,
-the interface's top level or a `Context` refuses them, and returns exact
-slices: no number is converted and no member reordered. It is not exported, it
-is not a document validator, and its acceptance proves nothing about
-conformance or schemas.
+Frames, `Json`, `Context` and error texts use the SDK's Rust JSON parser
+through a private wrapper. Checks cover syntax, nesting up to 10,000
+containers, raw lone surrogates and repeated member names where a frame,
+the interface's top level or a `Context` refuses them. Exact slices preserve
+number spellings and member order. The host still checks document conformance
+and any applicable schemas separately. Bound untrusted frame sizes at the
+carrier before synchronous parsing begins.
+
+Each wrapped payload has its own depth budget. For example, all 10,000 levels
+are available both to an output value and to data inside an error. Local
+handoffs retain the admitted value. A wire frame crosses into the engine as
+UTF-8 once. The engine returns field names and offsets into the caller’s text.
+Checking an additional condition such as uniqueness throughout a context
+can require another scan.
 
 When a frame scan ends a live invocation, malformed JSON gives
 `ERR_FRAME_PROTOCOL`. If the scanner exceeds its nesting limit first, it
@@ -709,6 +732,18 @@ JavaScript has no drop, and garbage collection releases nothing:
 - A delegate holds its exchange until the attempt settles, then calls
   `carrier.abort()`, the only cancellation the remote sees: there is no cancel
   frame. A preflight waits as long as its carrier unless its signal aborts.
+  Invocation, HTTP discovery and worker evaluation use `AbortSignal.any`
+  to observe caller cancellation even when another listener stops the event.
+  Where unavailable they use Node’s `addAbortListener` or a browser’s dependent
+  signal from constructing a local `about:blank` Request. Constructing this
+  signal starts no fetch. Dispatching an event alone does not cancel a call.
+  Use the caller’s AbortController to cancel. On Node without signal
+  composition, competing listeners that keep re-registering during synthetic
+  dispatch can delay notification until a microtask. Separate SDK copies
+  cannot coordinate their listener order during nested dispatch.
+  In hosts providing only ordinary events, avoid
+  stopping propagation. A suppressed notice can otherwise leave a pending
+  operation waiting until another handoff or its configured deadline.
 - A serving host must abort `end.signal` when the exchange is gone: its
   connection was lost, or the caller ended it and nobody is left to answer. The
   attempt is cancelled and nothing more is written.
@@ -723,7 +758,10 @@ caller expects `ERR_CANCELLED`, so do not abort `end.signal`. Stop the served
 call instead:
 
 ```js
+import { initialize } from "@openbindings/sdk";
 import { serveOperationInvoker } from "@openbindings/sdk/invocation";
+
+await initialize();
 
 /** Serve one exchange. Abort `stop` when the caller cancels and can still read the answer. */
 export function serveUntilStopped(invoker, end, options, stop) {

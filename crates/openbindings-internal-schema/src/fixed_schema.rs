@@ -13,12 +13,12 @@
 mod local;
 pub mod native;
 use crate::{JsonRef, JsonValue};
-use jsonschema::json::{JsonNumber, Node};
-use jsonschema::{Draft, Keyword, Retrieve, ValidationError, ValidationOptions, Validator};
-use openbindings_internal_json::{
+use exact_json_value::{
     backend::{self, FlatJson, View, location_pointer_size, view},
     numeric,
 };
+use jsonschema::json::{JsonNumber, Node};
+use jsonschema::{Draft, Keyword, Retrieve, ValidationError, ValidationOptions, Validator};
 use serde_json::Value;
 use std::{
     borrow::Cow,

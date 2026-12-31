@@ -8,7 +8,7 @@ use crate::{
     schema_index::{DIALECT, SchemaIndex},
     uri, *,
 };
-use openbindings_internal_json::backend::{
+use exact_json_value::backend::{
     has_unpaired, location_pointer_size, node_id, pointer_into, ref_id, relative_pointer,
     relative_pointer_size,
 };
@@ -85,8 +85,8 @@ const PROGRAM_NAMESPACE: &str = "https://sdk-program.openbindings.invalid/";
 pub const PROGRAM_TEXT_LIMIT: usize = 64 * 1024 * 1024;
 const PROJECTION_DEPTH: usize = 10_000;
 const PROJECTION_NODES: usize = 1_000_000;
-fn projection_limits() -> openbindings_internal_json::JsonLimits {
-    let mut limits = openbindings_internal_json::JsonLimits::default();
+fn projection_limits() -> exact_json_value::JsonLimits {
+    let mut limits = exact_json_value::JsonLimits::default();
     limits.max_bytes = PROGRAM_TEXT_LIMIT;
     limits.max_depth = PROJECTION_DEPTH;
     limits.max_nodes = PROJECTION_NODES;
@@ -248,7 +248,7 @@ impl SchemaSpace {
 
     // Excludes shared source arenas and the process-wide packaged catalog.
     pub fn retained_bytes(&self) -> usize {
-        use openbindings_internal_json::backend::{btree_bytes, hash_bytes, vec_bytes};
+        use exact_json_value::backend::{btree_bytes, hash_bytes, vec_bytes};
         let layer = &self.local;
         size_of::<Self>()
             + 2 * size_of::<usize>()
@@ -1428,7 +1428,7 @@ impl SchemaSpace {
                 .insert(format!("n{}", self.node_number(id)), (transformed, id));
         }
         if let Some(literals) = literals {
-            *literals = openbindings_internal_json::backend::standalone_list(&values);
+            *literals = exact_json_value::backend::standalone_list(&values);
         }
         let entry_resource = self.node(entry).resource;
         let entry_uri = resource_uri(entry_resource);
@@ -1458,9 +1458,8 @@ impl SchemaSpace {
                     .map(|document| ProjectedResource { uri, document })
                     .map_err(|e| {
                         // A fixed bound: no admission setting raises it.
-                        let what =
-                            openbindings_internal_json::backend::input_error_description(e.code())
-                                .unwrap_or(e.code());
+                        let what = exact_json_value::backend::input_error_description(e.code())
+                            .unwrap_or(e.code());
                         Failure::new(
                             FailureReason::LimitExceeded,
                             "program-json-limit",
@@ -1586,9 +1585,8 @@ impl SchemaSpace {
                 ),
                 Some(ChildShape::Single) => Field::Single(child(member.value)?),
                 None if separating && matches!(keyword, "const" | "enum") => {
-                    *separated = separated.saturating_add(
-                        openbindings_internal_json::backend::byte_range(member.value).len(),
-                    );
+                    *separated = separated
+                        .saturating_add(exact_json_value::backend::byte_range(member.value).len());
                     values.push(member.value);
                     Field::Literal(values.len() - 1)
                 }
@@ -1672,7 +1670,7 @@ impl SchemaSpace {
             let (schema, bound, count) = match node.value.view().as_bool() {
                 Some(value) => (
                     Schema::Boolean(value),
-                    openbindings_internal_json::backend::byte_range(node.value.view()).len(),
+                    exact_json_value::backend::byte_range(node.value.view()).len(),
                     1usize,
                 ),
                 None => {
@@ -1702,21 +1700,17 @@ impl SchemaSpace {
                             ),
                             Field::Literal(_) => (20, 1),
                             Field::Copied(value) => {
-                                let length =
-                                    openbindings_internal_json::backend::byte_range(*value).len();
+                                let length = exact_json_value::backend::byte_range(*value).len();
                                 if !written
                                     && length >= 2 * DEEP
-                                    && !openbindings_internal_json::backend::depth_at_most(
+                                    && !exact_json_value::backend::depth_at_most(
                                         &JsonRef::to_owned(*value),
                                         DEEP,
                                     )
                                 {
                                     write(&mut written)?;
                                 }
-                                (
-                                    length,
-                                    openbindings_internal_json::backend::node_count(*value),
-                                )
+                                (length, exact_json_value::backend::node_count(*value))
                             }
                         };
                         bound = bound
@@ -1774,7 +1768,7 @@ impl SchemaSpace {
         Ok(Definitions {
             entry_uri,
             resources: projected,
-            literals: openbindings_internal_json::backend::standalone_list(&values),
+            literals: exact_json_value::backend::standalone_list(&values),
             in_place_cycle,
         })
     }
@@ -2130,7 +2124,7 @@ pub fn embedded_resources() -> impl ExactSizeIterator<Item = &'static ProjectedR
 #[cfg(test)]
 mod projection_tests {
     use super::*;
-    use openbindings_internal_json::backend::{self, FlatJson};
+    use exact_json_value::backend::{self, FlatJson};
     use std::collections::BTreeSet;
     #[test]
     fn malformed_reached_shapes_refuse_before_projection() {

@@ -42,8 +42,11 @@ import {
 } from "./frames.js";
 import {
   advicePointer,
+  adviceReply,
   forbiddenReport,
+  preflightStop,
   responseStep,
+  replyHandoff,
   unusableAdvice,
 } from "./routing.js";
 import { utf8Exceeds } from "./json.js";
@@ -299,14 +302,28 @@ async function relay(
         : FRAME_SLACK +
           bindingBytes(candidateKeys(request)) +
           Math.max(limits.maxValueBytes, limits.maxErrorBytes);
-    if ((await write(open)) !== "accepted") return lost();
+    try {
+      if ((await write(open)) !== "accepted") return lost();
+    } catch (cause) {
+      fail(cause);
+      return lost();
+    }
     // A failed input write is an outer failure: it releases the exchange and so ends a pending read.
     pumpInput(io, write, count).catch(fail);
     for (let selected = false; ; ) {
-      const text = await read();
+      let text: string | undefined;
+      try {
+        text = await read();
+      } catch (cause) {
+        fail(cause);
+        return lost();
+      }
       refreshOwner(io);
-      if (signal.aborted) return errorOutcome(InvocationError.cancelled());
-      if (text === undefined) return lost();
+      const handoff =
+        replyHandoff[Number(signal.aborted)][Number(text === undefined)];
+      if (handoff === "Cancel")
+        return errorOutcome(InvocationError.cancelled());
+      if (handoff === "Loss") return lost();
       if (
         maxFrame !== undefined &&
         typeof text === "string" &&
@@ -315,7 +332,7 @@ async function relay(
         scope.recordFinding(failure("frame-resource-limit"));
         return errorOutcome(InvocationError.executionFailed());
       }
-      const frame = decodeOutputFrame(text);
+      const frame = decodeOutputFrame(text!);
       if (isBoundaryFailure(frame)) return rejectFrame(frame);
       const { binding, event } = frame;
       const [probe, yes, no] = responseStep(
@@ -368,11 +385,11 @@ async function relay(
           return event;
       }
     }
-  } catch (cause) {
-    // A carrier that rejects instead of reporting closure lost the outer exchange.
-    // (After local settlement, rejections land here too; that outcome is ignored.)
-    fail(cause);
-    return lost();
+  } catch {
+    // A local failure while processing a delivered frame (including an SDK
+    // trap) says nothing about transport loss. Preserve the input evidence.
+    scope.recordFinding(failure("provider-exception"));
+    return errorOutcome(InvocationError.executionFailed());
   } finally {
     // Stop the pump here. Settlement owns all host-visible cleanup.
     waits.abort();
@@ -382,8 +399,8 @@ async function relay(
 /**
  * Delegates each admitted call to a remote operation invoker. The request's
  * interface text, address and context travel unchanged; the remote selects
- * the binding. One attempt is one exchange and is never replayed. Needs no
- * SDK initialization.
+ * the binding. One attempt is one exchange and is never replayed. Uses the
+ * initialized SDK for JSON admission.
  *
  * Cleanup is explicit: JavaScript has no drop, and garbage collection releases
  * nothing. An attempt connects on its first output read and holds its exchange
@@ -494,40 +511,58 @@ async function remotePreflight(
     error,
   });
   if (carrier === undefined) return fail(InvocationError.executionFailed());
-  const lifetime = preflightLifetime(external, "abandoned" as const);
+  // A malformed carrier reply must never impersonate caller withdrawal.
+  const abandoned = Symbol("abandoned");
+  const lifetime = preflightLifetime(external, abandoned);
   try {
     // A signal that throws here, after admission, is ERR_EXECUTION_FAILED before any carrier work.
-    if (external?.aborted) return fail(InvocationError.cancelled());
+    const prior = preflightStop(external?.aborted === true);
+    if (prior !== undefined) return fail(InvocationError.of(prior));
     lifetime.listen();
-    if (lifetime.signal.aborted) return fail(InvocationError.cancelled());
+    const interrupted = preflightStop(lifetime.signal.aborted);
+    if (interrupted !== undefined) return fail(InvocationError.of(interrupted));
     let reply: unknown;
     try {
       reply = await lifetime.wait((signal) => carrier(input, signal));
     } catch {
       // The carrier failed instead of answering: an outer delivery failure, not a remote result.
+      // A rejection here won the same wait as an explicit loss. A later
+      // abort cannot replace it. Check for an undelivered notice on hosts
+      // without signal composition, as for a resolved reply.
+      const stop = preflightStop(lifetime.missed());
       return fail(
-        lifetime.signal.aborted || lifetime.missed()
-          ? InvocationError.cancelled()
-          : InvocationError.transportClosed(),
+        stop === undefined
+          ? InvocationError.transportClosed()
+          : InvocationError.of(stop),
       );
     }
-    if (reply === "abandoned" || lifetime.missed())
-      return fail(InvocationError.cancelled());
-    // Read once: nothing below re-reads the carrier's reply.
-    const { kind, text } = reply as { kind?: unknown; text?: unknown };
-    if (kind === "lost") return fail(InvocationError.transportClosed());
-    if (typeof text !== "string" || (kind !== "error" && kind !== "result"))
+    const stop = preflightStop(reply === abandoned || lifetime.missed());
+    if (stop !== undefined) return fail(InvocationError.of(stop));
+    // A lost carrier has no payload. Read only the selected arm, once.
+    const response = reply as { kind?: unknown; text?: unknown };
+    const action = adviceReply.get(response.kind) ?? unusableAdvice;
+    if (action !== "Error" && action !== "Result")
+      return fail(InvocationError.of(action));
+    const text = response.text;
+    if (typeof text !== "string")
       return fail(InvocationError.of(unusableAdvice));
-    if (kind === "error") {
-      if (utf8Exceeds(text, limits.maxErrorBytes))
-        return fail(InvocationError.of(unusableAdvice));
+    if (action === "Error") {
+      const size = preflightStop(
+        false,
+        utf8Exceeds(text, limits.maxErrorBytes),
+      );
+      if (size !== undefined) return fail(InvocationError.of(size));
       const error = InvocationError.fromText(text);
       // A challenge belongs only to a successful advisory result.
-      if (
-        !(error instanceof InvocationError) ||
-        forbiddenReport("operationPreflight", error.code) ||
-        !consistentAdvice(request, error)
-      )
+      if (!(error instanceof InvocationError))
+        return fail(InvocationError.of(unusableAdvice));
+      const exclusion = preflightStop(
+        false,
+        false,
+        forbiddenReport("operationPreflight", error.code),
+      );
+      if (exclusion !== undefined) return fail(InvocationError.of(exclusion));
+      if (!consistentAdvice(request, error))
         return fail(InvocationError.of(unusableAdvice));
       return fail(error);
     }
@@ -548,18 +583,19 @@ async function remotePreflight(
     if (result.challenge === null)
       return { kind: "answer", binding: result.binding, challenge: null };
     const challenge = ContextChallenge.parse(result.challenge);
-    if (
-      isBoundaryFailure(challenge) ||
-      utf8Exceeds(result.challenge.text, limits.maxErrorBytes)
-    ) {
+    if (isBoundaryFailure(challenge))
       return fail(InvocationError.of(unusableAdvice));
-    }
+    const size = preflightStop(
+      false,
+      utf8Exceeds(result.challenge.text, limits.maxErrorBytes),
+    );
+    if (size !== undefined) return fail(InvocationError.of(size));
     return { kind: "answer", binding: result.binding, challenge };
   } catch {
     return fail(
-      lifetime.signal.aborted
-        ? InvocationError.cancelled()
-        : InvocationError.executionFailed(),
+      InvocationError.of(
+        preflightStop(lifetime.signal.aborted) ?? unusableAdvice,
+      ),
     );
   } finally {
     lifetime.dispose();

@@ -4548,6 +4548,8 @@ test("depth: a 10,000-level value crosses local and remote lanes exactly; 10,001
   const prior = '{"kind":"output","binding":"echo.b","value":1}';
   for (const [token, reason, code] of [
     [deep, "frame-resource-limit", "ERR_EXECUTION_FAILED"],
+    [deep + "\ud800", "frame-resource-limit", "ERR_EXECUTION_FAILED"],
+    ['1,"v\\u0061lue":' + deep, "frame-protocol", "ERR_FRAME_PROTOCOL"],
     [`${deep}!`, "frame-resource-limit", "ERR_EXECUTION_FAILED"],
     [`[!${deep}]`, "frame-protocol", "ERR_FRAME_PROTOCOL"],
   ] as const) {
@@ -5357,6 +5359,27 @@ test("a cancelled provider lookup starts neither the call nor its preflight", as
         [1, cancel ? 0 : 1],
         "one lookup, no late start",
       );
+    }
+  }
+});
+
+test("frame admission checks the envelope, then binding, then payload", () => {
+  for (const [decode, kind, member, allowsBinding] of [
+    [decodeInputFrame, "open", "input", false],
+    [decodeInputFrame, "input", "value", false],
+    [decodeOutputFrame, "output", "value", true],
+    [decodeOutputFrame, "error", "error", true],
+  ] as const) {
+    for (const [fields, pointer] of [
+      [{}, "/" + member],
+      [{ binding: "" }, allowsBinding ? "/binding" : "/kind"],
+      [{ binding: "", unexpected: 0 }, "/kind"],
+    ] as const) {
+      const text = JSON.stringify({ kind, ...fields });
+      const result = decode(text);
+      assert(isBoundaryFailure(result), text);
+      equal(result.kind, "frame-protocol", text);
+      equal(result.pointer, pointer, text);
     }
   }
 });

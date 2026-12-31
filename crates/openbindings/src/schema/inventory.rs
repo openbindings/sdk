@@ -191,11 +191,8 @@ fn construction_failure(
             failure.kind,
             PreparationFailureKind::LimitExceeded { .. } | PreparationFailureKind::Cancelled
         )
-        && openbindings_internal_json::backend::location_pointer_size(
-            schema.value.view(),
-            64 * 1024,
-        )
-        .is_some()
+        && exact_json_value::backend::location_pointer_size(schema.value.view(), 64 * 1024)
+            .is_some()
     {
         failure.origin = Some(schema.location());
     }

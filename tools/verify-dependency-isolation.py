@@ -44,7 +44,7 @@ print('One registry serde_json identity; no SDK-requested arbitrary precision; '
 
 # The document crate and the default evaluator use the unmodified library under its own name,
 # and no library type crosses the shared crates.
-CORE = ['openbindings', 'openbindings-internal-schema', 'openbindings-internal-json']
+CORE = ['openbindings', 'openbindings-internal-schema', 'exact-json-value']
 manifests = {name: tomllib.loads((root / 'crates' / name / 'Cargo.toml').read_text(encoding='utf-8'))
              for name in [p.name for p in (root / 'crates').iterdir() if (p / 'Cargo.toml').is_file()]}
 workspace = tomllib.loads((root / 'Cargo.toml').read_text(encoding='utf-8'))['workspace']
@@ -54,7 +54,7 @@ for name, manifest in manifests.items():
     for kind in ['dependencies', 'dev-dependencies', 'build-dependencies']:
         for alias, spec in manifest.get(kind, {}).items():
             assert not (isinstance(spec, dict) and 'package' in spec), (name, kind, alias)
-    json_dependency = manifest.get('dependencies', {}).get('openbindings-internal-json')
+    json_dependency = manifest.get('dependencies', {}).get('exact-json-value')
     enabled = isinstance(json_dependency, dict) and 'evaluator-work' in json_dependency.get('features', [])
     assert enabled == (name == 'openbindings-json-schema-evaluator'), name
     if 'jsonschema' in manifest.get('dependencies', {}):
@@ -62,9 +62,9 @@ for name, manifest in manifests.items():
         if name == 'openbindings-json-schema-evaluator':
             expected['features'] = ['idna']
         assert manifest['dependencies']['jsonschema'] == expected, name
-assert manifests['openbindings-internal-json']['features'] == {'evaluator-work': []}
+assert manifests['exact-json-value']['features'] == {'evaluator-work': []}
 assert manifests['openbindings-json-schema-evaluator']['dependencies']['jsonschema'] == {'workspace': True, 'features': ['idna']}
-for name in ['openbindings-internal-schema', 'openbindings-internal-json']:
+for name in ['openbindings-internal-schema', 'exact-json-value']:
     for path in (root / 'crates' / name / 'src').rglob('*.rs'):
         for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
             code = line.strip()
@@ -105,13 +105,13 @@ assert 'pub use openbindings_context::{CarrierError, CarrierErrorKind, Context, 
 for retired in ['BindingValue', 'BindingInvocationInput', 'BindingLifecycle']:
     assert not re.search(r'pub (struct|enum|type) ' + retired + r'\b', invocation_source), retired
 comparison = manifests['openbindings-schema-comparison']['dependencies']
-assert set(comparison) == {'openbindings', 'openbindings-internal-json', 'openbindings-internal-schema'}
+assert set(comparison) == {'openbindings', 'exact-json-value', 'openbindings-internal-schema'}
 for owner in ['openbindings', 'openbindings-invocation', 'openbindings-json-schema-evaluator']:
     assert 'openbindings-schema-comparison' not in manifests[owner].get('dependencies', {})
 kind = manifests['openbindings-kind-description']['dependencies']
 assert set(kind) == {'openbindings', 'openbindings-context', cancellation}
 pull = manifests['openbindings-source-pull']['dependencies']
-assert set(pull) == {'openbindings', 'openbindings-context', 'openbindings-internal-json', cancellation}
+assert set(pull) == {'openbindings', 'openbindings-context', 'exact-json-value', cancellation}
 for owner in ['openbindings', 'openbindings-invocation', 'openbindings-json-schema-evaluator']:
     assert 'openbindings-kind-description' not in manifests[owner].get('dependencies', {})
     assert 'openbindings-source-pull' not in manifests[owner].get('dependencies', {})

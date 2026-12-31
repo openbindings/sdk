@@ -792,15 +792,7 @@ export function isAborted(signal: AbortSignal | undefined): boolean {
 
 /** @internal */
 export function cancelledValue(): ValueOutcome {
-  return {
-    status: "no-verdict",
-    detail: {
-      reason: "cancelled",
-      code: "caller-cancelled",
-      message: "the caller cancelled this operation",
-      location: null,
-    },
-  };
+  return decode<ValueOutcome>(wasmCall(() => bridge.cancelledValue()));
 }
 
 /** Disposable prepared schema that survives disposal of its document, external-schema, operation and original-schema handles. Its evaluator may retain immutable original sources. Repeated evaluation borrows exact input; ordinary inputs are admitted and temporary owners released within the call. No verdict here proves whole-document conformance. */

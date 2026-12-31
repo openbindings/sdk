@@ -864,25 +864,29 @@ impl ProviderOutput {
             let mut invalid = false;
             let result = {
                 let mut state = self.shared.state.lock().unwrap();
-                if state.terminal.is_none()
-                    && !oversized
-                    && state.output.len() >= self.shared.limits.output_capacity
-                {
-                    Poll::Pending
-                } else {
-                    let (credit, wake) = Shared::credit(&mut state);
-                    notify = wake;
-                    if !credit {
-                        Poll::Pending
-                    } else if let Some(outcome) = &state.terminal {
-                        Poll::Ready(Err(outcome
-                            .clone()
-                            .err()
-                            .unwrap_or_else(InvocationError::cancelled)))
-                    } else if oversized {
+                let action = policy::output(
+                    state.terminal.is_some(),
+                    oversized,
+                    state.output.len() >= self.shared.limits.output_capacity,
+                    || {
+                        let (credit, wake) = Shared::credit(&mut state);
+                        notify = wake;
+                        credit
+                    },
+                );
+                match action {
+                    policy::Output::Wait => Poll::Pending,
+                    policy::Output::Settled => Poll::Ready(Err(state
+                        .terminal
+                        .clone()
+                        .expect("settled output")
+                        .err()
+                        .unwrap_or_else(InvocationError::cancelled))),
+                    policy::Output::Refuse => {
                         invalid = true;
                         Poll::Pending
-                    } else {
+                    }
+                    policy::Output::Commit => {
                         state
                             .output
                             .push_back(value.take().expect("uncommitted value"));

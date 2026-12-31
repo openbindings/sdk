@@ -23,7 +23,7 @@ PUBLIC_CRATES = {
 }
 
 INTERNAL_CRATES = {
-    "openbindings-internal-json", "openbindings-internal-schema",
+    "exact-json-value", "openbindings-internal-schema",
     "openbindings-internal-cancellation",
 }
 BUILD_ONLY_CRATES = {"openbindings-wasm"}
@@ -146,9 +146,9 @@ def self_test():
     # depends on invocation only for its tests.
     dependencies = {name: {"openbindings", "openbindings-internal-cancellation"}
                     for name in PUBLIC_CRATES}
-    dependencies["openbindings"] = {"openbindings-internal-json", "openbindings-internal-schema"}
-    dependencies["openbindings-internal-json"] = set()
-    dependencies["openbindings-internal-schema"] = {"openbindings-internal-json"}
+    dependencies["openbindings"] = {"exact-json-value", "openbindings-internal-schema"}
+    dependencies["exact-json-value"] = set()
+    dependencies["openbindings-internal-schema"] = {"exact-json-value"}
     dependencies["openbindings-internal-cancellation"] = {"openbindings"}
     dependencies["openbindings-http-discovery"].add("openbindings-invocation")
     order = publication_order(dependencies)

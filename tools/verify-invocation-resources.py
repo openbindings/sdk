@@ -32,7 +32,7 @@ def main():
     output.unlink(missing_ok=True)
     hashed = [Path(__file__).resolve(), ROOT / "Cargo.toml", ROOT / "Cargo.lock",
               PROBE / "Cargo.toml", PROBE / "Cargo.lock", *sorted((PROBE / "src").rglob("*.rs"))]
-    for name in ["openbindings", "openbindings-context", "openbindings-internal-json",
+    for name in ["openbindings", "openbindings-context", "exact-json-value",
                  "openbindings-internal-schema", "openbindings-internal-cancellation", "openbindings-invocation"]:
         directory = ROOT / "crates" / name
         hashed.extend([directory / "Cargo.toml", *sorted((directory / "src").rglob("*"))])

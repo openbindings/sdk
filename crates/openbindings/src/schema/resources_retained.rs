@@ -1,6 +1,6 @@
 //! On-demand accounting for the environment's shared source and cache owners.
 use super::*;
-use openbindings_internal_json::backend::{self, vec_bytes};
+use exact_json_value::backend::{self, vec_bytes};
 use std::collections::HashSet;
 
 #[derive(Default)]

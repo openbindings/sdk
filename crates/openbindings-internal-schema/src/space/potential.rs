@@ -204,7 +204,7 @@ impl Potential {
         )?
         .requests;
         control.charge_allocation(
-            openbindings_internal_json::allocation::tree(requests.len(), 24, 0)
+            exact_json_value::allocation::tree(requests.len(), 24, 0)
                 + requests.iter().map(String::capacity).sum::<usize>(),
         )?;
         Ok(requests)
@@ -296,7 +296,7 @@ impl Potential {
                 {
                     for field in fields {
                         control.charge_work(
-                            openbindings_internal_json::backend::byte_range(field.name)
+                            exact_json_value::backend::byte_range(field.name)
                                 .len()
                                 .saturating_add(1),
                         )?;
@@ -354,7 +354,7 @@ impl Potential {
         control: &dyn Control,
     ) -> Result<Mode, Failure> {
         control.charge_work(
-            openbindings_internal_json::backend::byte_range(schema)
+            exact_json_value::backend::byte_range(schema)
                 .len()
                 .saturating_add(1),
         )?;
@@ -485,7 +485,7 @@ impl Potential {
         if let Some(fields) = value.members() {
             for field in fields {
                 control.charge_work(
-                    openbindings_internal_json::backend::byte_range(field.name)
+                    exact_json_value::backend::byte_range(field.name)
                         .len()
                         .saturating_add(1),
                 )?;
