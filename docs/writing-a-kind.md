@@ -16,7 +16,7 @@ The SDK supplies checked calls and exact JSON. Applications supply kind-specific
 transports, credential storage and routing, and decide retries.
 
 This page targets the current unpublished `0.2.0-alpha.1` SDK and its interface
-revision `cefb97e8d86d96ab7a75c877bfbf48b6993b40dd`. The document model is
+revision `2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5`. The document model is
 OpenBindings 0.2. The [example crate](../examples/kind-adapter/README.md) contains
 every Rust block below, with tests. Its fictional in-memory protocol needs no
 network. It builds for native Rust and `wasm32-unknown-unknown`.
@@ -421,7 +421,7 @@ for each existing binding of the pulled source. A recognized binding with
 added Boolean operation schemas is stale
 and gets a removal proposal. Unrecognized binding data is unmatched.
 
-In the [Report contract](https://github.com/openbindings/interfaces/blob/cefb97e8d86d96ab7a75c877bfbf48b6993b40dd/source-puller/README.md#report),
+In the [Report contract](https://github.com/openbindings/interfaces/blob/2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5/source-puller/README.md#report),
 omitted `item` labels are `operations/<key>` or `schemas/<key>` using offered
 keys; `existing` uses document keys in those forms, or
 `operations/<key>/input` or `operations/<key>/output` for identifier declarations. In
@@ -665,7 +665,7 @@ See also the [API reference](api-reference.md).
 An OpenAPI, AsyncAPI or MCP artifact is not itself a JSON Schema resource.
 A reference such as `https://example.test/openapi.json#/components/schemas/Node`
 has undefined results under
-[specification section 7.5](https://github.com/openbindings/spec/blob/424df1ab89a2092d27be92c62ec532baa7e278ae/openbindings.md#75-notes-and-examples-informative).
+[specification section 7.5](https://github.com/openbindings/spec/blob/ca72aff78afb614333b7109383aa0b5036ae535c/openbindings.md#75-notes-and-examples-informative).
 Extract and translate the schema before the SDK evaluates or references it.
 Two routes are shown in the compiled
 [schema placement example](../examples/kind-adapter/tests/exact_data.rs):
@@ -735,14 +735,14 @@ object-form schema for the next attempt's context; mark secret properties
 `writeOnly`. The challenge is a request, not permission to release credentials.
 Use titled `oneOf` branches for alternatives and the optional `oauth2` annotation
 on an access-token property, as the pinned context interface defines in
-[the challenge](https://github.com/openbindings/interfaces/blob/cefb97e8d86d96ab7a75c877bfbf48b6993b40dd/context/README.md#the-challenge)
-and [the annotation](https://github.com/openbindings/interfaces/blob/cefb97e8d86d96ab7a75c877bfbf48b6993b40dd/context/README.md#the-oauth2-annotation).
+[the challenge](https://github.com/openbindings/interfaces/blob/2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5/context/README.md#the-challenge)
+and [the annotation](https://github.com/openbindings/interfaces/blob/2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5/context/README.md#the-oauth2-annotation).
 The application acquires values, decides whether to disclose them and starts a
 new attempt. The SDK never acquires context or retries for you.
 
 A provider that makes no prediction can use the one-line body
 `ready(Ok(None))` with `Ready<Result<Option<ContextChallenge>, InvocationError>>`.
-The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/cefb97e8d86d96ab7a75c877bfbf48b6993b40dd/binding-invoker/README.md)
+The [binding-invoker interface](https://github.com/openbindings/interfaces/blob/2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5/binding-invoker/README.md)
 states that `null` is always conformant, even when invocation will need context.
 `None` means no prediction; it does not promise that invocation will proceed.
 
@@ -1059,20 +1059,21 @@ out of `uses`. Their references already show the targets. A schema proposal is
 `{schema}` and has no list of needs. An addition may exist for a proposal even
 when no added binding needs it.
 
-To keep part of a pull:
+To keep part of a pull, choose added bindings by their literal keys. A binding
+marked `reused` always needs the author's explicit choice, even when taking the
+whole result. A `uses` label cannot make that choice. Omit each entry or
+proposal that needs an unchosen binding, directly or transitively, and tell the
+caller what was left out and why.
 
-1. Choose the `added` entries to keep and insert their bindings.
-2. Insert each binding's operation when it is an addition, and the additions
-   its `uses` names.
-3. Follow schema references from what you keep. Insert each target that is an
-   addition. Follow references through existing entries too.
-4. For every added binding reached along the way, insert its operation when
-   added and what its own `uses` names. Repeat until nothing new comes in.
-5. Validate the edited document before adopting it.
+For each remaining choice, keep the binding, its operation when added and what
+its `uses` names. Do the same for the bindings reached along the way. Follow
+schema references through new and existing entries until nothing new comes in.
+A `uses` label carries a literal key after its first slash. Escape the key when
+making a JSON Pointer. Reference locations already use pointer escapes.
 
-These steps are application code. `validate_for` returns the document holding
-every addition, where references resolve, and its `references` report follows
-`$id` and anchors.
+`validate_for` checks the prospective document containing all additions.
+Its `references` report follows `$id` and anchors. Validate the actual selection
+separately before adopting it.
 
 The three recipes below form one module of the application, separate from the
 kind implementation above, and need these imports:
@@ -1093,6 +1094,52 @@ pub type Error = Box<dyn std::error::Error>;
 
 <!-- guide:partial -->
 ```rust
+// After validate_for, every uses label names an addition. Only bindings can
+// need other bindings. Propagate each missing choice back through those edges.
+fn blocked_bindings(
+    result: &PullResult,
+    chosen: &[&str],
+) -> Result<BTreeMap<String, String>, Error> {
+    let mut unknown: BTreeSet<_> = chosen.iter().copied().collect();
+    let mut dependents: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut pending = Vec::new();
+    for added in result.report().added() {
+        let key = added.binding().as_str().unwrap().into_owned();
+        if !unknown.remove(key.as_str()) && added.reused() {
+            pending.push((key.clone(), key.clone()));
+        }
+        for label in added.uses().into_iter().flatten() {
+            if let Some(needed) = label.as_str().unwrap().strip_prefix("bindings/") {
+                dependents
+                    .entry(needed.to_owned())
+                    .or_default()
+                    .push(key.clone());
+            }
+        }
+    }
+    if !unknown.is_empty() {
+        return Err("a selected binding is not an addition".into());
+    }
+    let mut blocked = BTreeMap::new();
+    while let Some((key, reason)) = pending.pop() {
+        if blocked.contains_key(&key) {
+            continue;
+        }
+        for dependent in dependents.remove(&key).into_iter().flatten() {
+            pending.push((dependent, reason.clone()));
+        }
+        blocked.insert(key, reason);
+    }
+    Ok(blocked)
+}
+
+// Keys in uses are literal after the first slash. Escape each key once when
+// making a pointer. Reference locations already contain escaped tokens.
+fn at(map: &str, key: &str) -> String {
+    let token = key.replace('~', "~0").replace('/', "~1");
+    format!("/{map}/{token}")
+}
+
 /// Keep chosen added bindings and what they reach.
 pub fn keep_part(
     result: &PullResult,
@@ -1100,6 +1147,20 @@ pub fn keep_part(
     bindings: &[&str],
     limits: &PullLimits,
     control: &dyn WorkControl,
+) -> Result<ConformantDocument, Error> {
+    keep_with_notice(result, request, bindings, limits, control, |notice| {
+        eprintln!("{notice}")
+    })
+}
+
+/// Exclude dependent roots before collecting their operations and other needs.
+pub fn keep_with_notice(
+    result: &PullResult,
+    request: &PullRequest,
+    bindings: &[&str],
+    limits: &PullLimits,
+    control: &dyn WorkControl,
+    mut notice: impl FnMut(String),
 ) -> Result<ConformantDocument, Error> {
     // References resolve in the document holding every addition.
     let everything = result.validate_for(request, limits, control)?;
@@ -1109,12 +1170,16 @@ pub fn keep_part(
 
     let additions = result.additions();
     let is_addition = |pointer: &str| additions.value().value().at(pointer).is_some();
-    let mut wanted: Vec<String> = bindings
-        .iter()
-        .map(|key| format!("/bindings/{key}"))
-        .collect();
-    if wanted.iter().any(|pointer| !is_addition(pointer)) {
-        return Err("a selected binding is not an addition".into());
+    let blocked = blocked_bindings(result, bindings)?;
+    let mut wanted = Vec::new();
+    for &key in bindings {
+        if let Some(reason) = blocked.get(key) {
+            notice(format!(
+                "omitted binding {key:?} because reuse of {reason:?} was not chosen"
+            ));
+        } else {
+            wanted.push(at("bindings", key));
+        }
     }
 
     let mut seen = BTreeSet::new();
@@ -1126,17 +1191,19 @@ pub fn keep_part(
             continue;
         }
         // An added binding needs its added operation and what its `uses` names.
-        if let Some(key) = root.strip_prefix("/bindings/")
-            && let Some(added) = result.report().added().find(|added| added.binding() == key)
+        if root.starts_with("/bindings/")
+            && let Some(added) = result
+                .report()
+                .added()
+                .find(|added| at("bindings", &added.binding().as_str().unwrap()) == root)
         {
             if !added.reused() {
-                wanted.push(format!(
-                    "/operations/{}",
-                    added.operation().as_str().unwrap()
-                ));
+                wanted.push(at("operations", &added.operation().as_str().unwrap()));
             }
             for label in added.uses().into_iter().flatten() {
-                wanted.push(format!("/{}", label.as_str().unwrap()));
+                let label = label.as_str().unwrap();
+                let (map, key) = label.split_once('/').unwrap();
+                wanted.push(at(map, key));
             }
         }
         // Everything this entry refers to, through additions and existing entries.
@@ -1180,8 +1247,9 @@ pub fn keep_part(
 
 This walk sets no work limits of its own, which suits a source you trust.
 
-When applying a proposal, copy its permitted fields and remove what `remove`
-names. Only fields the kind owns can propose edits.
+After checking a proposal's needs, copy its permitted fields and remove what
+`remove` names. The edit helper below only translates fields. It does not
+choose bindings or check dependencies.
 
 <!-- guide:proposals -->
 ```rust
@@ -1243,21 +1311,42 @@ fn proposal_writes(
 }
 ```
 
-After taking everything a pull offers, what a proposal needs is already in the
-document, so there is nothing to follow:
+For a whole pull, `take_non_breaking_updates` leaves all reuse unchosen.
+Use `take_with_choices` to name the reused bindings to keep. Both omit
+dependent proposals before combining writes and keep unrelated additions.
 
 <!-- guide:updates -->
 ```rust
-/// Take everything the pull offers, then every non-breaking update. Every
-/// addition is present, so what a proposal needs is already there.
-/// Agreeing writes share one edit; contradictory writes require a caller decision.
+/// Take all eligible additions and non-breaking updates without choosing any reuse.
 pub fn take_non_breaking_updates(
     result: &PullResult,
     request: &PullRequest,
     limits: &PullLimits,
     control: &dyn WorkControl,
 ) -> Result<ConformantDocument, Error> {
+    take_with_choices(result, request, &[], limits, control, |notice| {
+        eprintln!("{notice}")
+    })
+}
+
+/// Choose reused bindings by key. Report each omitted binding or dependent proposal.
+pub fn take_with_choices(
+    result: &PullResult,
+    request: &PullRequest,
+    chosen: &[&str],
+    limits: &PullLimits,
+    control: &dyn WorkControl,
+    mut notice: impl FnMut(String),
+) -> Result<ConformantDocument, Error> {
     let everything = result.validate_for(request, limits, control)?;
+    let blocked = blocked_bindings(result, chosen)?;
+    let mut edits = Vec::new();
+    for (key, reason) in &blocked {
+        notice(format!(
+            "omitted binding {key:?} because reuse of {reason:?} was not chosen"
+        ));
+        edits.push(Edit::remove(&["bindings", key]));
+    }
     let mut writes: BTreeMap<Vec<String>, Option<JsonValue>> = BTreeMap::new();
     for (path, value) in result
         .report()
@@ -1265,6 +1354,26 @@ pub fn take_non_breaking_updates(
         .into_iter()
         .flatten()
         .filter(|entry| entry.change() == Some(Change::NonBreaking))
+        .filter(|entry| {
+            if let (ExistingTarget::Binding(key), Some(Proposal::Binding(proposal))) =
+                (entry.target(), entry.proposal())
+            {
+                for label in proposal.uses().into_iter().flatten() {
+                    let label = label.as_str().unwrap();
+                    if let Some(reason) = label
+                        .strip_prefix("bindings/")
+                        .and_then(|key| blocked.get(key))
+                    {
+                        notice(format!(
+                            "omitted proposal for {:?} because reuse of {reason:?} was not chosen",
+                            key.as_str().unwrap()
+                        ));
+                        return false;
+                    }
+                }
+            }
+            true
+        })
         .flat_map(|entry| proposal_writes(request, &entry))
     {
         if let Some(previous) = writes.get(&path) {
@@ -1282,16 +1391,13 @@ pub fn take_non_breaking_updates(
             writes.insert(path, value);
         }
     }
-    let edits: Vec<Edit> = writes
-        .into_iter()
-        .map(|(path, value)| {
-            let path: Vec<&str> = path.iter().map(String::as_str).collect();
-            match value {
-                Some(value) => Edit::set(&path, value),
-                None => Edit::remove(&path),
-            }
-        })
-        .collect();
+    edits.extend(writes.into_iter().map(|(path, value)| {
+        let path: Vec<&str> = path.iter().map(String::as_str).collect();
+        match value {
+            Some(value) => Edit::set(&path, value),
+            None => Edit::remove(&path),
+        }
+    }));
     let edited = everything.document().edit(&edits)?.validate()?;
     edited
         .conformant()
@@ -1389,8 +1495,8 @@ proposal without an added binding. Keep the report and additions honest. The SDK
 conformance alone does not establish those kind-owned claims.
 
 `PullResult::validate_for` performs the same validation for a supplied result
-without dispatching a pull. It returns the conformant pulled document,
-which the application may explicitly adopt. For partial adoption, insert only
+without dispatching a pull. It returns a conformant prospective document.
+Check the author's choices before adopting any reused bindings. For partial adoption, insert only
 the selected entries and their required additions. Apply proposal fields through
 explicit document edits, then revalidate. Do not copy the entire proposal as a
 binding or overwrite unrelated author fields.
@@ -1512,7 +1618,7 @@ Run both native and Wasm builds and exercise any actual host transport separatel
 - Build for Wasm, then verify the host imports and local-future requirements.
 
 For the full current contracts, read the pinned
-[binding invocation](https://github.com/openbindings/interfaces/blob/cefb97e8d86d96ab7a75c877bfbf48b6993b40dd/binding-invoker/README.md),
-[kind description](https://github.com/openbindings/interfaces/blob/cefb97e8d86d96ab7a75c877bfbf48b6993b40dd/kind-descriptor/README.md) and
-[source pull](https://github.com/openbindings/interfaces/blob/cefb97e8d86d96ab7a75c877bfbf48b6993b40dd/source-puller/README.md)
+[binding invocation](https://github.com/openbindings/interfaces/blob/2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5/binding-invoker/README.md),
+[kind description](https://github.com/openbindings/interfaces/blob/2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5/kind-descriptor/README.md) and
+[source pull](https://github.com/openbindings/interfaces/blob/2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5/source-puller/README.md)
 publications. Interface and SDK versions are independent.

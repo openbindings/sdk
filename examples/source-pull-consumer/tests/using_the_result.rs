@@ -3,7 +3,9 @@
 use openbindings::{ConformantDocument, Document, JsonValue};
 use openbindings_source_pull::{PullLimits, PullRequest, PullResult};
 use serde_json::{Value, json};
-use source_pull_consumer::using_the_result::{Error, keep_part, take_non_breaking_updates};
+use source_pull_consumer::using_the_result::{
+    Error, keep_part, keep_with_notice, take_non_breaking_updates, take_with_choices,
+};
 use std::{collections::BTreeSet, sync::atomic::AtomicBool};
 
 fn original() -> Value {
@@ -251,4 +253,114 @@ fn proposals_for_one_slot_merge_when_equal_and_refuse_conflicts() {
             );
         }
     }
+}
+
+fn choices() -> (PullRequest, PullResult) {
+    let mut before = described();
+    before["operations"]["first"] = json!({});
+    before["operations"]["second"] = json!({});
+    let result = json!({"additions":{
+        "operations":{"head":{},"middle":{},"new/name":{"input":{"$ref":"#/schemas/s~01t"}}},
+        "schemas":{"s/t":true,"s~1t":false,"other":true},
+        "bindings":{
+            "a/b":{"operation":"first","source":"s"},
+            "a~1b":{"operation":"second","source":"s"},
+            "head":{"operation":"head","source":"s"},
+            "middle":{"operation":"middle","source":"s"},
+            "new/name":{"operation":"new/name","source":"s"}
+        }
+    },"report":{"exhaustive":true,"added":[
+        {"binding":"head","operation":"head","uses":["bindings/middle"]},
+        {"binding":"middle","operation":"middle","uses":["bindings/head","bindings/a/b"]},
+        {"binding":"a/b","operation":"first","reused":true,"uses":["schemas/s/t"]},
+        {"binding":"a~1b","operation":"second","reused":true},
+        {"binding":"new/name","operation":"new/name"}
+    ],"existing":[
+        {"binding":"getUser.s","status":"stale","change":"non-breaking",
+         "proposal":{"data":{"use":"head"},"input":true,"uses":["bindings/head"]}},
+        {"binding":"listUsers.s","status":"stale","change":"non-breaking",
+         "proposal":{"data":{"path":"/v2/users"}}}
+    ]}});
+    pair(before, result)
+}
+
+#[test]
+fn choosing_one_reuse_never_chooses_another_through_a_cycle() {
+    let (request, result) = choices();
+    let mut notices = Vec::new();
+    let kept = keep_with_notice(
+        &result,
+        &request,
+        &["head", "a~1b", "new/name"],
+        &PullLimits::default(),
+        &AtomicBool::new(false),
+        |notice| notices.push(notice),
+    )
+    .unwrap();
+    let kept = value(&kept);
+    assert_eq!(
+        keys(&kept, "bindings"),
+        names(&["getUser.s", "listUsers.s", "a~1b", "new/name"])
+    );
+    assert_eq!(keys(&kept, "schemas"), names(&["User", "s~1t"]));
+    assert!(kept["operations"].get("head").is_none());
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("head") && notices[0].contains("a/b"));
+
+    let chosen = keep(&request, &result, &["a/b", "head"]);
+    assert_eq!(
+        keys(&chosen, "bindings"),
+        names(&["getUser.s", "listUsers.s", "a/b", "head", "middle"])
+    );
+    assert_eq!(keys(&chosen, "schemas"), names(&["User", "s/t"]));
+}
+
+#[test]
+fn validation_does_not_choose_reuse_or_authorize_a_dependent_proposal() {
+    let (request, result) = choices();
+    let limits = PullLimits::default();
+    let control = AtomicBool::new(false);
+    let all = result.validate_for(&request, &limits, &control).unwrap();
+    assert!(all.binding("a/b").is_some());
+    let mut notices = Vec::new();
+    let edited = take_with_choices(&result, &request, &[], &limits, &control, |n| {
+        notices.push(n)
+    })
+    .unwrap();
+    let edited = value(&edited);
+    assert_eq!(edited, value(&updates(&request, &result).unwrap()));
+    assert_eq!(
+        keys(&edited, "bindings"),
+        names(&["getUser.s", "listUsers.s", "new/name"])
+    );
+    assert_eq!(edited["schemas"]["other"], true);
+    assert_eq!(
+        edited["bindings"]["getUser.s"],
+        value(request.interface())["bindings"]["getUser.s"]
+    );
+    assert!(edited["operations"]["getUser"].get("input").is_none());
+    assert_eq!(
+        edited["bindings"]["listUsers.s"]["data"]["path"],
+        "/v2/users"
+    );
+    assert_eq!(notices.len(), 5);
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.contains("proposal") && n.contains("getUser.s") && n.contains("a/b"))
+    );
+
+    let mut notices = Vec::new();
+    let chosen = take_with_choices(&result, &request, &["a/b"], &limits, &control, |n| {
+        notices.push(n)
+    })
+    .unwrap();
+    let chosen = value(&chosen);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("a~1b"));
+    assert_eq!(chosen["bindings"]["getUser.s"]["data"]["use"], "head");
+    assert_eq!(chosen["operations"]["getUser"]["input"], true);
+    assert!(chosen["bindings"].get("a/b").is_some());
+    assert!(chosen["bindings"].get("a~1b").is_none());
+    assert!(request.interface().binding("a/b").is_none());
 }

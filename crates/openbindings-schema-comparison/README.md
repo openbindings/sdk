@@ -12,7 +12,7 @@ context loses that protection.
 
 Compare schemas by normalized identity or directional compatibility under profile
 `OB-2020-12` version `0.1`, pinned at interfaces revision
-`cefb97e8d86d96ab7a75c877bfbf48b6993b40dd`. This unpublished companion is independent
+`2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5`. This unpublished companion is independent
 of OpenBindings document conformance and the value evaluator. It implements the profile's
 directional rules and the source puller's reference
 rule for reuse and existing-entry identity.
@@ -260,8 +260,8 @@ assert_eq!(result.verdict(), Verdict::Compatible);
 Compatible proves inclusion. Incompatible follows the profile's conditional
 promise: a rule supplies a flowing value that is refused, subject to local
 vacuity and the stated failure guards. This is the comparison profile's definition.
-The delegate-manager interface requires its own evidence for an established contradiction. Identity differences and missing operations do
-not promise a schema-value counterexample.
+Identity differences and missing operations alone do not establish a
+schema-value counterexample.
 
 Identity runs first. Non-identical oneOf, retained allOf and externally assigned
 foreign dialect positions stop on either side; outside-profile flowing content
