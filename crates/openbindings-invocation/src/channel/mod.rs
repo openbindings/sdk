@@ -404,7 +404,7 @@ impl<F: Future<Output = Outcome>> Invocation<F> {
     /// The key is delivered once, on the first output frame. An empty string is
     /// no binding key: it is ignored and keeps a key named before.
     pub fn with_selected_binding(mut self, binding: String) -> Self {
-        if !binding.is_empty() {
+        if crate::roles::binding_key_allowed(binding.is_empty()) {
             self.output.selected_binding = Some(binding);
         }
         self

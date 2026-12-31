@@ -18,7 +18,6 @@ import {
 import { checkJson, uniqueMember } from "./exact-json.js";
 import type { BindingRecord, InterfaceView } from "./document.js";
 import {
-  bindingKeyAllowed,
   bindingStop,
   candidatesMember,
   checkKinds,
@@ -39,6 +38,7 @@ import {
   ContextChallenge,
   failure,
   hasLoneSurrogate,
+  validBindingKey,
   InvocationError,
   isBoundaryFailure,
   type BoundaryFailure,
@@ -381,11 +381,10 @@ export function admitCall(
 }
 
 function admitBindingKey(key: unknown): BoundaryFailure | undefined {
-  if (typeof key !== "string" || !bindingKeyAllowed[Number(key.length === 0)])
-    return failure("invalid-request", "/binding");
-  return hasLoneSurrogate(key)
+  if (validBindingKey(key)) return undefined;
+  return typeof key === "string" && hasLoneSurrogate(key)
     ? failure("unpaired-string", "/binding")
-    : undefined;
+    : failure("invalid-request", "/binding");
 }
 
 /**
