@@ -142,8 +142,11 @@ matching the variant.
 pulled document after establishing its OpenBindings conformance. Offered
 schema identity behind a reuse claim, faithful execution, live availability,
 change judgments and needs hidden in binding data remain the responsibility of
-the kind or caller. To keep part of a pull, a
-caller inserts the chosen bindings, their operations when added, and what their
+the kind or caller. Treat the validated document as prospective. Even for
+a whole pull, each binding marked `reused` needs the author's explicit choice.
+Omit and report any entry or proposal that depends on an unchosen binding,
+including through other additions. To keep part of a pull, a caller inserts
+the remaining chosen bindings, their operations when added, and what their
 `uses` names. Follow schema references to further additions, including references
 through existing entries. Each reached added binding brings its own operation
 and `uses`. Repeat until nothing new comes in, then validate the edited snapshot.

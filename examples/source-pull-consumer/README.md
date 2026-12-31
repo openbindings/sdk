@@ -42,8 +42,11 @@ nothing new comes in and validate the edited document. The selective-adoption
 test follows an operation's input reference without a hand-written `uses` list.
 
 `src/using_the_result.rs` holds these steps as application code, along with
-applying proposals. To take every addition from a checked pull, use the returned prospective
-document. For a separately supplied result, call `validate_for`.
+applying proposals. A checked pull and `validate_for` both give a prospective
+document for inspection. Even for a whole pull, choose every binding marked
+`reused` explicitly. Omit dependent entries and proposals and say which choice
+was missing. The whole-pull helper leaves reuse unchosen by default. Use
+`take_with_choices` to name the reused bindings to keep.
 
 Run `python3 tools/verify-source-pull.py` from the SDK root; add `--archives --wasm`
 to qualify extracted dependencies and the local TypeScript/Node async Wasm bridge.
