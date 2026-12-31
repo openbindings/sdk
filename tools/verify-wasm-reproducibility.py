@@ -48,6 +48,11 @@ def main():
             shutil.copy2(ROOT / name, checkout / name)
         env = {**os.environ, "CARGO_HOME": str(cargo_home),
                "CARGO_TARGET_DIR": str(checkout / "target")}
+        # The Rust emitters are checked against formatted TypeScript before
+        # each build. Neither checkout inherits the caller's node_modules.
+        npm = "npm.cmd" if os.name == "nt" else "npm"
+        subprocess.run([npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+                       cwd=checkout / "packages/typescript", env=env, check=True)
         command = ["node", "packages/typescript/scripts/build-wasm.mjs"]
         print(f"+ ({label}: {checkout}, CARGO_HOME={cargo_home}) " + " ".join(command), flush=True)
         subprocess.run(command, cwd=checkout, env=env, check=True)
