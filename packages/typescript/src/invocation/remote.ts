@@ -514,6 +514,7 @@ async function remotePreflight(
   // A malformed carrier reply must never impersonate caller withdrawal.
   const abandoned = Symbol("abandoned");
   const lifetime = preflightLifetime(external, abandoned);
+  let received = false;
   try {
     // A signal that throws here, after admission, is ERR_EXECUTION_FAILED before any carrier work.
     const prior = preflightStop(external?.aborted === true);
@@ -538,6 +539,9 @@ async function remotePreflight(
     }
     const stop = preflightStop(reply === abandoned || lifetime.missed());
     if (stop !== undefined) return fail(InvocationError.of(stop));
+    // Once the reply wins, a later abort cannot reclassify a failure
+    // reading that reply as caller withdrawal.
+    received = true;
     // A lost carrier has no payload. Read only the selected arm, once.
     const response = reply as { kind?: unknown; text?: unknown };
     const action = adviceReply.get(response.kind) ?? unusableAdvice;
@@ -594,7 +598,7 @@ async function remotePreflight(
   } catch {
     return fail(
       InvocationError.of(
-        preflightStop(lifetime.signal.aborted) ?? unusableAdvice,
+        preflightStop(!received && lifetime.signal.aborted) ?? unusableAdvice,
       ),
     );
   } finally {

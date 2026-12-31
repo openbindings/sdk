@@ -18,6 +18,7 @@ import {
   Context,
   failure,
   hasLoneSurrogate,
+  validBindingKey,
   InvocationError,
   isBoundaryFailure,
   type BoundaryFailure,
@@ -98,7 +99,7 @@ function frameShape(
   members: Map<string, string>,
   shapes: ReadonlyMap<string, FrameShape>,
 ): { kind: string; payload?: string } | undefined {
-  const kind = nonemptyString(members.get("kind"));
+  const kind = frameString(members.get("kind"));
   if (kind === undefined) return undefined;
   const shape = shapes.get(kind);
   if (shape === undefined) return undefined;
@@ -107,10 +108,14 @@ function frameShape(
   return { kind, payload: shape.payload };
 }
 
-function nonemptyString(raw: string | undefined): string | undefined {
+function frameString(raw: string | undefined): string | undefined {
   if (raw === undefined || kindOf(raw) !== "string") return undefined;
-  const value = JSON.parse(raw) as string;
-  return value.length > 0 && !hasLoneSurrogate(value) ? value : undefined;
+  return JSON.parse(raw) as string;
+}
+
+function selectedBinding(raw: string | undefined): string | undefined {
+  const value = frameString(raw);
+  return validBindingKey(value) ? value : undefined;
 }
 
 /** A local limit leaves the rest of the frame unexamined. */
@@ -143,7 +148,7 @@ export function decodeOutputFrame(
   if (!shape) return failure("frame-protocol", "/kind");
   let binding: string | undefined;
   if (members.has("binding")) {
-    binding = nonemptyString(members.get("binding"));
+    binding = selectedBinding(members.get("binding"));
     if (binding === undefined) return failure("frame-protocol", "/binding");
   }
   // The binding check precedes payload admission, even for a frame
@@ -298,7 +303,7 @@ export function decodePreflightResult(
   if (isScanFailure(members)) return failure("invalid-carrier");
   for (const name of adviceRequired)
     if (!members.has(name)) return failure("invalid-carrier");
-  const binding = nonemptyString(members.get("binding"));
+  const binding = selectedBinding(members.get("binding"));
   if (binding === undefined) return failure("invalid-carrier");
   const challenge = members.get("challenge")!;
   return {

@@ -18,6 +18,7 @@ import { Json, utf8Exceeds } from "./json.js";
 import {
   failure,
   hasLoneSurrogate,
+  validBindingKey,
   InvocationError,
   isBoundaryFailure,
   SettledError,
@@ -783,7 +784,8 @@ export class Invocation {
       });
     }
     const a = new Attempt(admitted);
-    if (selected !== undefined && validKey(selected)) a.selected = selected;
+    if (selected !== undefined && validBindingKey(selected))
+      a.selected = selected;
     if (external !== undefined) {
       const onAbort = (): void => {
         a.settle(errorOutcome(InvocationError.cancelled()));
@@ -821,7 +823,7 @@ export class Invocation {
         }
         // Identity is fixed once the caller reads a frame or the attempt settles.
         if (
-          !validKey(key) ||
+          !validBindingKey(key) ||
           a.selected !== undefined ||
           a.framesRead > 0 ||
           a.terminal !== undefined
@@ -878,11 +880,6 @@ export class Invocation {
     };
     return new Invocation(a, begin);
   }
-}
-
-/** A nonempty Unicode scalar string, as every binding key is. */
-function validKey(key: unknown): key is string {
-  return typeof key === "string" && key.length > 0 && !hasLoneSurrogate(key);
 }
 
 /** @internal Keep withdrawal private. A provider can stop event propagation
