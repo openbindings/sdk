@@ -788,7 +788,7 @@ TypeScript, `Context.parse` of `./invocation` applies it and returns a
 Context admission is SDK policy: every object in context, including objects
 inside arrays, must have unique decoded member names. The pinned context
 document is silent on duplicates. This follows the parser-differential reason
-in [OBI-01](https://github.com/openbindings/spec/blob/424df1ab89a2092d27be92c62ec532baa7e278ae/openbindings.md#10-conformance):
+in [OBI-01](https://github.com/openbindings/spec/blob/ca72aff78afb614333b7109383aa0b5036ae535c/openbindings.md#10-conformance):
 the same bytes can yield different values across parsers. The SDK refuses
 ambiguity without interpreting members, using the exact JSON's existing index.
 
