@@ -4,10 +4,22 @@ import { spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { discoverRuntimeArtifacts } from "../scripts/wasm-artifacts.mjs";
+import {
+  discoverRuntimeArtifacts,
+  runtimeFiles,
+} from "../scripts/wasm-artifacts.mjs";
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const packageRoot = path.join(repository, "packages/typescript");
+
+test("browser host serves every built module including routing dependencies", async () => {
+  const served = await runtimeFiles(packageRoot);
+  assert.ok(served.includes("invocation/routing.js"));
+  assert.deepEqual(
+    served,
+    await discoverRuntimeArtifacts(path.join(packageRoot, "dist")),
+  );
+});
 
 test("build record includes nested modules and rejects missing or altered snippets", async (t) => {
   // The built package's copy, which the copy step checked against every recorded hash. The generated
