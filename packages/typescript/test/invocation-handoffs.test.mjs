@@ -313,3 +313,38 @@ test("a suppressed abort wakes waits and preserves earlier loss without signal c
     }
   }
 });
+
+test("a malformed preflight reply keeps its place ahead of a later abort", async () => {
+  for (const malformed of [
+    null,
+    {
+      get kind() {
+        throw new Error("unreadable kind");
+      },
+    },
+    {
+      kind: "result",
+      get text() {
+        throw new Error("unreadable payload");
+      },
+    },
+  ]) {
+    for (const abortFirst of [false, true]) {
+      const caller = new AbortController();
+      const gate = Promise.withResolvers();
+      const call = new RemoteOperationInvoker({
+        connect: () => assert.fail("unexpected invocation"),
+        preflight: () => gate.promise,
+      }).preflight(request("b"), { signal: caller.signal });
+      const answer = admitted(call);
+      if (abortFirst) caller.abort();
+      gate.resolve(malformed);
+      if (!abortFirst) caller.abort();
+      const reply = await answer;
+      assert.equal(
+        reply.error.code,
+        abortFirst ? "ERR_CANCELLED" : "ERR_EXECUTION_FAILED",
+      );
+    }
+  }
+});
