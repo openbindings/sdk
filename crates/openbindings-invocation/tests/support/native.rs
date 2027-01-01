@@ -63,12 +63,42 @@ fn authored_bytes_alone_do_not_identify_the_request_snapshot() {
 }
 
 #[test]
+fn local_hops_roundtrip_including_nested_examples_and_unused_registrations() {
+    for consumer in [
+        r##"{"openbindings":"0.2.0","operations":{"local":{}},"dependencies":{"d":{"$ref":"#/x-dep"}},"x-dep":{"operation":"local"}}"##,
+        r##"{"openbindings":"0.2.0","operations":{"local":{"$ref":"#/x-op"}},"x-op":{"examples":{"e":{"$ref":"#/x-e"}}},"x-e":{"input":1e9999}}"##,
+        r##"{"openbindings":"0.2.0","operations":{"local":{"examples":{"e":{"$ref":"#/x-e"}}}},"x-e":{"input":1}}"##,
+    ] {
+        let interface = proof(consumer, 1);
+        let binding = BindingRequest::new(interface.clone(), "a");
+        let value = binding.to_json().unwrap();
+        assert_eq!(serde_json::to_string(&binding).unwrap(), value.text());
+        assert_eq!(
+            BindingRequest::from_json(&value)
+                .unwrap()
+                .interface
+                .as_bytes(),
+            consumer.as_bytes()
+        );
+        for op in [
+            OperationRequest::binding(interface.clone(), "a"),
+            OperationRequest::operation(interface, "local"),
+        ] {
+            assert_eq!(
+                OperationRequest::from_json(&op.to_json().unwrap())
+                    .unwrap()
+                    .interface
+                    .as_bytes(),
+                consumer.as_bytes()
+            );
+        }
+    }
+}
+#[test]
 fn transport_refuses_before_writing_even_if_only_an_example_needs_resolution() {
     for consumer in [
         CONSUMER,
-        r##"{"openbindings":"0.2.0","operations":{"local":{}},"dependencies":{"d":{"$ref":"#/x-dep"}},"x-dep":{"operation":"local"}}"##,
-        r##"{"openbindings":"0.2.0","operations":{"local":{"$ref":"#/x-op"}},"x-op":{}}"##,
-        r##"{"openbindings":"0.2.0","operations":{"local":{"examples":{"e":{"$ref":"#/x-e"}}}},"x-e":{"input":1}}"##,
+        r##"{"openbindings":"0.2.0","operations":{"local":{"$ref":"#/x-op"}},"x-op":{"examples":{"e":{"$ref":"urn:carrier#/bare"}}}}"##,
     ] {
         let interface = proof(consumer, 1);
         let binding = BindingRequest::new(interface.clone(), "a");
@@ -225,4 +255,53 @@ async fn challenge_never_replays_the_other_binding() {
     );
     assert!(output.next().await.is_none());
     assert_eq!(provider.calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn shared_examples_spend_the_same_budget_as_the_proof() {
+    let mut chain: Vec<_> = (1..256)
+        .map(|i| serde_json::json!({"$ref":format!("#/x-e/{i}")}))
+        .collect();
+    chain.push(serde_json::json!({"input":1}));
+    for count in [255, 256] {
+        let mut operations = serde_json::Map::new();
+        for i in 0..count {
+            operations.insert(format!("op{i}"), serde_json::json!({"$ref":"#/x-op"}));
+        }
+        let text = serde_json::json!({
+            "openbindings":"0.2.0","operations":operations,
+            "x-op":{"input":true,"examples":{"e":{"$ref":"#/x-e/0"}}},"x-e":chain
+        })
+        .to_string();
+        let proof = proof(&text, 1);
+        let value = OperationRequest::operation(proof, "op0").to_json().unwrap();
+        assert!(OperationRequest::from_json(&value).is_ok());
+    }
+    let mut examples = serde_json::Map::new();
+    for i in 0..257 {
+        examples.insert(format!("e{i}"), serde_json::json!({"$ref":"#/x-e/0"}));
+    }
+    let text = serde_json::json!({
+        "openbindings":"0.2.0","operations":{"go":{"input":true,"examples":examples}},"x-e":chain
+    })
+    .to_string();
+    let mut limits = nd::Limits::default();
+    limits.max_hops = 257 * 256;
+    let wire =
+        openbindings::JsonValue::parse(&format!(r#"{{"interface":{text},"operation":"go"}}"#))
+            .unwrap();
+    assert_eq!(
+        OperationRequest::from_json(&wire).unwrap_err().kind(),
+        BoundaryFailureKind::EncodingLimit
+    );
+    let proof = nd::assess(text.as_bytes(), vec![], limits)
+        .unwrap()
+        .conformant()
+        .unwrap();
+    let request = OperationRequest::operation(proof, "go");
+    request.admit().unwrap();
+    assert_eq!(
+        request.to_json().unwrap_err().kind(),
+        BoundaryFailureKind::EncodingLimit
+    );
 }

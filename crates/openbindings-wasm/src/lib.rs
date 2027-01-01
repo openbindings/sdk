@@ -1814,6 +1814,13 @@ fn operation_direct(view: &Operation, js_key: &JsValue) -> JsValue {
     )
 }
 
+/// Use the same no-resource native selector for detached routing views.
+#[wasm_bindgen(js_name=canTransferInterface)]
+pub fn can_transfer_interface(text: String) -> Option<bool> {
+    let document = openbindings::Document::parse_owned(text.into_bytes()).ok()?;
+    openbindings::native_references::native_entries_self_contained(&document)
+}
+
 /// Project exact input text to host offsets and decoded member names.
 #[wasm_bindgen(js_name=scanInvocationJson)]
 pub fn scan_invocation_json(

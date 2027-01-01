@@ -26,10 +26,14 @@ async runtime, registry, transport, credential store or retry policy.
 In-process requests retain the complete proof, including any native
 references. The current opening payload carries only the authored interface.
 Call `to_json` before starting a transport. Both request encoders and binding
-Serde serialization refuse native hops, including local fragments, before
-writing the opening. The local error is `UnsupportedNativeReferences` at
-`/interface`. Both request decoders enforce the same transfer restriction. Unused native
-registrations, JSON Schema references and opaque data still round-trip by value.
+Serde serialization preserve local chains, including references reached through
+operation examples. If resolution needs another document, the encoder refuses
+before writing. The local error is `UnsupportedNativeReferences` at
+`/interface`. Both decoders require the authored document to suffice. Unused native
+registrations, JSON Schema references and opaque data still round-trip by value. Native
+selection for transfer uses the default reference budget. If a proof made with
+higher limits exceeds it, transfer stops with `EncodingLimit` at `/interface` on either side.
+A processing limit establishes nothing about external resources.
 
 Implement `handle_invoke` and `handle_preflight`, then import `BindingInvokerExt`
 to call the checked `invoke` and `preflight` methods directly on your kind implementation.

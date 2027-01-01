@@ -4588,8 +4588,8 @@ test("delegate: interface text is spliced as its exact token, at the full depth"
   equal(opened(deepDocument(MAX_DEPTH)), "admitted", "a 10,000-level document");
   equal(
     opened(deepDocument(MAX_DEPTH + 1)),
-    "refused:invalid-request/interface",
-    "a 10,001-level document",
+    "refused:frame-resource-limit/interface",
+    "exceeding the local budget does not establish malformed JSON",
   );
 });
 

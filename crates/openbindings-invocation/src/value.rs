@@ -161,23 +161,37 @@ pub(crate) fn encode_opening(
     })
 }
 
-// The transfer profile excludes even local native hops. Keep this check
-// out of in-process admission, where the provider receives the proof itself.
+// Only the interface text travels. Check reachable native chains against
+// that document alone. In-process providers still receive the original proof.
 pub(crate) fn transferable(interface: &ConformantDocument) -> Result<(), BoundaryFailure> {
     if interface.uses_native_references() {
-        return Err(failure(
-            BoundaryFailureKind::UnsupportedNativeReferences,
-            "/interface",
-        ));
+        match openbindings::native_references::native_entries_self_contained(interface.document()) {
+            Some(true) => {}
+            Some(false) => {
+                return Err(failure(
+                    BoundaryFailureKind::UnsupportedNativeReferences,
+                    "/interface",
+                ));
+            }
+            None => return Err(failure(BoundaryFailureKind::EncodingLimit, "/interface")),
+        }
     }
     Ok(())
 }
 
 pub(crate) fn interface(value: JsonRef<'_>) -> Result<ConformantDocument, BoundaryFailure> {
     let document = Document::from_json(required(value, "interface", "/interface")?.to_owned());
-    let proof = document
+    let validation = document
         .validate()
-        .map_err(|_| failure(BoundaryFailureKind::InvalidDocument, "/interface"))?
+        .map_err(|_| failure(BoundaryFailureKind::InvalidDocument, "/interface"))?;
+    // An unresolved native hop can mean either missing resources or
+    // exhausted processing capacity. Only the latter is a local limit.
+    if validation.report().conclusion == openbindings::Conformance::Undetermined
+        && openbindings::native_references::native_entries_self_contained(&document).is_none()
+    {
+        return Err(failure(BoundaryFailureKind::EncodingLimit, "/interface"));
+    }
+    let proof = validation
         .conformant()
         .ok_or_else(|| failure(BoundaryFailureKind::InvalidDocument, "/interface"))?;
     transferable(&proof)?;

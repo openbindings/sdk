@@ -203,9 +203,10 @@ remain available even when no explanations are retained.
 
 `retains_native_chains()` and `retainsNativeChains` indicate path retention. Explicit
 assessments retain paths even for direct entries. Ordinary by-value proofs
-omit paths. Use `uses_native_references()` or `usesNativeReferences` for
-transport checks. Both invocation request decoders, the corresponding encoders
-and HTTP publication refuse actual native hops, including local fragments.
+omit paths. The flags `uses_native_references()` and `usesNativeReferences`
+include local fragments. Invocation carries self-contained chains unchanged.
+References requiring another representation are refused before transfer.
+HTTP publication retains its separate restriction on all native hops.
 HTTP discovery exposes `UnsupportedNativeReferences` in Rust and
 `unsupported-native-references` in TypeScript for a conformant body using hops.
 

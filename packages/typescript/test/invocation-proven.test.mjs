@@ -568,6 +568,29 @@ test("data at the invocation depth bound is wrapped exactly; deeper data is refu
   const baseline = liveStorageOwners();
   const atBound = viewOf(pinned(documentWith(nested(MAX_DEPTH)), { limits }));
   assert.equal(textOf(atBound.binding("b").data), nested(MAX_DEPTH));
+  let attempts = 0;
+  const remote = new RemoteOperationInvoker({
+    connect() {
+      attempts++;
+      throw Error("unexpected connection");
+    },
+    preflight() {
+      attempts++;
+      throw Error("unexpected preflight");
+    },
+  });
+  for (const method of ["invoke", "preflight"]) {
+    const attempt = remote[method]({
+      interface: atBound,
+      address: { kind: "binding", binding: "b" },
+    });
+    assert.equal(attempt.status, "refused");
+    assert.deepEqual(attempt.failure, {
+      kind: "frame-resource-limit",
+      pointer: "/interface",
+    });
+  }
+  assert.equal(attempts, 0);
   const deeper = pinned(documentWith(nested(MAX_DEPTH + 1)), { limits });
   try {
     assert.throws(
@@ -817,36 +840,42 @@ test("delegation sends the exact text, and the host's own proof answers", async 
   assert.equal(liveStorageOwners(), baseline);
 });
 
-test("a proof that needs registered resources is portable only to a host holding the same ones", async () => {
+test("transfer keeps local chains and refuses external dependencies before either carrier", async () => {
   const baseline = liveStorageOwners();
+  const local = remoteHost(new EchoData(KIND), hostPinned);
+  const served = await run(local.remote, viewOf(pinned(LOCAL)), {
+    kind: "operation",
+    name: "start",
+  });
+  assert.deepEqual(local.received, [LOCAL]);
+  assert.equal(served.binding, "b");
+  assert.deepEqual(served.terminal, COMPLETE);
+
   const view = viewOf(drafted(EXTERNAL, RESOURCES));
   assert.equal(view.references.selfContained, false);
-  const address = { kind: "operation", name: "go" };
-
-  const bare = remoteHost(new EchoData(KIND), hostPinned);
-  const refused = await run(bare.remote, view, address);
-  assert.equal(refused.terminal.error.code, "ERR_FRAME_PROTOCOL");
-  assert.deepEqual(bare.received, [EXTERNAL]);
-  assert.equal(bare.stats.connections, 1);
-
-  const kind = new EchoData(KIND);
-  const provisioned = remoteHost(kind, hostDraft(RESOURCES));
-  const served = await run(provisioned.remote, view, address);
-  assert.equal(served.binding, "b");
-  assert.deepEqual(served.outputs, ['{"mode":1.50}', "9007199254740993.00"]);
-  assert.equal(kind.calls, 1);
-
-  // Other representations at the same URIs give the host other entries; the delegate cannot tell.
-  const drifted = remoteHost(
-    new EchoData(KIND),
+  for (const assess of [
+    hostPinned,
+    hostDraft(RESOURCES),
     hostDraft([
       RESOURCES[0],
       { uri: RESOURCES[1].uri, document: `{"kind":"${KIND}","data":1}` },
     ]),
-  );
-  const other = await run(drifted.remote, view, address);
-  assert.deepEqual(other.outputs, ['{"mode":1.50}', "1"]);
-  assert.notEqual(other.outputs[1], textOf(view.binding("b").sourceData));
+  ]) {
+    const kind = new EchoData(KIND);
+    const host = remoteHost(kind, assess);
+    for (const method of ["preflight", "invoke"]) {
+      const answer = host.remote[method]({
+        interface: view,
+        address: { kind: "operation", name: "go" },
+        context: undefined,
+      });
+      assert.equal(answer.status, "refused");
+      assert.equal(answer.failure.kind, "invalid-request");
+    }
+    assert.deepEqual(host.received, []);
+    assert.equal(host.stats.connections, 0);
+    assert.equal(kind.calls, 0);
+  }
   assert.equal(liveStorageOwners(), baseline);
 });
 
@@ -873,4 +902,96 @@ test("a shadowed JS getter cannot replace proof data after admission", () => {
   } finally {
     proof.dispose();
   }
+});
+
+test("a raw external opening cannot use the receiver's own registration", async () => {
+  const { servePreflight } = await import("../dist/invocation.js");
+  let admissions = 0;
+  const kind = new EchoData(KIND);
+  const invoker = new DefaultOperationInvoker(kind);
+  const options = {
+    admit(text) {
+      admissions++;
+      return viewOf(drafted(text, RESOURCES));
+    },
+  };
+  const input = `{"interface":${EXTERNAL},"operation":"go"}`;
+  const reply = await servePreflight(invoker, options)(
+    input,
+    new AbortController().signal,
+  );
+  assert.equal(reply.kind, "error");
+  assert.equal(JSON.parse(reply.text).code, "ERR_FRAME_PROTOCOL");
+  const { connect } = exchange((end) =>
+    serveOperationInvoker(invoker, end, options),
+  );
+  const carrier = connect();
+  assert.equal(
+    await carrier.write(`{"kind":"open","input":${input}}`),
+    "accepted",
+  );
+  carrier.end();
+  const terminal = JSON.parse(await carrier.read());
+  assert.equal(terminal.kind, "error");
+  assert.equal(terminal.error.code, "ERR_FRAME_PROTOCOL");
+  assert.equal(admissions, 0);
+  assert.equal(kind.calls, 0);
+});
+
+test("local shared examples spend their native budget once and exhaustion stays local", async () => {
+  const { servePreflight } = await import("../dist/invocation.js");
+  const chain = Array.from({ length: 256 }, (_, i) =>
+    i === 255 ? { input: 1 } : { $ref: "#/x-e/" + (i + 1) },
+  );
+  let opened = 0;
+  const remote = new RemoteOperationInvoker({
+    connect() {
+      opened++;
+      throw Error("unexpected connection");
+    },
+    preflight() {
+      opened++;
+      throw Error("unexpected preflight");
+    },
+  });
+  for (const count of [255, 256]) {
+    const operations = Object.fromEntries(
+      Array.from({ length: count }, (_, i) => ["op" + i, { $ref: "#/x-op" }]),
+    );
+    const text = JSON.stringify({
+      openbindings: "0.2.0",
+      operations,
+      "x-op": { input: true, examples: { e: { $ref: "#/x-e/0" } } },
+      "x-e": chain,
+    });
+    const view = viewOf(pinned(text));
+    const result = remote.preflight({
+      interface: view,
+      address: { kind: "operation", name: "op0" },
+    });
+    assert.equal(result.status, "admitted");
+    await result.value;
+  }
+  assert.equal(opened, 2);
+  const examples = Object.fromEntries(
+    Array.from({ length: 257 }, (_, i) => ["e" + i, { $ref: "#/x-e/0" }]),
+  );
+  const text = JSON.stringify({
+    openbindings: "0.2.0",
+    operations: { go: { input: true, examples } },
+    "x-e": chain,
+  });
+  let admitted = false;
+  const answer = await servePreflight(
+    new DefaultOperationInvoker(new EchoData(KIND)),
+    {
+      admit() {
+        admitted = true;
+        throw Error("unexpected admission");
+      },
+    },
+  )(`{"interface":${text},"operation":"go"}`, new AbortController().signal);
+  assert.equal(admitted, false);
+  assert.equal(answer.kind, "error");
+  assert.equal(JSON.parse(answer.text).code, "ERR_EXECUTION_FAILED");
 });
