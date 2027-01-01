@@ -1,8 +1,8 @@
 # Evaluator qualification inputs
 
 The suite carries forward the adjudication made against spec `c1419c9` and
-interfaces `5006884`. Its current pins are spec `424df1ab` and interfaces
-`c86799a3` (see `alignment.json`). All 1,566 historical case identities remain accounted for: 1,546 value
+interfaces `5006884`. Its current pins are spec `ca72aff7` and interfaces
+`2443b2d1` (see `alignment.json`). All 1,566 historical case identities remain accounted for: 1,546 value
 cases in 486 groups, and 20 exact original negative document-admission witnesses.
 The four retained supplied-resource reexpressions keep their original documents
 as OBI-09 negatives. The separate identity ledger explains each disposition.

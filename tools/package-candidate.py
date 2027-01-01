@@ -255,7 +255,7 @@ def main():
     if args.self_test:
         self_test()
         authorities = specification_provenance()
-        require(authorities["specification"]["cases"] == 662 and
+        require(authorities["specification"]["cases"] == 677 and
                 authorities["compatibilityCorpus"]["cases"] == 513 and
                 authorities["specification"]["commit"] != authorities["compatibilityCorpus"]["commit"],
                 "Applied and historical corpus provenance must remain distinct.")

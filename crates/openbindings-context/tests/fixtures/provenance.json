@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/openbindings/interfaces",
-  "revision": "cefb97e8d86d96ab7a75c877bfbf48b6993b40dd",
+  "revision": "2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5",
   "directory": "conformance/context",
   "sha256": {
     "cases.json": "fd2171088d8e34d969ed80ad582c11455a6b595da7f1f8cf5f1fe5fd0021c833",

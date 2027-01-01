@@ -5,6 +5,6 @@ export const ACCEPT: string =
   "application/vnd.openbindings+json, application/json";
 export const COMPANION_VERSION = "0.1.0";
 export const APPLIED_COMPANION_REVISION =
-  "424df1ab89a2092d27be92c62ec532baa7e278ae";
+  "ca72aff78afb614333b7109383aa0b5036ae535c";
 export const DEFAULT_MAX_DOCUMENT_BYTES: number = 1048576;
 export const MAX_REDIRECTS = 10;

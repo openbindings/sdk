@@ -2,8 +2,9 @@
 
 ## Working draft
 
-- Apply the interfaces at `cefb97e8d86d96ab7a75c877bfbf48b6993b40dd`. Only their
-  descriptions changed, and no behavior here had to. Their message exchange cases
+- Apply the interfaces at `2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5`. The source
+  puller describes selection of reused bindings. The catalog retires the
+  Delegate Manager. The invoker message exchange cases
   now run against the TypeScript entry's `serveOperationInvoker`, `servePreflight`
   and `RemoteOperationInvoker`. They cover, among others, input that ends without
   a `close` frame, values that a binding never took, and an answer without an end.
@@ -77,12 +78,12 @@
 
 - Use the same 16 rules for ordinary validation and explicit native reference
   assessment in Rust and TypeScript at
-  `424df1ab89a2092d27be92c62ec532baa7e278ae`. Names may contain any nonempty
+  `ca72aff78afb614333b7109383aa0b5036ae535c`. Names may contain any nonempty
   text and aliases may repeat within one operation. Validate local references
   by default and preserve explicit transport refusals for proofs using them.
   Discovery adds `unsupported-native-references`.
 - Report completeness, joint contradictions and observations without an
-  individual rule. Keep diagnostic budgets shared. Replay all 662 current
+  individual rule. Keep diagnostic budgets shared. Replay all 677 current
   cases and preserve the 513 historical inputs with 20 revised expectations.
 - Align source pull locations and interface declarations with
   `13168988d9f8289c8ce4af4d0856b0beefd705c5`.
