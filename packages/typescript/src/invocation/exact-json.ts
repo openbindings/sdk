@@ -3,6 +3,12 @@ import { requireReady, wasm } from "../runtime.js";
 import { wasmCall } from "../diagnostics.js";
 import { defaultJsonDepth } from "./routing.js";
 
+/** The transport carries the interface document by value, without resources. */
+export function canTransferInterface(text: string): boolean | undefined {
+  requireReady();
+  return wasmCall(() => wasm.canTransferInterface(text));
+}
+
 /** The JSON type of an invocation value, determined without converting its number text. */
 export type JsonKind =
   | "null"

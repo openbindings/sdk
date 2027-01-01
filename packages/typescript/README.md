@@ -651,9 +651,15 @@ assessment always does, and ordinary validation may too, for example after
 local references. `resources` lists the supplied URIs a selection reached,
 and `selfContained` is true only when every entry was found within the text. A
 delegate sends the text alone, never resources, and the host proves it again in
-`admit`. A host holding other representations at those URIs proves other
-entries, and the delegate cannot tell. The view grants no authority to
-delegate; that is the caller's policy.
+`admit`. Local native references travel unchanged. A reference that needs another
+representation stops preflight and invocation before either carrier is called.
+The receiving adapter checks the same condition before admission. Registered
+resources that no entry reaches, JSON Schema references and opaque data do
+not create a native dependency. The caller still decides whether to delegate.
+Native selection at this boundary uses the default processing budget.
+Exhausting this budget or the depth allowance for the outgoing interface
+is a local `frame-resource-limit` at `/interface`. On the receiving
+side it produces `ERR_EXECUTION_FAILED` before the host admits a request.
 
 The serving host owns admission limits on the peer's text, which is
 synchronous Wasm work; the open frame carries the whole interface and no

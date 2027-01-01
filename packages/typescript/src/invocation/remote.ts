@@ -4,6 +4,7 @@
  * invokeOperation frames. It selects nothing, validates no operation value and
  * never retries. The local lifecycle (channel.ts) still bounds every handoff.
  */
+import { canTransferInterface } from "./exact-json.js";
 import {
   errorOutcome,
   preflightLifetime,
@@ -150,13 +151,17 @@ function admitRemote(
   } catch {
     text = undefined;
   }
-  if (
-    typeof text !== "string" ||
-    checkJson(text, "top") !== undefined ||
-    kindOf(text) !== "object"
-  ) {
+  if (typeof text !== "string") return failure("invalid-request", "/interface");
+  const scan = checkJson(text, "top");
+  if (scan?.reason === "depth-limit")
+    return failure("frame-resource-limit", "/interface");
+  if (scan !== undefined || kindOf(text) !== "object") {
     return failure("invalid-request", "/interface");
   }
+  const transferable = canTransferInterface(text);
+  if (transferable === undefined)
+    return failure("frame-resource-limit", "/interface");
+  if (!transferable) return failure("invalid-request", "/interface");
   return { request: admitted, interfaceText: tokenText(text) };
 }
 

@@ -26,10 +26,9 @@ export interface ProvenBindingRecord extends BindingRecord {
 /**
  * What the proof needed besides `text`. A delegate sends `text` alone: the
  * frames carry no resources, and inlining them would change the interface the
- * remote proves, so nothing here is flattened. When `selfContained` is false,
- * the remote host must hold the same representation at every listed URI, and
- * assess with them, to reach the same entries; otherwise it cannot establish
- * this proof and should refuse. Deciding to delegate is the caller's policy.
+ * remote proves, so nothing here is flattened. A native dependency outside
+ * the text prevents first-party transfer even if a receiver registered that URI.
+ * The caller still decides whether to delegate.
  */
 export interface NativeReferences {
   /**
@@ -60,7 +59,7 @@ export interface ProvenInterfaceView extends InterfaceView {
   binding(key: string): ProvenBindingRecord | undefined;
   /** Bindings of an operation key in the core's lexical order (UTF-8 bytes, as Rust selection sees them). Order carries no preference. */
   operationBindings(operation: string): readonly ProvenBindingRecord[];
-  /** What the proof needed besides `text`. Check it before delegating, because a remote host must hold the same resources to prove the same interface. */
+  /** Resources reached by the proof. Delegation requires self-contained native entries. */
   readonly references: NativeReferences;
 }
 

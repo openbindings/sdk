@@ -52,7 +52,7 @@ pub enum BoundaryFailureKind {
     InvalidDocument,
     /// This proof uses native references the current opening payload cannot convey.
     UnsupportedNativeReferences,
-    /// An encoded value exceeds the selected exact-JSON bounds.
+    /// A value exceeds exact-JSON bounds or the native reference budget for transfer.
     EncodingLimit,
     /// A binding provider used an operation-layer reserved failure code.
     ReservedProviderCode,

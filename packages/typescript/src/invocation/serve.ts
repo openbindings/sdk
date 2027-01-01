@@ -3,6 +3,7 @@
  * transparent delegation. A Workers `fetch` handler or WebSocket listener
  * adapts its connection to FrameServerEnd and calls `serveOperationInvoker`.
  */
+import { canTransferInterface } from "./exact-json.js";
 import { observeAbort } from "../abort.js";
 import {
   Invocation,
@@ -19,6 +20,7 @@ import {
 import type { InterfaceView } from "./document.js";
 import {
   InvocationError,
+  failure,
   isBoundaryFailure,
   type BoundaryFailure,
 } from "./errors.js";
@@ -104,6 +106,9 @@ function request(
 ): OperationRequest | BoundaryFailure | undefined {
   let view: InterfaceView | BoundaryFailure;
   try {
+    const transferable = canTransferInterface(open.interfaceText);
+    if (transferable === undefined) return undefined;
+    if (!transferable) return failure("invalid-request", "/interface");
     view = admit(open.interfaceText);
     if (isBoundaryFailure(view)) return view;
   } catch {

@@ -285,6 +285,69 @@ impl ConformantDocument {
     }
 }
 
+/// Check only whether native entry chains resolve from the opening document.
+/// Shared by the Rust invocation boundary and the Wasm adapter for host-provided
+/// routing views. No resource registration or lookup outside the document.
+/// This does not validate the host's view or examine opaque data or schemas.
+/// None means a local processing limit left the result unresolved.
+#[doc(hidden)]
+pub fn native_entries_self_contained(document: &Document) -> Option<bool> {
+    let snapshot = Snapshot {
+        consumer: document.clone(),
+        resources: BTreeMap::new(),
+        limited: false,
+    };
+    let Ok(entries) = snapshot.entries() else {
+        return Some(false);
+    };
+    let limits = Limits::default();
+    let mut budget = Budget {
+        hops: limits.max_hops,
+        reference_bytes: limits.max_reference_bytes,
+    };
+    let mut work = limits.max_work_bytes;
+    let mut path = Vec::new();
+    fn local<'a>(
+        entry: native::Entry<'a>,
+        budget: &mut Budget,
+        work: &mut usize,
+        path: &mut Vec<Origin<'a>>,
+    ) -> Option<Option<native::Target<'a>>> {
+        let trace = entry.resolve_bounded(budget, work, std::mem::take(path));
+        *path = trace.path;
+        match trace.result {
+            Ok(target) => Some(Some(target)),
+            Err(Stop::Invalid(_) | Stop::Incomplete(Gap::Unavailable)) => Some(None),
+            Err(Stop::Incomplete(_)) => None,
+        }
+    }
+    let mut resolve = |entry| local(entry, &mut budget, &mut work, &mut path);
+    let mut adopted = std::collections::HashSet::new();
+    for entry in entries {
+        if !entry.may_require_path() {
+            continue;
+        }
+        let Some(target) = resolve(entry)? else {
+            return Some(false);
+        };
+        // Charge every operation selection. As in Walk::select, the
+        // same physical operation in the same schema scope contributes
+        // its own examples once, however many keys select it.
+        if let Some(scope) = target.schema_scope() {
+            let origin = target.origin();
+            if !adopted.insert((origin.address(), backend::ref_id(origin.value), scope)) {
+                continue;
+            }
+        }
+        for example in target.examples() {
+            if example.may_require_path() && resolve(example)?.is_none() {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
+}
+
 // The Wasm adapter applies the same whole-set preflight to lengths before
 // transferring a resource. Registration still checks the bytes it receives.
 #[doc(hidden)]
