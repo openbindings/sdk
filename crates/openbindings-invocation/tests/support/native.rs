@@ -288,7 +288,7 @@ fn shared_examples_spend_the_same_budget_as_the_proof() {
     let mut limits = nd::Limits::default();
     limits.max_hops = 257 * 256;
     let wire =
-        openbindings::JsonValue::parse(&format!(r#"{{"interface":{text},"operation":"go"}}"#))
+        openbindings::JsonValue::parse(format!(r#"{{"interface":{text},"operation":"go"}}"#))
             .unwrap();
     assert_eq!(
         OperationRequest::from_json(&wire).unwrap_err().kind(),
