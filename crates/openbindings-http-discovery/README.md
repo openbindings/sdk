@@ -15,8 +15,8 @@ native references. Discovery returns `DiscoveryOutcome::UnsupportedNativeReferen
 for a complete conformant body using local hops. Both checks enforce the
 by-value transfer profile, including for fragment-only references. A by-value proof remains usable
 even with unused registrations. These are HTTP discovery and publication rules.
-[Invocation openings](../openbindings-invocation/README.md) can carry native
-references that resolve entirely within the supplied document.
+The `openbindings-invocation` crate supports native references in invocation
+openings when they resolve entirely within the supplied document.
 
 For native discovery, add these dependencies to your `Cargo.toml`:
 
