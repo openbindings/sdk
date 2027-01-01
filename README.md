@@ -12,6 +12,21 @@ install it as its [guide](packages/typescript/README.md) shows. Registry release
 implementation; see [current integration boundaries](docs/migration.md) when
 selecting a dependency.
 
+## Try a call locally
+
+The [document call example](examples/document-call/) follows a request from
+the alias `repeat` to the `echo` operation and checks the reply. It supplies
+its own provider, so you can try the call without a service account. From the
+repository root with Rust 1.88 or later:
+
+```sh
+cargo run --locked --manifest-path examples/document-call/Cargo.toml
+```
+
+Expect `count: 7`. The [walkthrough](docs/document-to-typed-result.md) also
+covers missing context, validation findings and calls that finish without
+the expected output. For a first look at the document alone, start below.
+
 ## Read an operation in Rust
 
 ```rust

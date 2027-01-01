@@ -1,5 +1,13 @@
 # Pinned qualification fixtures
 
+Use this directory to check the Rust and TypeScript readers against the
+same examples. The [local corpus](inputs/spec/conformance/) contains a
+subset of the specification repository. For links outside that subset,
+open [the specification repository](https://github.com/openbindings/spec)
+at the commit in [native-revision.txt](native-revision.txt) and browse
+`conformance/`. Use the workflow below to refresh the inputs and their
+recorded digests together.
+
 Both readers apply the revision in [native-revision.txt](native-revision.txt).
 The authority check ties it to the applied specification and companion pins.
 The package job checks out that revision with history, checks its derived schema and corpus
