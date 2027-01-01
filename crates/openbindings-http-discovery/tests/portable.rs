@@ -1599,7 +1599,7 @@ fn publication_requires_a_proof_the_discovery_reader_can_reconstruct() {
 }
 
 #[tokio::test]
-async fn discovery_and_requests_admit_repeated_aliases_but_refuse_native_transfer() {
+async fn discovery_and_requests_admit_aliases_but_differ_on_local_references() {
     use openbindings::JsonValue;
     use openbindings_invocation::{BindingRequest, BoundaryFailureKind, OperationRequest};
     let direct = br#"{"openbindings":"0.2.0","operations":{"go":{"aliases":["go","x","x"]}}}"#;
@@ -1632,14 +1632,21 @@ async fn discovery_and_requests_admit_repeated_aliases_but_refuse_native_transfe
         DiscoveryOutcome::UnsupportedNativeReferences
     ));
     let frame = JsonValue::parse(format!(r#"{{"interface":{local},"binding":"b"}}"#)).unwrap();
+    // Invocation can resolve the example within the opening itself.
+    for proof in [
+        BindingRequest::from_json(&frame).unwrap().interface,
+        OperationRequest::from_json(&frame).unwrap().interface,
+    ] {
+        assert_eq!(proof.as_bytes(), local.as_bytes());
+    }
+    // The same opening with an unresolved external example cannot travel alone.
+    let external = local.replace("#/x-demo", "urn:other#/x-demo");
+    let frame = JsonValue::parse(format!(r#"{{"interface":{external},"binding":"b"}}"#)).unwrap();
     for error in [
         BindingRequest::from_json(&frame).unwrap_err(),
         OperationRequest::from_json(&frame).unwrap_err(),
     ] {
-        assert_eq!(
-            error.kind(),
-            BoundaryFailureKind::UnsupportedNativeReferences
-        );
+        assert_eq!(error.kind(), BoundaryFailureKind::InvalidDocument);
         assert_eq!(error.path(), "/interface");
     }
 }
