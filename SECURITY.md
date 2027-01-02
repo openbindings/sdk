@@ -12,7 +12,6 @@ issues, include the configured limits and distinguish input size, returned outpu
 live retained data, and process memory. A correct validation verdict does not
 rule out a resource-handling issue.
 
-The Rust-backed packages are currently unpublished prereleases. There is no
-published stable support branch or response-time SLA. Legacy Go and TypeScript
-packages have separate histories; identify which implementation is affected.
+Identify the affected package and version. The older Go and TypeScript
+implementations have separate histories. There is no response-time SLA.
 For nonsensitive bugs, use this repository's issue tracker.

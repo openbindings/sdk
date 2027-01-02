@@ -7,7 +7,7 @@ every interface carrier, are re-exported with `Context` and `ContextChallenge`.
 For a complete protocol implementation walkthrough, read
 [writing a kind implementation](https://github.com/openbindings/sdk/blob/main/docs/writing-a-kind.md).
 
-This unpublished companion implements source-puller version
+This companion implements source-puller version
 0.1 at interfaces revision `2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5`.
 It carries additions to one original document and the report for the
 pulled source. Kind implementations own source interpretation and projection.

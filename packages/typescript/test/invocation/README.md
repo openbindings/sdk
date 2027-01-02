@@ -66,7 +66,7 @@ beside it, outside this directory:
   explicit cancellation, terminal status, exact values), and a check that the
   README block matches it byte for byte.
 
-The package README's "Invocation candidate" section states the
+The package README's "Invocation" section states the
 responsibilities these tests assume: the proof establishes conformance of the
 text only; the host proves the peer's text again in `admit`, bounds it and owns
 what `admit` creates; neither invoker validates values against schemas. The

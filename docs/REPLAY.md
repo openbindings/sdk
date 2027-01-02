@@ -73,12 +73,12 @@ npm run build
 npm pack --ignore-scripts
 ```
 
-`npm pack` writes `openbindings-sdk-0.2.0-alpha.1.tgz` in `packages/typescript`.
+`npm pack` writes `openbindings-sdk-0.2.0.tgz` in `packages/typescript`.
 A stale generated Wasm identity makes `npm run build` fail.
 Install the tarball in a fresh Node project; initialize using the documented
 included `.wasm` export. No Rust compiler is required for package consumption.
 
-Cargo siblings are unpublished, so `cargo package --no-verify` alone is insufficient.
+Check sibling crates together. `cargo package --no-verify` alone is insufficient.
 The [candidate procedure](release-candidate.md) archives the workspace and internal
 dependencies, then runs fresh consumers whose registry-version dependencies are
 patched only to extracted archives. Normalized manifests have no checkout paths.

@@ -13,8 +13,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-openbindings = { version = "=0.2.0-alpha.1", path = "../openbindings" }
-openbindings-http-discovery = { version = "=0.2.0-alpha.1", path = "../openbindings-http-discovery" }
+openbindings = { version = "=0.2.0", path = "../openbindings" }
+openbindings-http-discovery = { version = "=0.2.0", path = "../openbindings-http-discovery" }
 wasm-bindgen.workspace = true
 # Warm the engine's existing randomized hash seed at the explicit host boundary.
 ahash = "=0.8.12"
@@ -27,11 +27,11 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies.openbindings-json-schema-evaluator]
 optional = true
-version = "=0.2.0-alpha.1"
+version = "=0.2.0"
 path = "../openbindings-json-schema-evaluator"
 
 [dependencies.exact-json-value]
-version = "=0.2.0-alpha.1"
+version = "=0.2.0"
 path = "../exact-json-value"
 
 [dependencies.serde]

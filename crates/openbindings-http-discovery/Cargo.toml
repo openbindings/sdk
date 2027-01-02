@@ -13,8 +13,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-openbindings-internal-cancellation = { version = "=0.2.0-alpha.1", path = "../openbindings-internal-cancellation" }
-openbindings = { version = "=0.2.0-alpha.1", path = "../openbindings" }
+openbindings-internal-cancellation = { version = "=0.2.0", path = "../openbindings-internal-cancellation" }
+openbindings = { version = "=0.2.0", path = "../openbindings" }
 fluent-uri.workspace = true
 serde.workspace = true
 url = "2.5.9"
@@ -29,9 +29,9 @@ tokio = { version = "1.54.1", optional = true, features = ["rt", "time"] }
 bytes = { version = "1.12.1", optional = true }
 
 [dev-dependencies]
-openbindings-invocation = { version = "=0.2.0-alpha.1", path = "../openbindings-invocation" }
-openbindings-kind-description = { version = "=0.2.0-alpha.1", path = "../openbindings-kind-description" }
-openbindings-source-pull = { version = "=0.2.0-alpha.1", path = "../openbindings-source-pull" }
+openbindings-invocation = { version = "=0.2.0", path = "../openbindings-invocation" }
+openbindings-kind-description = { version = "=0.2.0", path = "../openbindings-kind-description" }
+openbindings-source-pull = { version = "=0.2.0", path = "../openbindings-source-pull" }
 
 tokio = { version = "1.54.1", features = ["rt", "macros", "time", "sync"] }
 flate2 = "=1.1.10"

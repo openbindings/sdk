@@ -3,7 +3,7 @@
 An optional evaluator for operation input and output schemas. The `openbindings` crate owns document
 conformance, original schema identity and reference resolution; this companion
 implements per-value evaluation with exact numbers and explicit external schemas.
-It never fetches resources. This unpublished package requires Rust 1.88.
+It never fetches resources. This package requires Rust 1.88.
 
 ```rust
 use openbindings::*;

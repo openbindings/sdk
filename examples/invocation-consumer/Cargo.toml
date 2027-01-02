@@ -15,10 +15,10 @@ wasm-probe = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep
 
 [dependencies]
 serde_json = "=1.0.157"
-openbindings = "=0.2.0-alpha.1"
-openbindings-source-pull = "=0.2.0-alpha.1"
-openbindings-invocation = "=0.2.0-alpha.1"
-openbindings-kind-description = "=0.2.0-alpha.1"
+openbindings = "=0.2.0"
+openbindings-source-pull = "=0.2.0"
+openbindings-invocation = "=0.2.0"
+openbindings-kind-description = "=0.2.0"
 source-pull-consumer = "=0.0.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -28,5 +28,5 @@ wasm-bindgen-futures = { version = "=0.4.79", optional = true }
 js-sys = { version = "=0.3.106", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-openbindings-json-schema-evaluator = "=0.2.0-alpha.1"
+openbindings-json-schema-evaluator = "=0.2.0"
 tokio = { version = "1.54.1", features = ["rt", "macros", "time"] }

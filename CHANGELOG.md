@@ -1,6 +1,6 @@
 # Changelog
 
-## Working draft
+## 0.2.0
 
 - Apply the interfaces at `2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5`. The source
   puller describes selection of reused bindings. The catalog retires the
@@ -8,7 +8,7 @@
   now run against the TypeScript entry's `serveOperationInvoker`, `servePreflight`
   and `RemoteOperationInvoker`. They cover, among others, input that ends without
   a `close` frame, values that a binding never took, and an answer without an end.
-- Correct what the documentation says about TypeScript. The package has a candidate
+- Correct what the documentation says about TypeScript. The package has a separate
   entry for invocation, `./invocation`, and it includes no provider for any kind,
   such as OpenAPI or Usage, and no transport.
 

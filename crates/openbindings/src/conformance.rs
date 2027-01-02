@@ -239,8 +239,7 @@ impl Default for ValidationLimits {
 /// name and match with `..`.
 #[non_exhaustive]
 pub struct ValidationReport {
-    /// Version of the applied OpenBindings text. The 0.2 working draft at `revision`
-    /// stands in for release 0.2.0 under §8.1.
+    /// Version of the OpenBindings specification applied at `revision` (§8.1).
     pub release: &'static str,
     /// Exact applied specification Git revision.
     pub revision: &'static str,

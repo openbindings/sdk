@@ -11,10 +11,10 @@ publish = false
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-openbindings = "=0.2.0-alpha.1"
-openbindings-invocation = "=0.2.0-alpha.1"
-openbindings-source-pull = "=0.2.0-alpha.1"
-openbindings-kind-description = "=0.2.0-alpha.1"
+openbindings = "=0.2.0"
+openbindings-invocation = "=0.2.0"
+openbindings-source-pull = "=0.2.0"
+openbindings-kind-description = "=0.2.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "=1.54.1", features = ["rt", "macros"] }

@@ -1,7 +1,7 @@
 # Release process
 
 The canonical repository is `openbindings/sdk`; source changes integrate on `main`
-through reviewed squash-merged pull requests. The current packages are unpublished.
+through reviewed squash-merged pull requests.
 `publish = false` intentionally prevents accidental Cargo publication, and
 `"private": true` accidental npm publication; `tools/verify-publication-guards.py`
 checks both. Source landing and local qualification do not publish a package,
@@ -43,7 +43,7 @@ publishing these packages.
 
 Use [the candidate procedure](docs/release-candidate.md) to generate and verify
 fresh archives and a versioned local reference bundle. The public
-[support policy](docs/support.md) distinguishes qualified hosts, prerelease
+[support policy](docs/support.md) distinguishes qualified hosts, version
 compatibility, and reporting channels.
 
 ## SDK release readiness evidence

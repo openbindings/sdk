@@ -62,4 +62,4 @@ and `judge_interruptions` support independent harnesses and controls. The
 describes the original document and resource context supplied to an evaluator.
 The default evaluator owns the integration tests and `replay` example that run
 this suite against its implementation; this package depends only on core and
-serialization libraries. This unpublished package requires Rust 1.88.
+serialization libraries. This package requires Rust 1.88.

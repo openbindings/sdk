@@ -151,7 +151,7 @@ bytes. An exhaustive schema test guards this property; no runtime fact-size cap
 is needed. Finding-count and source-pointer truncation leave rule evidence intact. Use codes and evidence
 for program logic. Messages are advisory; locations refer to the assessed revision's UTF-8 bytes.
 
-This unpublished package requires Rust 1.88. The 256 KiB document stack regression
+This package requires Rust 1.88. The 256 KiB document stack regression
 is qualified on the development toolchain, not on every supported compiler.
 See [support](https://github.com/openbindings/sdk/blob/main/docs/support.md) and
 [performance](https://github.com/openbindings/sdk/blob/main/docs/performance-boundaries.md).

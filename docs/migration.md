@@ -1,6 +1,6 @@
 # Integrating the current 0.2 SDK
 
-This unpublished SDK follows the pinned 0.2 specification and current interfaces.
+This SDK follows the pinned 0.2 specification and current interfaces.
 Earlier SDK APIs, carriers and implementation arrangements have no compatibility
 protection. There are no adapters for the retired inspection/synthesis interfaces or
 parallel legacy document and schema models.
@@ -36,7 +36,7 @@ output before using it. Keep `Fails` distinct from preparation errors,
 The former validation codes no longer have invoker-defined meanings.
 
 The TypeScript facade currently exposes exact documents, schema evaluation and HTTP
-discovery. Its separate entry `./invocation` is a candidate for binding and
+discovery. Its separate entry `./invocation` supports binding and
 operation invocation and includes no provider for any kind. Kind description and
 source pulling are Rust only. A fixture's Wasm bridge does not imply a public
 TypeScript API for them.

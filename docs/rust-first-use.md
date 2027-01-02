@@ -7,7 +7,8 @@ schema. Rust needs no runtime initialization. To call the operation, continue to
 In a Rust Worker service, validate documents and prepare schemas inside request
 handling, following the [Worker service rule in the support table](support.md).
 
-Packages are unpublished. In an application beside an exact SDK checkout named
+For an application using the library, add `openbindings = "=0.2.0"` to
+your dependencies. For the example below with a source checkout named
 `sdk`, use these dependencies (adjust the paths for extracted crate archives):
 
 ```toml
@@ -18,7 +19,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 ```
 
-For packaged unpublished siblings, the archive provider must also supply local
+For an offline build using sibling archives, the archive provider must also supply local
 Cargo patches for the internal dependency closure; see the
 [candidate procedure](release-candidate.md). [Source replay](REPLAY.md) is for
 maintainers building and qualifying those artifacts.
