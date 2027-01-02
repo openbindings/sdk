@@ -78,7 +78,7 @@
 
 - Use the same 16 rules for ordinary validation and explicit native reference
   assessment in Rust and TypeScript at
-  `ca72aff78afb614333b7109383aa0b5036ae535c`. Names may contain any nonempty
+  `3d58b8da34b8c6ee396778588bc609eaec3d394a`. Names may contain any nonempty
   text and aliases may repeat within one operation. Validate local references
   by default and preserve explicit transport refusals for proofs using them.
   Discovery adds `unsupported-native-references`.
