@@ -236,8 +236,8 @@ policy in separate projects. Applications choose providers; kinds remain exact
 opaque strings in OpenBindings. No fixed registry or universal kind-support claim follows
 from installing the SDK.
 
-In TypeScript, the separate entry `@openbindings/sdk/invocation` of the unpublished
-package is a candidate for binding and operation invocation. First await
+In TypeScript, the separate entry `@openbindings/sdk/invocation` supports
+binding and operation invocation. First await
 `initialize()` from `@openbindings/sdk` once per realm. Invocation shares
 the document SDK's Rust/Wasm JSON parser. The entry provides
 
@@ -258,7 +258,7 @@ encoders refuse it. `RemoteOperationInvoker` sends the document's text alone, an
 receiver resolves the references with the resources it has, so its result can differ
 from the caller's. Check `references` on the view first.
 Kind description and source pulling have no TypeScript API. See the
-[TypeScript guide](packages/typescript/README.md#invocation-candidate).
+[TypeScript guide](packages/typescript/README.md#invocation).
 
 [Source pulling](crates/openbindings-source-pull/README.md) provides exact carriers,
 original-document requests, borrowed providers and checked lazy callers.

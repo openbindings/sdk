@@ -15,7 +15,7 @@ to pull, supplies context, and decides which document edits to adopt.
 The SDK supplies checked calls and exact JSON. Applications supply kind-specific
 transports, credential storage and routing, and decide retries.
 
-This page targets the current unpublished `0.2.0-alpha.1` SDK and its interface
+This page targets the `0.2.0` SDK and its interface
 revision `2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5`. The document model is
 OpenBindings 0.2. The [example crate](../examples/kind-adapter/README.md) contains
 every Rust block below, with tests. Its fictional in-memory protocol needs no
@@ -83,10 +83,8 @@ requirement. These are this fictional kind's rules.
 Start an external library crate. The example's [manifest](../examples/kind-adapter/Cargo.toml)
 uses version dependencies on `openbindings`, `openbindings-invocation`,
 `openbindings-kind-description` and `openbindings-source-pull`, and an empty
-`[workspace]` to keep it outside the SDK workspace. Packages are unpublished;
-the repository verifier supplies local Cargo patches and verifies resolution
-against the workspace lockfile. Do the same for an exact source checkout rather
-than assuming a registry release has this API. With the SDK checked out at
+`[workspace]` to keep it outside the SDK workspace. The verifier uses local Cargo patches to check
+resolution against the workspace lockfile. With the SDK checked out at
 `../sdk`, the verifier's patches are:
 
 ```toml

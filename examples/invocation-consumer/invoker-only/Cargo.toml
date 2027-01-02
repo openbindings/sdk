@@ -8,5 +8,5 @@ publish = false
 [workspace]
 
 [dependencies]
-openbindings = "=0.2.0-alpha.1"
-openbindings-invocation = "=0.2.0-alpha.1"
+openbindings = "=0.2.0"
+openbindings-invocation = "=0.2.0"

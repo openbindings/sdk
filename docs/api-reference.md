@@ -1,7 +1,7 @@
 # API reference
 
-The SDK follows the pinned OpenBindings 0.2 document and schema model. The packages
-are unpublished; the migration does not preserve superseded SDK interfaces.
+The SDK follows the pinned OpenBindings 0.2 document and schema model. See the
+[migration guide](migration.md) for changes to older SDK interfaces.
 Start with the [Rust guide](rust-first-use.md) or [TypeScript guide](../packages/typescript/README.md).
 Definition-level Rustdoc and JSDoc specify each method's ownership, result and limits.
 
@@ -27,7 +27,7 @@ checks documentation and rejects public signatures that import private Wasm bind
 Private compiler graphs, scalar bridge records and lookup indexes are implementation
 mechanisms, not additional public document models. The provider protocols of kind
 description and source pulling are Rust APIs. TypeScript has one for invocation, in its
-[candidate entry](../packages/typescript/README.md#invocation-candidate).
+[separate entry](../packages/typescript/README.md#invocation).
 
 For source pulling, `AddedEntry::uses` and `BindingProposal::uses` expose only
 additions needed by binding data. `SchemaProposal` exposes the replacement

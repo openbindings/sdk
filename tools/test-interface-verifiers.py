@@ -63,11 +63,11 @@ class ResolutionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='interface-resolution-') as temporary:
             root = Path(temporary)
             out = root / 'target/archives'
-            source = out / 'cargo/openbindings-0.2.0-alpha.1'
+            source = out / 'cargo/openbindings-0.2.0'
             baseline = '''version = 4
 [[package]]
 name = "openbindings"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 [[package]]
 name = "registry-dependency"
 version = "1.0.0"
@@ -82,7 +82,7 @@ checksum = "pinned"
                     lock = consumer / 'Cargo.lock'
                     original = baseline + f'[[package]]\nname = "{fixture}"\nversion = "0.0.0"\n'
                     lock.write_text(original)
-                    package = {'name': 'openbindings', 'version': '0.2.0-alpha.1',
+                    package = {'name': 'openbindings', 'version': '0.2.0',
                                'source': None, 'manifest_path': str(source / 'Cargo.toml')}
                     metadata = {'packages': [package]}
                     arguments = [metadata, consumer, {'openbindings': source},

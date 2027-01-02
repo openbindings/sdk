@@ -5,8 +5,7 @@ use serde::Serialize;
 pub const SUPPORTED_LINE: &str = "0.2";
 /// Default declaration written by new documents, `0.2.0`.
 pub const AUTHORING_VERSION: &str = "0.2.0";
-/// Version of the applied OpenBindings text. Under §8.1 the 0.2 working draft
-/// at [`APPLIED_SPEC_REVISION`] stands in for release 0.2.0.
+/// Version of the OpenBindings specification applied at [`APPLIED_SPEC_REVISION`] (§8.1).
 pub const APPLIED_SPEC_RELEASE: &str = "0.2.0";
 /// Exact applied specification Git revision; identifies the rules behind validation.
 pub const APPLIED_SPEC_REVISION: &str = "3d58b8da34b8c6ee396778588bc609eaec3d394a";

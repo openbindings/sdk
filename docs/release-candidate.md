@@ -1,9 +1,8 @@
 # Preparing an SDK release candidate
 
-The Rust packages and TypeScript facade are unpublished. Existing npm
-`@openbindings/sdk` releases install the legacy implementation. This procedure
-prepares and checks local artifacts; it does not publish, reserve package names,
-change npm tags, or deploy documentation.
+Use these checks to verify Rust crates and the TypeScript package locally.
+Keep package verification separate from publication, registry tags and
+documentation deployment.
 
 Use the toolchain in `rust-toolchain.toml`, Python 3.13 or later, a Node release
 in `^22.23.0 || ^24.17.0 || >=26.2.0` and the matching `wasm-bindgen` CLI
@@ -78,10 +77,8 @@ decision:
 - Verified crates.io account and package ownership for every required crate.
   An available name is not proof of ownership; recheck at publication time.
 - Verified npm organization/package access and a deliberate legacy transition.
-  Proposed first Rust-backed release: `0.2.0-alpha.1` under the `next` tag, leaving
-  legacy `latest` unchanged until a separate promotion decision. This is a
-  proposal, not an executed tag change.
-- Intended annotated SDK tag, proposed `v0.2.0-alpha.1`, and the corresponding
+  Record the intended npm tag and the impact on legacy consumers.
+- Intended annotated SDK tag for 0.2.0 and the corresponding
   GitHub release assets and immutable documentation destination. Component
   versions remain independent of the specification and project cohorts.
 - A real security contact, compatibility/support statement, and clear migration
@@ -110,7 +107,7 @@ step; never overwrite a published version or assume publication is transactional
 Resolve an incorrect already-published artifact with an explicit corrective
 release decision, not by reusing its version.
 
-Publish the qualified npm tarball with the selected prerelease tag. Verify that
+Publish the qualified npm tarball with the approved distribution tag. Verify that
 the legacy tag still resolves as intended, and install the new exact version in a
 fresh project. Verify the public Cargo consumers without local patches. Attach
 the manifests, qualification evidence and reference bundle to the selected

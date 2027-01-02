@@ -80,13 +80,13 @@ assert cancellation not in core.get('dependencies', {})
 internal = tomllib.loads((root / 'crates' / cancellation / 'Cargo.toml').read_text(encoding='utf-8'))
 assert set(internal['dependencies']) == {'openbindings'}
 assert internal['dependencies']['openbindings'] == {
-    'version': '=0.2.0-alpha.1', 'path': '../openbindings',
+    'version': '=0.2.0', 'path': '../openbindings',
 }
 for interface in ['http-discovery', 'invocation', 'kind-description', 'source-pull']:
     package = root / 'crates' / ('openbindings-' + interface)
     manifest = tomllib.loads((package / 'Cargo.toml').read_text(encoding='utf-8'))
     assert manifest['dependencies'][cancellation] == {
-        'version': '=0.2.0-alpha.1', 'path': '../' + cancellation,
+        'version': '=0.2.0', 'path': '../' + cancellation,
     }
     assert 'pub use openbindings_internal_cancellation::{Cancellation, CancellationToken};' in (package / 'src/lib.rs').read_text(encoding='utf-8')
 print('Cancellation: one shared identity, std-only implementation above synchronous core.')
@@ -97,7 +97,7 @@ retired_packages = {'openbindings-' + name for name in
 assert not retired_packages & {package['name'] for package in graph['packages']}
 invocation = manifests['openbindings-invocation']
 assert invocation['dependencies']['openbindings-context'] == {
-    'version': '=0.2.0-alpha.1', 'path': '../openbindings-context',
+    'version': '=0.2.0', 'path': '../openbindings-context',
 }
 invocation_source = ''.join(path.read_text(encoding='utf-8') for path in
                            (root / 'crates/openbindings-invocation/src').rglob('*.rs'))

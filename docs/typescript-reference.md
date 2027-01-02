@@ -522,8 +522,8 @@ the worker and are disposed there.
 
 The [service lifecycle example](../packages/typescript/examples/service-lifecycle.mjs) selects the active
 schema after request body I/O, including replacements installed while reading.
-Kind-description and source-pull providers are Rust companion APIs; invocation
-is a TypeScript candidate (see [Invocation candidate](#invocation-candidate)).
+Kind-description and source-pull providers are Rust companion APIs. TypeScript
+provides [invocation](#invocation) through `@openbindings/sdk/invocation`.
 The [Source Puller companion](../crates/openbindings-source-pull/README.md)
 reads `judgedPartsCurrent` on unassessed entries and `notices` on added or existing entries.
 
@@ -550,16 +550,15 @@ External-schema registration errors have code `resource`. Their `details.kind`
 is `invalid-identity`, `repeated-identity`, `duplicate-members`, `limit` or
 `cancelled`. A limit also gives its name in `details.resource`.
 
-## Invocation candidate
+## Invocation
 
-`@openbindings/sdk/invocation` is a candidate entry of this unpublished
-package; nothing here describes a released API. Its values are `Invocation`,
+`@openbindings/sdk/invocation` implements the optional project invocation pattern. Its values are `Invocation`,
 `InvocationInput`, `InvocationOutput`, `InvocationControl`, `ProviderIo`,
 `invocationLimits`, `COMPLETE`, `errorOutcome`, `Json`, `Context`,
 `ContextChallenge`, `InvocationError`, `SettledError`, `isBoundaryFailure`,
 `interfaceView`, `DefaultOperationInvoker`, `invokeBinding`,
 `preflightBinding`, `RemoteOperationInvoker`, `serveOperationInvoker` and
-`servePreflight`. The [TypeScript guide](../packages/typescript/README.md#invocation-candidate)
+`servePreflight`. The [TypeScript guide](../packages/typescript/README.md#invocation)
 walks through real use with a tested example, which is
 [invocation-example.mts](../packages/typescript/test/invocation-example.mts).
 

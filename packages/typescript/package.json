@@ -1,6 +1,6 @@
 {
   "name": "@openbindings/sdk",
-  "version": "0.2.0-alpha.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Exact OpenBindings documents, schemas and optional HTTP discovery powered by Rust and WebAssembly",

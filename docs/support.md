@@ -1,9 +1,7 @@
 # SDK support and compatibility
 
-The Rust-backed SDK is an unpublished `0.2.0-alpha.1` working draft. Use an exact
-source revision or verified local archives. The legacy npm `latest` package is a
-different implementation; see [migration boundaries](migration.md) before
-replacing an existing dependency.
+These requirements apply to the Rust-backed 0.2.0 SDK. For older packages,
+check the [migration guide](migration.md) before changing implementations.
 
 | Environment | Supported path and qualification |
 | --- | --- |

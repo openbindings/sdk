@@ -7,8 +7,8 @@ WebAssembly. Applications need no Rust toolchain.
 Kind description and source pulling are Rust companion APIs. Their coverage
 claims are not exported by this TypeScript facade for document reading, editing
 and validation, value evaluation and HTTP discovery. Binding and operation
-invocation is a candidate in the separate `./invocation` entry (see
-[Invocation candidate](#invocation-candidate)).
+invocation uses the separate `./invocation` entry (see
+[Invocation](#invocation)).
 
 **Untrusted input.** Document operations, invocation JSON checks and default evaluator calls use synchronous WebAssembly. No timer fires and no `AbortSignal` is aborted while
 one runs, so nothing stops a call in progress. The SDK sets no default work limit, because no default can know your
@@ -20,14 +20,15 @@ settings.
 
 ## First useful result
 
-This `0.2.0-alpha.1` package is unpublished, and registry releases use the legacy
-API. Install the archive, `openbindings-sdk-0.2.0-alpha.1.tgz`, in your project and
-run the packaged Node example:
+Install the SDK in your project and run the packaged example.
 
 ```sh
-npm install path/to/openbindings-sdk-0.2.0-alpha.1.tgz
+npm install --save-exact @openbindings/sdk@0.2.0
 node node_modules/@openbindings/sdk/examples/first-use-node.mjs
 ```
+
+For an offline install, use the [source build instructions](https://github.com/openbindings/sdk/blob/main/docs/REPLAY.md#build-the-npm-archive)
+and install the resulting `openbindings-sdk-0.2.0.tgz` by path.
 
 It needs Node `^22.23.0 || ^24.17.0 || >=26.2.0` and no Rust toolchain. The
 `./http-discovery` client sets this range for the whole package. It needs
@@ -369,9 +370,9 @@ See [HTTP policy](https://github.com/openbindings/sdk/blob/main/docs/http-discov
 [migration](https://github.com/openbindings/sdk/blob/main/docs/migration.md) and
 [the API reference](https://github.com/openbindings/sdk/blob/main/docs/api-reference.md).
 
-## Invocation candidate
+## Invocation
 
-`@openbindings/sdk/invocation` is a candidate entry of this unpublished package.
+`@openbindings/sdk/invocation` implements the optional project invocation pattern.
 It invokes bindings and operations locally and delegates operation calls to a
 remote operation invoker. The root entry does not re-export it.
 

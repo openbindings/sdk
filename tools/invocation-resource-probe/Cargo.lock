@@ -366,7 +366,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openbindings"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "exact-json-value",
  "openbindings-internal-schema",
@@ -376,21 +376,21 @@ dependencies = [
 
 [[package]]
 name = "openbindings-context"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "openbindings",
 ]
 
 [[package]]
 name = "openbindings-internal-cancellation"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "openbindings",
 ]
 
 [[package]]
 name = "exact-json-value"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "base64",
  "itoa",
@@ -404,7 +404,7 @@ dependencies = [
 
 [[package]]
 name = "openbindings-internal-schema"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "fluent-uri",
  "jsonschema",
@@ -415,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "openbindings-invocation"
-version = "0.2.0-alpha.1"
+version = "0.2.0"
 dependencies = [
  "futures-core",
  "openbindings",

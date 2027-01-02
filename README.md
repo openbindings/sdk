@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.svg">
+    <img alt="" src="icon.svg" width="80" height="80">
+  </picture>
+</p>
+
 # OpenBindings SDK
 
 Read, validate and author OpenBindings interface documents in Rust or TypeScript.
@@ -5,12 +12,10 @@ Inspect operations and their bindings, then validate caller-facing values agains
 an operation's input or output schema. The TypeScript package uses the
 same Rust engine through WebAssembly.
 
-The packages are an unpublished `0.2.0-alpha.1` working draft. Depend on a
-checkout of this repository as [first use in Rust](docs/rust-first-use.md) shows,
-or [build the TypeScript archive](docs/REPLAY.md#build-the-npm-archive) and
-install it as its [guide](packages/typescript/README.md) shows. Registry releases of `@openbindings/sdk` belong to the legacy
-implementation; see [current integration boundaries](docs/migration.md) when
-selecting a dependency.
+Use the [Rust guide](docs/rust-first-use.md) for the `openbindings` crate
+or the [TypeScript guide](packages/typescript/README.md) for `@openbindings/sdk`.
+Both target 0.2.0. If you use the older TypeScript API, check
+[the migration guide](docs/migration.md) before replacing it.
 
 ## Try a call locally
 
@@ -99,7 +104,7 @@ development toolchain; older supported compilers may need larger debug stacks.
 TypeScript owners require explicit disposal for timely release. Long synchronous
 Wasm work belongs in a Worker when the caller needs responsive cancellation.
 The Rust interface APIs are provisional. In TypeScript, only invocation has one,
-a [candidate entry](packages/typescript/README.md#invocation-candidate) that
+a [separate entry](packages/typescript/README.md#invocation) that
 includes no provider for any kind and no transport.
 
 ## Reference

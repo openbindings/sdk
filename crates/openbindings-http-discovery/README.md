@@ -27,8 +27,8 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] 
 tokio = { version = "1.54.1", features = ["rt", "macros", "time"] }
 ```
 
-This crate is not published. Add it by path, as above: a version alone would
-take whatever crate the registry holds under that name. The builder must come from reqwest 0.13, the same
+The example uses the local checkout by path. For a versioned dependency,
+use `openbindings-http-discovery` at `=0.2.0`. The builder must come from reqwest 0.13, the same
 Cargo compatibility line as this crate. A reqwest 0.12 builder has a different
 type. Tokio needs a runtime and timers; `macros` enables the entry point below.
 Replace the example origin with your server's origin.
@@ -125,7 +125,7 @@ credentialed CORS and preflight belong to application middleware. Synchronous
 validation cannot be preempted by a timer; hard CPU deadlines require isolation.
 
 Read the [transport and publication policy](https://github.com/openbindings/sdk/blob/main/docs/http-discovery.md)
-before configuring custom transport or delegated policy. This unpublished
+before configuring custom transport or delegated policy. This
 package implements HTTP Discovery 0.1.0 and requires Rust 1.88.
 
 ## Reference

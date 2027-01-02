@@ -136,7 +136,7 @@ cleanup cannot run inside it afterward. Synchronous `Drop` can release held
 resources. The attempt token is useful for detached work and synchronous loops
 that stop cooperatively. The SDK does not undo effects already performed.
 
-This unpublished companion applies interface version `0.1` at revision
+This companion applies interface version `0.1` at revision
 `2443b2d14f57da066b5d62ca6cf5d9b178fbd8c5`, alongside the OpenBindings 0.2 document
 model. Interface and SDK versions are independent. The TypeScript package has no
 kind description.
